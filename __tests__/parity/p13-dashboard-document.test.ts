@@ -60,6 +60,17 @@ describe("P13 — a saved dashboard", () => {
     expect(back.pages[0].widgets.map((w) => w.chartType)).toEqual(["card", "column", "slicer"]);
   });
 
+  ok("P13.S104", "The named versions of a dashboard are saved with it: after saving and opening again each version has its name, its time and the pages it kept", async () => {
+    const doc = brief();
+    const snapshot = { pages: doc.pages.slice(0, 1), activePageId: "overview", globalFilters: doc.globalFilters, bookmarks: doc.bookmarks, stories: doc.stories ?? [], parameters: doc.parameters };
+    const versions = [{ id: "v2", name: "Before restoring “Launch”", at: 1760000000000, auto: true, snapshot }, { id: "v1", name: "Launch", at: 1750000000000, snapshot: { ...snapshot, pages: doc.pages } }];
+    const back = await roundTrip({ ...doc, versions });
+    expect(back.versions!.map((v) => [v.name, v.at, !!v.auto])).toEqual([["Before restoring “Launch”", 1760000000000, true], ["Launch", 1750000000000, false]]);
+    expect(back.versions![1].snapshot.pages.map((p) => p.name)).toEqual(["Executive Overview", "Sales Explorer", "Customer 360"]);
+    expect(back.versions![0].snapshot.pages).toHaveLength(1);
+    expect((await roundTrip(doc)).versions).toBeUndefined(); // a dashboard saved without versions opens without them
+  });
+
   ok("P13.S001", "Each page keeps its own size: the 16:9 page stays 1280 × 720 and the 1920 × 1080 page stays full HD", async () => {
     const back = await roundTrip(brief());
     expect(back.pages.map((p) => p.canvas)).toEqual([{ width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 1280, height: 720 }]);

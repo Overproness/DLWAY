@@ -2,6 +2,11 @@
 
 export * from "./combine/join";
 export * from "./combine/union";
+export * from "./combine/blendData";
+export * from "./combine/scdMerge";
+export * from "./combine/recordLinkage";
+export * from "./combine/compareTables";
+export * from "./combine/geocodePlaces";
 
 export * from "./row/filterRows";
 
@@ -24,23 +29,31 @@ export * from "./structural/splitColumn";
 export * from "./structural/explodeToRows";
 export * from "./structural/mergeColumns";
 export * from "./structural/formatColumn";
+export * from "./structural/buildStructured";
 
 export * from "./row/sortRows";
+export * from "./row/sampleRows";
+export * from "./row/addRowOrigin";
 
 export * from "./aggregate/aggregateGroupBy";
 
 export * from "./analysis/analysisTools";
+export * from "./analysis/statsExtras";
 export * from "./analysis/sequenceTools";
 export * from "./analysis/featureSelection";
+export * from "./analysis/projectRows";
+export * from "./analysis/ruleTools";
 export * from "./analysis/mlTools";
 export * from "./analysis/geoTools";
 export * from "./analysis/graphTools";
 export * from "./analysis/timeSeriesTools";
 export * from "./analysis/textTools";
 export * from "./structural/generateRows";
+export * from "./structural/applyPerGroup";
 export * from "./structural/modelTools";
 
 export * from "./derive/deriveColumn";
+export * from "./derive/deriveColumns";
 
 export * from "./code/customCode";
 
@@ -50,6 +63,9 @@ export * from "./cleaning/normalizeDelimitedTokens";
 export * from "./cleaning/imputeStatistic";
 export * from "./cleaning/interpolateNumeric";
 export * from "./cleaning/deduplicateRows";
+export * from "./cleaning/mergeDuplicates";
+export * from "./cleaning/dictionaryReplace";
+export * from "./cleaning/imputeModel";
 export * from "./cleaning/imputeConstant";
 export * from "./cleaning/fillForwardBackward";
 export * from "./cleaning/outlierFlag";
@@ -121,3 +137,7 @@ export * from "./audio/melSpectrogram";
 
 export * from "./specialized/ipConvert";
 export * from "./specialized/urlParse";
+export * from "./row/fillSeries";
+export * from "./row/advancedFilter";
+export * from "./combine/consolidate";
+export * from "./structural/addRows";

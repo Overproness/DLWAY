@@ -12,3 +12,13 @@ export const TFJS_INTEGRITY = "sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwc
  *  page. A module import cannot carry an integrity hash, which is why this one has none. */
 export const TRANSFORMERS_VERSION = "4.2.0";
 export const TRANSFORMERS_URL = `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${TRANSFORMERS_VERSION}`;
+
+/** The ONNX Runtime Web a page loads for a model that was exported to ONNX: the WebAssembly-only build (about 50 KB, with its engine, a 13 MB file, fetched beside it from the same folder).
+ *  This is the build transformers.js 4.2.0 itself runs, which the Hugging Face pages already use in the browser. The hash is of the exact file (the same bytes as the installed onnxruntime-web
+ *  dist/ort.wasm.min.js); the engine files are fetched by the library itself and cannot carry one. Change the version and the hash together. */
+export const ORT_VERSION = "1.26.0-dev.20260416-b7804b056c";
+export const ORT_BASE_URL = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+export const ORT_URL = `${ORT_BASE_URL}ort.wasm.min.js`;
+export const ORT_INTEGRITY = "sha384-vcmuHpLg/7cMNc2xLbKJNiop7RMdBLCNwpzYYoSUH7uPzww0XCamVUond2+HCzhc";
+/** The engine's two files, beside the script: the loader and the WebAssembly. */
+export const ORT_ENGINE_FILES = ["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"] as const;

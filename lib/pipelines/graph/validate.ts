@@ -7,6 +7,7 @@
 
 import { getOperationAdapter, portsOf } from "../adapters/registry";
 import { createKindResolver, portKindsCompatible } from "./portKinds";
+import { variableProblems } from "../variables";
 import type { OperationAdapter, PipelineNode, PipelineRevision, ValidateIssue } from "../types";
 
 export interface ValidateGraphResult {
@@ -100,7 +101,17 @@ export function validatePipelineGraph(revision: PipelineRevision): ValidateGraph
   // conditional-branch marker) gets referential-integrity checks above but doesn't feed ordering;
   // no branch/merge node type exists yet, so this is a deliberate P1 simplification, not an
   // oversight.
-  const dataEdges = edges.filter((e) => e.kind === "data" && nodeById.has(e.sourceNodeId) && nodeById.has(e.targetNodeId));
+  // "Run after" puts one step behind another without a wire between them, so it orders like one.
+  for (const node of nodes) {
+    for (const after of node.runAfter ?? []) {
+      if (after === node.id) issues.push({ severity: "error", message: `Step "${node.id}" is set to run after itself.` });
+      else if (!nodeById.has(after)) issues.push({ severity: "error", message: `Step "${node.id}" is set to run after "${after}", which isn't in the pipeline.` });
+    }
+  }
+  const dataEdges: { sourceNodeId: string; targetNodeId: string }[] = [
+    ...edges.filter((e) => e.kind === "data" && nodeById.has(e.sourceNodeId) && nodeById.has(e.targetNodeId)),
+    ...nodes.flatMap((n) => (n.runAfter ?? []).filter((after) => after !== n.id && nodeById.has(after)).map((after) => ({ sourceNodeId: after, targetNodeId: n.id }))),
+  ];
   const inDegree = new Map<string, number>();
   const adjacency = new Map<string, string[]>();
   for (const id of nodeIds) {
@@ -124,6 +135,9 @@ export function validatePipelineGraph(revision: PipelineRevision): ValidateGraph
   if (topoOrder.length !== nodeIds.size) {
     issues.push({ severity: "error", message: "Cycle detected among the graph's data edges." });
   }
+
+  // Variables set by one step and used by another: the name must be free, set once, and the setter must come first.
+  for (const message of variableProblems(nodes, edges, revision.parameterSchema)) issues.push({ severity: "error", message });
 
   // Required-input-port coverage — a coarse heuristic (satisfied by an incoming data edge OR the
   // node declaring its own binding). A fully general version needs per-adapter knowledge of which

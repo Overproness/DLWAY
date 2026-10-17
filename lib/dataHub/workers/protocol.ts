@@ -23,6 +23,7 @@ export interface ParseTextOptions {
 
 export interface ParseBinaryOptions {
   sheetName?: string; // xlsx
+  password?: string; // xlsx locked with a password
   tableName?: string; // sqlite
   query?: string; // sqlite (read-only SELECT)
   rowLimit?: number; // parquet / arrow / avro / sqlite

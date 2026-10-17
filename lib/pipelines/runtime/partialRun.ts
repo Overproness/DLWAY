@@ -11,6 +11,7 @@ import { getOperationAdapter } from "../adapters/registry";
 import { getRevision } from "../definitions/revisionStore";
 import { pinnedAssetIds, pinnedContentMap } from "../assets/pinnedContent";
 import { resolveRunParameters } from "../parameters";
+import { declaredVariables, lateBindingsOf, SET_VARIABLES_OPERATION } from "../variables";
 import { getNodeRuns, queryRunsByProject } from "../runs/store";
 import type { ArtifactReference, AssetSnapshot, PipelineEdge, PipelineNode, PipelineRevision, PipelineRun } from "../types";
 import { outputsStillExist } from "./resultCache";
@@ -42,6 +43,12 @@ function dataEdges(edges: PipelineEdge[]): PipelineEdge[] {
   return edges.filter((e) => e.kind === "data");
 }
 
+/** The wires plus "run after" as if it were a wire: what decides which steps come before and after which. */
+function orderedEdges(view: Pick<GraphView, "nodes" | "edges">): PipelineEdge[] {
+  const after: PipelineEdge[] = view.nodes.flatMap((n) => (n.runAfter ?? []).map((id) => ({ sourceNodeId: id, sourcePort: "__after", targetNodeId: n.id, targetPort: "__after", kind: "data" as const })));
+  return [...view.edges, ...after];
+}
+
 /** Everything reachable from `start` by following edges forwards (or backwards), `start` included. */
 function reach(start: string[], edges: PipelineEdge[], direction: "forward" | "backward"): Set<string> {
   const next = new Map<string, string[]>();
@@ -64,7 +71,7 @@ function reach(start: string[], edges: PipelineEdge[], direction: "forward" | "b
 
 /** Whether a step runs another pipeline, or takes what such a step made — its result can change without this pipeline changing. */
 function dependsOnNestedPipeline(view: GraphView, nodeId: string): boolean {
-  const closure = reach([nodeId], view.edges, "backward");
+  const closure = reach([nodeId], orderedEdges(view), "backward");
   return view.nodes.some((n) => closure.has(n.id) && getOperationAdapter(n.operationId)?.control?.role === "subrun");
 }
 
@@ -72,7 +79,7 @@ function dependsOnNestedPipeline(view: GraphView, nodeId: string): boolean {
  *  version and settings — how they connect, and the pinned graphs they read. */
 export async function stepSignature(view: GraphView, nodeId: string): Promise<string | null> {
   if (!view.nodes.some((n) => n.id === nodeId)) return null;
-  const closure = reach([nodeId], view.edges, "backward");
+  const closure = reach([nodeId], orderedEdges(view), "backward");
   const pinned = pinnedContentMap(view.dependencySnapshots);
   const nodes = view.nodes
     .filter((n) => closure.has(n.id))
@@ -82,6 +89,8 @@ export async function stepSignature(view: GraphView, nodeId: string): Promise<st
       operationId: n.operationId,
       operationVersion: n.operationVersion,
       config: n.config,
+      bindings: n.parameterBindings,
+      runAfter: n.runAfter,
       pinned: Object.fromEntries(pinnedAssetIds(n).filter((id) => id in pinned).map((id) => [id, pinned[id]])),
     }));
   const edges = dataEdges(view.edges)
@@ -97,7 +106,22 @@ export async function planPartialRun(input: { projectId: string; definitionId: s
   const { revision, fromNodeId } = input;
   if (!revision.nodes.some((n) => n.id === fromNodeId)) return { ok: false, issues: [`The step "${fromNodeId}" isn't in this pipeline.`] };
 
-  const inScope = reach([fromNodeId], revision.edges, "forward");
+  const inScope = reach([fromNodeId], orderedEdges(revision), "forward");
+  // a step that sets a variable one of these steps uses runs again too: it costs nothing, and the variable is not left without a value
+  const setters = declaredVariables(revision.nodes);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const node of revision.nodes) {
+      if (!inScope.has(node.id)) continue;
+      for (const [, name] of lateBindingsOf(node, setters)) {
+        const owner = setters.get(name)!;
+        if (!inScope.has(owner)) {
+          inScope.add(owner);
+          grew = true;
+        }
+      }
+    }
+  }
   const feeders = [...new Set(dataEdges(revision.edges).filter((e) => inScope.has(e.targetNodeId) && !inScope.has(e.sourceNodeId)).map((e) => e.sourceNodeId))];
   const reused = new Map<string, ReusedResult>();
   if (feeders.length === 0) return { ok: true, plan: { inScope, reused } };
@@ -162,7 +186,8 @@ export async function planPartialRun(input: { projectId: string; definitionId: s
 export async function planReplay(input: { projectId: string; run: PipelineRun; revision: PipelineRevision }): Promise<PartialPlanResult> {
   const { run, revision } = input;
   const fed = new Set(dataEdges(revision.edges).map((e) => e.targetNodeId));
-  const sources = revision.nodes.filter((n) => !fed.has(n.id)).map((n) => n.id);
+  // a step that only sets variables hands over nothing to replay: it runs again
+  const sources = revision.nodes.filter((n) => !fed.has(n.id) && n.operationId !== SET_VARIABLES_OPERATION).map((n) => n.id);
   const inScope = new Set(revision.nodes.map((n) => n.id).filter((id) => !sources.includes(id)));
   if (inScope.size === 0) {
     return { ok: false, issues: ["Every step of this pipeline is a source, nothing reads from another step, so there is no processing to replay. Run it again to read the data as it is now."] };

@@ -522,7 +522,7 @@ function workDay(start: Ms, days: number, weekend: boolean[], holidays: Set<numb
 const isLeap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 
 /** DAYS360 between two dates: the US (NASD) method, or the European one. */
-function days360(a: Ms, b: Ms, european: boolean): number {
+export function days360(a: Ms, b: Ms, european: boolean): number {
   const f = fields(a);
   const t = fields(b);
   let d1 = f.d;
@@ -541,7 +541,7 @@ function days360(a: Ms, b: Ms, european: boolean): number {
 }
 
 /** YEARFRAC on one of Excel's five day-count bases. */
-function yearFraction(a: Ms, b: Ms, basis: number): number | null {
+export function yearFraction(a: Ms, b: Ms, basis: number): number | null {
   const [from, to] = a <= b ? [a, b] : [b, a];
   const f = fields(from);
   const t = fields(to);
@@ -591,6 +591,12 @@ function dateDif(a: Ms, b: Ms, unit: string): number | null {
       return null;
   }
 }
+
+type SerialSystem = "1900" | "excel" | "1904";
+const serialSystem = (v: unknown): SerialSystem => {
+  const s = String(v ?? "").trim().toLowerCase();
+  return s === "1904" ? "1904" : s === "excel" || s === "1900 bug" || s === "excel1900" ? "excel" : "1900";
+};
 
 /** Excel's 1900 date system: 1 is 1900-01-01, and the non-existent 1900-02-29 is counted, so every date from 1 March 1900 is its days since 1899-12-30. */
 const EXCEL_EPOCH_DAY = dayNumber(Date.UTC(1899, 11, 30));
@@ -739,16 +745,29 @@ export const EXTRA_DATE_FUNCTIONS: Record<string, Fn> = {
     return (h * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) / 86400;
   },
   // DATESERIAL(date): the day number in Excel's 1900 system (2024-01-05 is 45296). DATEFROMSERIAL is its inverse.
+  // The optional system: "excel" counts as Excel's 1900 system does, with its day that never was (serial 60 is 1900-02-29); "1904" counts from 1904-01-01 (serial 0), the system of Excel for the Mac.
   DATESERIAL: (a) => {
+    const system = serialSystem(a[1]);
+    if (system === "excel" && typeof a[0] === "string" && /^\s*1900-02-29\s*$/.test(a[0])) return 60;
     const ms = toMs(a[0]);
     if (ms === null) return null;
+    if (system === "1904") return dayNumber(ms) - dayNumber(Date.UTC(1904, 0, 1));
     const days = dayNumber(ms) - EXCEL_EPOCH_DAY;
+    if (system === "excel") return days <= 60 ? days - 1 : days;
     return days < 60 && days >= 1 ? days - 1 : days;
   },
   DATEFROMSERIAL: (a) => {
+    const system = serialSystem(a[1]);
     const n = toNumber(a[0]);
-    if (n === null || n < 1) return null;
+    if (n === null) return null;
+    if (system === "1904") {
+      if (n < 0) return null;
+      const ms1904 = Math.floor(n) * DAY_MS + dayNumber(Date.UTC(1904, 0, 1)) * DAY_MS;
+      return writable(ms1904) ? msToText(ms1904, n % 1 !== 0) : null;
+    }
+    if (n < 1) return null;
     const days = Math.floor(n);
+    if (system === "excel" && days === 60) return "1900-02-29";
     const ms = (days < 60 ? days + 1 : days) * DAY_MS + EXCEL_EPOCH_DAY * DAY_MS;
     return writable(ms) ? msToText(ms, n % 1 !== 0) : null;
   },

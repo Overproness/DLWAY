@@ -43,7 +43,26 @@ export function UpsertRowsForm({ config, upstreamDatasetId, update }: { config: 
         Columns the table doesn&rsquo;t have yet are added. Unless you choose below, rows removed from the source are not removed from the table.
       </p>
 
-      <div className="space-y-2">
+      <div className="space-y-1.5">
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={!!config.history} onChange={(e) => update({ ...config, history: e.target.checked ? {} : undefined, deletes: e.target.checked ? undefined : config.deletes })} />
+          Keep the history of a row that changes
+        </label>
+        {config.history && (
+          <div className="grid grid-cols-2 gap-2 pl-6 text-[11px]">
+            <p className="col-span-2 text-[10px] text-muted-foreground">
+              When a tracked value changes, the current row is closed (valid_to is the day of the change, is_current is false) and a new row starts that day. Rows stay in the table; nothing is overwritten.
+            </p>
+            <label className="space-y-1"><span>Starts</span><Input className="h-7 text-xs" aria-label="Valid from column" value={config.history.validFromColumn ?? ""} placeholder="valid_from" onChange={(e) => update({ ...config, history: { ...config.history, validFromColumn: e.target.value || undefined } })} /></label>
+            <label className="space-y-1"><span>Ends</span><Input className="h-7 text-xs" aria-label="Valid to column" value={config.history.validToColumn ?? ""} placeholder="valid_to" onChange={(e) => update({ ...config, history: { ...config.history, validToColumn: e.target.value || undefined } })} /></label>
+            <label className="space-y-1"><span>Current?</span><Input className="h-7 text-xs" aria-label="Current column" value={config.history.currentColumn ?? ""} placeholder="is_current" onChange={(e) => update({ ...config, history: { ...config.history, currentColumn: e.target.value || undefined } })} /></label>
+            <label className="space-y-1"><span>Only these columns count (empty: all)</span><Input className="h-7 text-xs" aria-label="Tracked columns" value={(config.history.trackColumns ?? []).join(", ")} onChange={(e) => update({ ...config, history: { ...config.history, trackColumns: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) } })} /></label>
+            <label className="col-span-2 flex items-center gap-2"><input type="checkbox" checked={!!config.history.closeMissing} onChange={(e) => update({ ...config, history: { ...config.history, closeMissing: e.target.checked } })} /> Close the rows of keys that are no longer in the new rows</label>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2" hidden={!!config.history}>
         <Label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">When a row is gone at the source</Label>
         <RadioGroup
           value={config.deletes?.mode ?? "keep"}

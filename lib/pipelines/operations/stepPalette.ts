@@ -12,6 +12,7 @@ import type { FitPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/fit
 import type { EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evaluateModelAdapter";
 import type { QualityGateAdapterConfig } from "@/lib/pipelines/adapters/qualityGateAdapter";
 import type { BuildPackageAdapterConfig } from "@/lib/pipelines/adapters/buildPackageAdapter";
+import type { PublishAdapterConfig } from "@/lib/pipelines/adapters/publishAdapter";
 import type { RunSqlAdapterConfig } from "@/lib/pipelines/adapters/runSqlAdapter";
 import { DEFAULT_FINE_TUNE_CONFIG, type FineTuneModelAdapterConfig } from "@/lib/pipelines/adapters/fineTuneModelAdapter";
 import { DEFAULT_EXPORT_SCRIPT_CONFIG, type ExportFineTuneScriptAdapterConfig } from "@/lib/pipelines/adapters/exportFineTuneScriptAdapter";
@@ -23,11 +24,19 @@ import type { NewRowsAdapterConfig } from "@/lib/pipelines/adapters/newRowsAdapt
 import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRowsAdapter";
 import type { ReplacePartitionsAdapterConfig } from "@/lib/pipelines/adapters/replacePartitionsAdapter";
 import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
+import type { CallApiAdapterConfig } from "@/lib/pipelines/adapters/callApiAdapter";
+import type { PromoteModelAdapterConfig } from "@/lib/pipelines/adapters/promoteModelAdapter";
+import type { ScoreEndpointAdapterConfig } from "@/lib/pipelines/adapters/scoreEndpointAdapter";
 import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
 import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import type { WriteDatabaseAdapterConfig } from "@/lib/pipelines/adapters/writeDatabaseAdapter";
 import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter";
+import type { LoopConfig } from "@/lib/pipelines/adapters/loopAdapter";
+import type { ReadFolderFileConfig } from "@/lib/pipelines/adapters/readFolderFileAdapter";
+import type { WaitConfig } from "@/lib/pipelines/adapters/waitAdapter";
+import type { VariablesToTableConfig } from "@/lib/pipelines/adapters/variablesToTableAdapter";
+import type { SetVariablesConfig } from "@/lib/pipelines/variables";
 import type { MergeAdapterConfig } from "@/lib/pipelines/adapters/mergeAdapter";
 import type { StopAdapterConfig } from "@/lib/pipelines/adapters/stopAdapter";
 import { DEFAULT_SAVE_FILES_CONFIG, type SaveFilesAdapterConfig } from "@/lib/pipelines/adapters/saveFilesAdapter";
@@ -38,7 +47,7 @@ export interface PaletteStep {
   operationId: string;
   label: string;
   detail: string;
-  icon: "split" | "fit" | "apply" | "evaluate" | "predict" | "gate" | "package" | "finetune" | "export" | "code" | "report" | "validate" | "branch" | "merge" | "stop" | "save" | "nested" | "increment" | "table" | "download";
+  icon: "split" | "fit" | "apply" | "evaluate" | "predict" | "gate" | "package" | "finetune" | "export" | "code" | "report" | "validate" | "branch" | "merge" | "stop" | "save" | "nested" | "increment" | "table" | "download" | "variable" | "wait" | "loop";
   defaultConfig: (projectId: string) => unknown;
 }
 
@@ -135,6 +144,13 @@ export const STEP_PALETTE: PaletteStep[] = [
     defaultConfig: (projectId): FetchUrlAdapterConfig => ({ projectId, url: "" }),
   },
   {
+    operationId: "data.callApi",
+    label: "Read from an API",
+    detail: "Read a table from a web API or a SharePoint list, with a key if it wants one",
+    icon: "download",
+    defaultConfig: (projectId): CallApiAdapterConfig => ({ projectId, connector: { schema: "dlway-connector/1", id: "", name: "", version: "1", baseUrl: "", tables: [] }, table: "" }),
+  },
+  {
     operationId: "data.refreshKaggle",
     label: "Refresh from Kaggle",
     detail: "Follow a Kaggle dataset: download it only when it has a newer version",
@@ -198,11 +214,32 @@ export const STEP_PALETTE: PaletteStep[] = [
     defaultConfig: (projectId): QualityGateAdapterConfig => ({ projectId, conditions: [{ metric: "accuracy", op: ">=", value: 0.9, against: "threshold" }] }),
   },
   {
+    operationId: "ml.scoreEndpoint",
+    label: "Score with endpoint",
+    detail: "Send the rows to a hosted model (Azure ML, SageMaker, Vertex AI, MLflow) and add its predictions",
+    icon: "predict",
+    defaultConfig: (projectId): ScoreEndpointAdapterConfig => ({ projectId, url: "", format: "records", responsePath: "predictions", outputColumn: "prediction", batchSize: 100 }),
+  },
+  {
+    operationId: "ml.promoteModel",
+    label: "Promote model",
+    detail: "Make a model the champion of what it is used for when a quality gate approves it over the current one",
+    icon: "gate",
+    defaultConfig: (projectId): PromoteModelAdapterConfig => ({ projectId, slot: "" }),
+  },
+  {
     operationId: "deploy.buildPackage",
     label: "Build package",
     detail: "Package a model as a browser demo and a model file",
     icon: "package",
     defaultConfig: (projectId): BuildPackageAdapterConfig => ({ projectId, targets: ["browserDemo", "modelFile"], smokeCheck: true }),
+  },
+  {
+    operationId: "deploy.publish",
+    label: "Publish deployment",
+    detail: "Send a deployment's newest build to the place it is live: a Space, a repository, GitHub Pages or the project folder",
+    icon: "package",
+    defaultConfig: (projectId): PublishAdapterConfig => ({ projectId, deploymentId: "", destination: "huggingface-space" }),
   },
   {
     operationId: "control.branch",
@@ -231,6 +268,41 @@ export const STEP_PALETTE: PaletteStep[] = [
     detail: "Write a dataset, model, metrics or exported files into the project folder",
     icon: "save",
     defaultConfig: (projectId): SaveFilesAdapterConfig => ({ projectId, ...DEFAULT_SAVE_FILES_CONFIG }),
+  },
+  {
+    operationId: "pipeline.setVariables",
+    label: "Set variables",
+    detail: "Work out values for later steps: from a row of a table, or by formulas",
+    icon: "variable",
+    defaultConfig: (projectId): SetVariablesConfig => ({ projectId, assignments: [{ name: "today_text", expression: "TEXT(TODAY(), \"yyyy-mm-dd\")" }] }),
+  },
+  {
+    operationId: "pipeline.variablesToTable",
+    label: "Variables to table",
+    detail: "Put the run's parameters and variables in a table of one row",
+    icon: "variable",
+    defaultConfig: (projectId): VariablesToTableConfig => ({ projectId }),
+  },
+  {
+    operationId: "files.readFromFolder",
+    label: "Read file",
+    detail: "Read a CSV, JSON or Parquet file of the project folder as a dataset; a 'new file' trigger can hand it the file that arrived",
+    icon: "download",
+    defaultConfig: (projectId): ReadFolderFileConfig => ({ projectId, path: "incoming/data.csv", format: "auto" }),
+  },
+  {
+    operationId: "control.wait",
+    label: "Wait",
+    detail: "Hold the run until a time passes, a file turns up or a dataset gets a new version",
+    icon: "wait",
+    defaultConfig: (projectId): WaitConfig => ({ projectId, until: "seconds", seconds: 60 }),
+  },
+  {
+    operationId: "control.loop",
+    label: "Loop",
+    detail: "Run another pipeline once for each pass (a count, values, columns, groups, chunks, or until a condition) and collect the results",
+    icon: "loop",
+    defaultConfig: (projectId): LoopConfig => ({ projectId, pipelineId: "", mode: "count", count: 3, resultStepId: "", resultPort: "", collect: "concatenate" }),
   },
   {
     operationId: "pipeline.run",

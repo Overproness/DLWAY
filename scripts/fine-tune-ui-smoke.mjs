@@ -182,8 +182,9 @@ await smoke.run(async () => {
   await page.getByText('Validation loss', { exact: true }).waitFor();
 
   // …and in Deployment.
-  await page.getByRole('button', { name: 'Use in Deployment', exact: true }).click();
-  await page.getByText('my-model-tuned', { exact: false }).first().waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+  await page.getByRole('tab', { name: 'Inputs and outputs' }).waitFor({ timeout: 60000 });
+  expectThat((await page.getByLabel('Deployment name').inputValue()) === 'my-model-tuned', 'Deployment should open on a deployment of the tuned model.');
 
   // ── The Hugging Face side, signed out: the Hub is asked directly ──────────
   await page.getByRole('button', { name: 'Fine-Tune', exact: true }).click();

@@ -81,7 +81,8 @@ export function decodeOutput(output: SignatureOutput, row: number[]): OutputResu
       return { kind: "classes", name: output.name, label: all[0].label, confidence: all[0].score, top: all.slice(0, output.topK), scores: named(labels, probabilities) };
     }
     case "number":
-      return { kind: "number", name: output.name, value: row[0] };
+      // A target that was scaled for training is given back in the units of the data it came from.
+      return { kind: "number", name: output.name, value: output.inverse ? row[0] * output.inverse.mul + output.inverse.add : row[0] };
     default:
       return { kind: output.kind, name: output.name, values: row };
   }

@@ -48,6 +48,8 @@ export interface ColumnRoleHint {
   semanticType?: SemanticType;
   /** null fraction, 0..1. */
   missingRatio: number;
+  /** The column holds personal data that the project's policy keeps out of model features (lib/governance/classify.ts). */
+  personal?: boolean;
 }
 
 const ID_NAME_RE = /(^|_)(id|uuid|guid|key)$/i;
@@ -65,7 +67,7 @@ export function deriveInitialRoles(hints: ColumnRoleHint[]): ColumnRole[] {
 
 function roleFor(h: ColumnRoleHint): MLRole {
   if (h.missingRatio > 0.6) return "unresolved";
-  if (h.semanticType === "email" || h.semanticType === "phone") return "ignore"; // PII — never a feature by default
+  if (h.semanticType === "email" || h.semanticType === "phone" || h.personal) return "ignore"; // PII — never a feature by default
   if (TARGET_NAME_RE.test(h.name)) return "target";
   if (TIMESTAMP_NAME_RE.test(h.name) || h.type === "datetime") return "timestamp";
   if (GROUP_NAME_RE.test(h.name)) return "group";

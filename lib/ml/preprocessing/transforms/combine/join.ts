@@ -51,6 +51,10 @@ interface Params extends Partial<Omit<MatchConfig, "mode">> {
    *  0–1 (higher = stricter). The node form swaps the slider's range/label based on fuzzyMethod. */
   fuzzyThreshold: number;
   fuzzyMethod: FuzzyMethod;
+  /** A column to add with how alike the two keys were, 0–1 (1 for an exact match); empty for none. Fuzzy joins only. */
+  fuzzyScoreColumn?: string;
+  /** Words rewritten on both sides before keys are compared, one per line as `from => to` ("St => Street", "Inc. => Incorporated"). Fuzzy joins only. */
+  fuzzyTransformations?: string;
   columnConflictResolution: ConflictStrategy;
   /** Used when columnConflictResolution === "manual". Keyed by "{originalName}_{left|right}" —
    *  the same name the suffix_both strategy would have generated — so "manual" reads as
@@ -76,6 +80,9 @@ interface State {
   fuzzyMatch: boolean;
   fuzzyThreshold: number;
   fuzzyMethod: FuzzyMethod;
+  fuzzyScoreColumn?: string;
+  /** The rewrites applied to keys before they are compared, as [from, to] pairs. */
+  fuzzyRewrites?: [string, string][];
   columnConflictResolution: ConflictStrategy;
   manualRenames: Record<string, string>;
   /** Unique right keys, capped — used to bound the fuzzy fallback scan (O(n*m) on this set only). */
@@ -107,11 +114,32 @@ function columnsToRecords(columns: Column[], rowCount: number): Record<string, C
   return rows;
 }
 
-function buildRightIndex(rightDf: DataFrame, rightKeys: string[]): RightIndex {
+/** A transformation table: the lines `from => to` of a box of text, as pairs. A line without an arrow is ignored. */
+export function parseRewrites(text: string | undefined): [string, string][] {
+  return (text ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.split("=>"))
+    .filter((parts) => parts.length === 2 && parts[0].trim() !== "")
+    .map(([from, to]) => [from.trim(), to.trim()] as [string, string]);
+}
+
+/** A key with the words of the transformation table swapped (whole words, any case), so "Acme Inc." and "Acme Incorporated" are the same before they are compared. */
+export function rewriteKey(key: string, rewrites: readonly [string, string][] | undefined): string {
+  if (!rewrites || rewrites.length === 0) return key;
+  let out = key;
+  for (const [from, to] of rewrites) {
+    const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "giu"), (_m, lead: string) => `${lead}${to}`);
+  }
+  return out;
+}
+
+function buildRightIndex(rightDf: DataFrame, rightKeys: string[], rewrites?: [string, string][]): RightIndex {
   const rightRows = columnsToRecords(rightDf.columns, rightDf.rowCount);
   const exactIndex = new Map<string, number[]>();
   rightRows.forEach((row, i) => {
-    const key = compositeKey(row, rightKeys);
+    const raw = compositeKey(row, rightKeys);
+    const key = raw === null ? null : rewriteKey(raw, rewrites);
     if (key === null) return;
     const bucket = exactIndex.get(key);
     if (bucket) bucket.push(i);
@@ -148,6 +176,14 @@ function fuzzyIsMatch(a: string, b: string, method: FuzzyMethod, threshold: numb
  *  one comparison operator instead of branching on method at every comparison. */
 function fuzzyScore(a: string, b: string, method: FuzzyMethod): number {
   return method === "jaro_winkler" ? jaroWinkler(a, b) : -levenshtein(a, b);
+}
+
+/** How alike two keys are as a share, 0–1: 1 is identical. Edit distance counts as the part of the longer key that did not have to change. */
+export function fuzzySimilarity(a: string, b: string, method: FuzzyMethod): number {
+  if (a === b) return 1;
+  if (method === "jaro_winkler") return jaroWinkler(a, b);
+  const longest = Math.max(a.length, b.length);
+  return longest === 0 ? 1 : Math.max(0, 1 - levenshtein(a, b) / longest);
 }
 
 /** What a cell is as a point on a line: a number as it is, a date (ISO text, a date, or milliseconds in a date column) in days, numeric text as a number. null when it is neither. */
@@ -384,6 +420,8 @@ const join: Transform<Params, State> = {
       fuzzyMatch: { type: "boolean", label: "Fuzzy match keys", default: false, visibleWhen: { field: "matchMode", in: ["equal"] } },
       fuzzyMethod: { type: "select", label: "Fuzzy method", default: "levenshtein", enum: ["levenshtein", "jaro_winkler"], options: [{ value: "levenshtein", label: "Edit distance (Levenshtein)", hint: "Counts the characters that differ" }, { value: "jaro_winkler", label: "Similar start (Jaro-Winkler)", hint: "Favours names that begin the same way" }] },
       fuzzyThreshold: { type: "number", label: "Fuzzy threshold", minimum: 0, maximum: 10, default: 2 },
+      fuzzyScoreColumn: { type: "string", label: "Add how alike the keys were as a column named (empty = none)", default: "", allowNewColumn: true, visibleWhen: { field: "fuzzyMatch", in: [true] }, description: "1 for an exact match, less for a near one." },
+      fuzzyTransformations: { type: "string", label: "Rewrite words before comparing (one per line: Inc. => Incorporated)", default: "", advanced: true, visibleWhen: { field: "fuzzyMatch", in: [true] }, description: "A transformation table: whole words are swapped on both sides, in any case, so abbreviations do not count as differences." },
       columnConflictResolution: {
         type: "select", label: "On column name conflict", default: "suffix_both",
         enum: ["suffix_both", "prefer_left", "prefer_right", "manual"],
@@ -440,7 +478,8 @@ const join: Transform<Params, State> = {
   fitMulti(inputs: DataFrame[], params: Params): State {
     const [, rightDf] = inputs;
     const rightKeys = (params.keyPairs ?? []).map((kp) => kp.right);
-    const idx = rightDf ? buildRightIndex(rightDf, rightKeys) : { rightColumns: [], rightRowCount: 0, exactIndex: new Map<string, number[]>() };
+    const fuzzyRewrites = params.fuzzyMatch ? parseRewrites(params.fuzzyTransformations) : [];
+    const idx = rightDf ? buildRightIndex(rightDf, rightKeys, fuzzyRewrites) : { rightColumns: [], rightRowCount: 0, exactIndex: new Map<string, number[]>() };
     const fuzzyKeyCandidates = params.fuzzyMatch ? [...idx.exactIndex.keys()].slice(0, FUZZY_CANDIDATE_CAP) : [];
     return {
       match: matchConfigOf(params),
@@ -452,6 +491,8 @@ const join: Transform<Params, State> = {
       fuzzyMatch: params.fuzzyMatch,
       fuzzyThreshold: params.fuzzyThreshold ?? 2,
       fuzzyMethod: params.fuzzyMethod ?? "levenshtein",
+      fuzzyScoreColumn: (params.fuzzyScoreColumn ?? "").trim(),
+      fuzzyRewrites,
       columnConflictResolution: params.columnConflictResolution ?? "suffix_both",
       manualRenames: joinManualRenames(params.manualRenames),
       fuzzyKeyCandidates,
@@ -472,12 +513,19 @@ const join: Transform<Params, State> = {
 
     const positional = state.match.mode === "equal" ? null : buildPositionalMatcher(state.match, df, state.rightColumns, rightRows, leftKeys, state.keyPairs.map((kp) => kp.right));
 
+    // How alike the keys of the last row looked up were (1 for an exact match), for the score column.
+    let lastSimilarity: number | null = null;
     function findMatches(leftRow: Record<string, CellValue>, index = 0): number[] {
+      lastSimilarity = null;
       if (positional) return positional(leftRow, index);
-      const key = compositeKey(leftRow, leftKeys);
-      if (key === null) return [];
+      const raw = compositeKey(leftRow, leftKeys);
+      if (raw === null) return [];
+      const key = state.fuzzyMatch ? rewriteKey(raw, state.fuzzyRewrites) : raw;
       const exact = exactIndex.get(key);
-      if (exact || !state.fuzzyMatch) return exact ?? [];
+      if (exact || !state.fuzzyMatch) {
+        lastSimilarity = exact ? 1 : null;
+        return exact ?? [];
+      }
       let bestKey: string | null = null;
       let bestScore = -Infinity;
       for (const candidate of state.fuzzyKeyCandidates) {
@@ -485,6 +533,7 @@ const join: Transform<Params, State> = {
         const score = fuzzyScore(key, candidate, state.fuzzyMethod);
         if (score > bestScore) { bestScore = score; bestKey = candidate; }
       }
+      lastSimilarity = bestKey ? fuzzySimilarity(key, bestKey, state.fuzzyMethod) : null;
       return bestKey ? exactIndex.get(bestKey) ?? [] : [];
     }
 
@@ -496,6 +545,8 @@ const join: Transform<Params, State> = {
     // A spatial join can also say how far each pair is.
     const wantDistance = state.match.mode === "spatial" && state.match.spatialDistanceColumn !== "";
     const distances: (number | null)[] = [];
+    const similarities: (number | null)[] = [];
+    const wantScore = state.fuzzyMatch && !!state.fuzzyScoreColumn;
     const places = wantDistance ? rightPlaces(state.match, rightRows) : [];
     const kmBetween = (leftRow: Record<string, CellValue>, ri: number): number | null => {
       const lat = finite(leftRow[state.match.spatialLat]);
@@ -503,7 +554,8 @@ const join: Transform<Params, State> = {
       const place = places[ri];
       return lat === null || lon === null || !place ? null : Math.round(distanceTo(lon, lat, place.geometry)) / 1000;
     };
-    const pushRow = (leftRow: Record<string, CellValue> | null, rightRow: Record<string, CellValue> | null, rightIndex: number | null = null) => {
+    const pushRow = (leftRow: Record<string, CellValue> | null, rightRow: Record<string, CellValue> | null, rightIndex: number | null = null, similarity: number | null = null) => {
+      if (wantScore) similarities.push(leftRow && rightRow ? similarity : null);
       if (wantDistance) distances.push(leftRow && rightIndex !== null ? kmBetween(leftRow, rightIndex) : null);
       let ci = 0;
       for (let i = 0; i < df.columns.length; i++) {
@@ -524,10 +576,11 @@ const join: Transform<Params, State> = {
 
     for (const [index, leftRow] of leftRows.entries()) {
       const matches = findMatches(leftRow, index);
+      const similarity = lastSimilarity;
       matches.forEach((i) => matchedRightIndices.add(i));
       if (matches.length > 0) {
         matchedLeftCount++;
-        if (emitMatchedPairs) for (const ri of matches) pushRow(leftRow, rightRows[ri], ri);
+        if (emitMatchedPairs) for (const ri of matches) pushRow(leftRow, rightRows[ri], ri, similarity);
       } else if (emitUnmatchedLeft) {
         pushRow(leftRow, null);
       }
@@ -541,6 +594,7 @@ const join: Transform<Params, State> = {
     }
 
     if (wantDistance) outColumns.push({ name: state.match.spatialDistanceColumn, type: "float64", values: distances });
+    if (wantScore) outColumns.push({ name: state.fuzzyScoreColumn!, type: "float64", values: similarities.map((s) => (s === null ? null : Math.round(s * 10000) / 10000)) });
     const rowCount = outColumns[0]?.values.length ?? 0;
     const leftDelta = df.rowCount === 0 ? 0 : Math.round(((rowCount - df.rowCount) / df.rowCount) * 1000) / 10;
     const rightDelta = state.rightRowCount === 0 ? 0 : Math.round(((rowCount - state.rightRowCount) / state.rightRowCount) * 1000) / 10;

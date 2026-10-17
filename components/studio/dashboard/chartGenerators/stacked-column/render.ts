@@ -50,6 +50,7 @@ export function buildStackedColumnCode(
     yAxisMax: cfg.yAxisMax,
     displayUnit: cfg.displayUnit,
     numberFormat: cfg.numberFormat,
+    axisLabelMode: cfg.axisLabelMode,
   });
 
   return `

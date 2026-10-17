@@ -17,6 +17,9 @@ interface Row {
   integer: boolean;
   label?: string;
   description?: string;
+  group?: string;
+  showParam?: string;
+  showEquals?: string;
 }
 
 const TYPE_LABELS: Record<ParameterType, string> = { number: "Number", string: "Text", boolean: "True / false", enum: "One of…" };
@@ -33,13 +36,26 @@ function toRow(p: PipelineParameter): Row {
     integer: !!p.integer,
     label: p.label,
     description: p.description,
+    group: p.group,
+    showParam: p.showWhen?.parameter,
+    showEquals: p.showWhen === undefined ? undefined : String(p.showWhen.equals),
   };
 }
 
+/** The value a "show only when" compares with, as the type it reads best as: true/false and numbers are not text. */
+const showValue = (text: string): string | number | boolean => (text === "true" ? true : text === "false" ? false : text.trim() !== "" && Number.isFinite(Number(text)) ? Number(text) : text);
+
 const parseNumber = (text: string): number => (text.trim() === "" ? NaN : Number(text));
 
-function toParameter(row: Row): PipelineParameter {
-  const base = { name: row.name.trim(), ...(row.label ? { label: row.label } : {}), ...(row.description ? { description: row.description } : {}) };
+function toParameter(row: Row, index: number): PipelineParameter {
+  const base = {
+    name: row.name.trim(),
+    order: index,
+    ...(row.label ? { label: row.label } : {}),
+    ...(row.description ? { description: row.description } : {}),
+    ...(row.group?.trim() ? { group: row.group.trim() } : {}),
+    ...(row.showParam ? { showWhen: { parameter: row.showParam, equals: showValue(row.showEquals ?? "") } } : {}),
+  };
   switch (row.type) {
     case "number":
       return {
@@ -64,7 +80,7 @@ const newRow = (n: number): Row => ({ name: `param${n}`, type: "number", default
 function ParametersForm({ parameters, onApply, onCancel }: { parameters: PipelineParameter[]; onApply: (parameters: PipelineParameter[]) => void; onCancel: () => void }) {
   // Opened from "Add" on a pipeline with no parameters: start with one row ready to fill in.
   const [rows, setRows] = useState<Row[]>(() => (parameters.length === 0 ? [newRow(1)] : parameters.map(toRow)));
-  const problems = validateParameterDefinitions(rows.map(toParameter));
+  const problems = validateParameterDefinitions(rows.map((row, i) => toParameter(row, i)));
   const set = (i: number, patch: Partial<Row>) => setRows((prev) => prev.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   return (
@@ -134,6 +150,23 @@ function ParametersForm({ parameters, onApply, onCancel }: { parameters: Pipelin
               <button type="button" aria-label={`Remove parameter ${i + 1}`} className="rounded-md p-1.5 text-muted-foreground hover:bg-foreground/[0.08] hover:text-destructive" onClick={() => setRows((prev) => prev.filter((_, j) => j !== i))}>
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
+              <details className="col-span-full -mt-1 mb-1">
+                <summary className="cursor-pointer text-[10px] text-muted-foreground">Dialog: label, help, heading, show only when{row.group || row.showParam || row.label || row.description ? " (set)" : ""}</summary>
+                <div className="mt-1 grid grid-cols-2 gap-2">
+                  <input aria-label={`Parameter label ${i + 1}`} className={hubInputClass} value={row.label ?? ""} onChange={(e) => set(i, { label: e.target.value || undefined })} placeholder="label" />
+                  <input aria-label={`Parameter heading ${i + 1}`} className={hubInputClass} value={row.group ?? ""} onChange={(e) => set(i, { group: e.target.value || undefined })} placeholder="heading it sits under" />
+                  <input aria-label={`Parameter help ${i + 1}`} className={`${hubInputClass} col-span-2`} value={row.description ?? ""} onChange={(e) => set(i, { description: e.target.value || undefined })} placeholder="help text shown under the field" />
+                  <select aria-label={`Parameter shown when ${i + 1}`} className={hubSelectClass} value={row.showParam ?? ""} onChange={(e) => set(i, { showParam: e.target.value || undefined, showEquals: e.target.value ? (row.showEquals ?? "") : undefined })}>
+                    <option value="">always shown</option>
+                    {rows.slice(0, i).filter((r) => r.name.trim() !== "").map((r) => (
+                      <option key={r.name} value={r.name.trim()}>
+                        shown only when {r.name.trim()} is…
+                      </option>
+                    ))}
+                  </select>
+                  {row.showParam && <input aria-label={`Parameter shown value ${i + 1}`} className={hubInputClass} value={row.showEquals ?? ""} onChange={(e) => set(i, { showEquals: e.target.value })} placeholder="this value" />}
+                </div>
+              </details>
             </div>
           );
         })}
@@ -159,7 +192,7 @@ function ParametersForm({ parameters, onApply, onCancel }: { parameters: Pipelin
         <HubButton variant="outline" size="md" onClick={onCancel}>
           Cancel
         </HubButton>
-        <HubButton variant="gradient" size="md" disabled={problems.length > 0} onClick={() => onApply(rows.map(toParameter))}>
+        <HubButton variant="gradient" size="md" disabled={problems.length > 0} onClick={() => onApply(rows.map((row, i) => toParameter(row, i)))}>
           Apply
         </HubButton>
       </div>

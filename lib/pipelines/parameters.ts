@@ -7,6 +7,8 @@
 // code runs (or which project a step belongs to) can't be bound at all.
 
 import type { ParameterValue, PipelineNode, PipelineParameter, PipelineRevision } from "./types";
+import { declaredVariables } from "./variables";
+import { dialogProblems } from "./parameterDialog";
 
 export const MAX_PARAMETERS = 30;
 export const PARAMETER_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
@@ -22,7 +24,7 @@ const CODE_STEP_NEVER_BOUND = new Set(["code", "runtime", "packages", "files", "
 
 export function normalizeParameters(list: PipelineParameter[] | undefined): PipelineParameter[] | undefined {
   if (!list || list.length === 0) return undefined;
-  return [...list].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return [...list].sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -76,6 +78,7 @@ export function validateParameterDefinitions(list: PipelineParameter[] | undefin
     const problem = definitionProblem(p);
     if (problem) problems.push(`Parameter "${p.name || "(unnamed)"}": ${problem}.`);
   }
+  problems.push(...dialogProblems(list));
   return problems;
 }
 
@@ -176,12 +179,19 @@ export type Applied = { ok: true; nodes: PipelineNode[] } | { ok: false; issues:
 /** The steps with every bound setting replaced by its parameter's value. Steps without bindings are returned as they are. */
 export function applyParameterBindings(nodes: PipelineNode[], list: PipelineParameter[] | undefined, values: Record<string, ParameterValue>): Applied {
   const known = new Set((list ?? []).map((p) => p.name));
+  // a setting bound to a variable takes its value when the step starts (runtime/coordinator.ts), not now
+  const variables = declaredVariables(nodes);
   const issues: string[] = [];
   const out = nodes.map((node) => {
     const bindings = node.parameterBindings;
     if (!bindings || Object.keys(bindings).length === 0) return node;
     const config = structuredClone(node.config);
     for (const [path, name] of Object.entries(bindings)) {
+      if (!known.has(name) && variables.has(name)) {
+        const problem = bindingPathProblem(node, path);
+        if (problem) issues.push(`Step "${node.id}": ${problem}.`);
+        continue;
+      }
       if (!known.has(name)) {
         issues.push(`Step "${node.id}": "${path}" is set from the parameter "${name}", which this pipeline doesn't have.`);
         continue;

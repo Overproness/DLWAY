@@ -1,9 +1,70 @@
-import type { Transform, DataFrame, TransformResult, ColumnType } from "../../types";
+import type { Transform, DataFrame, TransformResult, ColumnType, CellValue } from "../../types";
 import { registerTransform } from "../../registry";
 import { parseBooleanLike } from "../../booleanWords";
 import { castSpecsOf } from "../../castSpecs";
+import { castRulesOf, columnsOfRule } from "../../castRules";
+import { parseNumber } from "../../parseValues";
+import type { ColumnFormatSpec } from "../../columnFormat";
+import { toBinaryHex, toDateTimeZone } from "../../binaryAndZone";
 
-export type CastTargetType = "float64" | "int64" | "string" | "boolean" | "datetime";
+/** The types a column can be changed to. The last five are written the way people write them: a date without a time, a time of day, a length of time, an amount of money, a share. */
+export type CastTargetType = "float64" | "int64" | "string" | "boolean" | "datetime" | "date" | "time" | "duration" | "currency" | "percentage" | "binary" | "datetimezone";
+
+/** A date without its time: the day at midnight, which is how a date column holds a day. null when the text is not a date. */
+export function toDateOnly(v: unknown): string | null {
+  const d = new Date(String(v));
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.toISOString().slice(0, 10)}T00:00:00.000Z`;
+}
+
+/** The time of day as HH:MM:SS, from a clock time (3:45 PM, 15:30) or from a date and time. null when it is neither. */
+export function toTimeOfDay(v: unknown): string | null {
+  const text = String(v).trim();
+  const clock = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$/.exec(text);
+  if (clock) {
+    let hours = Number(clock[1]);
+    const minutes = Number(clock[2]);
+    const seconds = Number(clock[3] ?? 0);
+    const meridiem = clock[4]?.toLowerCase();
+    if (meridiem === "pm" && hours < 12) hours += 12;
+    if (meridiem === "am" && hours === 12) hours = 0;
+    if (hours > 23 || minutes > 59 || seconds > 59) return null;
+    return [hours, minutes, seconds].map((n) => String(n).padStart(2, "0")).join(":");
+  }
+  if (!/\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4}/.test(text)) return null;
+  const d = new Date(text);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(11, 19);
+}
+
+/** A length of time in seconds: "1d 02:03:04", "02:30" (hours and minutes), "1.5h", "90 min", "2h 30m", ISO "PT1H30M", or a plain number of seconds. null when it is none of these. */
+export function toDurationSeconds(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  const text = String(v).trim();
+  if (text === "") return null;
+  if (/^-?\d+(\.\d+)?$/.test(text)) return Number(text);
+  const iso = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i.exec(text);
+  if (iso && text.length > 1) return Number(iso[1] ?? 0) * 86400 + Number(iso[2] ?? 0) * 3600 + Number(iso[3] ?? 0) * 60 + Number(iso[4] ?? 0);
+  const clock = /^(?:(\d+)\s*d(?:ays?)?\s*)?(\d+):(\d{2})(?::(\d{2}(?:\.\d+)?))?$/i.exec(text);
+  if (clock) return Number(clock[1] ?? 0) * 86400 + Number(clock[2]) * 3600 + Number(clock[3]) * 60 + Number(clock[4] ?? 0);
+  const units = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/gi)];
+  if (units.length > 0 && units.map((m) => m[0]).join("").replace(/\s+/g, "") === text.replace(/[\s,]+/g, "").replace(/and/gi, "")) {
+    return units.reduce((sum, m) => {
+      const unit = m[2].toLowerCase();
+      const factor = unit.startsWith("d") ? 86400 : unit.startsWith("h") ? 3600 : unit.startsWith("m") ? 60 : 1;
+      return sum + Number(m[1]) * factor;
+    }, 0);
+  }
+  return null;
+}
+
+/** The symbol in front of (or after) an amount of money, if it has one: the format the column is then shown in. */
+export function currencySymbolOf(values: readonly unknown[]): string | null {
+  for (const v of values) {
+    const m = typeof v === "string" ? /[$€£¥₹]/.exec(v) : null;
+    if (m) return m[0];
+  }
+  return null;
+}
 export type CastOnFailure = "null" | "error" | "keep_original";
 
 export interface ColumnCastSpec {
@@ -18,10 +79,16 @@ export interface ColumnCastSpec {
 
 interface Params {
   columns: Record<string, ColumnCastSpec>;
+  /** Changes made by a rule: every column whose name matches a pattern, or that is of a kind. A column named in `columns` is changed as that says. */
+  rules?: unknown;
 }
 interface State {
   columns: Params["columns"];
+  rules?: unknown;
 }
+
+/** The column type each target is held in. */
+export const COLUMN_TYPE_OF_TARGET: Record<CastTargetType, ColumnType> = { float64: "float64", int64: "int64", string: "string", boolean: "boolean", datetime: "datetime", date: "datetime", time: "string", duration: "float64", currency: "float64", percentage: "float64", binary: "string", datetimezone: "string" };
 
 const castType: Transform<Params, State> = {
   id: "cast-type",
@@ -41,12 +108,18 @@ const castType: Transform<Params, State> = {
         description: "Which columns change type, and what to do with a value that can't be converted.",
         default: {},
       },
+      rules: {
+        type: "string",
+        label: "Rules",
+        description: "Change every column whose name matches a pattern, or that is of a kind, to a type. A column named in the list above is changed as that says.",
+        default: [],
+      },
     },
     required: ["columns"],
   },
 
   fit(_df: DataFrame, params: Params): State {
-    return { columns: castSpecsOf(params.columns) };
+    return { columns: castSpecsOf(params.columns), ...(castRulesOf(params.rules).length ? { rules: castRulesOf(params.rules) } : {}) };
   },
 
   transform(df: DataFrame, _params: Params, state: State): TransformResult {
@@ -54,6 +127,11 @@ const castType: Transform<Params, State> = {
     let assertionPassed = true;
     let currentDf = df;
     const specs = castSpecsOf(state.columns);
+    // The rules add the columns they pick that are not named in the list.
+    for (const rule of castRulesOf(state.rules)) {
+      for (const name of columnsOfRule(df, rule)) if (!(name in specs)) specs[name] = { targetType: rule.targetType, onFailure: rule.onFailure ?? "null" };
+    }
+    const formats: Record<string, ColumnFormatSpec> = {};
     if (Object.keys(specs).length === 0) return { df, diagnostics: ["No column chosen, nothing to change"], assertionPassed };
     for (const [colName, spec] of Object.entries(specs)) {
       const colIdx = currentDf.columns.findIndex(c => c.name === colName);
@@ -87,6 +165,23 @@ const castType: Transform<Params, State> = {
             if (Number.isNaN(d.getTime())) { failCount++; return spec.onFailure === "keep_original" ? v : null; }
             return d.toISOString();
           }
+          if (targetType === "binary" || targetType === "datetimezone") {
+            if (typeof v === "string" && v.trim() === "") return null;
+            const converted = targetType === "binary" ? toBinaryHex(v) : toDateTimeZone(v);
+            if (converted === null) { failCount++; return spec.onFailure === "keep_original" ? v : null; }
+            return converted;
+          }
+          if (targetType === "date" || targetType === "time" || targetType === "duration" || targetType === "currency" || targetType === "percentage") {
+            if (typeof v === "string" && v.trim() === "") return null;
+            const converted: CellValue | null =
+              targetType === "date" ? toDateOnly(v)
+              : targetType === "time" ? toTimeOfDay(v)
+              : targetType === "duration" ? toDurationSeconds(v)
+              : targetType === "currency" ? parseNumber(v, { decimal: "auto", currency: true, percentAs: "number" }).value
+              : parseNumber(v, { decimal: "auto", currency: true, percentAs: "fraction" }).value;
+            if (converted === null) { failCount++; return spec.onFailure === "keep_original" ? v : null; }
+            return converted;
+          }
           return String(v);
         } catch {
           failCount++;
@@ -101,10 +196,19 @@ const castType: Transform<Params, State> = {
       const newColumns = [...currentDf.columns];
       // Values may be a mix of the target type and pass-through originals (keep_original), so
       // the column's declared type only updates to targetType when nothing was kept as-is.
-      const columnType: ColumnType = failCount > 0 && spec.onFailure === "keep_original" ? col.type : targetType;
+      const columnType: ColumnType = failCount > 0 && spec.onFailure === "keep_original" ? col.type : COLUMN_TYPE_OF_TARGET[targetType];
       newColumns[colIdx] = { name: colName, type: columnType, values: newValues };
+      // What the column is shown as: a date as a date, an amount with its symbol, a share as a percentage.
+      if (columnType === COLUMN_TYPE_OF_TARGET[targetType]) {
+        if (targetType === "date") formats[colName] = { kind: "date" };
+        else if (targetType === "currency") formats[colName] = { kind: "currency", currencySymbol: currencySymbolOf(col.values) ?? "$", decimalPlaces: 2, thousandsSeparator: true };
+        else if (targetType === "percentage") formats[colName] = { kind: "percentage", percentageStored: "fraction", decimalPlaces: 1 };
+        else if (targetType === "binary") formats[colName] = { kind: "binary" };
+        else if (targetType === "datetimezone") formats[colName] = { kind: "datetimezone" };
+      }
       currentDf = { ...currentDf, columns: newColumns };
     }
+    if (Object.keys(formats).length > 0) currentDf = { ...currentDf, metadata: { ...currentDf.metadata, columnFormats: { ...formats, ...(currentDf.metadata?.columnFormats as Record<string, ColumnFormatSpec> | undefined) } } };
     return { df: currentDf, diagnostics, assertionPassed };
   },
 

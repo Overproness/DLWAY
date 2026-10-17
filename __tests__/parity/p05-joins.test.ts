@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, loadMini, frameOf } from "./harness/engine";
 import { runOnFrame, step } from "./harness/recipe";
 import { cleanCustomers, enrichedOrders, type Enriched } from "./harness/enriched";
-import { gap, near, ok } from "./harness/parity";
+import { near, ok } from "./harness/parity";
 import { miniModel } from "./harness/model";
 import { values, names, table, sorted } from "./harness/golden";
 import { foldJoin, foldUnion } from "../../lib/dataHub/transform/compileMultiInputSql";
@@ -167,8 +167,30 @@ describe("P05 Stage B — specialty joins", () => {
     expect(table(df, ["alias", "prod_id"])).toEqual([["Ofice Chair", "P02"], ["Laptop Pro14", "P01"], ["Desk Lamps", "P03"], ["Wireles Mouse", "P04"], ["Ergonomic Footrest", null]]);
   });
 
-  gap("P05.S031", "Fuzzy-join similarity score column", "a fuzzy join keeps the match but not the score");
-  gap("P05.S032", "Transformation table for fuzzy matching (from → to before matching)", "no transformation table");
+ok("P05.S031", "Fuzzy-join similarity score column: 1 for an exact match, the share of the longer key that did not change for a near one, empty where nothing matched", async () => {
+  const left = frame(txt("alias", aliases));
+  const right = frame(txt("product_name", names6), txt("prod_id", ["P01", "P02", "P03", "P04", "P05", "P06"]));
+  const { df } = await joined("left", left, right, [{ left: "alias", right: "product_name" }], { fuzzyMatch: true, fuzzyMethod: "levenshtein", fuzzyThreshold: 2, fuzzyScoreColumn: "similarity" });
+  expect(table(df, ["alias", "prod_id", "similarity"])).toEqual([["Ofice Chair", "P02", 0.9167], ["Laptop Pro14", "P01", 0.9231], ["Desk Lamps", "P03", 0.9], ["Wireles Mouse", "P04", 0.9286], ["Ergonomic Footrest", null, null]]);
+  const exact = await joined("left", frame(txt("alias", ["Desk Lamp"])), right, [{ left: "alias", right: "product_name" }], { fuzzyMatch: true, fuzzyThreshold: 2, fuzzyScoreColumn: "similarity" });
+  expect(values(exact.df, "similarity")).toEqual([1]);
+  const jw = await joined("left", frame(txt("alias", ["Wireles Mouse"])), right, [{ left: "alias", right: "product_name" }], { fuzzyMatch: true, fuzzyMethod: "jaro_winkler", fuzzyThreshold: 0.9, fuzzyScoreColumn: "similarity" });
+  expect(Number(values(jw.df, "similarity")[0])).toBeGreaterThan(0.94);
+});
+ok("P05.S032", "Transformation table for fuzzy matching: abbreviations are rewritten on both sides before the keys are compared", async () => {
+  const left = frame(txt("company", ["Acme Inc.", "Beta Corp", "Gamma St. Works", "Delta Ltd"]));
+  const right = frame(txt("legal_name", ["Acme Incorporated", "Beta Corporation", "Gamma Street Works", "Epsilon Ltd"]), txt("id", ["1", "2", "3", "4"]));
+  const keys = [{ left: "company", right: "legal_name" }];
+  const plain = await joined("left", left, right, keys, { fuzzyMatch: true, fuzzyMethod: "levenshtein", fuzzyThreshold: 2 });
+  expect(values(plain.df, "id")).toEqual([null, null, null, null]);
+  const rewritten = await joined("left", left, right, keys, { fuzzyMatch: true, fuzzyMethod: "levenshtein", fuzzyThreshold: 2, fuzzyScoreColumn: "score", fuzzyTransformations: "Inc. => Incorporated\nCorp => Corporation\nSt. => Street\nnot a rule" });
+  expect(values(rewritten.df, "id")).toEqual(["1", "2", "3", null]);
+  expect(values(rewritten.df, "score")).toEqual([1, 1, 1, null]);
+  // Whole words only: "Corp" inside "Corporation" is not rewritten twice.
+  const { rewriteKey, parseRewrites } = await import("../../lib/ml/preprocessing/transforms/combine/join");
+  expect(rewriteKey("Beta Corporation", parseRewrites("Corp => Corporation"))).toBe("Beta Corporation");
+  expect(rewriteKey("acme inc.", parseRewrites("Inc. => Incorporated"))).toBe("acme Incorporated");
+});
 
   ok("P05.S033", "As-of join: the FX rate on or before each order date (GOLD-13)", async () => {
     // the step keeps the other table inside its own settings (a serialized snapshot) and reads timestamps as date text
@@ -182,8 +204,48 @@ describe("P05 Stage B — specialty joins", () => {
     expect(200 * 1.08).toBeCloseTo(216, 10);
   });
 
-  gap("P05.S037", "Spatial join (points within polygons)", "no spatial join");
-  gap("P05.S039", "Probabilistic record linkage (Fellegi–Sunter)", "no record linkage");
+ok("P05.S037", "Spatial join: each store point is given the region polygon that holds it, and none for a point outside every region", async () => {
+  const stores = frame(txt("store", ["Seattle", "Paris", "Mid-ocean"]), num("lat", [47.6, 48.85, 0]), num("lon", [-122.3, 2.35, -30]));
+  const regions = frame(txt("region", ["West coast", "Europe"]), txt("shape", ["POLYGON ((-130 30, -115 30, -115 55, -130 55, -130 30))", "POLYGON ((-10 35, 30 35, 30 60, -10 60, -10 35))"]));
+  const { df } = await joined("left", stores, regions, [], { matchMode: "spatial", spatialPredicate: "within", spatialLat: "lat", spatialLon: "lon", spatialGeometry: "shape", columnConflictResolution: "prefer_left" });
+  expect(table(df, ["store", "region"])).toEqual([["Seattle", "West coast"], ["Paris", "Europe"], ["Mid-ocean", null]]);
+});
+ok("P05.S039", "Probabilistic record linkage (Fellegi–Sunter): 40 people match to a second list with typos and moves, the weights of the fields are learned, and unrelated rows are left alone", async () => {
+  let seed = 11;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const word = (n: number) => Array.from({ length: n }, () => "abcdefghijklmnopqrstuvwxyz"[Math.floor(next() * 26)]).join("");
+  const cities = ["Leeds", "York", "Hull", "Bath", "Derby", "Poole"];
+  const people = Array.from({ length: 40 }, (_, i) => ({ id: `P${i}`, first: word(6), last: word(7), dob: `19${60 + Math.floor(next() * 40)}-${String(1 + Math.floor(next() * 12)).padStart(2, "0")}-${String(1 + Math.floor(next() * 28)).padStart(2, "0")}`, city: cities[Math.floor(next() * 6)] }));
+  const left = frame(txt("id", people.map((p) => p.id)), txt("first", people.map((p) => p.first)), txt("last", people.map((p) => p.last)), txt("dob", people.map((p) => p.dob)), txt("city", people.map((p) => p.city)));
+  // The second list: the first 30 people again, some with a slipped letter in a name, some who moved, then ten strangers.
+  const again = people.slice(0, 30).map((p, i) => ({ ...p, first: i % 5 === 0 ? p.first.slice(0, 2) + "x" + p.first.slice(3) : p.first, last: i % 7 === 0 ? p.last.slice(0, -1) : p.last, city: i % 4 === 0 ? cities[(cities.indexOf(p.city) + 1) % 6] : p.city }));
+  const strangers = Array.from({ length: 10 }, (_, i) => ({ id: `X${i}`, first: word(6), last: word(7), dob: `19${60 + Math.floor(next() * 40)}-${String(1 + Math.floor(next() * 12)).padStart(2, "0")}-${String(1 + Math.floor(next() * 28)).padStart(2, "0")}`, city: cities[Math.floor(next() * 6)] }));
+  const rightRows = [...again, ...strangers];
+  const right = frame(txt("id", rightRows.map((p) => p.id)), txt("first", rightRows.map((p) => p.first)), txt("last", rightRows.map((p) => p.last)), txt("dob", rightRows.map((p) => p.dob)), txt("city", rightRows.map((p) => p.city)));
+  const fields = ["first", "last", "dob", "city"].map((f) => ({ left: f, right: f }));
+  const s = step("record-linkage", { fields, matchAbove: 0.9, possibleAbove: 0.5, keep: "matches", oneToOne: true });
+  const out = await runOnFrame(left, [s], { secondary: { [s.id]: [right] } });
+  const linked = table(out.df, ["id", "id_right", "link_status"]);
+  expect(linked).toHaveLength(30);
+  expect(linked.every(([a, b, status]) => a === b && status === "match")).toBe(true);
+  expect(out.log.join(" ")).toMatch(/Compared 1,600 pairs: 30 matches/);
+  // The model learned that a date of birth is a stronger sign than a city (a city is shared by a sixth of all pairs).
+  const { estimateLinkage, patternWeight } = await import("../../lib/ml/preprocessing/transforms/combine/recordLinkage");
+  const patterns = left.columns[0].values.flatMap((_, i) => right.columns[0].values.map((__, j) => ["first", "last", "dob", "city"].map((f) => left.columns.find((c) => c.name === f)!.values[i] === right.columns.find((c) => c.name === f)!.values[j])));
+  const model = estimateLinkage(patterns);
+  expect(model.u[3]).toBeGreaterThan(model.u[2] * 10);
+  expect(patternWeight(model, [true, true, true, true])).toBeGreaterThan(patternWeight(model, [true, false, false, true]));
+  expect(model.p).toBeGreaterThan(0.01);
+  expect(model.p).toBeLessThan(0.05);
+  // Blocking on the date of birth compares only the pairs that share it; the people are still found.
+  const blocked = step("record-linkage", { fields, blockLeft: "dob", blockRight: "dob", keep: "matches" });
+  const out2 = await runOnFrame(left, [blocked], { secondary: { [blocked.id]: [right] } });
+  expect(out2.df.rowCount).toBeGreaterThanOrEqual(28);
+  expect(out2.log.join(" ")).toMatch(/Compared \d+ pairs/);
+  // One field alone cannot say how much each counts.
+  const { getTransform } = await import("../../lib/ml/preprocessing/registry");
+  expect(getTransform("record-linkage")!.validateParams?.({ ...s.params, fields: [{ left: "first", right: "first" }] } as never)).toMatch(/at least two fields/);
+});
 });
 
 describe("P05 Stage E — append and set operations", () => {

@@ -540,6 +540,20 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "numEstimators", label: "Number of Stumps", type: "number", default: 50, min: 1, max: 500 },
   ], "AdaBoost.M1, binary classification via a weighted ensemble of decision stumps, iteratively reweighting misclassified examples"),
 
+  def("gradient_boosting", "Gradient Boosting", "Classical ML", "", 1, 1, [
+    { key: "taskType", label: "Task", type: "select", default: "classification", options: [
+      { value: "classification", label: "Classification" },
+      { value: "regression", label: "Regression" },
+    ] },
+    { key: "numTrees", label: "Number of Rounds", type: "number", default: 100, min: 1, max: 1000 },
+    { key: "learningRate", label: "Learning Rate", type: "number", default: 0.1, min: 0.001, max: 1, step: 0.01 },
+    { key: "maxDepth", label: "Max Depth of Each Tree", type: "number", default: 3, min: 1, max: 12 },
+    { key: "minSamplesLeaf", label: "Min Samples in a Leaf", type: "number", default: 5, min: 1, max: 1000 },
+    { key: "l2", label: "L2 Penalty on Leaf Values", type: "number", default: 1, min: 0, max: 1000, step: 0.5 },
+    { key: "subsample", label: "Share of Rows per Round", type: "number", default: 1, min: 0.1, max: 1, step: 0.05, description: "Below 1 each round fits its tree to a random share of the training rows (stochastic gradient boosting)" },
+    { key: "earlyStopping", label: "Early Stopping (rounds without improvement, 0 = off)", type: "number", default: 0, min: 0, max: 200, description: "Watches the loss on the validation rows (or a tenth of the training rows when there is no validation split) and keeps the best round" },
+  ], "Gradient boosting (XGBoost / LightGBM style): histogram regression trees added one round at a time, each fitted to the gradient of the loss with Newton leaf values; regression, two classes, or several (softmax); early stopping on a validation set; feature importance by gain"),
+
   def("knn", "K-Nearest Neighbors", "Classical ML", "", 1, 1, [
     { key: "k", label: "K (neighbors)", type: "number", default: 5, min: 1, max: 100 },
     { key: "metric", label: "Distance Metric", type: "select", default: "euclidean", options: [

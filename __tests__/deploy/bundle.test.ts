@@ -59,6 +59,7 @@ describe("what a bundle holds", () => {
   it("carries the signature, the runtime's version, and the pinned TF.js with its hash", async () => {
     const { bundle } = await builtBundle("binary");
     const manifest = bundle.manifest;
+    if (manifest.runtime.backend !== "tfjs") throw new Error("expected a TF.js bundle");
     expect(manifest.kind).toBe("dlway-bundle");
     expect(manifest.signature.outputs[0]).toMatchObject({ kind: "binary", labels: ["no", "yes"] });
     expect(manifest.runtime.tfjs.integrity).toMatch(/^sha384-/);
@@ -271,7 +272,7 @@ describe("the single-file page, run in a DOM", () => {
     for (const input of Array.from(document.querySelectorAll<HTMLInputElement>("input[data-field]"))) input.value = "0.5";
     document.querySelector("button")!.click();
     await settle(() => document.querySelectorAll(".result").length === 2);
-    expect(Array.from(document.querySelectorAll(".result h2")).map((h) => h.textContent)).toEqual(["species", "total"]);
+    expect(Array.from(document.querySelectorAll(".result h3")).map((h) => h.textContent)).toEqual(["species", "total"]);
   });
 
   it("carries the model, the runtime and the page's code in the one file, with the TF.js tag held to its hash", async () => {

@@ -4,7 +4,7 @@
 // system — a story point IS a bookmark, replayed via the same applyBookmark() the Bookmarks
 // panel already uses, with a caption layered on top (see DashboardBookmark.caption in types.ts).
 import { useState } from "react";
-import { BookOpen, ChevronDown, ChevronUp, Play, Plus, X } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronUp, Play, Plus, Presentation, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -19,6 +19,10 @@ interface StoryPanelProps {
   onDelete: (id: string) => void;
   onUpdateBookmarkCaption: (bookmarkId: string, caption: string) => void;
   onPlay: (storyId: string) => void;
+  /** Play the steps one after another, every `seconds`, once or round and round. */
+  onSlideshow?: (storyId: string, seconds: number, loop: boolean) => void;
+  onStopSlideshow?: () => void;
+  slideshowing?: boolean;
 }
 
 function moveItem<T>(arr: T[], from: number, to: number): T[] {
@@ -119,8 +123,10 @@ function StoryEditor({
   );
 }
 
-export function StoryPanel({ stories, bookmarks, onAdd, onUpdate, onDelete, onUpdateBookmarkCaption, onPlay }: StoryPanelProps) {
+export function StoryPanel({ stories, bookmarks, onAdd, onUpdate, onDelete, onUpdateBookmarkCaption, onPlay, onSlideshow, onStopSlideshow, slideshowing }: StoryPanelProps) {
   const [open, setOpen] = useState(false);
+  const [seconds, setSeconds] = useState(5);
+  const [loop, setLoop] = useState(false);
   const [name, setName] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -157,6 +163,23 @@ export function StoryPanel({ stories, bookmarks, onAdd, onUpdate, onDelete, onUp
                   >
                     <Play className="h-3.5 w-3.5" />
                   </button>
+                  {onSlideshow && (
+                    <button
+                      className="text-primary hover:opacity-70 disabled:opacity-20 disabled:pointer-events-none"
+                      disabled={s.pointBookmarkIds.length === 0}
+                      aria-label={slideshowing ? "Stop the slide show" : `Slide show of ${s.name}`}
+                      title={slideshowing ? "Stop the slide show" : "Slide show: play the steps one after another"}
+                      onClick={() => {
+                        if (slideshowing) onStopSlideshow?.();
+                        else {
+                          onSlideshow(s.id, Math.max(1, seconds), loop);
+                          setOpen(false);
+                        }
+                      }}
+                    >
+                      {slideshowing ? <Square className="h-3.5 w-3.5" /> : <Presentation className="h-3.5 w-3.5" />}
+                    </button>
+                  )}
                   <button
                     className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
                     onClick={() => onDelete(s.id)}
@@ -181,6 +204,16 @@ export function StoryPanel({ stories, bookmarks, onAdd, onUpdate, onDelete, onUp
             )}
           </div>
         </ScrollArea>
+        {onSlideshow && (
+          <div className="flex items-center gap-2 border-t border-studio-border pt-2 text-[10px] text-muted-foreground">
+            Slide show: every
+            <Input className="h-6 w-14 text-xs" type="number" min={1} aria-label="Seconds per step" value={seconds} onChange={(e) => setSeconds(Math.max(1, Number(e.target.value) || 1))} />
+            s
+            <label className="flex items-center gap-1">
+              <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> round and round
+            </label>
+          </div>
+        )}
         <div className="flex items-center gap-1.5 border-t border-studio-border pt-2">
           <Input
             className="h-7 text-xs"

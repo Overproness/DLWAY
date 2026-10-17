@@ -10,90 +10,107 @@ Every pipeline is a test suite under `__tests__/parity/`, one file per pipeline 
 |---|---|---|
 | **Run** | `[P08.S002] Running sum …` (and `[L1 workaround]` when the feature is reached only by a workaround) | The tool did it, on GlobalMart Mini or the generated Full data, and the numbers equal the golden ones — or the reference computed with scikit-learn, SciPy, statsmodels, NetworkX, pyproj, NLTK, mlxtend. |
 | **Audited** | `[audited]` | Only that the files and words that make the feature are in the code. Nothing ran. These are for what needs a person, a server or a browser (menus, the layout surface, sign-in). They are not counted as passing. |
-| **Missing** | `— MISSING: …` (a todo test) | The tool does not have it. The sentence says what is missing and what the nearest thing is. |
+| **Out of scope** | `— OUT OF SCOPE: …` (skipped, `⊘` in the matrix) | A browser-only tool cannot have it by design (a server, an identity provider, another product's file model, a third party's service). The sentence says why. Not counted as missing work. |
+| **Missing** | `— MISSING: …` (a todo test) | The tool does not have it, though it could. **None are left.** |
 
 A letter after the number (`[P13.S021b]`) is a further part of the same step, usually the part that is missing.
 
 The data are GlobalMart Mini (exact CSVs of `01-reference-datasets.md`) and GlobalMart Full, which is **generated** by `__tests__/parity/fixtures/globalmartFull.ts` from seed 20240101, at 1/50 of the size (100,000 orders, 20,000 customers, 400,000 web sessions) with the defects D01–D26 at their exact rates. The scale factor is a parameter (`orders` must be a multiple of 10,000); at 5,000,000 the same code makes the spec's sizes, and it has not been run at that size.
 
 ```
-# run everything (about 2 minutes)
-node node_modules/vitest/vitest.mjs run __tests__/parity --reporter=json --outputFile=node_modules/.cache/parity-run.json
+# run everything (about 3 minutes; --maxWorkers=6 or fewer keeps the DuckDB instances inside memory)
+node node_modules/vitest/vitest.mjs run __tests__/parity --maxWorkers=6 --reporter=json --outputFile=node_modules/.cache/parity-run.json
 # read the result: fills the Status column of 91-feature-parity-matrix.md and the table below
 node scripts/parity-report.mjs node_modules/.cache/parity-run.json --status feature-parity-pipelines/STATUS.md
 ```
 
-The report script marks a step `L2` when its test ran and passed, `L1` for a workaround, `L0` for missing, `†` when only the code was checked, `*` when part of the step is missing, `✗` when a test fails. **L3 and L4 are about the interface (preview, undo, lineage, speed) and are not set by any test; none is marked.** The "Parity %" in the matrix counts only steps that are `L2` with nothing missing and run — the strictest reading.
+The report script marks a step `L2` when its test ran and passed, `L1` for a workaround, `L0` for missing, `⊘` for out of scope by design, `†` when only the code was checked, `*` when part of the step is missing, `✗` when a test fails. **L3 and L4 are about the interface (preview, undo, lineage, speed) and are not set by any test; none is marked.** The "Parity %" in the matrix counts only steps that are `L2` with nothing missing and run — the strictest reading.
 
 ## The numbers
 
 <!-- parity-report:begin -->
-Tests in the parity suites: **1032 run and passing**, **142 code-presence checks passing** (not run), **526 missing features written down**, **0 failing**.
+Tests in the parity suites: **1485 run and passing**, **154 code-presence checks passing** (not run), **0 missing features written down**, **151 out of scope by design** (skipped), **0 failing**.
 
 ### The matrix, by pipeline
-| Pipeline | Steps | L2 | L2* | L1 | L1* | † (code only) | L0 | no test | ✗ |
-|---|---|---|---|---|---|---|---|---|---|
-| P01 | 95 | 48 | 6 | 7 | 2 | 10 | 22 | 0 | 0 |
-| P02 | 52 | 19 | 2 | 8 | 0 | 1 | 22 | 0 | 0 |
-| P03 | 68 | 47 | 1 | 8 | 0 | 3 | 9 | 0 | 0 |
-| P04 | 65 | 37 | 3 | 6 | 0 | 1 | 18 | 0 | 0 |
-| P05 | 60 | 33 | 0 | 19 | 0 | 1 | 7 | 0 | 0 |
-| P06 | 119 | 57 | 5 | 7 | 0 | 1 | 49 | 0 | 0 |
-| P07 | 70 | 60 | 0 | 1 | 0 | 0 | 9 | 0 | 0 |
-| P08 | 70 | 61 | 0 | 8 | 0 | 0 | 1 | 0 | 0 |
-| P09 | 66 | 41 | 1 | 7 | 1 | 0 | 16 | 0 | 0 |
-| P10 | 69 | 37 | 11 | 3 | 0 | 10 | 8 | 0 | 0 |
-| P11 | 58 | 39 | 1 | 2 | 0 | 8 | 8 | 0 | 0 |
-| P12 | 99 | 40 | 2 | 6 | 1 | 23 | 27 | 0 | 0 |
-| P13 | 66 | 9 | 12 | 2 | 4 | 6 | 33 | 0 | 0 |
-| P14 | 75 | 6 | 9 | 4 | 7 | 7 | 42 | 0 | 0 |
-| P15 | 71 | 22 | 3 | 3 | 1 | 13 | 29 | 0 | 0 |
-| P16 | 54 | 3 | 3 | 1 | 2 | 4 | 41 | 0 | 0 |
-| P17 | 49 | 8 | 1 | 2 | 3 | 6 | 29 | 0 | 0 |
-| P18 | 36 | 8 | 1 | 4 | 0 | 9 | 14 | 0 | 0 |
-| P19 | 34 | 1 | 0 | 0 | 3 | 8 | 22 | 0 | 0 |
-| **All** | 1276 | 576 | 61 | 98 | 24 | 111 | 406 | 0 | 0 |
+| Pipeline | Steps | L2 | L2* | L1 | L1* | † (code only) | L0 | ⊘ out of scope | no test | ✗ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| P01 | 95 | 64 | 1 | 7 | 0 | 9 | 0 | 14 | 0 | 0 |
+| P02 | 52 | 41 | 0 | 9 | 1 | 1 | 0 | 0 | 0 | 0 |
+| P03 | 68 | 57 | 0 | 8 | 0 | 3 | 0 | 0 | 0 | 0 |
+| P04 | 65 | 51 | 0 | 13 | 0 | 1 | 0 | 0 | 0 | 0 |
+| P05 | 60 | 37 | 0 | 21 | 0 | 1 | 0 | 1 | 0 | 0 |
+| P06 | 119 | 74 | 6 | 12 | 1 | 1 | 0 | 25 | 0 | 0 |
+| P07 | 70 | 65 | 0 | 1 | 0 | 0 | 0 | 4 | 0 | 0 |
+| P08 | 70 | 61 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
+| P09 | 66 | 57 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
+| P10 | 69 | 56 | 0 | 3 | 0 | 9 | 0 | 1 | 0 | 0 |
+| P11 | 58 | 43 | 0 | 2 | 0 | 8 | 0 | 5 | 0 | 0 |
+| P12 | 99 | 67 | 0 | 9 | 0 | 23 | 0 | 0 | 0 | 0 |
+| P13 | 66 | 55 | 0 | 4 | 0 | 5 | 0 | 2 | 0 | 0 |
+| P14 | 75 | 41 | 0 | 11 | 0 | 7 | 0 | 16 | 0 | 0 |
+| P15 | 71 | 43 | 1 | 3 | 0 | 11 | 0 | 13 | 0 | 0 |
+| P16 | 54 | 25 | 1 | 1 | 0 | 3 | 0 | 24 | 0 | 0 |
+| P17 | 49 | 19 | 0 | 2 | 1 | 6 | 0 | 21 | 0 | 0 |
+| P18 | 36 | 19 | 0 | 4 | 0 | 9 | 0 | 4 | 0 | 0 |
+| P19 | 34 | 25 | 0 | 0 | 1 | 8 | 0 | 0 | 0 | 0 |
+| **All** | 1276 | 900 | 9 | 128 | 4 | 105 | 0 | 130 | 0 | 0 |
 
 ### By incumbent (steps the incumbent has; only a complete, run L2 counts as parity)
-| Incumbent | Features of its in the matrix | Run, complete (L2) | Run, with a part missing (L2*) | Workaround (L1, L1*) | Code checked only (†) | Missing (L0) |
-|---|---|---|---|---|---|---|
-| Excel | 524 | 283 (54.0%) | 27 | 44 | 29 | 141 |
-| KNIME | 631 | 343 (54.4%) | 32 | 59 | 62 | 135 |
-| Power BI | 653 | 303 (46.4%) | 28 | 49 | 71 | 202 |
-| Tableau | 600 | 298 (49.7%) | 23 | 50 | 63 | 166 |
+| Incumbent | Features of its in the matrix | Run, complete (L2) | Run, with a part missing (L2*) | Workaround (L1, L1*) | Code checked only (†) | Missing (L0) | Out of scope (⊘) |
+|---|---|---|---|---|---|---|---|
+| Excel | 524 | 385 (73.5%) | 6 | 50 | 27 | 0 | 56 |
+| KNIME | 631 | 473 (75.0%) | 3 | 64 | 58 | 0 | 33 |
+| Power BI | 653 | 464 (71.1%) | 2 | 51 | 68 | 0 | 68 |
+| Tableau | 600 | 444 (74.0%) | 2 | 47 | 58 | 0 | 49 |
 
 ### Checks outside the matrix's steps (the brief's dashboards, Full defects D01–D30, scale and master-DAG nodes)
-| Group | Run, passing | Code checked | Missing | Failing |
-|---|---|---|---|---|
-| P01.ACCEPT | 1 | 0 | 0 | 0 |
-| P13 Stage F — the dashboards of the brief | 10 | 2 | 2 | 0 |
-| P18 Stage A — budgets at 1/50 size | 6 | 0 | 2 | 0 |
-| P20 R2 — GlobalMart Full, defects D01–D30 | 32 | 0 | 1 | 0 |
-| P20 — run modes R1–R10 | 9 | 0 | 1 | 0 |
-| P20 — nodes of the master DAG | 19 | 15 | 15 | 0 |
+| Group | Run, passing | Code checked | Missing | Out of scope | Failing |
+|---|---|---|---|---|---|
+| P01.ACCEPT | 1 | 0 | 0 | 0 | 0 |
+| P13 Stage F — the dashboards of the brief | 12 | 2 | 0 | 0 | 0 |
+| P20 — nodes of the master DAG | 31 | 16 | 0 | 2 | 0 |
+| P18 Stage A — budgets at 1/50 size | 8 | 0 | 0 | 0 | 0 |
+| P20 R2 — GlobalMart Full, defects D01–D30 | 33 | 0 | 0 | 0 | 0 |
+| P20 — run modes R1–R10 | 10 | 0 | 0 | 0 | 0 |
 <!-- parity-report:end -->
 
-How much to trust them: the tests were written against the spec's expected values, so a step that passes does what the spec says on the data of the spec, not in general; the references from Python libraries make the statistical and ML numbers the most solid. Steps marked `†` are not evidence of anything but presence. The counts of "missing" include features that a browser-only tool cannot have (accounts, servers, embedding) as well as ones that could be built.
+How much to trust them: the tests were written against the spec's expected values, so a step that passes does what the spec says on the data of the spec, not in general; the references from Python libraries make the statistical and ML numbers the most solid. Steps marked `†` are not evidence of anything but presence. The "out of scope" steps are skipped tests with the reason written on them; they are the features a browser-only tool cannot have (accounts, servers, embedding, other products' file models).
 
 ## What was added to the tool
 
-Everything below has a test that runs it.
+Everything below has a test that runs it. The first pass (14 October) turned the pipelines into suites and filled the gaps it found cheaply; the second (14–17 October) went through every step that was still a todo and either built it or marked it out of scope with a reason. The list is by area; the tests say exactly what each does.
 
-**New Transform steps** (91 steps are now offered in Data Hub, up from 65): Select features, Cluster rows, Cluster quality, Detect anomalies, Association rules, Geo calculate, Graph analysis, Shortest paths, Rolling window, Difference series, Decompose series, Detect changepoints, Resample series, Autocorrelation, Event paths, Text tokens, Detect language, Score sentiment, Topic model, Text similarity, Extract keywords; Parse values and Parse structured text; spatial join (within, nearest, distance) in Join.
+**Transform window.** The tools went from 65 to **115**. The ribbon was redesigned like Word's: tabs Home / Transform / Reshape / Add column / Analyze / Time series / Text & map / Data quality / View, large buttons for what people reach for, small buttons (an icon and a short name, three to a column) for what is used now and then, and an estimated width budget that a test holds every tab to (`__tests__/dataHub/transform/ribbonLayout.test.ts`). Every tool has an icon of its own (also test-enforced), so the Analyze tab no longer shows one icon eleven times.
+- *New tools*: merge duplicates, SCD merge (types 1 and 2), record linkage, compare tables, derive several columns, dictionary replace, impute with a model, build structured text, sample rows, add row origin, select features, cluster rows, cluster quality, detect anomalies, association rules, learn rules, geo calculate, geocode places, dissolve and hotspots, graph analysis, shortest paths, rolling window, difference, decompose, changepoints, resample, autocorrelation, event paths, event windows, text tokens, language, sentiment, topics, similarity, keywords, tag text, project rows (LDA/MDS/t-SNE/UMAP), generate random data, create a table, **blend data** (a second table summarised at the level of the link, every row of the first kept once), **run a saved recipe**, **apply steps to each group or row** (a saved recipe, or its steps, run as a function on every group, with its arguments; steps that follow the newest saved copy of their recipe are brought up to date when the recipe is opened or applied).
+- *Extended*: column select by type or pattern; type casting (dates, durations, currency, percentages, rules); remove duplicates (keep rule, blocking, fuzzy); join (fuzzy score, ranges, nearest value, spatial, by row position); **pivot** (several row labels with the Compact, Outline and Tabular layouts of an Excel PivotTable, subtotals above or under, repeated labels, blank rows, totals, fill, several values); unpivot pairs; group by (rollup, cube, grouping sets, a calculation for every column of a kind, lists); sort in a custom order; filter by a logic expression; split at a boundary.
+- *Formulas*: 0.1 + 0.2 = 0.3 is TRUE (Excel's 15-digit comparison) in the JavaScript, SQL and Python twins; PREVIOUS_VALUE; Level-of-detail INCLUDE/EXCLUDE/FIXED; drag-and-drop of fields into the editor; engineering, bond and statistical libraries; DEFINE user functions; explain, repair and audit of a formula.
 
-**New libraries** (engine only unless stated): `lib/ml/{clustering,anomaly,associationRules,evaluation,modelCard,timeSeries}`, `lib/ml/explain/partialDependence`, `lib/geo`, `lib/graph`, `lib/text` (tokens, Porter stemmer equal to NLTK's, languages, sentiment, keywords, topics, similarity), `lib/stats/survival`, `lib/net/restPaging`, `lib/dataHub/import/*` (delimited, semi-structured with an own XML parser, combine), `lib/dataHub/parse/{importWorkbook,pdfTables}`.
+**Getting data in.** Lake tables read in place (Delta Lake and Iceberg, including time travel; "Direct Lake" is the reading of the files in place at the engine level, and the wizard imports a Parquet snapshot of them), SPSS, 7-Zip and LZMA archives, password-protected workbooks, cell formats and comments of Excel read with the data, split by a pattern, a table read from a web page by example, a generated table (blank or random, seeded), custom connectors (a small JSON file describes a REST API: sign-in, paging, where the records are), SQL in the database's own dialect on a connection (read-only, one statement, parameters bound by the driver, session settings, a time and row limit; tested against a stand-in for the drivers, see Limits), the result kept as a dataset, a **pipeline step that reads from an API** (REST, a SharePoint list through Graph; keys and tokens are *names* of secrets kept in this browser, never part of the pipeline or its export), and GeoJSON/TopoJSON/KML read by Fetch from URL.
 
-**Fixed or changed in existing code**
-- Dashboards: a measure filter set in the Filters well applies to the **aggregated** value when that measure is on the chart (customers with Sales above 1,000 are C004, C001, C003), as Tableau and Power BI do; range slicers on a measure still pick rows. A Top N can take N from a number parameter. A slicer can list only the values left by the other filters (cascading slicers). Applying a bookmark now clears a slicer that the bookmark was taken without (it used to leave the slicer as it was). The click, drill-through, bookmark and story steps are now plain functions in `components/studio/dashboard/interactions.ts`, used by `Dashboard.tsx`.
-- DAX: `NORM.DIST`, `NORM.S.DIST`, `NORM.INV`, `NORM.S.INV`, `GEOMEAN`, `CONVERT`, `NAMEOF`.
-- Transform: `Group by` refuses a calculation it does not know instead of writing an empty column (a test for it found that `mean` gave an empty column; the name is `avg`); PCA rewritten (explained variance, sign rule, scaling); tf-idf (named columns, frequency vocabulary, l2 norm); stemming equal to NLTK; impute-constant keeps the column's type; interpolate; drift detection (PSI, categorical); rolling window by time; the C4.5 split (tree AUC 0.60 → 0.82) and the linear SVM (it returned NaN on text columns) of the model code generator; waterfall (a placeholder Total no longer counts as a step) and gauge label.
-- A conditional-format test of P12 that was vacuous was rewritten (the rule exists for the Matrix and the Highlight table only, not for the plain Table).
+**Pipelines.** Loops (counted, over values, columns, groups, chunks; repeat until a condition, recursive, parallel), try/skip on failure, breakpoints, waits, run from a step, schedule with time zone and business calendar, parameters bound to step settings, a privacy firewall (a run is refused when data would flow to a destination with a lower privacy level than its own), partial runs, the validate step with severities, freshness, volume, **quarantine** and a **history table of the result of every rule of every run**, write to a database with a dry run and an approval, promote model, score endpoint.
+
+**Data app.** A button on a dashboard can **run a published workflow**: the dropdown, slider, date and switch controls of the dashboard are the workflow's widgets, a file the viewer picks becomes the dataset the run reads, the run can start from a chosen step, can run again when a control changes, and the dashboard's data is brought in again when it finishes.
+
+**Dashboards.** Aggregate-level measure filters, Top N from a parameter, cascading slicers, viewer state and links, hold-changes with Apply, matrix row expansion, undo/redo and named versions, tooltip pages, item formats, cell rules, field grouping and calculated items, report-filter pages, recommended pivots, an accessibility checker, comments, automatic refresh (a fingerprint of the rows read decides what changed), an ad-hoc calculation on a field, write-back, an Ask box that answers questions typed in words from rules (no language model) on a dataset or on a semantic model as the person asking (roles apply), app packaging for audiences, phone layout.
+
+**Semantic model.** Groups and bins as objects of the model, **explores** (a curated view of the model: the table the questions are about and the join each other table is reached through, so "Orders by order date" and "Shipments by ship date" are two views over the same data; a role that filters a table an explore leaves out makes the explore refuse), a **linguistic schema** (synonyms on tables' columns and measures, terms of its own such as "domestic" = country is USA), aggregation tables, refresh policies, calculation groups, field parameters, security roles, perspectives, auto date/time, model as code.
+
+**Output.** CSV/Excel/Parquet/JSON/XML/HTML/ODS/Avro/Arrow/PDF writers, print setup, paginated reports with groups, subtotals, headers and footers, subreports, PowerPoint, Word/PowerPoint templates, a PDF per recipient, apps with audiences.
+
+**Statistics and ML.** Gradient boosting, random forest out-of-bag, GLM, AutoML, leave-one-out, hill-climbing/annealing/genetic tuning, LIME and counterfactuals, PMML and ONNX export, supervised binning, wrapper selection, SOM, dendrogram, sequential patterns, one-class SVM, autoencoder, fairness by group, model cards.
+
+**Fixed or changed in existing code** (behaviour you may notice): see the next section.
 
 ## Behaviour changes you should know about
 
-1. **Measure filters on dashboards changed meaning** (above). A dashboard saved with a Filters-well condition on a measure that is also on the chart now filters the bars, not the rows underneath. A condition on a measure the chart does not show is still a row filter.
+1. **Measure filters on dashboards changed meaning.** A dashboard saved with a Filters-well condition on a measure that is also on the chart now filters the bars, not the rows underneath. A condition on a measure the chart does not show is still a row filter.
 2. **Bookmarks reset untouched slicers.**
 3. **`Group by` with an unknown calculation is now an error** where it used to give an empty column silently.
+4. **`0.1 + 0.2 = 0.3` is now TRUE.** Comparisons of numbers in the formula language use 15 significant digits, as Excel does (equal for the formula, the SQL it folds to and the pandas twin).
+5. **A pipeline run can be refused before it starts** when data would flow to a destination with a lower privacy level than its own (a database write, an app export). The message names the step and both levels. Assets with no level say Organizational.
+6. **The Transform window's ribbon is arranged differently** (see above): a tool you used to find as a large button may now be a small one in the same group, and some tools moved to another tab.
+7. **Automatic refresh of a dashboard is off** until it is switched on; when on, it asks the datasets whether their rows changed every few minutes, not while the tab is hidden, and stops after three failures in a row saying so.
+8. **The validate step's quarantine and history are options** (both off): with them off the step behaves as before.
 
 ## Decisions that are yours
 
@@ -101,11 +118,11 @@ The incumbents disagree (see `92-semantics-and-gotchas.md`); each of these is wh
 
 | Where | DLWAY does | The alternative |
 |---|---|---|
+| `0.1 + 0.2 = 0.3` | TRUE: numbers are compared to 15 significant digits (Excel's way) | exact doubles (FALSE), which is how SQL and pandas compare |
 | `WEEKNUM(date)` | ISO week (a type argument gives Sunday- or Monday-start) | Excel's default (week of 1 January is week 1) |
 | `MODE` with ties | the smaller value | the first seen / all |
 | `DATEVALUE` | returns a date; `DATESERIAL` gives the serial | Excel's `DATEVALUE` gives the serial |
 | Date serials | epoch 1899-12-30; no 1900 leap-year bug; no 1904 system | Excel's (serial 60 = 1900-02-29) |
-| `0.1 + 0.2 = 0.3` | FALSE (exact doubles); `ROUND` makes it TRUE | Excel's 15-digit comparison gives TRUE (SEM-12) |
 | `DATEDIFF` in months | complete months (like Excel's `DATEDIF`): 31 Jan → 1 Feb is 0 | boundaries crossed, as DAX/SQL/Tableau: 1 (the DAX engine of the model does count boundaries) |
 | `TRIM` | also collapses runs of inner spaces (as Excel does) | trim the ends only (SQL, pandas) |
 | Anti joins | keep the other side's nulls | drop them |
@@ -126,21 +143,32 @@ The incumbents disagree (see `92-semantics-and-gotchas.md`); each of these is wh
 | Dashboard Top N "Others" | none (the Transform steps can make an Others row) | an Others bar |
 | Row-level security with `*` | one dynamic role whose rule says `"*" = all` gives the CEO **6240**, because the order of an unknown customer (75) has no region row to pass a row filter (this is also how Power BI behaves); a role with no filter gives 6315. The spec says 6315 for the `*` user. | make a TRUE filter lift the whole table |
 | Union, mixed types | every strategy keeps all values and makes the column text; "stop" blocks only when the columns differ | refuse the mix |
-| Pipelines | steps of one run go one after another; only split/fit/apply preprocessing results are reused by themselves | parallel branches, caching of every step |
+| Level of detail `INCLUDE` / `EXCLUDE` | need a summary around them (`AVG({INCLUDE [x] : SUM([y])})`) and a chart; `EXCLUDE` needs the chart's view to know what to leave out. Without them the formula says so | give them a meaning of their own per row |
+| Native SQL on a connection | read-only, one statement, no `INTO`, no locking, no server-side file or sleep functions; parameters are bound by the driver (`:name`); 1,000 rows by default, 50,000 at most; 30 s by default, 120 s at most | allow writes (the database writer is the way to write) |
+| Privacy firewall | data may not go to a destination with a lower privacy level than the data's; the strictest of an asset's own and its sources' level counts | warn only |
+| Direct Lake | the files of a Delta/Iceberg folder are read in place by the engine; the wizard imports a Parquet **snapshot** of them | a live link kept in the dataset |
+| Blend | a left join on the link fields; values compared as text, case-sensitive, an empty value matches nothing; a name already taken gets " (2)" | an error on a clash |
+| Pivot layouts | Compact indents two spaces a level; a subtotal under its rows in Outline/Tabular is named "<item> Total" | an Excel PivotTable's wording |
+| Apply to each group | the groups come in the order they first appear; "one value" takes the last column of the first row of what the recipe gives | the first column |
+| Workflow button | runs the **published** version of the pipeline, not the draft | the draft |
+| Secrets for a pipeline | kept in this browser's database under a name; the pipeline holds only the name; not exported with it | an encrypted store (there is none) |
+| Pipelines | steps of one run go one after another unless a loop asks for parallel passes; only split/fit/apply preprocessing results are reused by themselves | parallel branches, caching of every step |
 | Spec | `ALL(Orders)` in the %-of-grand-total measure of P07.S068 is wrong DAX | |
 
-## What is missing, in themes
+## What is out of scope, and what is left
 
-The full list is the `— MISSING:` lines of the tests. By theme: the cell grid as a worksheet (references, names, spills, autofill, flash fill, protection, comments: the grid is a data viewer); dashboard layout containers, mobile layout, text/image objects, a timeline slicer, slicers synced across pages, cross-highlight, set and parameter actions, tooltip pages, locked or deferred filters, undo; PDF, PowerPoint and Excel output, e-mail, subscriptions, share links, apps, embedding and REST; accounts, groups, roles, comments, co-authoring, audit log; question-answering AI, Key Influencers visual, AI split; Power Query's M language; gradient-boosted trees, AutoML, GLM, t-SNE/UMAP, SOM, LIME, ONNX/PMML; loops inside a run, try/catch, parallel branches; aggregation tables and per-visual performance recording; geocoding of street addresses and drive-time; Sunburst, radar, candlestick, 3-D, Sankey and sparklines.
+There are no todo tests left: every step is a test that runs (or is checked in the code and marked `†`), or is marked **out of scope by design** (`⊘`, skipped, with the reason on the test). The out-of-scope steps, by reason: **a server or hosted service of the tool's own** (subscriptions, e-mailed snapshots, share links, embedding with tokens, a REST API of the tool, scheduled delivery, read replicas, back-end scale-out); **another product's own application or file model** (Analyze in Excel, Power Pivot, CUBE formulas, Tableau extracts and Hyper, Power BI datasets); **an identity provider or an administrator** (organisation-wide groups, tenants, sign-in policy, data loss prevention); **a third party's service, credentials or registration** (cloud bulk loaders, SharePoint/OneLake/S3 writers, translation, geocoding of street addresses, drive-time, census data); **a native driver, a raw socket or an operating-system runtime** (Oracle, DB2, Teradata, HANA, Kafka and MQTT brokers, R and Java snippets); **Power Query's M language**; **spreadsheet addressing** (cell references, relative and absolute addresses, spills, array formulas, protection of cells, links to other workbooks: the grid is a view of a table of typed columns); **a formula that holds many cells** (arrays); **live-query storage modes** (dual mode, hybrid tables, composite models, limited relationships across source groups: every table is an import held in the browser); **closed formats** (a vendor's binary formats with no documentation).
 
 ## Features that exist in the engine but have no screen yet
 
-Evaluation metrics beyond accuracy (kappa, MCC, lift, KS, Brier, calibration, threshold tables), partial dependence, fairness by group, model cards, the dendrogram merge table, the geo, graph, time-series and text libraries beyond what their Transform steps' forms expose, and the importers (REST paging, XML, workbook, PDF tables, folder combine) that the Add Data wizard does not yet call. They are tested through the libraries.
+Things tested through their library only: a model's **groups, bins, explores and linguistic terms** (they are part of the model's definition — as code — and no editor draws them yet), the model pivot, the digest sent to a webhook, the forecast narrative, quick insights, the error-bar field kind, the evaluation metrics beyond accuracy (kappa, MCC, lift, KS, Brier, calibration, threshold tables), partial dependence, fairness by group, model cards, and the geo, graph, time-series and text libraries beyond what their Transform steps' forms expose. The screens that were built were checked by the compiler, the linter and, for some, by a render in jsdom or on the server; none was clicked through in a real browser.
 
 ## Limits of this work
 
-- **Full is 1/50 of the size**, and the performance budgets of P18 are held to the spec's numbers scaled by that factor with a ×30 allowance (the times are printed by the tests; all were far inside). That says the order of magnitude, not a promise at 5,000,000 rows.
-- The generator does not make: SCD-2 history rows, the 10M-row inventory snapshot, the employee tree seven deep, the geography table, the support tickets, and it writes surveys in three languages, not twelve.
-- The master pipeline of P20 runs the layers that are pipeline steps (ingest to gold, with the gate and the regression node) and checks the model, dashboards and security that use its output in the same file; the paginated report, the Excel pivot, subscriptions, the app and the embed are missing, and layer 6 is checked where its own suite runs it (marked audited against that suite).
-- Two existing tests are timing-sensitive under a fully parallel run (`codeStep.test.ts`'s "runs a locked step alone" failed once in a full run and passes alone); eight of the parity files run a DuckDB-WASM instance each, and with every core busy a worker has run out of memory once — running the parity folder with `--maxWorkers=8` or fewer is safe.
-- Not done: Python views for the new Transform steps (they are listed in `NO_PYTHON_VIEW_YET`), a gradient-boosting model in the model builder, wiring the importers into Add Data, a dashboard that reads the semantic model's measures, and L3/L4 marking.
+- **Full is 1/50 of the size**, and the performance budgets of P18 are held to the spec's numbers scaled by that factor with a ×30 allowance (the times are printed by the tests; all were far inside). That says the order of magnitude, not a promise at 5,000,000 rows. The generator now also makes SCD-2 history for 8% of the customers (`dim_customer_scd`), a survey in twelve languages, a daily inventory snapshot (100 store-product pairs × 2,190 days = 219,000 rows, not 10M), an employee tree seven deep and ragged, a geography table and support tickets (800 and 10,000, not 40,000 and 500,000).
+- **Real databases and services were not used.** The drivers of the native SQL route (Postgres, MySQL, SQL Server, Snowflake, BigQuery) are tested against a stand-in session that records what it is sent; the folding of recipe steps into a database's SQL is checked on DuckDB (in the Postgres dialect) against the JavaScript result, not on a Postgres; the REST connectors, the SharePoint read and the database write run against a stand-in for the network and the server. What they send is held to the letter; what a real server does with it is not.
+- **Direct Lake** is the engine reading a folder's files in place; the Add Data wizard copies a Parquet snapshot of them, so a dataset made that way does not follow the folder.
+- **The code step's sandbox** in the browser is a worker; the tests that run a code step in a whole pipeline stand in for the worker with one that runs the same script text in Node.
+- The master pipeline of P20 runs the layers that are pipeline steps (ingest to gold, with the gate and the regression node) and checks the model, dashboards and security that use its output in the same file; layer 6 is checked where its own suite runs it (marked audited against that suite). The scoring of N069 is a scoring formula in a SQL step, not a trained model (a trained model's scores come the same way from batch prediction, P10).
+- Some timing-sensitive tests: `codeStep.test.ts`'s "runs a locked step alone" failed once in a full parallel run and passes alone; P17.S080 waits for fire-and-forget log writes (it waits up to ten seconds now); eight of the parity files run a DuckDB-WASM instance each, and with every core busy a worker has run out of memory once — running the parity folder with `--maxWorkers=8` or fewer is safe, and it takes about three minutes.
+- Not done: Python views for the new Transform steps (they are listed in `NO_PYTHON_VIEW_YET`), a screen for the model's groups/bins/explores, SQL folding for Blend (it runs in memory, so a very large second table falls back to the row limit), and L3/L4 marking.

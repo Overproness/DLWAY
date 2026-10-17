@@ -58,7 +58,7 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
         confirmStepAssets(projectId, run.id, nodeRun.nodeId);
       } else if (nodeRun.status === "failed" || nodeRun.status === "cancelled") {
         rollBackStepAssets(projectId, run.id, nodeRun.nodeId);
-      } else if (nodeRun.status === "pending" || nodeRun.status === "ready") {
+      } else if (nodeRun.status === "pending" || nodeRun.status === "ready" || nodeRun.status === "paused") {
         nextStatus = "cancelled";
         errorMessage = "Never started, the run was interrupted first.";
       }

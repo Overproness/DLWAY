@@ -2,13 +2,20 @@ import type { Transform, DataFrame, TransformResult } from "../../types";
 import { registerTransform } from "../../registry";
 import { binLabelFor, defaultBinStart, edgeLabel, type BinLabelStyle } from "../../../../formula/binning";
 import { toPlainNumber } from "../../../../formula/values";
+import { supervisedCuts, type SupervisedMethod } from "../../supervisedBinning";
 
 type LabelStyle = "numbered" | BinLabelStyle;
 
 interface Params {
   /** "size": bins of a width you choose (0–5, 6–11, ...). "equiwidth" and "equidepth": a number of bins. */
-  method: "equiwidth" | "equidepth" | "size";
+  method: "equiwidth" | "equidepth" | "size" | "supervised";
   bins: number;
+  /** Method "supervised": the column whose classes the cut points are chosen against. */
+  targetColumn?: string;
+  /** Method "supervised": how the cut points are chosen. */
+  supervisedMethod?: SupervisedMethod;
+  /** Method "supervised": the most bins a column may get. */
+  maxBins?: number;
   /** The width of each bin, for method "size". */
   binSize?: number;
   /** Where the first bin begins, for method "size". Empty: 0, or just below the smallest value when there are negatives. */
@@ -88,7 +95,7 @@ const bin: Transform<Params, State> = {
   name: "Bin numbers into groups",
   category: "cleaning",
   priority: 9,
-  description: "Group numbers into bins: of a size you choose (0–5, 6–11, 12–17), or into a number of equal-width or equal-count bins.",
+  description: "Group numbers into bins: of a size you choose (0–5, 6–11, 12–17), into a number of equal-width or equal-count bins, or with cut points chosen against a target column so each bin is as pure in its classes as it can be.",
   workerRequired: false,
   trainingOnly: false,
   paramsSchema: {
@@ -96,17 +103,28 @@ const bin: Transform<Params, State> = {
       method: {
         type: "select",
         label: "How to bin",
-        enum: ["size", "equiwidth", "equidepth"],
+        enum: ["size", "equiwidth", "equidepth", "supervised"],
         options: [
           { value: "size", label: "By size", hint: "Each bin is the same width, such as 6: 0–5, 6–11, 12–17" },
           { value: "equiwidth", label: "By number of bins, equal width", hint: "Splits the range from the smallest to the largest value evenly" },
           { value: "equidepth", label: "By number of bins, equal count", hint: "Each bin holds about the same number of rows" },
+          { value: "supervised", label: "Against a target column", hint: "Cut points chosen so each bin is as pure in the target's classes as possible (MDLP, ChiMerge or CAIM)" },
         ],
         default: "size",
       },
       binSize: { type: "number", label: "Bin size", description: "How wide each bin is. 6 gives 0–5, 6–11, 12–17.", default: 10, visibleWhen: { field: "method", in: ["size"] } },
       start: { type: "number", label: "First bin starts at", description: "Leave empty to start at 0, or just below the smallest value when there are negatives.", visibleWhen: { field: "method", in: ["size"] }, advanced: true },
       bins: { type: "number", label: "Number of bins", minimum: 2, maximum: 100, default: 5, visibleWhen: { field: "method", in: ["equiwidth", "equidepth"] } },
+      targetColumn: { type: "columns", label: "Target column (the classes to separate)", columnRole: "input", minColumns: 0, maxColumns: 1, visibleWhen: { field: "method", in: ["supervised"] } },
+      supervisedMethod: {
+        type: "select",
+        label: "How to choose the cut points",
+        enum: ["mdlp", "chimerge", "caim"],
+        options: [{ value: "mdlp", label: "MDLP (entropy)", hint: "Split where the information gain is largest; stop when it no longer pays for itself" }, { value: "chimerge", label: "Chi-merge", hint: "Merge neighbouring values with alike class mixes until they differ significantly" }, { value: "caim", label: "CAIM", hint: "Add the cut that most improves how well the bins predict the class" }],
+        default: "mdlp",
+        visibleWhen: { field: "method", in: ["supervised"] },
+      },
+      maxBins: { type: "number", label: "Most bins for a column", minimum: 2, maximum: 100, default: 10, visibleWhen: { field: "method", in: ["supervised"] } },
       columns: { type: "multiselect", label: "Columns to bin", description: "Numbers written as text (\"1,200\") are binned too. With none picked, every number column is.", default: [], columnRole: "input", acceptedColumnTypes: ["float64", "int64", "string"] },
       returnType: {
         type: "select",
@@ -150,15 +168,20 @@ const bin: Transform<Params, State> = {
       if (!(Number(params.binSize) > 0)) return "Enter how wide each bin is, a number above 0.";
       return null;
     }
+    if (params.method === "supervised") return params.targetColumn ? null : "Pick the target column the cut points are chosen against.";
     if (!(Number(params.bins) >= 2)) return "Enter at least 2 bins.";
     return null;
   },
 
   fit(df: DataFrame, params: Params): State {
-    const targets = params.columns?.length
+    const supervised = params.method === "supervised";
+    const targetColumn = supervised ? df.columns.find(c => c.name === params.targetColumn) : undefined;
+    if (supervised && !targetColumn) throw new Error("Pick the target column the cut points are chosen against.");
+    const targets = (params.columns?.length
       ? df.columns.filter(c => params.columns!.includes(c.name))
-      : df.columns.filter(c => c.type === "float64" || c.type === "int64");
+      : df.columns.filter(c => c.type === "float64" || c.type === "int64")).filter(c => !supervised || c.name !== params.targetColumn);
     const edgesMap: Record<string, number[]> = {};
+    let mostBins = 0;
     const realEdges: Record<string, number[]> = {};
     const sized: Record<string, { size: number; start: number }> = {};
     for (const col of targets) {
@@ -166,6 +189,14 @@ const bin: Transform<Params, State> = {
       const nums = col.values.map((v) => toPlainNumber(v)).filter((v): v is number => v !== null);
       if (nums.length === 0) continue;
       const sorted = [...nums].sort((a, b) => a - b);
+      if (supervised) {
+        const cuts = supervisedCuts(col.values.map((v) => toPlainNumber(v)), targetColumn!.values as (string | number | boolean | null)[], params.supervisedMethod ?? "mdlp", { maxBins: params.maxBins });
+        const edges = [sorted[0], ...cuts, sorted[sorted.length - 1]];
+        realEdges[col.name] = edges;
+        edgesMap[col.name] = openEdges(edges);
+        mostBins = Math.max(mostBins, cuts.length + 1);
+        continue;
+      }
       if (params.method === "size") {
         const size = Number(params.binSize);
         if (!(size > 0)) continue;
@@ -176,7 +207,7 @@ const bin: Transform<Params, State> = {
       realEdges[col.name] = [...edges];
       edgesMap[col.name] = openEdges(edges);
     }
-    const binCount = params.method === "size" ? 0 : params.bins;
+    const binCount = params.method === "size" ? 0 : supervised ? mostBins : params.bins;
     const defaultLabels = params.labels?.length === binCount
       ? params.labels
       : Array.from({ length: binCount }, (_, i) => `bin_${i}`);
@@ -228,7 +259,7 @@ const bin: Transform<Params, State> = {
     const kept = columns.filter(c => !createdNames.has(c.name));
     const out = { ...df, columns: [...kept, ...created] };
     const count = names.size;
-    const how = params.method === "size" ? `bins of ${params.binSize}` : `${state.binCount} bins`;
+    const how = params.method === "size" ? `bins of ${params.binSize}` : params.method === "supervised" ? `up to ${state.binCount} bins chosen against ${params.targetColumn}` : `${state.binCount} bins`;
     return { df: out, diagnostics: [`Binned ${count} column${count === 1 ? "" : "s"} into ${how}${state.outputMode === "new" ? `, written to ${created.map(c => c.name).join(", ")}` : ""}`] };
   },
 

@@ -12,6 +12,7 @@ import { matchesCondition } from "../row/filterRows";
 import { DATE_FUNCTIONS } from "../../../../formula/textDate";
 import { isBlank, toNumber } from "../../../../formula/values";
 import { roundDigits } from "../../../../formula/rounding";
+import { wildcardRegex } from "../../wildcard";
 
 type Params = Record<string, unknown>;
 type State = Record<string, never>;
@@ -45,6 +46,9 @@ function stateless(def: {
   registerTransform(t);
   return t;
 }
+
+/** The same helper for tools written in other files (the name `stateless` is already taken by the analysis tools). */
+export const statelessTool = stateless;
 
 // ---- helpers -----------------------------------------------------------------------------------------------------------------------------
 
@@ -207,6 +211,8 @@ export const findReplace = stateless({
       replaceWith: { type: "string", label: "Replace with", default: "", description: "Leave empty to delete what was found." },
       matchCase: { type: "boolean", label: "Match capitals", default: false },
       wholeCell: { type: "boolean", label: "Only when the whole value matches", default: false },
+      wildcards: { type: "boolean", label: "* and ? are wildcards (~ takes the next character as it is)", default: false, description: "J*n finds Jon and Joan; ? is any one character; ~* finds a star." },
+      everyColumn: { type: "boolean", label: "Search numbers and dates too (when no column is chosen)", default: false },
     },
     required: ["find"],
   },
@@ -218,10 +224,10 @@ export const findReplace = stateless({
     const whole = !!p.wholeCell;
     const chosen = names(p.columns);
     const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const pattern = new RegExp(whole ? `^${escaped}$` : escaped, matchCase ? "g" : "gi");
+    const pattern = p.wildcards ? wildcardRegex(find, { whole, matchCase, global: true }) : new RegExp(whole ? `^${escaped}$` : escaped, matchCase ? "g" : "gi");
     let changed = 0;
     const columns = df.columns.map((c) => {
-      const targeted = chosen.length > 0 ? chosen.includes(c.name) : c.type === "string";
+      const targeted = chosen.length > 0 ? chosen.includes(c.name) : p.everyColumn ? true : c.type === "string";
       if (!targeted) return c;
       const replaced = c.values.map((v) => {
         if (v === null || v === undefined) return null;

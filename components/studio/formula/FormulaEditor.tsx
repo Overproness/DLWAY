@@ -7,8 +7,11 @@ import { cn } from "@/lib/utils";
 import { activeCallAt, applyCompletion, completionsAt, type ColumnInfo, type Completion } from "@/lib/formula/autocomplete";
 import { signatureOf } from "@/lib/formula/catalog";
 import { validateFormula } from "@/lib/formula/validate";
+import { suggestFormulaFixes } from "@/lib/assist/fixes";
+import { explainFormula } from "@/lib/assist/explain";
 import { aggregateContextFor, evalNode, expressionFieldNames, parseExpression } from "@/components/studio/dashboard/calculatedFields";
 import { FormulaBrowser } from "./FormulaBrowser";
+import { fieldsFromDrag, insertFields, isFieldDrag } from "@/lib/formula/dragFields";
 
 interface FormulaEditorProps {
   value: string;
@@ -90,6 +93,7 @@ export function FormulaEditor({ value, onChange, columns, measures, sampleRows =
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number; width: number } | null>(null);
 
   // Where the box is on screen. The suggestion list is drawn on the page itself, not inside the panel,
@@ -214,6 +218,17 @@ export function FormulaEditor({ value, onChange, columns, measures, sampleRows =
 
   const activeIndex = completion ? Math.min(active, completion.items.length - 1) : -1;
   const shownIssues = issues.slice(0, 2);
+  // a correction for what is wrong (lib/assist/fixes.ts), and the formula said in words (lib/assist/explain.ts) on request
+  const fixes = useMemo(() => (issues.some((i) => i.level === "error") ? suggestFormulaFixes(settled, columnNames).slice(0, 2) : []), [issues, settled, columnNames]);
+  const [explaining, setExplaining] = useState(false);
+  const explanation = useMemo(() => {
+    if (!explaining || !value.trim() || issues.some((i) => i.level === "error")) return null;
+    try {
+      return explainFormula(value);
+    } catch {
+      return null;
+    }
+  }, [explaining, value, issues]);
   const argIndex = call ? Math.min(call.argIndex, call.fn.args.length - 1) : -1;
   const currentArg = call && argIndex >= 0 ? call.fn.args[argIndex] : null;
 
@@ -237,6 +252,27 @@ export function FormulaEditor({ value, onChange, columns, measures, sampleRows =
           aria-activedescendant={completion ? `${listId}-${activeIndex}` : undefined}
           aria-invalid={shownIssues.some((i) => i.level === "error") || undefined}
           className="block w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 font-mono text-xs leading-relaxed outline-none placeholder:text-muted-foreground/70 focus-visible:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/20"
+          onDragOver={(e) => {
+            // a field dragged in is accepted here (the box would otherwise take the text of it wherever the pointer is)
+            if (!isFieldDrag(e.dataTransfer)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            if (!dropping) setDropping(true);
+          }}
+          onDragLeave={() => setDropping(false)}
+          onDrop={(e) => {
+            setDropping(false);
+            const names = fieldsFromDrag(e.dataTransfer);
+            if (!names) return;
+            e.preventDefault();
+            const el = field.current;
+            const next = insertFields(value, el?.selectionStart ?? value.length, el?.selectionEnd ?? value.length, names);
+            pendingCaret.current = next.caret;
+            setCaret(next.caret);
+            onChange(next.text);
+            requestAnimationFrame(() => field.current?.focus());
+          }}
+          data-field-drop={dropping || undefined}
           onChange={(e) => {
             setCaret(e.target.selectionStart);
             setForced(false);
@@ -308,6 +344,14 @@ export function FormulaEditor({ value, onChange, columns, measures, sampleRows =
         </div>
         <button
           type="button"
+          onClick={() => setExplaining((v) => !v)}
+          aria-pressed={explaining}
+          className="flex shrink-0 items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+        >
+          Explain
+        </button>
+        <button
+          type="button"
           onClick={() => setBrowserOpen(true)}
           className="flex shrink-0 items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
         >
@@ -321,6 +365,19 @@ export function FormulaEditor({ value, onChange, columns, measures, sampleRows =
           {issue.message}
         </div>
       ))}
+      {fixes.map((fix) => (
+        <div key={fix.formula} className="flex flex-wrap items-center gap-1.5 text-[11px] leading-snug text-muted-foreground">
+          <span className="break-words">{fix.change}</span>
+          <button type="button" onClick={() => onChange(fix.formula)} className="rounded border border-border px-1.5 py-0.5 font-mono text-[10.5px] text-foreground transition-colors hover:border-primary/40" aria-label={`Use ${fix.formula}`}>
+            Use {fix.formula.length > 48 ? `${fix.formula.slice(0, 47)}…` : fix.formula}
+          </button>
+        </div>
+      ))}
+      {explanation && (
+        <div className="break-words text-[11px] leading-snug text-foreground/80" data-explain="formula">
+          {explanation}
+        </div>
+      )}
       {preview && (
         <div className="break-words text-[11px] leading-snug text-muted-foreground">
           On sample rows: <span className="font-mono text-foreground/80">{preview.join(", ")}</span>

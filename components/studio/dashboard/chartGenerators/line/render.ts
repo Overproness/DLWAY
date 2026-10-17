@@ -1,8 +1,11 @@
 import { paletteSnippet, fmtSnippet, tooltipDiv, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, GRID_DASH, PANEL_BG, BORDER } from "../shared/theme";
 import { gridLinesSnippet } from "../shared/axis";
 import { resolveReferenceMarks, referenceMarksSnippet } from "../shared/referenceLines";
-import { computeTrendLine, computeMovingAverage, computeForecast, overlayLineSnippet, forecastOverlaySnippet } from "../shared/trend";
+import { computeMovingAverage, computeForecast, overlayLineSnippet, forecastOverlaySnippet } from "../shared/trend";
+import { trendFitOfData, trendOverlaySnippet } from "../shared/trendFit";
+import { DEFAULT_PALETTE } from "../shared/theme";
 import { applySortOrder } from "../shared/dataOps";
+import { dayNumber } from "../shared/dates";
 import type { ChartDataRow } from "../types";
 import type { LineChartConfig } from "./types";
 import { scientificCode } from '../shared/scientific';
@@ -34,13 +37,30 @@ export function buildLineCode(data: ChartDataRow[], cfg: LineChartConfig): strin
   const willRotate = data.length > 8;
   const bottomMargin = (willRotate ? Math.min(20 + maxLabelLen * 5, 110) : 48) + (xAxisTitle ? 16 : 0);
   const MIN_COL_PX = 42;
+  const missingMode = cfg.missingValues ?? "zero";
+  // A continuous time axis puts each point where its date falls, so a period with no row is a wider step rather than being skipped. It needs every label to be a date.
+  const days = data.map((d) => dayNumber(d.name));
+  const continuous = cfg.xAxisMode === "continuous" && data.length > 1 && days.every((d) => d !== null);
+  const spanDays = continuous ? Math.max(...(days as number[])) - Math.min(...(days as number[])) : 0;
+  const dateLabel = spanDays > 730 ? { year: "numeric" } : spanDays > 60 ? { month: "short", year: "2-digit" } : { month: "short", day: "numeric" };
   const forecastPeriods = Math.max(0, cfg.forecastPeriods ?? 0);
-  const forecastExtraWidth = forecastPeriods * MIN_COL_PX;
+  const forecastExtraWidth = (forecastPeriods + Math.max(0, cfg.trendLineForward ?? 0) + Math.max(0, cfg.trendLineBackward ?? 0)) * MIN_COL_PX;
 
   const resolvedRefMarks = resolveReferenceMarks(data, cfg.referenceMarks, keys[0] ?? "");
-  const trendSnippet = cfg.trendLine && keys[0]
-    ? overlayLineSnippet("trendVals", computeTrendLine(data, keys[0], cfg.trendLineModel ?? "linear"), "#f59e0b", "Trend")
-    : "";
+  const trendPalette = cfg.palette && cfg.palette.length > 0 ? cfg.palette : DEFAULT_PALETTE;
+  const trendKeys = cfg.trendLine ? (cfg.trendPerSeries ? keys : keys.slice(0, 1)) : [];
+  // one curve for the first series, or one for every series in the series' own colour; the periods carried past either end make room beside the plot
+  const trendSnippet = trendKeys
+    .map((k, i) =>
+      trendOverlaySnippet(
+        trendFitOfData(data, k, cfg.trendLineModel ?? "linear", { intercept: cfg.trendLineIntercept, forward: cfg.trendLineForward, backward: cfg.trendLineBackward }),
+        cfg.trendPerSeries ? trendPalette[keys.indexOf(k) % trendPalette.length] : "#f59e0b",
+        cfg.trendPerSeries ? `${k} trend` : "Trend",
+        { equation: !!cfg.trendLineEquation, r2: !!cfg.trendLineR2 },
+        i,
+      ),
+    )
+    .join("\n");
   const maWindow = Math.max(0, cfg.movingAverageWindow ?? 0);
   const movingAvgSnippet = maWindow > 1 && keys[0]
     ? overlayLineSnippet("maVals", computeMovingAverage(data, keys[0], maWindow), "#22d3ee", `${maWindow}-pt avg`)
@@ -89,7 +109,20 @@ svg_.append("text").attr("x", svgWidth / 2).attr("y", 16).attr("text-anchor", "m
 
 // ── scales ──────────────────────────────────────────────────────────────────
 const horizontal = false; // reference-marks snippet expects this in scope
-const x = d3.scalePoint().domain(data.map(d => d.name)).range([0, w]).padding(0.4);
+const missingMode = ${JSON.stringify(missingMode)};
+const continuous = ${continuous};
+const dayByName = ${JSON.stringify(continuous ? Object.fromEntries(data.map((d, i) => [String(d.name), days[i]])) : {})};
+const dateOf = name => new Date(dayByName[name] * 864e5);
+const xp = d3.scalePoint().domain(data.map(d => d.name)).range([0, w]).padding(${0.4 + Math.max(0, cfg.trendLineBackward ?? 0)});
+// on a continuous axis the position is the date's, not the category's
+const xt = continuous ? d3.scaleUtc().domain(d3.extent(data, d => dateOf(d.name))).range([0, w]).nice() : null;
+const x = continuous ? Object.assign(name => xt(dateOf(name)), { step: () => w / Math.max(1, data.length - 1) }) : xp;
+const timeLabel = d => d.toLocaleDateString(undefined, Object.assign({ timeZone: "UTC" }, ${JSON.stringify(dateLabel)}));
+const valueAt = (d, k) => {
+  const raw = d[k];
+  const empty = raw === null || raw === undefined || raw === "" || Number.isNaN(+raw);
+  return empty ? (missingMode === "zero" ? 0 : NaN) : +raw;
+};
 const allVals = data.flatMap(d => keys.map(k => +d[k] || 0)).filter(v => !isNaN(v));
 const yMin = d3.min(allVals) ?? 0;
 const yMax = d3.max(allVals) ?? 1;
@@ -103,7 +136,7 @@ ${gridLinesSnippet(5)}
 // ── x-axis ──────────────────────────────────────────────────────────────────
 const xAxisG = g.append("g")
   .attr("transform", \`translate(0,\${h})\`)
-  .call(d3.axisBottom(x).tickSize(0));
+  .call(continuous ? d3.axisBottom(xt).ticks(Math.max(2, Math.floor(w / 90))).tickSize(0).tickFormat(timeLabel) : d3.axisBottom(x).tickSize(0));
 xAxisG.select(".domain").remove();
 xAxisG.selectAll("text")
   .style("font-size", fontSize + "px")
@@ -113,7 +146,7 @@ xAxisG.selectAll("text")
 const slotPx = w / data.length;
 const longestLabel = d3.max(data, d => String(d.name).length) ?? 0;
 const approxLabelPx = longestLabel * 6.5;
-if (data.length > 8 || approxLabelPx > slotPx) {
+if (!continuous && (data.length > 8 || approxLabelPx > slotPx)) {
   xAxisG.selectAll("text")
     .attr("transform", "rotate(-35)")
     .attr("text-anchor", "end")
@@ -166,7 +199,9 @@ const areaGen = d3.area()
 
 keys.forEach((k, i) => {
   const color = COLORS[i % COLORS.length];
-  const pts = data.map(d => ({ name: d.name, _v: +d[k] || 0 }));
+  const every = data.map(d => ({ name: d.name, _v: valueAt(d, k) }));
+  // "connect" joins the points either side of a missing one; "gap" leaves the line broken there (the generators below skip a point that is not a number)
+  const pts = missingMode === "connect" ? every.filter(p => !isNaN(p._v)) : every;
   seriesG.append("path").datum(pts).attr("d", areaGen)
     .attr("fill", color)
     .attr("fill-opacity", keys.length === 1 ? 0.12 : 0.06);
@@ -179,7 +214,7 @@ keys.forEach((k, i) => {
 // ── dots ──────────────────────────────────────────────────────────────────────
 keys.forEach((k, i) => {
   const color = COLORS[i % COLORS.length];
-  const pts = data.map(d => ({ name: d.name, _v: +d[k] || 0, _k: k, _i: i }));
+  const pts = data.map(d => ({ name: d.name, _v: valueAt(d, k), _k: k, _i: i }));
 
   const dots = seriesG.selectAll(\`.dot-\${i}\`)
     .data(pts.filter(d => !isNaN(d._v)))

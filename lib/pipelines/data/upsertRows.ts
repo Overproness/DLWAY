@@ -9,6 +9,7 @@
 // a column whose kind differs between the two is kept as text. Values compare by how they read, as in newRows.ts.
 
 import type { CellValue, ColumnType, DataFrame } from "@/lib/ml/preprocessing/types";
+import { scdMerge } from "@/lib/ml/preprocessing/transforms/combine/scdMerge";
 
 export type UpsertResult =
   | {
@@ -151,4 +152,46 @@ export function upsertRows(existing: DataFrame | null, incoming: DataFrame, keyC
     return { name, type, values: result.map((row) => row[ci]) };
   });
   return { ok: true, df: { rowCount: result.length, columns }, added, updated, unchanged, duplicatesInIncoming, addedColumns, deleted, deletesNotFound };
+}
+
+export interface HistoryOptions {
+  trackColumns?: string[];
+  validFromColumn?: string;
+  validToColumn?: string;
+  currentColumn?: string;
+  asOf?: string;
+  closeMissing?: boolean;
+}
+
+/**
+ * The same merge by key, keeping history (a slowly changing dimension of type 2): a key that is not in the table is added as a current row that starts on the day of the change; a key whose tracked values
+ * changed has its current row closed that day (valid_to, is_current false) and a new current row added; a key whose values are the same is left alone. If the incoming rows repeat a key, the last one is used.
+ */
+export function mergeWithHistory(existing: DataFrame | null, incoming: DataFrame, config: { keyColumns: string[]; history?: HistoryOptions }): UpsertResult {
+  const keyColumns = config.keyColumns;
+  if (keyColumns.length === 0) return { ok: false, message: "Pick at least one key column. It says which rows are the same row." };
+  for (const key of keyColumns) {
+    if (!incoming.columns.some((c) => c.name === key)) return { ok: false, message: `The key column "${key}" isn't in the rows being merged in.` };
+    if (existing && !existing.columns.some((c) => c.name === key)) return { ok: false, message: `The key column "${key}" isn't in the table being updated.` };
+  }
+  const h = config.history ?? {};
+  const currentName = h.currentColumn || "is_current";
+  // a repeated key in the new rows: the last one is used
+  const lastRow = new Map<string, number>();
+  for (let r = 0; r < incoming.rowCount; r++) lastRow.set(JSON.stringify(keyColumns.map((k) => cellKey(incoming.columns.find((c) => c.name === k)!.values[r]))), r);
+  const keep = [...lastRow.values()].sort((a, b) => a - b);
+  const duplicates = incoming.rowCount - keep.length;
+  const fresh: DataFrame = { ...incoming, rowCount: keep.length, columns: incoming.columns.map((c) => ({ ...c, values: keep.map((r) => c.values[r]) })) };
+  // a table read back from storage may hold the flag as text; it is read as true or false before the merge
+  const asFlag = (v: CellValue): boolean => v === true || (typeof v === "string" && v.trim().toLowerCase() === "true") || v === 1;
+  const stored: DataFrame | null = existing ? { ...existing, columns: existing.columns.map((c) => (c.name === currentName ? { ...c, type: "boolean", values: c.values.map(asFlag) } : c)) } : null;
+  const base: DataFrame = stored ?? { rowCount: 0, columns: fresh.columns.map((c) => ({ name: c.name, type: c.type, values: [] })) };
+  const params = { keyColumns, scdType: "2", trackColumns: h.trackColumns ?? [], asOf: h.asOf ?? "", validFromColumn: h.validFromColumn || "valid_from", validToColumn: h.validToColumn || "valid_to", currentColumn: currentName, closeMissing: h.closeMissing === true };
+  const state = scdMerge.fitMulti!([base, fresh], params);
+  const out = scdMerge.transformMulti!([base, fresh], params, state);
+  if (out.assertionPassed === false) return { ok: false, message: out.diagnostics[0] ?? "The history could not be kept." };
+  const open = (df: DataFrame) => df.columns.find((c) => c.name === currentName)?.values.filter((v) => v === false).length ?? 0;
+  const closed = open(out.df) - open(base);
+  const addedColumns = existing ? fresh.columns.filter((c) => !existing.columns.some((x) => x.name === c.name)).map((c) => c.name) : [];
+  return { ok: true, df: out.df, added: out.df.rowCount - base.rowCount, updated: closed, unchanged: Math.max(0, fresh.rowCount - closed - (out.df.rowCount - base.rowCount - closed)), duplicatesInIncoming: duplicates, addedColumns, deleted: 0, deletesNotFound: 0 };
 }

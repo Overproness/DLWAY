@@ -14,7 +14,11 @@ import { queryRunsByProject } from "../runs/store";
 import { stableStringify } from "@/lib/stableStringify";
 import { nextCronOccurrence, parseCron } from "../cron";
 import { nextDailyOccurrence } from "../triggers";
-import type { PipelineDefinition, PipelineRunStatus, PipelineTriggerConfig } from "../types";
+import { nextCronIn, nextDailyIn, nextIntervalIn } from "../schedule";
+import type { PipelineDefinition, PipelineRunStatus, PipelineTriggerConfig, TimedTriggerConfig } from "../types";
+import { accessProjectFolder, listFilesIn } from "../portability/projectFolder";
+import { parseFolderPath } from "../portability/folderPath";
+import { matchesPattern } from "../filePattern";
 import { hasActiveRuns, startRun, type StartRunInput, type StartRunResult } from "./coordinator";
 
 export const SCHEDULER_TICK_MS = 30_000;
@@ -43,6 +47,8 @@ export interface SchedulerDeps {
   saveTrigger(definitionId: string, trigger: PipelineTriggerConfig): Promise<void>;
   /** The dataset's newest version, its parent, and whether a pipeline wrote it; null when the dataset is unknown. */
   newestVersion(projectId: string, datasetId: string): { versionId: string; parentVersionId: string | null; writtenByPipeline: boolean } | null;
+  /** The names of the files in a folder of the project folder (paths from its root); null when the folder can't be looked into (no project folder open, no permission). */
+  listFiles?(projectId: string, folder: string): Promise<string[] | null>;
 }
 
 export interface TickResult {
@@ -66,7 +72,30 @@ export async function schedulerTick(deps: SchedulerDeps): Promise<TickResult> {
     let due = false;
     let nextTrigger: PipelineTriggerConfig = trigger;
 
-    if (trigger.kind !== "datasetVersion") {
+    let fileParameters: Record<string, string> | undefined;
+    let arrived: string[] = [];
+    if (trigger.kind === "fileArrival") {
+      const names = deps.listFiles ? await deps.listFiles(projectId, trigger.folder) : null;
+      if (names === null) {
+        result.skipped.push({ definitionId: definition.id, reason: "The project folder can't be looked into (open it in the Code view, and allow access)." });
+        continue;
+      }
+      const matching = names.filter((n) => matchesPattern(trigger.pattern, n.split("/").pop() ?? n));
+      if (trigger.seen === undefined) {
+        // the first look only notes what is there: files that were already in the folder start nothing
+        await deps.saveTrigger(definition.id, { ...trigger, seen: matching });
+        continue;
+      }
+      arrived = matching.filter((n) => !trigger.seen!.includes(n));
+      // a file that is gone is forgotten, so putting it back counts as arriving again
+      if (arrived.length === 0) {
+        if (matching.length !== trigger.seen.length || matching.some((n, i) => n !== trigger.seen![i])) await deps.saveTrigger(definition.id, { ...trigger, seen: matching });
+        continue;
+      }
+      nextTrigger = { ...trigger, seen: matching };
+      if (trigger.fileParameter) fileParameters = { [trigger.fileParameter]: arrived[0] };
+      due = true;
+    } else if (trigger.kind !== "datasetVersion") {
       const dueAt = trigger.nextDueAt ?? now;
       due = now >= dueAt - DUE_SLACK_MS;
       if (due && trigger.catchUp === "skip" && now - dueAt > MISSED_GRACE_MS) {
@@ -110,8 +139,8 @@ export async function schedulerTick(deps: SchedulerDeps): Promise<TickResult> {
     const started = await deps.startRun({
       projectId,
       revisionId: definition.publishedRevisionId,
-      parameterValues: trigger.parameterValues,
-      triggerContext: { kind: trigger.kind === "datasetVersion" ? "datasetVersionEvent" : trigger.kind, scheduled: true },
+      parameterValues: { ...trigger.parameterValues, ...fileParameters },
+      triggerContext: { kind: trigger.kind === "datasetVersion" ? "datasetVersionEvent" : trigger.kind === "fileArrival" ? "fileArrival" : trigger.kind, scheduled: true, ...(arrived.length > 0 ? { files: arrived } : {}) },
     });
     if (started.ok) {
       result.started.push(definition.id);
@@ -126,15 +155,18 @@ export async function schedulerTick(deps: SchedulerDeps): Promise<TickResult> {
 }
 
 /** When a timed trigger comes due next after `now`; null when it never will (a cron expression that stopped making sense). */
-function nextTime(trigger: Exclude<PipelineTriggerConfig, { kind: "datasetVersion" }>, now: number): number | null {
-  if (trigger.kind === "daily") return nextDailyOccurrence(trigger.atMinutes, now);
-  if (trigger.kind === "interval") return now + trigger.everyMinutes * 60_000;
+function nextTime(trigger: TimedTriggerConfig, now: number): number | null {
+  // a zone or a calendar changes when it comes due; without either, the clock of this computer as before
+  const options = trigger.timeZone || trigger.calendar ? { timeZone: trigger.timeZone || undefined, calendar: trigger.calendar } : null;
+  if (trigger.kind === "daily") return options ? nextDailyIn(trigger.atMinutes, now, options) : nextDailyOccurrence(trigger.atMinutes, now);
+  if (trigger.kind === "interval") return options ? nextIntervalIn(trigger.everyMinutes, now, options) : now + trigger.everyMinutes * 60_000;
   const parsed = parseCron(trigger.expression);
-  return parsed.ok ? nextCronOccurrence(parsed.spec, now) : null;
+  if (!parsed.ok) return null;
+  return options ? nextCronIn(parsed.spec, now, options) : nextCronOccurrence(parsed.spec, now);
 }
 
 /** A timed trigger moved past a time it didn't run, without counting as having run. */
-function skipMissed(trigger: Exclude<PipelineTriggerConfig, { kind: "datasetVersion" }>, now: number): PipelineTriggerConfig {
+function skipMissed(trigger: TimedTriggerConfig, now: number): PipelineTriggerConfig {
   const next = nextTime(trigger, now);
   return next === null
     ? { ...trigger, enabled: false, lastMessage: "Stopped, this schedule never comes due again." }
@@ -143,7 +175,7 @@ function skipMissed(trigger: Exclude<PipelineTriggerConfig, { kind: "datasetVers
 
 /** The trigger after an attempt: a schedule moves to its next time, and the outcome is remembered. */
 function advance(trigger: PipelineTriggerConfig, now: number, message: string): PipelineTriggerConfig {
-  if (trigger.kind === "datasetVersion") return { ...trigger, lastTriggeredAt: now, lastMessage: message };
+  if (trigger.kind === "datasetVersion" || trigger.kind === "fileArrival") return { ...trigger, lastTriggeredAt: now, lastMessage: message };
   const next = nextTime(trigger, now);
   return next === null
     ? { ...trigger, lastTriggeredAt: now, enabled: false, lastMessage: `${message} This schedule never comes due again, so it is now off.` }
@@ -155,7 +187,13 @@ export function sameTarget(current: PipelineTriggerConfig | undefined, next: Pip
   if (!current || !current.enabled || current.kind !== next.kind) return false;
   // Values for the runs and the catch-up choice are part of what the person set: changed meanwhile, the bookkeeping backs off.
   if (stableStringify(current.parameterValues ?? {}) !== stableStringify(next.parameterValues ?? {})) return false;
+  if (current.kind === "fileArrival") {
+    const other = next as typeof current;
+    return current.folder === other.folder && (current.pattern ?? "") === (other.pattern ?? "") && (current.fileParameter ?? "") === (other.fileParameter ?? "");
+  }
   if (current.kind !== "datasetVersion" && current.catchUp !== (next as typeof current).catchUp) return false;
+  if (current.kind !== "datasetVersion" && (current.timeZone ?? "") !== ((next as typeof current).timeZone ?? "")) return false;
+  if (current.kind !== "datasetVersion" && stableStringify(current.calendar ?? null) !== stableStringify((next as typeof current).calendar ?? null)) return false;
   if (current.kind === "daily") return current.atMinutes === (next as typeof current).atMinutes;
   if (current.kind === "cron") return current.expression === (next as typeof current).expression;
   return current.kind === "interval" ? current.everyMinutes === (next as typeof current).everyMinutes : current.datasetId === (next as typeof current).datasetId;
@@ -174,6 +212,17 @@ export function realDeps(): SchedulerDeps {
     // run was starting: it only applies to the trigger it was working from.
     saveTrigger: async (definitionId, trigger) => {
       await setTrigger(definitionId, trigger, { onlyIf: (current) => sameTarget(current, trigger) });
+    },
+    listFiles: async (projectId, folder) => {
+      const parsed = parseFolderPath(folder);
+      if (!parsed.ok) return null;
+      try {
+        const access = await accessProjectFolder(projectId, { prompt: false });
+        if (!access.ok) return null;
+        return (await listFilesIn(access.root, parsed.segments)).map((name) => [...parsed.segments, name].join("/"));
+      } catch {
+        return null;
+      }
     },
     newestVersion: (projectId, datasetId) => {
       const dataset = useDatasetStore.getState().datasets[datasetId];

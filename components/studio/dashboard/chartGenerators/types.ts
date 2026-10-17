@@ -6,6 +6,8 @@ import type { TrendLineModel, ForecastModel } from "./shared/trend";
 import type { GeoScope } from "./shared/geo";
 import type { DisplayUnit, NumberFormatKind } from "./shared/format";
 import type { ConditionalFormatConfig } from "./shared/conditionalFormat";
+import type { SparklineKind } from "./shared/sparkline";
+import type { ErrorBarSpec } from "./shared/errorBars";
 
 export interface VisualChartConfig {
   scientific?: import('../types').MarksConfig['scientific'];
@@ -68,6 +70,19 @@ export interface VisualChartConfig {
   numberFormat?: NumberFormatKind;
   /** Matrix: add a Total row and column (default true). */
   showTotals?: boolean;
+  /** Matrix with a hierarchy: one column for all the levels (compact, the default), a column for each level with the item above its rows (outline), or with each item's subtotal under its rows (tabular). */
+  matrixLayout?: "compact" | "outline" | "tabular";
+  /** Outline and tabular: the names of the items above are written on every row, not only the first. */
+  repeatLabels?: boolean;
+  /** An empty row after each item of the top level. */
+  blankRows?: boolean;
+  /** Where the row that adds up an open item goes: above its rows (the default), under them (the tabular layout's default), or nowhere (the item is a heading). */
+  subtotals?: "top" | "bottom" | "off";
+  /** The look of the matrix: one of the styles of matrixStyles.ts. */
+  matrixStyle?: string;
+  /** Every other row (the default) and every other column are tinted. */
+  bandedRows?: boolean;
+  bandedColumns?: boolean;
   /** What each measure is called, by the key it has in the data, for captions. */
   measureLabels?: Record<string, string>;
   /** The data is a correlation matrix (r between each pair of fields), not a value per category. */
@@ -81,6 +96,14 @@ export interface VisualChartConfig {
   /** Trend line overlay for the first measure (line chart). */
   trendLine?: boolean;
   trendLineModel?: TrendLineModel;
+  /** Trend line: carry the fitted curve this many periods forward / backward, hold its intercept, and write its equation and R² on the chart. */
+  trendLineForward?: number;
+  trendLineBackward?: number;
+  trendLineIntercept?: number;
+  trendLineEquation?: boolean;
+  trendLineR2?: boolean;
+  /** Draw a trend line for every series of a line chart, not only the first. */
+  trendPerSeries?: boolean;
   /** Rolling-window mean overlay for the first measure; 0/undefined = off. */
   movingAverageWindow?: number;
   /** Forecast projection past the last point, ± confidence band; 0/undefined = off. */
@@ -89,6 +112,45 @@ export interface VisualChartConfig {
   forecastConfidence?: number;
   /** Cell background rule for table/matrix/highlight-table. */
   conditionalFormat?: ConditionalFormatConfig;
+  /** Maps: which mark layers are drawn on one map — symbols at places, flows between places, a density of points. */
+  mapLayers?: ("symbols" | "density" | "flows")[];
+  /** Shape map: the polygons to fill, as GeoJSON text, and which property of a shape holds the name that data rows are matched to. */
+  customGeoJson?: string;
+  shapeNameKey?: string;
+  /** Maps: a picture laid under the map, with the longitude and latitude of its corners [west, south, east, north]. */
+  mapBackground?: { url: string; bounds: [number, number, number, number]; opacity?: number };
+  /** Table/matrix: a mini chart at the end of each row, over the row's values. */
+  sparklines?: SparklineKind;
+  /** Error bars (or a band) on column, bar and line charts. */
+  errorBars?: ErrorBarSpec;
+  /** Line: what to do with a point that has no value — draw it as zero (the default), break the line there, or join the points either side. */
+  missingValues?: "zero" | "gap" | "connect";
+  /** Line: place points by their date on a continuous time axis rather than evenly, one per category. */
+  xAxisMode?: "categorical" | "continuous";
+  /** Cartesian: names made of levels ("East › Technology") are drawn as a grouped axis, the outer level once under its inner ones. */
+  axisLabelMode?: "flat" | "grouped";
+  /** The badge that counts empty values behind the chart; on unless set to false. */
+  showNullBadge?: boolean;
+  /** An outline round every mark. */
+  markBorder?: { color?: string; width: number };
+  /** A soft glow round every mark. */
+  markHalo?: { color?: string; radius: number };
+  /** Hide data labels once the visual is small; on unless set to false. */
+  autoHideLabels?: boolean;
+  /** The marks fade in one after another when the chart is drawn. */
+  animate?: boolean;
+  /** What triggers a pick on this page: a click (the default), pointing at a mark, or a command in its menu. */
+  actionTrigger?: "click" | "hover" | "menu";
+  /** Another visual is drawn in a small window when a mark is pointed at: the chart tells the page which mark (a "mark-hover" message). */
+  tooltipWidgetId?: string;
+  /** Table and matrix: the rules of cell formatting, read from the top (dashboard/cellRules.ts). */
+  cellRules?: import("../cellRules").CellRule[];
+  /** Line: points marked as standing out, with the reason, and the periods that have no data. */
+  anomalies?: { name: string; kind: "spike" | "dip" | "missing"; text: string }[];
+  /** The frame tells the page when the chart is drawn, and how long after it started that took (a performance recording is on). */
+  reportRender?: boolean;
+  /** The marks of another visual are picked and this one is told to highlight them: the marks that match stay as they are and the rest dim. */
+  highlight?: { field: string; values: (string | number)[] };
   /** Templated URL opened on mark click instead of cross-filtering, e.g. "https://example.com/{field}". */
   urlAction?: string;
   /** Scatter: color points by k-means cluster (over x/y) instead of a Color field; 0/undefined = off. */
@@ -113,6 +175,8 @@ export interface VisualChartConfig {
    *  the one currently shown — a click should drill down (emit "drilldown") instead of
    *  cross-filtering. Computed in CanvasWidget.tsx, which has the widget's shelves + drillPath. */
   drillDownEnabled?: boolean;
+  /** Matrix with a hierarchy: the field of each level from the one shown down, so a row opened under another picks by its own field. */
+  levelFields?: string[];
 }
 
 export interface ChartDataRow {

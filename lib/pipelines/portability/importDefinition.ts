@@ -13,6 +13,8 @@ import { getOperationAdapter } from "../adapters/registry";
 import { remapAssetSlots } from "../assets/references";
 import { getDefinition, listDefinitionsByProject, saveDraft } from "../definitions/revisionStore";
 import { operationLabel } from "../operations/operationInfo";
+import { extrasOf, nodeExtrasSchema } from "../nodeExtras";
+import { ANNOTATION_TEXT_MAX, GROUP_NAME_MAX, MAX_ANNOTATIONS, MAX_GROUPS, normalizeCanvas, type CanvasObjects } from "../canvasObjects";
 import { resolveRunParameters, validateParameterDefinitions } from "../parameters";
 import type { PipelineDefinition, PipelineEdge, PipelineNode, PipelineParameter } from "../types";
 import { PIPELINE_EXPORT_FORMAT, PIPELINE_EXPORT_VERSION } from "./exportDefinition";
@@ -35,6 +37,9 @@ const parameterSchema = z.object({
   min: z.number().finite().optional(),
   max: z.number().finite().optional(),
   integer: z.boolean().optional(),
+  order: z.number().int().min(0).max(1000).optional(),
+  group: z.string().max(60).optional(),
+  showWhen: z.object({ parameter: z.string().max(80), equals: z.union([z.string().max(1000), z.number().finite(), z.boolean()]) }).optional(),
 });
 
 const pipelineFileSchema = z.object({
@@ -51,6 +56,7 @@ const pipelineFileSchema = z.object({
         parameterBindings: z.record(z.string().max(200), z.string().max(80)).optional(),
         timeoutMs: z.number().int().min(1).max(86_400_000).optional(),
         retryPolicy: z.object({ maxAttempts: z.number().int().min(1).max(5), baseDelayMs: z.number().int().min(0).max(60_000).optional() }).optional(),
+        ...nodeExtrasSchema,
       }),
     )
     .min(1)
@@ -58,6 +64,12 @@ const pipelineFileSchema = z.object({
   edges: z.array(z.object({ sourceNodeId: idSchema, sourcePort: portSchema, targetNodeId: idSchema, targetPort: portSchema, kind: z.enum(["data", "control"]) })).max(1000),
   parameters: z.array(parameterSchema).max(100).optional(),
   layout: z.record(z.string(), z.object({ x: z.number().finite(), y: z.number().finite() })).optional(),
+  canvas: z
+    .object({
+      annotations: z.array(z.object({ id: idSchema, x: z.number().finite(), y: z.number().finite(), width: z.number().finite(), height: z.number().finite(), color: z.string().max(20), text: z.string().max(ANNOTATION_TEXT_MAX) })).max(MAX_ANNOTATIONS),
+      groups: z.array(z.object({ id: idSchema, name: z.string().max(GROUP_NAME_MAX), nodeIds: z.array(idSchema).max(200), collapsed: z.boolean().optional() })).max(MAX_GROUPS),
+    })
+    .optional(),
   references: z
     .array(z.object({ step: idSchema, field: z.string().max(300), assetId: z.string().max(200), assetType: z.string().max(60), name: z.string().max(300) }))
     .max(2000)
@@ -182,6 +194,7 @@ export function nodesFromFile(file: PipelineFile, projectId: string, notes: stri
       ...(n.parameterBindings && Object.keys(n.parameterBindings).length > 0 ? { parameterBindings: n.parameterBindings } : {}),
       ...(n.timeoutMs !== undefined ? { timeoutMs: n.timeoutMs } : {}),
       ...(n.retryPolicy !== undefined ? { retryPolicy: n.retryPolicy } : {}),
+      ...extrasOf(n),
       inputs: [],
       outputs: [],
     };
@@ -213,7 +226,7 @@ export async function importPipelineDefinition(
   let name = file.pipeline.name;
   for (let n = 1; existing.includes(name.trim().toLowerCase()); n++) name = `${file.pipeline.name} (imported${n > 1 ? ` ${n}` : ""})`;
 
-  const definition = await saveDraft({ projectId, definitionId: options.definitionId, name, nodes, edges, parameters, layout });
+  const definition = await saveDraft({ projectId, definitionId: options.definitionId, name, nodes, edges, parameters, layout, canvas: normalizeCanvas(file.canvas as Partial<CanvasObjects> | undefined, ids) });
 
   const missing: MissingReference[] = (file.references ?? [])
     .filter((ref) => !getAsset(options.remap?.assetIds.get(ref.assetId) ?? options.remap?.versionIds?.get(ref.assetId) ?? ref.assetId, projectId))

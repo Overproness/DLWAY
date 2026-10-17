@@ -22,6 +22,7 @@ export * from "./defs/annotations";
 export * from "./defs/media";
 export * from "./defs/geo";
 export * from "./defs/hdf5";
+export * from "./defs/spss";
 export * from "./defs/scientific";
 export * from "./defs/tensors";
 export * from "./defs/nifti";

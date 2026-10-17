@@ -1,13 +1,15 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Box, Brain, Database, Gauge, FileDown, Code2, ClipboardCheck, FolderDown, GitBranch, GitMerge, OctagonX, Layers, ListPlus, TableProperties, CloudDownload, LayoutDashboard, Package as PackageIcon, Plus, Repeat2, Shuffle, ShieldCheck, SlidersHorizontal, Sparkles, Target, Workflow } from "lucide-react";
+import { Star, Hourglass, Repeat, Variable, Box, Brain, Database, Gauge, FileDown, Code2, ClipboardCheck, FolderDown, GitBranch, GitMerge, OctagonX, Layers, ListPlus, TableProperties, CloudDownload, LayoutDashboard, Package as PackageIcon, Plus, Repeat2, Shuffle, ShieldCheck, SlidersHorizontal, Sparkles, Target, Workflow } from "lucide-react";
 import { classifyProjectAssets } from "@/lib/pipelines/assets/catalogue";
 import { listPrepFlowSources, type PrepFlowSourceInfo } from "@/lib/pipelines/assets/prepFlowSources";
 import { getProjectAssets, subscribeProject, type ProjectAsset, type ProjectAssetType } from "@/lib/project-store";
 import { isBrowserModelAsset } from "@/lib/ml/browserModels";
 import { describeRecipe, recipeSettingsOf } from "@/lib/ml/fineTuneRecipes";
 import { DiskModelsSection } from "./DiskModelsSection";
-import { STEP_PALETTE } from "@/lib/pipelines/operations/stepPalette";
+import { stepsFor, type StepView } from "@/lib/pipelines/operations/stepShelf";
+import { isFavourite } from "@/lib/library/shelf";
+import { useShelf } from "@/components/studio/library/useShelf";
 
 export const PIPELINE_ASSET_DRAG_MIME = "application/pipelines-asset-attach";
 export const PIPELINE_OPERATION_DRAG_MIME = "application/pipelines-operation-attach";
@@ -52,7 +54,7 @@ const TYPE_LABEL: Partial<Record<ProjectAssetType, string>> = {
   fineTuneRecipe: "Fine-tune recipe",
 };
 
-const STEP_ICON = { split: Shuffle, fit: SlidersHorizontal, apply: SlidersHorizontal, evaluate: Gauge, predict: Target, gate: ShieldCheck, package: PackageIcon, finetune: Repeat2, export: FileDown, code: Code2, report: LayoutDashboard, validate: ClipboardCheck, branch: GitBranch, merge: GitMerge, stop: OctagonX, save: FolderDown, nested: Layers, increment: ListPlus, table: TableProperties, download: CloudDownload } as const;
+const STEP_ICON = { split: Shuffle, fit: SlidersHorizontal, apply: SlidersHorizontal, evaluate: Gauge, predict: Target, gate: ShieldCheck, package: PackageIcon, finetune: Repeat2, export: FileDown, code: Code2, report: LayoutDashboard, validate: ClipboardCheck, branch: GitBranch, merge: GitMerge, stop: OctagonX, save: FolderDown, nested: Layers, increment: ListPlus, table: TableProperties, download: CloudDownload, variable: Variable, wait: Hourglass, loop: Repeat } as const;
 
 /** The second line of a row — the type, plus whatever tells same-named assets apart (every saved
  *  PrepFlow workflow is called "Untitled Workflow" until renamed, every recipe "<name> — recipe"). */
@@ -108,6 +110,9 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
  *  idiom, the current convention for "add existing work to a DAG editor" in this codebase. */
 export function AssetDragPanel({ projectId, onAddAsset, onAddOperation }: AssetDragPanelProps) {
   const [tab, setTab] = useState<Tab>("existing");
+  // The steps tab: all of them, the starred ones, or the last used
+  const library = useShelf(projectId);
+  const [stepView, setStepView] = useState<StepView>("all");
   // The editor stays open while the user works in other views (a new recipe or PrepFlow save must
   // show up here without leaving and re-entering it), so recompute on every project change.
   const [revision, setRevision] = useState(0);
@@ -190,14 +195,28 @@ export function AssetDragPanel({ projectId, onAddAsset, onAddOperation }: AssetD
           </>
         )}
 
+        {tab === "steps" && (
+          <div className="mb-1 flex gap-1 px-1" role="group" aria-label="Which steps">
+            {(["all", "favourites", "recent"] as StepView[]).map((view) => (
+              <button key={view} type="button" aria-pressed={stepView === view} className={`flex-1 rounded px-1.5 py-0.5 text-[10px] ${stepView === view ? "bg-primary/15 font-semibold text-foreground" : "text-muted-foreground hover:bg-muted/50"}`} onClick={() => setStepView(view)}>
+                {view === "all" ? "All" : view === "favourites" ? "★ Favourites" : "Recent"}
+              </button>
+            ))}
+          </div>
+        )}
+        {tab === "steps" && stepView !== "all" && stepsFor(library.shelf, stepView).length === 0 && (
+          <p className="p-2 text-xs text-muted-foreground">{stepView === "favourites" ? "Star a step to keep it here." : "Steps you add or drag onto the canvas show up here, the newest first."}</p>
+        )}
         {tab === "steps" &&
-          STEP_PALETTE.map((step) => {
+          stepsFor(library.shelf, stepView).map((step) => {
             const Icon = STEP_ICON[step.icon];
+            const starred = isFavourite(library.shelf, "step", step.operationId);
             return (
               <div
                 key={step.operationId}
                 draggable
                 onDragStart={(e) => {
+                  library.touch("step", step.operationId);
                   const payload: DraggedOperationPayload = { operationId: step.operationId };
                   e.dataTransfer.setData(PIPELINE_OPERATION_DRAG_MIME, JSON.stringify(payload));
                   e.dataTransfer.effectAllowed = "copy";
@@ -210,7 +229,16 @@ export function AssetDragPanel({ projectId, onAddAsset, onAddOperation }: AssetD
                   <p className="truncate text-xs">{step.label}</p>
                   <p className="text-[10px] leading-snug text-muted-foreground">{step.detail}</p>
                 </div>
-                {onAddOperation && <AddButton label={`Add the ${step.label} step to the pipeline`} onClick={() => onAddOperation({ operationId: step.operationId })} />}
+                <button
+                  type="button"
+                  className={`rounded p-1 hover:bg-muted ${starred ? "text-amber-500" : "text-muted-foreground/50"}`}
+                  aria-pressed={starred}
+                  aria-label={starred ? `Remove the ${step.label} step from favourites` : `Add the ${step.label} step to favourites`}
+                  onClick={() => library.toggleFavourite("step", step.operationId)}
+                >
+                  <Star className="h-3 w-3" fill={starred ? "currentColor" : "none"} />
+                </button>
+                {onAddOperation && <AddButton label={`Add the ${step.label} step to the pipeline`} onClick={() => { library.touch("step", step.operationId); onAddOperation({ operationId: step.operationId }); }} />}
               </div>
             );
           })}

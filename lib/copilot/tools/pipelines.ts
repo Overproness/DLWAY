@@ -9,6 +9,7 @@ import { getActiveProjectId, getProjectAssets } from "@/lib/project-store";
 import { operationLabel } from "@/lib/pipelines/operations/operationInfo";
 import { ASSET_NODE_TYPES } from "@/lib/pipelines/operations/nodeFromAsset";
 import { resolveRunParameters, validateParameterDefinitions } from "@/lib/pipelines/parameters";
+import { extrasOf } from "@/lib/pipelines/nodeExtras";
 import type { PipelineDefinition, PipelineEdge, PipelineNode, PipelineParameter, ValidateIssue } from "@/lib/pipelines/types";
 import { errorResult, okResult, type ToolModule } from "./tool-module";
 
@@ -460,6 +461,8 @@ export const pipelinesSaveDraftTool: ToolModule = {
         // A time limit a person set on the same step is kept (the Copilot can't set one).
         ...(before?.operationId === operationId && before.timeoutMs !== undefined ? { timeoutMs: before.timeoutMs } : {}),
         ...(before?.operationId === operationId && before.retryPolicy !== undefined ? { retryPolicy: before.retryPolicy } : {}),
+        // so are its notes, the steps it waits for, its failure handling and its breakpoint
+        ...(before ? extrasOf(before) : {}),
         inputs: [],
         outputs: [],
       });

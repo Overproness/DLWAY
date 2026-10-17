@@ -2,6 +2,7 @@
 // save/test/import handlers) and ConnectionsScreen.tsx (which renders it, design artboard 15b).
 
 import type { DatabaseConnectionPublic, DatabaseEngine, TableRef } from "@/lib/database/types";
+import { DEFAULT_PRIVACY, type PrivacyLevel } from "@/lib/governance/privacy";
 
 export type HttpAuthMode = "none" | "bearer" | "header" | "basic";
 export type VectorProvider = "qdrant" | "chroma" | "pinecone";
@@ -18,6 +19,8 @@ export interface DatabaseFormState {
   connectionString: string;
   ssl: boolean;
   adminMode: boolean;
+  /** Where data read from or written to it may go (lib/governance/privacy.ts). */
+  privacy: PrivacyLevel;
   account: string;
   warehouse: string;
   role: string;
@@ -74,6 +77,7 @@ export function initialDatabaseForm(engine: DatabaseEngine = "postgres"): Databa
     connectionString: "",
     ssl: engine === "redshift" || engine === "snowflake" || engine === "bigquery",
     adminMode: false,
+    privacy: DEFAULT_PRIVACY,
     account: "",
     warehouse: "",
     role: "",

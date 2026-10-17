@@ -5,8 +5,9 @@
 // applySortOrder pre-computes rather than emitting runtime stats logic.
 import type { ChartDataRow } from "../types";
 import { TEXT_DIM } from "./theme";
+import type { TrendModel } from "./trendFit";
 
-export type TrendLineModel = "linear" | "polynomial2" | "polynomial3" | "exponential" | "logarithmic";
+export type TrendLineModel = TrendModel;
 export type ForecastModel = "linear" | "exponential-smoothing" | "moving-average";
 
 function linearRegression(values: number[]): { slope: number; intercept: number } {

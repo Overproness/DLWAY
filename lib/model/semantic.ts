@@ -1,6 +1,6 @@
 // The semantic model as the rest of the app uses it: build it from a definition, run DAX against it (a formula, or a query with DEFINE / EVALUATE / ORDER BY), and run it as a member of a security role.
 
-import type { Cell, ModelDefinition, RoleDef } from "./types";
+import type { Cell, MeasureDef, ModelDefinition, RoleDef } from "./types";
 import { FilterCtx } from "./dax/context";
 import { Interp, type Env } from "./dax/interp";
 import { parseExpression, parseQuery } from "./dax/parser";
@@ -31,6 +31,15 @@ function resultOf(t: Tbl): QueryResult {
     rows,
     objects: () => rows.map((r) => Object.fromEntries(columns.map((c, i) => [c.name, c.type === "date" && typeof r[i] === "number" ? isoText(r[i] as number) : r[i]]))),
   };
+}
+
+/** A KPI's status for a value against its target: the ratio and 1 (good), 0 (so-so) or -1 (bad) from the two thresholds; for a measure where lower is better (costs, returns) the status turns around. */
+export function kpiStatusOf(kpi: NonNullable<MeasureDef["kpi"]>, value: Cell, target: Cell): { ratio: number | null; status: -1 | 0 | 1 | null } {
+  const ratio = typeof value === "number" && typeof target === "number" && target !== 0 ? value / target : null;
+  if (ratio === null) return { ratio, status: null };
+  const [bad, good] = kpi.thresholds ?? [0.75, 0.95];
+  const score = ratio < bad ? -1 : ratio < good ? 0 : 1;
+  return { ratio, status: (kpi.direction === "lower-better" ? -score : score) as -1 | 0 | 1 };
 }
 
 export interface Session {
@@ -181,12 +190,7 @@ export class SemanticModel {
     const k = m.def.kpi;
     const value = this.scalar(`[${m.name}]`, session);
     const target = k.goalExpression ? this.scalar(k.goalExpression, session) : k.target ? this.scalar(`[${k.target}]`, session) : null;
-    const ratio = typeof value === "number" && typeof target === "number" && target !== 0 ? value / target : null;
-    if (ratio === null) return { value, target, ratio, status: null };
-    const [bad, good] = k.thresholds ?? [0.75, 0.95];
-    const score = ratio < bad ? -1 : ratio < good ? 0 : 1;
-    // For a measure where lower is better (costs, returns) the status turns around.
-    return { value, target, ratio, status: (k.direction === "lower-better" ? -score : score) as -1 | 0 | 1 };
+    return { value, target, ...kpiStatusOf(k, value, target) };
   }
 
   /** What dropping a column on a visual's values well makes: the aggregation and the measure it is, or null when it makes nothing (a key, text, or a model that discourages implicit measures). */

@@ -31,6 +31,8 @@ export interface BuildPageInput {
   metadata?: Record<string, unknown>;
   corrections?: SignatureCorrections;
   name?: string;
+  /** What the web app shows (an app description). Absent: the starting page for the model. */
+  app?: unknown;
   /** Reads the runtime's files. Defaults to fetching them from the Studio's own origin. */
   readRuntime?: ReadRuntimeFile;
   /** The TF.js to run the sample inputs with. Defaults to loading TF.js. */
@@ -42,6 +44,6 @@ export async function buildSingleFilePage(input: BuildPageInput): Promise<Single
   if (findings.some((f) => f.severity === "blocking")) throw new PageNotBuildable(findings);
   const runtime = await loadRuntimeFiles(input.readRuntime);
   const tf = input.tf ?? ((await import("@tensorflow/tfjs")) as Tf);
-  const bundle = await buildBundle({ artifact: input.artifact, signature, name: input.name, runtime }, tf);
+  const bundle = await buildBundle({ artifact: input.artifact, signature, name: input.name, app: input.app, runtime }, tf);
   return { html: singleFileHtml(bundle.name, bundle.files), bundle, findings };
 }

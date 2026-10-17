@@ -14,6 +14,8 @@ export function compareCellValues(a: CellValue, b: CellValue): number {
 export function matchesPredicate(cell: CellValue, predicate: GridPredicate): boolean {
   const { op, value } = predicate;
   switch (op) {
+    case "in":
+      return cell === null || cell === "" ? !!predicate.includeBlank : (predicate.values ?? []).some((v) => String(v) === String(cell));
     case "isNull":
       return cell === null;
     case "notNull":

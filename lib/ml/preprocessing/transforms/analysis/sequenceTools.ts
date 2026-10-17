@@ -173,4 +173,128 @@ stateless({
     return { df: out, diagnostics: [`${total} session${total === 1 ? "" : "s"} for ${byUser.size} ${users.length ? "user" : "stream"}${byUser.size === 1 ? "" : "s"}`] };
   },
 });
+stateless({
+  id: "event-windows",
+  name: "Time Windows",
+  description: "Count and total events in windows of time. A tumbling window is the next bucket after the last (every 10 minutes); a hopping window is longer than its step (the last 10 minutes, every 5), so an event falls in more than one window. One row per window, per key if keys are given.",
+  paramsSchema: {
+    properties: {
+      timeColumn: { type: "columns", label: "When", columnRole: "input", minColumns: 1, maxColumns: 1 },
+      keyColumns: { type: "columns", label: "Windows for each (optional)", columnRole: "input", minColumns: 0, maxColumns: 4 },
+      kind: { type: "select", label: "Windows", enum: ["tumbling", "hopping"], default: "tumbling", options: [{ value: "tumbling", label: "Tumbling", hint: "Each event is in one window" }, { value: "hopping", label: "Hopping", hint: "Windows overlap: each event is in size ÷ step of them" }] },
+      size: { type: "number", label: "Window length", default: 10 },
+      hop: { type: "number", label: "A new window starts every", default: 5, visibleWhen: { field: "kind", in: ["hopping"] } },
+      unit: { type: "select", label: "Lengths and numeric times are in", enum: ["seconds", "minutes", "hours", "days"], default: "minutes", options: [{ value: "seconds", label: "Seconds" }, { value: "minutes", label: "Minutes" }, { value: "hours", label: "Hours" }, { value: "days", label: "Days" }] },
+      valueColumns: { type: "columns", label: "Also total these (optional)", columnRole: "input", minColumns: 0, acceptedColumnTypes: ["float64", "int64"] },
+      functions: { type: "multiselect", label: "Of each, give", enum: ["sum", "avg", "min", "max"], default: ["sum"] },
+      empty: { type: "select", label: "Windows with no events", enum: ["omit", "zero"], default: "omit", options: [{ value: "omit", label: "Leave out" }, { value: "zero", label: "Show with a count of 0" }] },
+    },
+  },
+  validateParams: (p) => {
+    if (!names(p.timeColumn).length) return "Pick the column that says when.";
+    if (!(num(p.size, 10) > 0)) return "The window length has to be above 0.";
+    if (text(p.kind, "tumbling") === "hopping" && !(num(p.hop, 5) > 0)) return "The step has to be above 0.";
+    return null;
+  },
+  transform(df, p) {
+    const unit = text(p.unit, "minutes");
+    const perUnit = unit === "seconds" ? 1 : unit === "hours" ? 3600 : unit === "days" ? 86400 : 60;
+    const hopping = text(p.kind, "tumbling") === "hopping";
+    const size = num(p.size, 10) * perUnit;
+    const hop = hopping ? num(p.hop, 5) * perUnit : size;
+    if (!(size > 0) || !(hop > 0)) throw new Error("The window length and the step have to be above 0.");
+    if (size / hop > 5000) throw new Error("The window is more than 5,000 times longer than its step: an event would fall in too many windows. Use a longer step.");
+    const timeCol = find(df, names(p.timeColumn)[0]);
+    // seconds for a date or date-time; a plain number is in the unit chosen (milliseconds for a database date column)
+    let calendar = timeCol.type === "datetime";
+    const seconds: (number | null)[] = timeCol.values.map((v) => {
+      if (v === null || v === "") return null;
+      if (typeof v === "number") return timeCol.type === "datetime" ? v / 1000 : v * perUnit;
+      const ms = toMs(v);
+      if (ms !== null) {
+        calendar = true;
+        return ms / 1000;
+      }
+      const n = toNumber(v);
+      return n === null ? null : n * perUnit;
+    });
+    const keys = names(p.keyColumns).map((n) => find(df, n));
+    const valueCols = names(p.valueColumns).map((n) => find(df, n));
+    const fns = (Array.isArray(p.functions) ? (p.functions as string[]) : ["sum"]).filter((f) => ["sum", "avg", "min", "max"].includes(f));
+    // each window is kept by its start, in whole steps from the origin of time (so windows of different keys line up)
+    interface Acc { key: CellValue[]; start: number; count: number; sum: number[]; n: number[]; min: number[]; max: number[] }
+    const windows = new Map<string, Acc>();
+    const fresh = (key: CellValue[], start: number): Acc => ({ key, start, count: 0, sum: valueCols.map(() => 0), n: valueCols.map(() => 0), min: valueCols.map(() => Infinity), max: valueCols.map(() => -Infinity) });
+    const keyText = (key: CellValue[], start: number): string => `${JSON.stringify(key)}|${start}`;
+    let first = Infinity;
+    let last = -Infinity;
+    const keyRows = new Map<string, CellValue[]>();
+    for (let i = 0; i < df.rowCount; i++) {
+      const t = seconds[i];
+      if (t === null) continue;
+      const key = keys.map((k) => k.values[i]);
+      keyRows.set(JSON.stringify(key), key);
+      first = Math.min(first, t);
+      last = Math.max(last, t);
+      // the windows [k·hop, k·hop + size) that hold t
+      for (let k = Math.floor((t - size) / hop) + 1; k <= Math.floor(t / hop); k++) {
+        const start = k * hop;
+        if (!(start <= t && t < start + size)) continue;
+        const id = keyText(key, start);
+        let acc = windows.get(id);
+        if (!acc) {
+          acc = fresh(key, start);
+          windows.set(id, acc);
+        }
+        acc.count++;
+        valueCols.forEach((c, vi) => {
+          const v = c.values[i];
+          const x = typeof v === "number" ? v : v === null || v === "" ? null : toNumber(v);
+          if (x === null || x === undefined || Number.isNaN(x)) return;
+          acc!.sum[vi] += x;
+          acc!.n[vi]++;
+          acc!.min[vi] = Math.min(acc!.min[vi], x);
+          acc!.max[vi] = Math.max(acc!.max[vi], x);
+        });
+      }
+    }
+    if (text(p.empty, "omit") === "zero" && windows.size > 0) {
+      for (const key of keyRows.values()) {
+        for (let k = Math.floor((first - size) / hop) + 1; k <= Math.floor(last / hop); k++) {
+          const start = k * hop;
+          const id = keyText(key, start);
+          if (!windows.has(id)) windows.set(id, fresh(key, start));
+        }
+      }
+    }
+    const rows = [...windows.values()].sort((a, b) => {
+      for (let i = 0; i < keys.length; i++) {
+        const x = a.key[i];
+        const y = b.key[i];
+        if (x !== y) return String(x ?? "") < String(y ?? "") ? -1 : 1;
+      }
+      return a.start - b.start;
+    });
+    const label = (s: number): CellValue => (calendar ? new Date(s * 1000).toISOString().replace("T", " ").slice(0, 19) : Math.round((s / perUnit) * 1e9) / 1e9);
+    const out = [
+      ...keys.map((k, ki) => column(k.name, k.type, rows.map((r) => r.key[ki]))),
+      column("window_start", calendar ? "string" : "float64", rows.map((r) => label(r.start))),
+      column("window_end", calendar ? "string" : "float64", rows.map((r) => label(r.start + size))),
+      column("events", "int64", rows.map((r) => r.count)),
+    ];
+    valueCols.forEach((c, vi) => {
+      for (const fn of fns) {
+        out.push(
+          column(
+            `${c.name}_${fn}`,
+            "float64",
+            rows.map((r) => (r.n[vi] === 0 ? null : fn === "sum" ? r.sum[vi] : fn === "avg" ? r.sum[vi] / r.n[vi] : fn === "min" ? r.min[vi] : r.max[vi])),
+          ),
+        );
+      }
+    });
+    return { df: table(out), diagnostics: [`${rows.length} window${rows.length === 1 ? "" : "s"} of ${num(p.size, 10)} ${unit}${hopping ? `, a new one every ${num(p.hop, 5)}` : ""}`] };
+  },
+});
+
 void isNumeric;

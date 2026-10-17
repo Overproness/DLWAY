@@ -2,7 +2,7 @@
 // series (fixtures/mlData.ts makes them from a seed).
 import { describe, expect } from "vitest";
 import { runOnFrame, step } from "./harness/recipe";
-import { gap, near, ok } from "./harness/parity";
+import { near, ok } from "./harness/parity";
 import { arSeries, irregularSeries, mulberry32, seasonalSeries, stepSeries } from "./fixtures/mlData";
 import reference from "./fixtures/timeSeriesReference.json";
 import { classicalDecompose, difference, pacf, acf, stl, pelt, binarySegmentation } from "../../lib/ml/timeSeries";
@@ -229,4 +229,4 @@ describe("P11 Stage C — time series", () => {
 });
 
 const derive = (outputName: string, formulaExpression: string) => step("derive-column", { outputName, formulaExpression });
-void gap;
+

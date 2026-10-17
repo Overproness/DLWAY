@@ -106,15 +106,12 @@ await smoke.run(async () => {
 
   // ── Deploy: Deployment opens with the model chosen ────────────────────────
   await page.getByRole('button', { name: 'Fine-Tune', exact: true }).click();
-  await page.getByRole('button', { name: 'Use in Deployment', exact: true }).click();
-  await page.getByRole('heading', { name: /Deployment/ }).first().waitFor({ timeout: 30000 }).catch(() => {});
-  await page.getByText('Modality', { exact: true }).waitFor({ timeout: 30000 });
-  await page.getByText('handoff-net-tuned', { exact: false }).first().waitFor({ timeout: 15000 });
-  const opened = await page.locator('main, body').first().innerText();
-  expectThat(/handoff-net-tuned/.test(opened), 'Deployment should show the tuned model.');
+  await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+  await page.getByRole('tab', { name: 'Inputs and outputs' }).waitFor({ timeout: 60000 });
+  expectThat((await page.getByLabel('Deployment name').inputValue()) === 'handoff-net-tuned', 'Deployment should open on a deployment of the tuned model.');
 
   // ── The design link on a trained model in Deployment ──────────────────────
-  await page.getByText('Open its design', { exact: false }).first().waitFor({ timeout: 10000 });
+  await page.locator('button:visible', { hasText: 'Open its design' }).first().waitFor({ timeout: 10000 });
 
   // ── Reload: the way back to the design survives it ────────────────────────
   await page.waitForTimeout(1200);

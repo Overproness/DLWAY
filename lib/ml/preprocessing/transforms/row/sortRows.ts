@@ -12,6 +12,13 @@ function compareValues(a: CellValue, b: CellValue): number {
   return String(a).localeCompare(String(b));
 }
 
+/** The place of a value in a custom order, or Infinity when it is not in the list. */
+function rankIn(order: readonly string[] | undefined, value: CellValue): number {
+  if (!order || order.length === 0 || value == null) return Infinity;
+  const at = order.findIndex((o) => o.trim().toLowerCase() === String(value).trim().toLowerCase());
+  return at < 0 ? Infinity : at;
+}
+
 const sortRows: Transform<Params, State> = {
   id: "sort-rows",
   name: "Sort Rows",
@@ -44,7 +51,16 @@ const sortRows: Transform<Params, State> = {
       for (const key of keys) {
         const col = colByName.get(key.column);
         if (!col) continue;
-        const cmp = compareValues(col.values[ia], col.values[ib]);
+        const a = col.values[ia];
+        const b = col.values[ib];
+        // A value in the custom order goes before one that is not; two values in it go by their place in it.
+        let cmp = 0;
+        if (key.order && key.order.length > 0 && a != null && b != null) {
+          const ra = rankIn(key.order, a);
+          const rb = rankIn(key.order, b);
+          if (ra !== rb) cmp = ra === Infinity ? 1 : rb === Infinity ? -1 : ra - rb;
+        }
+        if (cmp === 0) cmp = compareValues(a, b);
         if (cmp !== 0) return key.direction === "desc" ? -cmp : cmp;
       }
       return 0;

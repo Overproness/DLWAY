@@ -14,6 +14,7 @@ import { deleteRuns, queryRunsByProject } from "../runs/store";
 import { clearResultCache } from "../runtime/resultCache";
 import { resolveAssetBinding } from "../assets/resolveAssetBinding";
 import { normalizeParameters, validateParameterDefinitions } from "../parameters";
+import { normalizeCanvas, type CanvasObjects } from "../canvasObjects";
 import type { AssetSnapshot, CapabilityName, PipelineDefinition, PipelineDraft, PipelineEdge, PipelineNode, PipelineParameter, PipelineRevision, PipelineTriggerConfig } from "../types";
 
 function newId(prefix: string): string {
@@ -43,6 +44,8 @@ export interface SaveDraftInput {
   edges: PipelineEdge[];
   parameters?: PipelineParameter[];
   layout: Record<string, { x: number; y: number }>;
+  /** Annotations and groups on the canvas. */
+  canvas?: CanvasObjects;
   /** What the pipeline is for. Left as it is when omitted; an empty string clears it. */
   description?: string;
   /** Labels for finding it. Left as they are when omitted; an empty list clears them. */
@@ -113,11 +116,13 @@ async function saveDraftNow(input: SaveDraftInput): Promise<PipelineDefinition> 
 
   // A draft may hold parameter definitions that aren't valid yet (the editor is mid-edit); publishing is what insists.
   const parameters = normalizeParameters(input.parameters);
+  const canvas = normalizeCanvas(input.canvas, input.nodes.map((n) => n.id));
   const draft: PipelineDraft = {
     nodes: input.nodes,
     edges: input.edges,
     ...(parameters ? { parameters } : {}),
     layout: input.layout,
+    ...(canvas.annotations.length > 0 || canvas.groups.length > 0 ? { canvas } : {}),
     contentHash: await computeGraphHash(input.nodes, input.edges, parameters),
     savedAt: now,
   };
@@ -341,7 +346,7 @@ export async function duplicateDefinition(definitionId: string, name: string): P
   const nodes = source.draft?.nodes ?? revision?.nodes;
   const edges = source.draft?.edges ?? revision?.edges;
   if (!nodes || !edges) return undefined;
-  return saveDraft({ projectId: source.projectId, name, nodes: structuredClone(nodes), edges: structuredClone(edges), parameters: source.draft?.parameters ?? revision?.parameterSchema, layout: { ...(source.draft?.layout ?? {}) } });
+  return saveDraft({ projectId: source.projectId, name, nodes: structuredClone(nodes), edges: structuredClone(edges), parameters: source.draft?.parameters ?? revision?.parameterSchema, layout: { ...(source.draft?.layout ?? {}) }, canvas: source.draft?.canvas ? structuredClone(source.draft.canvas) : undefined });
 }
 
 /** Deletes a pipeline with its revisions and run history. What its runs produced — datasets, models,

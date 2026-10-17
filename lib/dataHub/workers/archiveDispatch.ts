@@ -1,5 +1,6 @@
 import { extractZip, extractGzip } from "../parse/archive";
 import { readTar } from "../parse/tar";
+import { MAX_ARCHIVE_TOTAL_BYTES } from "../parse/archive";
 import type { ArchiveEntryResult } from "./protocol";
 
 /** Pure dispatch table — the worker entry is just a thin postMessage wrapper around this.
@@ -25,6 +26,12 @@ export async function dispatchArchiveExtract(
   if (formatId === "tar") {
     signal?.throwIfAborted();
     const entries = readTar(buffer).map((e) => ({ path: e.name, data: e.data }));
+    return { kind: "archive", entries };
+  }
+  if (formatId === "sevenzip") {
+    signal?.throwIfAborted();
+    const { readSevenZip } = await import("../parse/sevenZip");
+    const entries = readSevenZip(buffer, { maxBytes: MAX_ARCHIVE_TOTAL_BYTES }).filter((e) => !e.isDirectory).map((e) => ({ path: e.path, data: e.data }));
     return { kind: "archive", entries };
   }
   throw new Error(`Unsupported format for archive worker: "${formatId}"`);

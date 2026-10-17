@@ -5,6 +5,7 @@ import { Pencil } from "lucide-react";
 import type { CompileStepsResult } from "@/lib/dataHub/transform/compileSql";
 import type { CompilePandasResult } from "@/lib/dataHub/transform/codegen/pandas";
 import type { EngineHandle, EngineQueryResult } from "@/lib/dataHub/engine/types";
+import { explainQuery, planLines } from "@/lib/dataHub/engine/plan";
 import { parseSqlToSteps, type ParsedStepSpec, type JoinDatasetResolver } from "@/lib/dataHub/transform/parseSqlToSteps";
 import { cn } from "@/lib/utils";
 import { Callout, HubButton } from "../ui/hub";
@@ -80,6 +81,23 @@ export function CodeDrawer({
     }
   };
 
+  const showPlan = async () => {
+    if (!shownSql.trim()) return;
+    setRunning(true);
+    setConvertError(null);
+    const ranSql = shownSql;
+    try {
+      // the query is run once to measure each operator
+      const plan = await explainQuery(engine, ranSql, { analyze: true });
+      setResult({ columns: [{ name: "plan", type: "Utf8" }], rowCount: planLines(plan).length, rows: planLines(plan).map((line) => [line]) });
+    } catch (err) {
+      setResult({ error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setResultSql(ranSql);
+      setRunning(false);
+    }
+  };
+
   const parse = () => {
     const parsed = parseSqlToSteps(shownSql, resolveDatasetIdByName);
     if ("error" in parsed) {
@@ -132,6 +150,9 @@ export function CodeDrawer({
             <div className="flex flex-wrap items-center gap-1.5">
               <HubButton variant="solid" size="sm" busy={running} disabled={running} onClick={() => void runSql()}>
                 ▶ Run
+              </HubButton>
+              <HubButton variant="outline" size="sm" disabled={running} title="Run the query once and show the plan the engine used: each operator with its rows and the time it took" onClick={() => void showPlan()}>
+                Plan
               </HubButton>
               <HubButton
                 variant="outline"

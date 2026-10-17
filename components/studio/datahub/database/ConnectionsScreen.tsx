@@ -20,7 +20,9 @@ import { Callout, CenterMessage, Dot, FieldLabel, HubButton, HubScreen, HubTopBa
 import { formatCompact, formatRelativeTime } from "../ui/format";
 import { ENGINE_ORDER, engineMeta } from "./engineMeta";
 import { WritePolicyDialog, type WriteLogRow } from "./WritePolicyDialog";
+import { SqlPanel, type SqlRequestBody, type SqlResponse } from "./SqlPanel";
 import { canWriteTo, WRITE_MODE_INFO, type WritePolicy } from "@/lib/database/write/policy";
+import { DEFAULT_PRIVACY, PRIVACY_INFO, PRIVACY_LEVELS, parsePrivacy, type PrivacyLevel } from "@/lib/governance/privacy";
 
 const LATENCY_HINT = "Round trip from the DLWAY server to your database during the last test, not from this browser.";
 import { connectionSummary, connectionTableCount, initialDatabaseForm, tableDisplayName, type DatabaseFormState, type HttpAuthMode, type VectorProvider } from "./connectionForm";
@@ -58,6 +60,12 @@ export interface ConnectionsScreenProps {
   onOpenDataset: (datasetId: string) => void;
   /** Saves how pipelines may write to a connection (off until turned on). */
   onSaveWritePolicy: (connectionId: string, policy: WritePolicy) => Promise<void>;
+  /** Runs a native SQL query on a connection (one read statement; the server checks it). */
+  onRunSql: (connectionId: string, body: SqlRequestBody) => Promise<SqlResponse>;
+  /** Keeps the rows of a query as a dataset; gives its id. */
+  onSaveQueryAsDataset: (connectionId: string, name: string, headers: string[], rows: (string | number)[][]) => Promise<string | null>;
+  /** Sets where a connection's data may go (Public, Organizational, Private). */
+  onSaveConnectionPrivacy: (connectionId: string, privacy: PrivacyLevel) => Promise<void>;
   /** What pipelines have done to a connection, newest first. */
   onLoadWrites: (connectionId: string) => Promise<WriteLogRow[]>;
 }
@@ -77,6 +85,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
   const [sqlAuth, setSqlAuth] = useState<"password" | "connectionString">("password");
   const [imported, setImported] = useState<{ key: string; datasetId: string } | null>(null);
   const [writesFor, setWritesFor] = useState<string | null>(null);
+  const [sqlOpen, setSqlOpen] = useState(false);
 
   const update = <K extends keyof DatabaseFormState>(key: K, value: DatabaseFormState[K]) => setForm((prev) => ({ ...prev, [key]: value }));
   const input = (key: keyof DatabaseFormState, placeholder?: string, type = "text") => (
@@ -265,6 +274,15 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
 
             <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-[13px] overflow-y-auto px-1">
               <Field label="name">{input("name", `${formMeta.label} connection`)}</Field>
+              <Field label="privacy level">
+                <select value={form.privacy} onChange={(e) => update("privacy", e.target.value as PrivacyLevel)} title={PRIVACY_INFO[form.privacy].description} className={cn(hubInputClass, "bg-background")}>
+                  {PRIVACY_LEVELS.map((l) => (
+                    <option key={l} value={l}>
+                      {PRIVACY_INFO[l].label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
 
               {SQL_ENGINES.has(form.engine) && form.engine !== "snowflake" && (
                 <div className="flex gap-[9px]">
@@ -449,7 +467,10 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
               <div className="flex flex-col gap-1.5">
                 <FieldLabel>import mode</FieldLabel>
                 <div className="flex gap-[5px]">
-                  <Pill size="sm" active={importMode === "live"} onClick={() => setImportMode("live")}>
+                  <Pill size="sm" active={sqlOpen} onClick={() => setSqlOpen((v) => !v)}>
+                SQL
+              </Pill>
+              <Pill size="sm" active={importMode === "live"} onClick={() => setImportMode("live")}>
                     live · streams from source                  </Pill>
                   <Pill size="sm" active={importMode === "snapshot"} onClick={() => setImportMode("snapshot")}>
                     snapshot
@@ -485,6 +506,21 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                 <span className="truncate font-mono text-[10.5px] text-muted-foreground">{connectionSummary(browsing)}</span>
               </span>
               <Spacer />
+              <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground" title={PRIVACY_INFO[parsePrivacy(browsing.config?.privacy) ?? DEFAULT_PRIVACY].description}>
+                privacy
+                <select
+                  aria-label="Privacy level of this connection"
+                  value={parsePrivacy(browsing.config?.privacy) ?? DEFAULT_PRIVACY}
+                  onChange={(e) => void props.onSaveConnectionPrivacy(browsing.id, e.target.value as PrivacyLevel)}
+                  className="rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
+                >
+                  {PRIVACY_LEVELS.map((l) => (
+                    <option key={l} value={l}>
+                      {PRIVACY_INFO[l].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <Pill size="sm" active={importMode === "live"} onClick={() => setImportMode("live")}>
                 live              </Pill>
               <Pill size="sm" active={importMode === "snapshot"} onClick={() => setImportMode("snapshot")}>
@@ -556,7 +592,16 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
                 </div>
 
                 <div className="flex min-w-0 flex-1 flex-col">
-                  {!props.selectedTable ? (
+                  {sqlOpen ? (
+                    <SqlPanel
+                      connection={browsing}
+                      table={props.selectedTable?.ref ?? null}
+                      columns={props.preview?.columns ?? null}
+                      onRun={(body) => props.onRunSql(browsing.id, body)}
+                      onSaveAsDataset={(name, headers, rows) => props.onSaveQueryAsDataset(browsing.id, name, headers, rows)}
+                      onOpenDataset={props.onOpenDataset}
+                    />
+                  ) : !props.selectedTable ? (
                     <CenterMessage>Pick a table to preview its rows.</CenterMessage>
                   ) : (
                     <>

@@ -1,4 +1,5 @@
 // dashboard/FieldList.tsx
+import { useState } from "react";
 import { GripVertical, ArrowLeftRight, FunctionSquare, Plus } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -6,6 +7,7 @@ import type { CalculatedField, Field } from "./types";
 import { calculatedFieldColumnId } from "./calculatedFields";
 import { CalculatedFieldEditor } from "./CalculatedFieldEditor";
 import { BinFieldButton } from "./BinFieldButton";
+import { GroupMembersButton } from "./GroupMembersButton";
 import { ROWS_FIELD_ID } from "./aggFns";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { quickMeasuresForField } from "@/lib/formula/datasetMeasures";
@@ -23,6 +25,8 @@ interface FieldListProps {
   onDeleteCalculatedField?: (id: string) => void;
   /** Keeps a bin on the dataset (every dashboard and Profile see it). Returns false when it cannot (the name is taken), and the bin is then made on this dashboard only. */
   onSaveBinField?: (field: Field, name: string, definition: { size: number; start: number | null; style: "auto" | "range" | "to" | "start" }) => boolean;
+  /** The ids of the fields no visual, filter or calculation of the dashboard uses; the list can leave them out. */
+  unusedIds?: ReadonlySet<string>;
 }
 
 export function FieldList({
@@ -36,8 +40,15 @@ export function FieldList({
   canSaveOnDataset,
   onDeleteCalculatedField,
   onSaveBinField,
+  unusedIds,
 }: FieldListProps) {
+  const [hideUnused, setHideUnused] = useState(false);
   const canCreateCalc = !!onSaveCalculatedField;
+  const unusedCount = unusedIds?.size ?? 0;
+  if (hideUnused && unusedIds && unusedIds.size > 0) {
+    dimensions = dimensions.filter((f) => !unusedIds.has(f.id));
+    measures = measures.filter((f) => !unusedIds.has(f.id));
+  }
   // "Number of rows" is the dashboard's own count, not a column a formula can read.
   const allFields = [...dimensions, ...measures].filter((f) => f.id !== ROWS_FIELD_ID);
   const findCalc = (field: Field): CalculatedField | undefined =>
@@ -65,6 +76,9 @@ export function FieldList({
         <span className="truncate flex-1">{field.name}</span>
         {onSaveCalculatedField && !calc && field.type === "measure" && field.id !== ROWS_FIELD_ID && (
           <BinFieldButton field={field} sampleRows={sampleRows} onCreate={(name, expression, definition) => { if (!onSaveBinField?.(field, name, definition)) onSaveCalculatedField(undefined, name, expression, "dimension"); }} />
+        )}
+        {onSaveCalculatedField && !calc && field.type === "dimension" && (
+          <GroupMembersButton field={field} sampleRows={sampleRows} onCreate={(name, expression) => onSaveCalculatedField(undefined, name, expression, "dimension")} />
         )}
         {onToggleType && !calc && field.id !== ROWS_FIELD_ID && (
           <Tooltip>
@@ -148,6 +162,11 @@ export function FieldList({
           />
         )}
       </div>
+      {unusedCount > 0 && (
+        <label className="flex shrink-0 items-center gap-1.5 border-b border-studio-border px-3 py-1 text-[10px] text-muted-foreground" title="Leave out the fields that no visual, filter or calculation of this dashboard uses">
+          <input type="checkbox" checked={hideUnused} onChange={(e) => setHideUnused(e.target.checked)} /> Hide {unusedCount} unused field{unusedCount === 1 ? "" : "s"}
+        </label>
+      )}
       <ScrollArea className="flex-1 p-2">
         <div className="mb-4">
           <div className="text-[10px] font-semibold uppercase text-muted-foreground/60 tracking-wider px-2 mb-2">

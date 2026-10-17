@@ -1,7 +1,7 @@
 // A dashboard on screen, without the screen: widgets, slicers, filters, parameters and a dataset, and the numbers each widget draws from them, worked out by the dashboard's own data layer (effectiveConditionsFor →
 // computeWidgetChartData). The P13 and P14 suites use it to hold GlobalMart Mini's golden numbers against what a visual, a slicer or a pivot gives.
 import { computeWidgetChartData, effectiveConditionsFor } from "../../../components/studio/dashboard/chartData";
-import { createShelfState, DEFAULT_MARKS, type AggFn, type CalculatedField, type CrossFilterState, type DashboardParameter, type DashboardWidget, type Field, type FilterCondition } from "../../../components/studio/dashboard/types";
+import { createShelfState, DEFAULT_MARKS, type AggFn, type CalculatedField, type CrossFilterState, type DashboardParameter, type DashboardWidget, type Field, type FilterCondition, type InteractionMode } from "../../../components/studio/dashboard/types";
 import type { ChartDataRow } from "../../../components/studio/dashboard/chartGenerators/types";
 import type { DataFrame } from "../../../lib/ml/preprocessing/types";
 
@@ -25,15 +25,19 @@ export interface Scene {
   widgets?: DashboardWidget[];
   page?: FilterCondition[];
   crossFilter?: CrossFilterState | null;
+  /** What a picked mark does to the other visuals on the page (the default is to filter them). */
+  interactionMode?: InteractionMode;
   global?: FilterCondition[];
   parameters?: DashboardParameter[];
   calcs?: CalculatedField[];
 }
 export const datasetCache = () => ({ d1: { id: "d1", name: "d1", headers: Object.keys(dataset.records[0] ?? {}), records: dataset.records } as never });
 export const conditionsOf = (target: DashboardWidget, scene: Scene): FilterCondition[] =>
-  effectiveConditionsFor(target, { page: { filterConditions: scene.page ?? [], crossFilter: scene.crossFilter ?? null }, globalFilters: scene.global ?? [], widgets: scene.widgets ?? [target], datasetCache: datasetCache() });
-export const chart = (target: DashboardWidget, scene: Scene = {}): ChartDataRow[] =>
-  computeWidgetChartData(target, { parameters: scene.parameters ?? [], sources: [], datasetCache: datasetCache(), aggregateCache: {}, calculatedFields: scene.calcs ?? [], conditionsFor: (w) => conditionsOf(w, scene) }).chartData as ChartDataRow[];
+  effectiveConditionsFor(target, { page: { filterConditions: scene.page ?? [], crossFilter: scene.crossFilter ?? null, interactionMode: scene.interactionMode }, globalFilters: scene.global ?? [], widgets: scene.widgets ?? [target], datasetCache: datasetCache() });
+/** Everything the data layer gives for a widget: the rows, and also the measure keys and notices. */
+export const chartResult = (target: DashboardWidget, scene: Scene = {}) =>
+  computeWidgetChartData(target, { parameters: scene.parameters ?? [], sources: [], datasetCache: datasetCache(), aggregateCache: {}, calculatedFields: scene.calcs ?? [], conditionsFor: (w) => conditionsOf(w, scene) });
+export const chart = (target: DashboardWidget, scene: Scene = {}): ChartDataRow[] => chartResult(target, scene).chartData as ChartDataRow[];
 export const asMap = (rows: ChartDataRow[], key: string): Record<string, number> => Object.fromEntries(rows.map((r) => [r.name, Number(r[key])]));
 export const total = (rows: ChartDataRow[], key: string): number => rows.reduce((s, r) => s + Number(r[key]), 0);
 /** The one number a card draws. */

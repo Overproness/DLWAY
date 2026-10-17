@@ -12,6 +12,7 @@ import { FormulaEditor } from "@/components/studio/formula/FormulaEditor";
 import type { CalculatedField, Field } from "./types";
 import { inferResultType, isMeasureExpression, parseExpression } from "./calculatedFields";
 import { QUICK_MEASURES, isDatasetMeasureFieldId } from "@/lib/formula/datasetMeasures";
+import { setFieldDrag } from "@/lib/formula/dragFields";
 
 /** Where a measure is kept. */
 export type MeasureScope = "dashboard" | "dataset";
@@ -234,7 +235,10 @@ export function CalculatedFieldEditor({
             {availableFields.map((f) => (
               <button
                 key={f.id}
-                className="flex items-center gap-1.5 w-full text-left px-1.5 py-0.5 text-[10px] rounded hover:bg-muted/50 transition-colors"
+                className="flex items-center gap-1.5 w-full text-left px-1.5 py-0.5 text-[10px] rounded hover:bg-muted/50 transition-colors cursor-grab"
+                draggable
+                title="Click to add, or drag into the formula"
+                onDragStart={(e) => setFieldDrag(e.dataTransfer, [f.name])}
                 onClick={() => insertField(f.name)}
               >
                 <div className={`h-1.5 w-1.5 rounded-sm shrink-0 ${f.type === "dimension" ? "bg-accent" : "bg-primary"}`} />

@@ -37,6 +37,7 @@ import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
 import { resolveDatasetVersion, type DatasetVersionPolicy } from "../assets/resolveDatasetVersion";
 import { recipeAdapterConfigSchema } from "../schemas";
+import { recipeIsDeterministic } from "../data/determinism";
 import type {
   ArtifactReference,
   DatasetOutputPolicy,
@@ -101,6 +102,28 @@ export const recipeAdapter: OperationAdapter<RecipeAdapterConfig> = {
     samplePreview: false,
     deterministicCaching: false,
     fitApplyModes: false,
+  },
+  // The same recipe over the same data gives the same table, so a run reuses the last result when the recipe, the primary input and every secondary dataset it joins are as they were
+  // (a "latest" setting is resolved to the version it points at now, so a new version is a new key). A recipe that reads the clock is run every time, and so is one that writes into an existing dataset.
+  cacheResult: true,
+  async cacheIdentity({ projectId, config, inputs }) {
+    if (config.output?.mode === "existing") return null;
+    const recipe = await getRecipe(config.recipeAssetId);
+    if (!recipe || !recipeIsDeterministic(recipe.pipeline.steps)) return null;
+    const input = primaryInput(config, inputs.primary);
+    if ("error" in input) return null;
+    const primary = await resolveDatasetVersion(projectId, input.datasetId, input.policy);
+    if (!primary.ok) return null;
+    const secondaries: Record<string, string> = {};
+    for (const step of recipe.pipeline.steps) {
+      if (!getTransform(step.transformId)?.multiInput) continue;
+      const secondaryDatasetId = (step.params as { secondaryDatasetId?: string }).secondaryDatasetId;
+      if (!secondaryDatasetId) continue;
+      const resolved = await resolveDatasetVersion(projectId, secondaryDatasetId, config.secondary?.[step.id] ?? { policy: "latestReady" });
+      if (!resolved.ok) return null;
+      secondaries[step.id] = resolved.version.id;
+    }
+    return { recipeHash: recipe.hash, primary: primary.version.id, secondaries };
   },
 
   async validate(config: RecipeAdapterConfig, context?: ValidateContext): Promise<ValidateResult> {

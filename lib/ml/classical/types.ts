@@ -12,6 +12,7 @@ export type ClassicalAlgorithm =
   | "random_forest_classifier"
   | "random_forest_regressor"
   | "adaboost"
+  | "gradient_boosting"
   | "knn"
   | "naive_bayes_gaussian"
   | "naive_bayes_bernoulli"
@@ -75,10 +76,26 @@ export interface DecisionTreeModel {
   classes: string[];
   tree: TreeNode;
 }
+/** The score of each training row on only the trees whose bootstrap sample left it out: an honest estimate of how the forest does on rows it has not seen, with no rows held back. */
+export interface OutOfBagScore {
+  metric: "accuracy" | "r2";
+  /** The share of the rows right (a classifier). */
+  accuracy?: number;
+  errorRate?: number;
+  /** A regression forest. */
+  r2?: number;
+  rmse?: number;
+  mae?: number;
+  /** Rows that had at least one tree that did not see them, and all the training rows. */
+  rows: number;
+  trainRows: number;
+}
 export interface ForestModel {
   /** Present for the classifier. */
   classes?: string[];
   forest: TreeNode[];
+  /** Out-of-bag score; absent in a forest saved before it was kept. */
+  oob?: OutOfBagScore | null;
 }
 export interface AdaBoostStump {
   type: "numeric" | "categorical";
@@ -92,6 +109,20 @@ export interface AdaBoostModel {
   classes: string[];
   stumps: AdaBoostStump[];
   alphas: number[];
+}
+/** Gradient-boosted trees: each round adds one regression tree per output (one for a number or two classes, one per class for more), and a row's margin is the starting value plus
+ *  the learning rate times the sum of the leaf values it lands in. A number's margin is the prediction; two classes use a sigmoid of it, more a softmax. */
+export interface GradientBoostingModel {
+  loss: "squared" | "logistic" | "softmax";
+  /** The margin before any tree, one per output. */
+  initial: number[];
+  learningRate: number;
+  /** trees[round][output]; the leaf value is in `value` (also `prediction`). */
+  trees: TreeNode[][];
+  rounds: number;
+  classes?: string[];
+  /** Present when the run stopped early on a validation loss. */
+  earlyStopping?: { patience: number; bestRound: number; validationLoss: number; history: number[] } | null;
 }
 export interface KnnModel {
   classes: string[];

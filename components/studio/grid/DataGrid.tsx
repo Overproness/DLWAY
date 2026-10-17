@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useId, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { TableIcon } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -30,8 +30,10 @@ import {
   type NavKey,
 } from "./selection";
 import type { CellValue, GridColumn, GridColumnQuality, GridDataSource, GridMenuItem, GridMenuTarget } from "./types";
-import { formatCellValue, type ColumnFormatSpec } from "../../../lib/ml/preprocessing/columnFormat";
+import { cellDisplay, formatCellStyled, type ColumnFormatSpec } from "../../../lib/ml/preprocessing/columnFormat";
+import { gridShortcut, type GridShortcut } from "./special";
 import { toNumber } from "../../../lib/formula/values";
+import { FIELD_DRAG_TYPE } from "../../../lib/formula/dragFields";
 
 const ROW_HEIGHT = 28;
 const DEFAULT_COLUMN_WIDTH = 140;
@@ -70,6 +72,8 @@ export interface DataGridProps {
   onCellEdit?: (row: number, columnKey: string, text: string) => string | null;
   /** Cells to mark as edited by hand, as `${row}:${columnKey}`, with the text that shows when the mark is hovered (what the cell held before). */
   editedCells?: ReadonlyMap<string, string>;
+  /** Cells that have a note or comments, by "row:columnKey", with the text to show when the mark is pointed at. */
+  cellNotes?: ReadonlyMap<string, string>;
   /** Items a surface adds to the right-click menu, below the grid's own Copy items. `target` says what was clicked; a right-click on a cell outside the
    *  selection selects it first. */
   contextMenu?: (target: GridMenuTarget) => GridMenuItem[];
@@ -90,6 +94,14 @@ export interface DataGridProps {
   onPasteBlock?: (at: { row: number; columnKey: string }, cells: string[][]) => string | null;
   /** The columns selected now (by clicking their headers, Ctrl-click to add, or the columns of the cells selected), in the order drawn. */
   onColumnsSelected?: (keys: string[]) => void;
+  /** A key the grid does not act on itself but a spreadsheet user expects to do something: Ctrl+Shift+L (filter), Alt+= (sum of the column) and F4 (the last step again). `columnKey` is the column of the focused cell. */
+  onShortcut?: (shortcut: GridShortcut, columnKey: string | null) => void;
+  /** Move the selection to a cell (a Go To Special match): select it and bring it into view. A new `token` asks again for the same cell. */
+  goTo?: { row: number; columnKey: string; token: number } | null;
+  /** The values a cell may take, from its validation rules: a list shows as a dropdown in the box the cell turns into. Null for a cell with no list. */
+  cellChoices?: (row: number, columnKey: string) => string[] | null;
+  /** The message to show while a cell is edited (a validation rule's input message). */
+  cellMessage?: (row: number, columnKey: string) => { title?: string; message: string } | null;
 }
 
 /** Items that name the same submenu, side by side, as one entry that opens them; everything else is an entry of its own. */
@@ -104,11 +116,11 @@ function groupMenuItems(items: GridMenuItem[]): ({ kind: "item"; item: GridMenuI
   return out;
 }
 
-function formatCell(value: CellValue, format?: ColumnFormatSpec): { text: string; invalid: boolean } {
+export function formatCell(value: CellValue, format?: ColumnFormatSpec): { text: string; invalid: boolean; color?: string } {
   if (value === null || value === undefined) return { text: "", invalid: false };
   if (typeof value === "number" && Number.isNaN(value)) return { text: "NaN", invalid: true };
   if (value === "NaN") return { text: "NaN", invalid: true };
-  if (format) return { text: formatCellValue(value, format), invalid: false };
+  if (format) return { ...formatCellStyled(value, format), invalid: false };
   if (typeof value === "boolean") return { text: value ? "true" : "false", invalid: false };
   return { text: String(value), invalid: false };
 }
@@ -187,7 +199,8 @@ function HeaderLabel({
 }
 
 /** The box a cell turns into while it is edited. Enter and Tab keep the edit (and move on), Esc drops it, leaving the box keeps it. */
-function CellEditor({ initial, seeded, error, onCommit, onCancel }: { initial: string; /** Typing started the edit: keep what was typed and put the caret after it. */ seeded?: boolean; error: string | null; onCommit: (text: string, move: "down" | "right" | "stay") => void; onCancel: () => void }) {
+function CellEditor({ initial, seeded, error, choices, hint, onCommit, onCancel }: { initial: string; /** Typing started the edit: keep what was typed and put the caret after it. */ seeded?: boolean; error: string | null; /** The values the cell may take (a dropdown). */ choices?: string[] | null; /** A message shown while the cell is edited (its input message). */ hint?: { title?: string; message: string } | null; onCommit: (text: string, move: "down" | "right" | "stay") => void; onCancel: () => void }) {
+  const listId = useId();
   const finished = useRef(false);
   const finish = (action: () => void) => {
     if (finished.current) return;
@@ -196,10 +209,18 @@ function CellEditor({ initial, seeded, error, onCommit, onCancel }: { initial: s
   };
   return (
     <>
+      {choices && choices.length > 0 && (
+        <datalist id={listId}>
+          {choices.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+      )}
       <input
         autoFocus
         defaultValue={initial}
         aria-label="Edit cell"
+        {...(choices ? { list: listId } : {})}
         onFocus={(e) => (seeded ? e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length) : e.currentTarget.select())}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
@@ -216,6 +237,12 @@ function CellEditor({ initial, seeded, error, onCommit, onCancel }: { initial: s
         onBlur={(e) => finish(() => onCommit(e.currentTarget.value, "stay"))}
         className={`absolute inset-0 z-10 w-full select-text bg-background px-3 font-mono text-xs text-foreground outline-none ring-2 ${error ? "ring-destructive" : "ring-primary"}`}
       />
+      {hint && !error && (
+        <span role="note" data-input-message="" className="absolute left-0 top-full z-30 w-max max-w-[320px] whitespace-normal rounded border border-border bg-popover px-2 py-1 text-[11px] font-sans leading-snug text-popover-foreground shadow">
+          {hint.title && <b className="mr-1">{hint.title}</b>}
+          {hint.message}
+        </span>
+      )}
       {error && <span role="alert" className="absolute left-0 top-full z-30 w-max max-w-[320px] whitespace-normal rounded bg-destructive px-2 py-1 text-[11px] font-sans leading-snug text-white shadow">{error}</span>}
     </>
   );
@@ -230,6 +257,7 @@ export function DataGrid({
   onRenameEnd,
   onCellEdit,
   editedCells,
+  cellNotes,
   contextMenu,
   rowHeight = ROW_HEIGHT,
   className,
@@ -241,6 +269,10 @@ export function DataGrid({
   onClearCells,
   onPasteBlock,
   onColumnsSelected,
+  onShortcut,
+  goTo,
+  cellChoices,
+  cellMessage,
 }: DataGridProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<{ row: number; key: string; seed?: string } | null>(null);
@@ -368,11 +400,38 @@ export function DataGrid({
     if (!rowData) return <span className="inline-block h-3 w-3/4 rounded bg-muted animate-pulse" />;
     const raw = rowData[columnIndexByKey.get(col.key) ?? -1] ?? null;
     if (onCellEdit && editing && editing.row === row && editing.key === col.key) {
-      return <CellEditor key={`${row}:${col.key}`} initial={editing.seed ?? (raw === null ? "" : String(raw))} seeded={editing.seed !== undefined} error={editError} onCommit={(text, move) => commitEdit(row, col.key, text, move)} onCancel={() => (setEditError(null), setEditing(null))} />;
+      return <CellEditor key={`${row}:${col.key}`} initial={editing.seed ?? (raw === null ? "" : String(raw))} seeded={editing.seed !== undefined} error={editError} choices={cellChoices?.(row, col.key) ?? null} hint={cellMessage?.(row, col.key) ?? null} onCommit={(text, move) => commitEdit(row, col.key, text, move)} onCancel={() => (setEditError(null), setEditing(null))} />;
     }
+    const shown = formatCell(raw, col.format);
+    const display = col.format?.display ? cellDisplay(raw, col.format) : null;
     return (
       <>
-        {drawText(formatCell(raw, col.format).text)}
+        {display?.kind === "link" ? (
+          <a href={display.href} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2" onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+            {display.text}
+          </a>
+        ) : display?.kind === "image" ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a cell's picture comes from the data, whatever its address
+          <img src={display.src} alt={display.alt} loading="lazy" referrerPolicy="no-referrer" className="inline-block max-h-full max-w-full align-middle object-contain" style={{ maxHeight: Math.max(16, (col.format?.imageHeight ?? 24)) }} />
+        ) : display?.kind === "checkbox" ? (
+          <input
+            type="checkbox"
+            aria-label={`${col.label}, row ${row}`}
+            checked={display.checked}
+            disabled={!onCellEdit}
+            onMouseDown={(e) => e.stopPropagation()}
+            onChange={(e) => onCellEdit?.(row, col.key, e.target.checked ? "true" : "false")}
+          />
+        ) : shown.color ? (
+          <span style={{ color: shown.color }}>{drawText(shown.text)}</span>
+        ) : (
+          drawText(shown.text)
+        )}
+        {cellNotes?.has(`${row}:${col.key}`) && (
+          <span title={cellNotes.get(`${row}:${col.key}`)} className="absolute left-0 top-0 h-3 w-3" data-note-mark="">
+            <span className="pointer-events-none absolute left-0 top-0 border-r-[7px] border-t-[7px] border-r-transparent border-t-red-500" />
+          </span>
+        )}
         {editedCells?.has(`${row}:${col.key}`) && (
           <span title={editedCells.get(`${row}:${col.key}`)} className="absolute right-0 top-0 h-3 w-3" data-edited-mark="">
             <span className="pointer-events-none absolute right-0 top-0 border-l-[7px] border-t-[7px] border-l-transparent border-t-primary" />
@@ -390,6 +449,18 @@ export function DataGrid({
   const selection = useMemo(() => (selected && selected.signature === signature ? clampSelection(selected.selection, knownTotal, orderedColumns.length) : null), [selected, signature, knownTotal, orderedColumns.length]);
   const range = useMemo(() => (selection ? rangeOf(selection) : null), [selection]);
   const setSelection = useCallback((next: GridSelection | null) => setSelected(next ? { selection: next, signature } : null), [signature]);
+
+  // A request to go to a cell (Go To Special): select it and scroll to it.
+  const lastGoTo = useRef<number | null>(null);
+  useEffect(() => {
+    if (!goTo || lastGoTo.current === goTo.token) return;
+    const col = orderedIndexByKey.get(goTo.columnKey);
+    if (col === undefined || goTo.row < 0) return;
+    lastGoTo.current = goTo.token;
+    setSelection({ anchor: { row: goTo.row, col }, focus: { row: goTo.row, col } });
+    rowVirtualizer.scrollToIndex(goTo.row, { align: "center" });
+    if (col >= pinnedColumns.length) columnVirtualizer.scrollToIndex(col - pinnedColumns.length, { align: "auto" });
+  }, [goTo, orderedIndexByKey, setSelection, rowVirtualizer, columnVirtualizer, pinnedColumns.length]);
 
   // The columns selected now: the ones picked by their headers, else the columns of the cells selected.
   const selectedKeys = useMemo(() => {
@@ -498,6 +569,12 @@ export function DataGrid({
     // Keys typed in the cell editor, a header menu or the jump box are theirs.
     if (e.target !== e.currentTarget) return;
     const mod = e.ctrlKey || e.metaKey;
+    const shortcut = onShortcut ? gridShortcut(e) : null;
+    if (shortcut && onShortcut) {
+      e.preventDefault();
+      onShortcut(shortcut, selection ? (orderedColumns[selection.focus.col]?.key ?? null) : null);
+      return;
+    }
     if (NAV_KEYS.includes(e.key)) {
       const page = Math.max(1, Math.floor(((parentRef.current?.clientHeight ?? 400) - headerHeight) / effectiveRowHeight));
       const next = navigate(selection, e.key as NavKey, { rows: knownTotal, cols: orderedColumns.length, page, extend: e.shiftKey, jump: mod });
@@ -645,7 +722,9 @@ export function DataGrid({
           draggable: renamingKey !== col.key,
           onDragStart: (e: DragEvent<HTMLDivElement>) => {
             e.dataTransfer.setData("text/plain", col.key);
-            e.dataTransfer.effectAllowed = "move";
+            // a column dragged into a formula box is written [name] there; reordering the columns reads the plain text above
+            e.dataTransfer.setData(FIELD_DRAG_TYPE, JSON.stringify([col.key]));
+            e.dataTransfer.effectAllowed = "copyMove";
             setDragKey(col.key);
           },
           onDragOver: (e: DragEvent<HTMLDivElement>) => {

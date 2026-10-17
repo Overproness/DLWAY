@@ -6,7 +6,7 @@ import type { BuilderNodeData } from "@/components/studio/builder/types";
 import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
 import { overfittingWarning, prepareTestFit, prepareTrialData, smallestClassInValidation, type ValidationPlan } from "./data";
 import { ClassicalPool, defaultPoolSize, webWorkerFactory, type ClassicalWorkerFactory } from "./classicalWorker";
-import { evaluateClassicalTrial, evaluateClassicalTrialWithStops, scoreOnTest } from "./classicalTrial";
+import { crossValidate, evaluateClassicalTrial, evaluateClassicalTrialWithStops, scoreOnTest } from "./classicalTrial";
 import type { PauseGate } from "@/lib/jobs/pauseGate";
 import type { PrunerKind } from "./pruner";
 import { metricInfo, type TuneMetric } from "./metrics";
@@ -192,10 +192,20 @@ export async function runClassicalTune(job: ClassicalTuneJob): Promise<StudyReco
         }
       }
     }
+    // With folds, the table of the best settings' score in each of them.
+    let crossValidation: StudyRecord["crossValidation"];
+    if (best && data.plan.kind !== "validation" && result.stopped !== "cancelled" && result.stopped !== "failing") {
+      try {
+        crossValidation = await crossValidate(setup, best.params, job.signal);
+      } catch (err) {
+        if (job.signal?.aborted) throw err;
+      }
+    }
     study = {
       ...study,
       trials: result.trials,
       best: best ? { number: best.number, value: best.value as number, params: best.params } : null,
+      ...(crossValidation ? { crossValidation } : {}),
       ...(testScore ? { testScore } : {}),
       ...(testNote ? { testNote } : {}),
       ...(() => {
@@ -214,6 +224,20 @@ export async function runClassicalTune(job: ClassicalTuneJob): Promise<StudyReco
     publish(true);
     if (job.signal?.aborted) return study;
     throw err;
+  } finally {
+    pool.terminate();
+  }
+}
+
+/** The score on the test rows of one set of settings (the model trained on the train rows); null when the data has no test rows. */
+export async function scoreSettingsOnTest(job: Pick<ClassicalTuneJob, "nodes" | "target" | "dataset" | "metric" | "seed" | "plan" | "mlSchema" | "workerFactory" | "signal">, nodeId: string, params: Record<string, string | number | boolean>): Promise<number | null> {
+  const regression = metricInfo(job.metric).task === "regression";
+  const testFit = prepareTestFit({ records: job.dataset.records, headers: job.dataset.headers, target: job.target, regression });
+  if (!testFit) return null;
+  const data = prepareTrialData({ records: job.dataset.records, headers: job.dataset.headers, target: job.target, regression, seed: job.seed, plan: job.plan });
+  const pool = new ClassicalPool(1, job.workerFactory ?? webWorkerFactory);
+  try {
+    return await scoreOnTest({ nodes: job.nodes, nodeId, target: job.target, metric: job.metric, seed: job.seed, data, pool, name: nodeId, mlSchema: job.mlSchema, regression }, testFit, params, job.signal);
   } finally {
     pool.terminate();
   }

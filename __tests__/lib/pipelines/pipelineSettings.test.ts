@@ -29,7 +29,7 @@ describe("normalizePipelineSettings", () => {
   });
 
   it("keeps good values, and only 'skip' turns catch-up off", () => {
-    expect(normalizePipelineSettings({ runsKeptPerPipeline: 120, cleanUpKeepsRuns: 25, retryAttempts: 4, retryDelaySeconds: 10, catchUp: "skip" })).toEqual({ runsKeptPerPipeline: 120, cleanUpKeepsRuns: 25, retryAttempts: 4, retryDelaySeconds: 10, catchUp: "skip" });
+    expect(normalizePipelineSettings({ runsKeptPerPipeline: 120, cleanUpKeepsRuns: 25, retryAttempts: 4, retryDelaySeconds: 10, catchUp: "skip" })).toEqual({ runsKeptPerPipeline: 120, cleanUpKeepsRuns: 25, retryAttempts: 4, retryDelaySeconds: 10, catchUp: "skip", parallelSteps: 1 });
     expect(normalizePipelineSettings({ catchUp: "later" }).catchUp).toBe("once");
   });
 });

@@ -5,6 +5,7 @@ import { hubSelectClass } from "@/components/studio/datahub/ui/hub";
 import { CLASSIFICATION_METRIC_OPTIONS, REGRESSION_METRIC_OPTIONS, metricOptionFor, type GateOperator } from "@/lib/ml/qualityGate";
 import type { BranchAdapterConfig, BranchCondition, CountOperator } from "@/lib/pipelines/adapters/branchAdapter";
 import type { StopAdapterConfig } from "@/lib/pipelines/adapters/stopAdapter";
+import type { PromoteModelAdapterConfig } from "@/lib/pipelines/adapters/promoteModelAdapter";
 
 const FieldLabel = ({ children, htmlFor }: { children: string; htmlFor?: string }) => (
   <Label htmlFor={htmlFor} className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -181,6 +182,22 @@ export function StopForm({ config, update }: { config: StopAdapterConfig; update
         <FieldLabel htmlFor="stop-message">Message</FieldLabel>
         <Input id="stop-message" value={config.message} onChange={(e) => update({ ...config, message: e.target.value })} placeholder="Why the run stops here" className="h-8 text-xs" maxLength={300} />
         {config.message.trim() === "" && <p className="text-[11px] text-destructive">Say why the run stops here.</p>}
+      </div>
+    </>
+  );
+}
+
+export function PromoteModelForm({ config, update }: { config: PromoteModelAdapterConfig; update: (config: PromoteModelAdapterConfig) => void }) {
+  return (
+    <>
+      <p className="text-xs text-muted-foreground">
+        Connect the model that was judged and the quality gate&apos;s <em>decision</em>. When the gate approves, this model becomes the champion of the slot below and the champion before it is retired; when it rejects, this step is
+        withheld, the champion stays, and the run ends as &ldquo;gated&rdquo;. To judge a challenger against the champion, connect the champion&apos;s evaluation to the gate&apos;s baseline.
+      </p>
+      <div className="space-y-1.5">
+        <FieldLabel htmlFor="promote-slot">What the model is used for</FieldLabel>
+        <Input id="promote-slot" value={config.slot} onChange={(e) => update({ ...config, slot: e.target.value })} placeholder="churn" className="h-8 text-xs" maxLength={100} />
+        {config.slot.trim() === "" && <p className="text-[11px] text-destructive">Name what the model is used for. There is one champion for each name.</p>}
       </div>
     </>
   );

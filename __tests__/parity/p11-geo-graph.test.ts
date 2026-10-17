@@ -3,13 +3,15 @@
 import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, loadMini, frameOf } from "./harness/engine";
 import { runOnFrame, step } from "./harness/recipe";
-import { audited, gap, near, ok } from "./harness/parity";
+import { audited, near, ok, outOfScope } from "./harness/parity";
 import { values } from "./harness/golden";
 import { socialGraph } from "./fixtures/mlData";
 import geo from "./fixtures/geoReference.json";
 import graphReference from "./fixtures/graphReference.json";
 import { area, bearing, buffer, centroid, destination, fromWebMercator, geohash, geohashBox, haversine, hexBin, moransI, parseGeometry, parseWkt, perimeter, pointInGeometry, toWebMercator, toWkt } from "../../lib/geo/geometry";
 import { findCountry, geocode, reverseGeocode } from "../../lib/geo/gazetteer";
+import { getisOrdGiStar, hotspotClass } from "../../lib/geo/hotspot";
+import { dissolve } from "../../lib/geo/dissolve";
 import { betweenness, buildGraph, closeness, components, degrees, louvain, modularity, pageRank, pathTo, shortestPaths } from "../../lib/graph/graph";
 import { parseGeoJSON } from "../../lib/dataHub/parse/geojson";
 import type { EngineHandle } from "../../lib/dataHub/engine/types";
@@ -55,8 +57,53 @@ describe("P11 Stage B — geospatial", () => {
     const reversed = (await runOnFrame(frame(num("lat", [42.4, 30]), num("lon", [-71.0, -140])), [step("geo-calculate", { operation: "reverse-geocode", latColumn: "lat", lonColumn: "lon", radius: 50, outputName: "near" })])).df;
     expect(col(reversed, "near_city")).toEqual(["Boston", null]);
   });
-  gap("P11.S031", "Custom geocoding table import (a table of place names and coordinates used to place rows)", "the gazetteer is built in; a table of your own places is joined to rows (a join step), not used as a geocoder");
-  gap("P11.S032", "Address geocoding (street addresses)", "the built-in gazetteer places cities and countries; street addresses need a geocoding service");
+  ok("P11.S031", "Custom geocoding table: a table of your own places (names, coordinates, other names, country) places the rows: matched without case or accents, by an other name, with a country to tell places apart, one slip away when asked, and the built-in list for what the table lacks", async () => {
+    const places: DataFrame = {
+      rowCount: 5,
+      columns: [
+        { name: "name", type: "string", values: ["Depot North", "Depot South", "Springfield", "Springfield", "Café Central"] },
+        { name: "latitude", type: "float64", values: [52.5, 48.1, 39.8, 42.1, 50.1] },
+        { name: "longitude", type: "float64", values: [13.4, 11.6, -89.6, -72.6, 8.7] },
+        { name: "country", type: "string", values: ["DE", "DE", "US", "US", "DE"] },
+        { name: "state", type: "string", values: ["", "", "IL", "MA", ""] },
+        { name: "aliases", type: "string", values: ["HQ; North", "", "", "", "Cafe"] },
+        { name: "population", type: "float64", values: [10, 20, 114, 155, 5] },
+      ],
+    };
+    const rows: DataFrame = { rowCount: 9, columns: [{ name: "site", type: "string", values: ["depot north", "DEPOT SOUTH", "hq", "Café Central", "Depot Sauth", "Springfield", "Paris", "Nowhere", "Cafe"] }, { name: "land", type: "string", values: ["", "", "", "", "", "", "France", "", ""] }] };
+    const run = async (params: Record<string, unknown>) => {
+      const s = step("geocode-places", { cityColumn: "site", ...params });
+      return (await runOnFrame(rows, [s], { secondary: { [s.id]: [places] } })).df;
+    };
+    const out = await run({});
+    expect(values(out, "geo_lat").slice(0, 4)).toEqual([52.5, 48.1, 52.5, 50.1]);
+    expect(values(out, "geo_lon")[0]).toBe(13.4);
+    expect(values(out, "geo_source").slice(0, 4)).toEqual(["your table", "your table", "your table", "your table"]);
+    // An other name and an accent-free name find their place.
+    expect(values(out, "geo_place")[2]).toBe("Depot North");
+    expect(values(out, "geo_lat")[8]).toBe(50.1);
+    // Two places called Springfield: the larger is taken and the answer says so; a state tells them apart.
+    expect(values(out, "geo_lat")[5]).toBe(42.1);
+    expect(values(out, "geo_match")[5]).toBe("ambiguous");
+    const withState = await run({ cityColumn: "site", regionColumn: "land" });
+    expect(values(withState, "geo_lat")[5]).toBe(42.1);
+    // A mistyped name is not found unless a slip is allowed, and then it says it was fuzzy.
+    expect(values(out, "geo_lat")[4]).toBeNull();
+    const slipped = await run({ fuzzy: 1 });
+    expect(values(slipped, "geo_lat")[4]).toBe(48.1);
+    expect(values(slipped, "geo_match")[4]).toBe("fuzzy");
+    // Paris is not in the table: the built-in list places it (with the country to choose the French one), unless that is turned off. Nowhere is in neither.
+    const built = await run({ countryColumn: "land" });
+    expect(values(built, "geo_source")[6]).toBe("built-in list");
+    near(values(built, "geo_lat")[6] as number, 48.8566, 1e-4);
+    expect(values(built, "geo_source")[7]).toBe("none");
+    const own = await run({ useBuiltIn: false });
+    expect(values(own, "geo_lat")[6]).toBeNull();
+    // A table of places without coordinates is refused, saying which column is missing.
+    const s = step("geocode-places", { cityColumn: "site" });
+    await expect(runOnFrame(rows, [s], { secondary: { [s.id]: [{ rowCount: 1, columns: [{ name: "name", type: "string", values: ["x"] }] }] } })).rejects.toThrow(/no column for the latitude, the longitude/);
+  });
+  outOfScope("P11.S032", "Address geocoding (street addresses)", "turning a street address into a place needs address data for the whole world and a geocoding service; the tool has a built-in list of large cities and countries, and a table of your own places (Geocode from a table of places) for anything else");
 
   ok("P11.S033", "Spatial files are read as tables: GeoJSON points and polygons keep their coordinates and properties", async () => {
     const geojson = JSON.stringify({ type: "FeatureCollection", features: [
@@ -166,8 +213,37 @@ describe("P11 Stage B — geospatial", () => {
     const cap = step("join", { keyPairs: [], joinType: "left", columnConflictResolution: "prefer_left", matchMode: "spatial", spatialPredicate: "nearest", spatialKm: 100, spatialLat: "lat", spatialLon: "lon", spatialRightLat: "s_lat", spatialRightLon: "s_lon" });
     expect(values((await runOnFrame(customers, [cap], { secondary: { [cap.id]: [located] } })).df, "city")).toEqual(["New York", null, "Seattle"]);
   });
-  gap("P11.S039", "Dissolve / union polygons into one", "shapes can be measured, tested and joined; no step merges them into a single outline");
-  gap("P11.S041", "Drive-time areas, isochrones and routing", "needs a road network and a routing service");
+  ok("P11.S039", "Dissolve / union polygons into one: counties merge into their state with the shared borders gone, a group made of separate counties stays in parts, and the merged area is the sum of the parts", async () => {
+    const wkt = (x: number, y: number, w = 0.1, h = 0.1): string => `POLYGON ((${x} ${y}, ${x + w} ${y}, ${x + w} ${y + h}, ${x} ${y + h}, ${x} ${y}))`;
+    const counties: DataFrame = {
+      rowCount: 6,
+      columns: [
+        { name: "county", type: "string", values: ["A1", "A2", "A3", "B1", "B2", "B3"] },
+        { name: "state", type: "string", values: ["A", "A", "A", "B", "B", "B"] },
+        { name: "shape", type: "string", values: [wkt(10, 50), wkt(10.1, 50), wkt(10.2, 50), wkt(20, 45), wkt(20.1, 45), wkt(30, 40)] },
+      ],
+    };
+    const out = (await runOnFrame(counties, [step("geo-calculate", { operation: "dissolve", geometryColumn: "shape", groupColumn: "state" })])).df;
+    expect(values(out, "state")).toEqual(["A", "B"]);
+    expect(values(out, "dissolved_rows")).toEqual([3, 3]);
+    // A is one outline, B has an outline of two counties that touch and a county on its own.
+    expect(values(out, "dissolved_parts")).toEqual([1, 2]);
+    const outline = parseGeometry(values(out, "dissolved")[0] as string)!;
+    expect(outline.type).toBe("Polygon");
+    // The three counties side by side are one rectangle of 0.3 × 0.1 degrees: five points, not twelve.
+    expect((outline as { coordinates: number[][][] }).coordinates[0]).toHaveLength(9);
+    const parts = counties.columns[2].values.slice(0, 3).map((w) => area(parseGeometry(w)!));
+    near(values(out, "dissolved_area_km2")[0] as number, parts.reduce((a, b) => a + b, 0) / 1e6, 1e-3);
+    // Without a group column all the rows become one shape.
+    const all = (await runOnFrame(counties, [step("geo-calculate", { operation: "dissolve", geometryColumn: "shape" })])).df;
+    expect(all.rowCount).toBe(1);
+    expect(values(all, "dissolved_parts")).toEqual([3]);
+    // The same through the library, for overlapping shapes: two squares overlapping by a quarter make 1.75 of area.
+    const union = dissolve([parseGeometry("POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))")!, parseGeometry("POLYGON ((0.5 0.5, 1.5 0.5, 1.5 1.5, 0.5 1.5, 0.5 0.5))")!])!;
+    const planar = (union as { coordinates: number[][][] }).coordinates[0].reduce((s, p, i, r) => s + (p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1]), 0) / 2;
+    near(Math.abs(planar), 1.75, 1e-12);
+  });
+  outOfScope("P11.S041", "Drive-time areas, isochrones and routing", "drive-time areas and routing need a road network and a routing engine, which a browser tab does not have; straight-line distance and the shortest path over a graph you supply are offered");
 
   ok("P11.S042", "Spatial grids: geohash as the published examples (u4pruydqq, ezs42) and pygeohash, and hexagonal bins whose centres are within one hexagon of their points", async () => {
     for (const v of geo.geohash) expect(geohash(v.lon, v.lat, 9)).toBe(v.hash);
@@ -232,8 +308,49 @@ describe("P11 Stage B — geospatial", () => {
     const shuffled = [...m.value].sort((a, b) => ((a * 7919) % 13) - ((b * 7919) % 13));
     expect(Math.abs(moransI(points, shuffled, m.band).i)).toBeLessThan(0.25);
   });
-  gap("P11.S045b", "Hot-spot analysis (Getis-Ord Gi*)", "the global statistic (Moran's I) is an engine function with no step; there is no local hot-spot map");
-  gap("P11.S046", "Demographic enrichment (census data by area)", "no demographic datasets are bundled; a census table can be joined to areas by the spatial join");
+  ok("P11.S045b", "Hot-spot analysis (Getis–Ord Gi*): places with high values among high-valued neighbours are hot spots, the far corner is cold, each z-score is the formula's, and the step adds the z-score, p-value and class", async () => {
+    // A 6 × 6 grid of places, a kilometre apart (0.009 degrees), with high values in one corner and low ones in the opposite corner.
+    const lat: number[] = [];
+    const lon: number[] = [];
+    const value: number[] = [];
+    for (let y = 0; y < 6; y++) {
+      for (let x = 0; x < 6; x++) {
+        lat.push(40 + y * 0.009);
+        lon.push(-75 + x * 0.0117);
+        value.push(x + y >= 8 ? 50 + x : x + y <= 2 ? 1 : 10 + ((x * 3 + y * 5) % 4));
+      }
+    }
+    const points = lat.map((la, i) => [lon[i], la] as [number, number]);
+    const band = 1500;
+    const g = getisOrdGiStar(points, value, band);
+    // The formula, worked out directly: z = (Σ w x − X̄ Σ w) / (S √((n Σ w² − (Σ w)²) / (n − 1))), weights 1 inside the band (the place itself included), 0 outside.
+    const n = value.length;
+    const mean = value.reduce((a, b) => a + b, 0) / n;
+    const s = Math.sqrt(value.reduce((a, b) => a + b * b, 0) / n - mean * mean);
+    for (const i of [0, 7, 17, 35]) {
+      let sum = 0;
+      let w = 0;
+      for (let j = 0; j < n; j++) if (i === j || haversine(points[i][0], points[i][1], points[j][0], points[j][1]) <= band) { sum += value[j]; w++; }
+      near(g.z[i] as number, (sum - mean * w) / (s * Math.sqrt((n * w - w * w) / (n - 1))), 1e-12);
+    }
+    expect(g.z[35]).toBeGreaterThan(2.576);
+    expect(g.z[0]).toBeLessThan(-1.645);
+    expect(hotspotClass(g.z[35])).toBe("Hot spot 99%");
+    expect(hotspotClass(2)).toBe("Hot spot 95%");
+    expect(hotspotClass(-1.7)).toBe("Cold spot 90%");
+    expect(hotspotClass(0.4)).toBe("Not significant");
+    near(g.p[35] as number, 2 * (1 - 0.5 * (1 + Math.sign(g.z[35] as number) * erfApprox(Math.abs(g.z[35] as number) / Math.SQRT2))), 1e-6);
+    // Through the step, with a row that has no value.
+    const table: DataFrame = { rowCount: n + 1, columns: [{ name: "lat", type: "float64", values: [...lat, 40] }, { name: "lon", type: "float64", values: [...lon, -75] }, { name: "sales", type: "float64", values: [...value, null] }] };
+    const out = (await runOnFrame(table, [step("geo-calculate", { operation: "hotspot", latColumn: "lat", lonColumn: "lon", valueColumn: "sales", band: 1.5, unit: "km" })])).df;
+    near(values(out, "gi_z")[35] as number, g.z[35] as number, 1e-12);
+    expect(values(out, "gi_class")[35]).toBe("Hot spot 99%");
+    expect(values(out, "gi_z")[n]).toBeNull();
+    expect((values(out, "gi_class") as string[]).filter((c) => c?.startsWith("Hot")).length).toBeGreaterThan(2);
+    expect((values(out, "gi_class") as string[]).filter((c) => c?.startsWith("Cold")).length).toBeGreaterThan(0);
+    expect(() => getisOrdGiStar(points.slice(0, 2), [1, 2], band)).toThrow(/at least 3/);
+  });
+  outOfScope("P11.S046", "Demographic enrichment (census data by area)", "demographic enrichment needs census datasets, which are third-party data the tool does not bundle; a census table you have is joined to areas by a spatial join");
 });
 
 describe("P11 Stage D — graph / network analysis", () => {
@@ -338,3 +455,10 @@ describe("P11 Stage D — graph / network analysis", () => {
     expect(String(values(out, pathColumn!)[e3])).toContain("CEO");
   }, { level: "L1" });
 });
+
+/** The error function (Abramowitz and Stegun 7.1.26, accurate to 1.5e-7), to check a p-value without using the library's own. */
+function erfApprox(x: number): number {
+  const t = 1 / (1 + 0.3275911 * x);
+  const poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  return 1 - poly * Math.exp(-x * x);
+}

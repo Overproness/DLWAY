@@ -3,7 +3,7 @@
 // settings that hold an asset id and what kind of asset belongs there; nothing is guessed from the
 // shape of a value.
 
-import { getProjectAssets, getAsset } from "@/lib/project-store";
+import { getProjectAssets, getAsset, type ProjectAsset } from "@/lib/project-store";
 import type { PipelineNode } from "../types";
 
 interface SlotDef {
@@ -162,9 +162,9 @@ export function listAssetSlots(nodes: Pick<PipelineNode, "id" | "operationId" | 
 }
 
 /** The project's assets that could take the place of a missing one, most recently changed first. */
-export function candidatesFor(projectId: string, types: string[]): { id: string; name: string }[] {
+export function candidatesFor(projectId: string, types: string[], accepts?: (asset: ProjectAsset) => boolean): { id: string; name: string }[] {
   return getProjectAssets(projectId)
-    .filter((a) => types.includes(a.type) && a.status !== "archived")
+    .filter((a) => types.includes(a.type) && a.status !== "archived" && (!accepts || accepts(a)))
     .map((a) => ({ id: a.id, name: a.name }));
 }
 

@@ -2,6 +2,7 @@
 // library and the editor can label and build triggers without importing the run coordinator.
 
 import { nextCronOccurrence, parseCron } from "./cron";
+import { describeScheduleOptions, nextCronIn, nextDailyIn, nextIntervalIn, type BusinessCalendar, type ScheduleOptions } from "./schedule";
 import type { PipelineTriggerConfig } from "./types";
 
 /** How often an interval schedule can run, in minutes. */
@@ -42,25 +43,36 @@ export function parseClock(text: string): number | null {
 /** A short phrase for an enabled trigger ("every hour"); null when there is none. */
 export function describeTrigger(trigger: PipelineTriggerConfig | undefined): string | null {
   if (!trigger || !trigger.enabled) return null;
-  if (trigger.kind === "daily") return `every day at ${formatClock(trigger.atMinutes)}`;
-  if (trigger.kind === "cron") return `on schedule ${trigger.expression}`;
-  if (trigger.kind === "interval") return INTERVAL_CHOICES.find((c) => c.minutes === trigger.everyMinutes)?.label.toLowerCase() ?? `every ${trigger.everyMinutes} minutes`;
+  if (trigger.kind === "fileArrival") return `when a file turns up in ${trigger.folder || "the project folder"}${trigger.pattern ? ` (${trigger.pattern})` : ""}`;
+  const where = describeScheduleOptions(trigger.kind === "datasetVersion" ? undefined : trigger);
+  const also = where ? ` (${where})` : "";
+  if (trigger.kind === "daily") return `every day at ${formatClock(trigger.atMinutes)}${also}`;
+  if (trigger.kind === "cron") return `on schedule ${trigger.expression}${also}`;
+  if (trigger.kind === "interval") return `${INTERVAL_CHOICES.find((c) => c.minutes === trigger.everyMinutes)?.label.toLowerCase() ?? `every ${trigger.everyMinutes} minutes`}${also}`;
   return "when a dataset gets a new version";
 }
 
 /** When enabling a cron schedule: the first run is its next occurrence. Null when the expression can't be read. */
-export function initialCron(expression: string, now = Date.now()): PipelineTriggerConfig | null {
+export function initialCron(expression: string, now = Date.now(), options?: ScheduleOptions): PipelineTriggerConfig | null {
   const parsed = parseCron(expression);
   if (!parsed.ok) return null;
-  return { kind: "cron", expression: expression.trim().replace(/\s+/g, " "), enabled: true, nextDueAt: nextCronOccurrence(parsed.spec, now) ?? undefined };
+  const next = options?.timeZone || options?.calendar ? nextCronIn(parsed.spec, now, options) : nextCronOccurrence(parsed.spec, now);
+  return { kind: "cron", expression: expression.trim().replace(/\s+/g, " "), enabled: true, nextDueAt: next ?? undefined, ...scheduleFields(options) };
 }
 
 /** When enabling a daily schedule: the first run is the next time the clock reads that time. */
-export function initialDaily(atMinutes: number, now = Date.now()): PipelineTriggerConfig {
-  return { kind: "daily", atMinutes, enabled: true, nextDueAt: nextDailyOccurrence(atMinutes, now) };
+export function initialDaily(atMinutes: number, now = Date.now(), options?: ScheduleOptions): PipelineTriggerConfig {
+  const next = options?.timeZone || options?.calendar ? (nextDailyIn(atMinutes, now, options) ?? nextDailyOccurrence(atMinutes, now)) : nextDailyOccurrence(atMinutes, now);
+  return { kind: "daily", atMinutes, enabled: true, nextDueAt: next, ...scheduleFields(options) };
 }
 
 /** When enabling an interval schedule: the first run is one interval away, not immediately. */
-export function initialInterval(everyMinutes: number, now = Date.now()): PipelineTriggerConfig {
-  return { kind: "interval", everyMinutes, enabled: true, nextDueAt: now + everyMinutes * 60_000 };
+export function initialInterval(everyMinutes: number, now = Date.now(), options?: ScheduleOptions): PipelineTriggerConfig {
+  return { kind: "interval", everyMinutes, enabled: true, nextDueAt: options?.timeZone || options?.calendar ? nextIntervalIn(everyMinutes, now, options) : now + everyMinutes * 60_000, ...scheduleFields(options) };
+}
+
+/** The zone and calendar a trigger carries (nothing for a schedule that has neither). */
+function scheduleFields(options: ScheduleOptions | undefined): { timeZone?: string; calendar?: BusinessCalendar } {
+  const calendar = options?.calendar && ((options.calendar.closedWeekdays?.length ?? 0) > 0 || (options.calendar.holidays?.length ?? 0) > 0) ? options.calendar : undefined;
+  return { ...(options?.timeZone ? { timeZone: options.timeZone } : {}), ...(calendar ? { calendar } : {}) };
 }

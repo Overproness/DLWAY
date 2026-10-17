@@ -26,20 +26,20 @@ export interface TuneClassicalAdapterConfig {
   projectId: string;
   modelGraphAssetId: string;
   /** Random and Bayesian (TPE) are built in; Optuna needs Python and is only offered in Model Builder's Tune tab. */
-  method: "random" | "tpe" | "grid";
+  method: "random" | "tpe" | "grid" | "hill-climb" | "annealing" | "genetic";
   /** The score to improve; the usual one for the task when absent (ROC-AUC for two classes, F1 for more, RMSE for a number). */
   metric?: TuneMetric;
   trials: number;
   /** Stop starting trials after this many minutes. */
   timeLimitMinutes?: number;
   /** "validation": score on the validation rows. "3" or "5": cross-validate on the train and validation rows. */
-  validation: "validation" | "3" | "5";
+  validation: "validation" | "3" | "5" | "loo";
   seed: number;
 }
 
 export { DEFAULT_TUNE_CLASSICAL_CONFIG } from "../ml/tuneDefaults";
 
-const PLANS: Record<TuneClassicalAdapterConfig["validation"], ValidationPlan> = { validation: { kind: "validation" }, "3": { kind: "folds", folds: 3 }, "5": { kind: "folds", folds: 5 } };
+const PLANS: Record<TuneClassicalAdapterConfig["validation"], ValidationPlan> = { validation: { kind: "validation" }, "3": { kind: "folds", folds: 3 }, "5": { kind: "folds", folds: 5 }, loo: { kind: "leave-one-out" } };
 
 function loadGraph(projectId: string, assetId: string, pinned?: Record<string, unknown>): { graph: SavedModelGraph; name: string } | null {
   const asset = getAsset(assetId, projectId);

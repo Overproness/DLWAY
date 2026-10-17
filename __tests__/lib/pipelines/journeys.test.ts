@@ -22,7 +22,18 @@ import type { TfjsWorkerLike } from "../../../lib/runtime/tfjsClient";
 import type { ArtifactReference, NodeRun, PipelineEdge, PipelineNode } from "../../../lib/pipelines/types";
 import type { SavedModelGraph } from "../../../lib/pipelines/ml/trainingPlan";
 
+// Hugging Face's library, for the journey that publishes: what goes to the Hub is what its calls are given.
+const hub = vi.hoisted(() => ({
+  createRepo: vi.fn(async () => ({ repoUrl: "x", id: "i" })),
+  commit: vi.fn(async () => ({ commit: { oid: "abc", url: "https://huggingface.co/c/abc" }, hookOutput: "" })),
+  listFiles: vi.fn(async function* () {}),
+  deleteRepo: vi.fn(async () => undefined),
+}));
+vi.mock("@huggingface/hub", () => hub);
+
 let mockedActiveProjectId: string | null = null;
+
+vi.mock("@/lib/account-store", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/account-store")>()), bumpCounter: vi.fn(), logActivity: vi.fn() }));
 
 vi.mock("@/lib/project-store", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/project-store")>();
@@ -815,6 +826,45 @@ describe("the five example journeys", () => {
     });
     expect(second.run.status, second.why).toBe("gated");
     expect(env.projectStore.getProjectAssets(PROJECT).filter((a) => a.type === "deploymentConfig")).toHaveLength(1);
+  });
+  it("4.6 train, gate, publish: a retrain that passes is sent to the live Space and the deployment follows it; one that fails leaves the page as it was", async () => {
+    const env = await freshEnv();
+    const token = await import("../../../lib/huggingface/token");
+    const records = await import("../../../lib/deploy/records");
+    await token.setHfSignIn({ token: "hf_oauth", expiresAt: Date.now() + 3600_000, scopes: ["openid", "profile", "contribute-repos"], account: { name: "ana-ml" } });
+    hub.createRepo.mockClear();
+    hub.commit.mockClear();
+    const { dataset } = await addDataset(env, "iris", irisCsv());
+    saveModelGraph(env, 3);
+    // The deployment of an earlier model, as the Deployment section makes it.
+    const earlier = (await env.browserModels.registerBrowserModel(PROJECT, trainedArtifact("iris-first"), { metadata: { targetColumn: "species", taskType: "classification" } }))!;
+    const deployment = records.ensureDeployment(PROJECT, { modelAssetId: earlier.asset.id, modelName: "iris-first" })!;
+    const built = await env.templates.buildTemplate(PROJECT, "train-gate-publish", { data: dataset.id, graph: "graph-iris", deployment: deployment.asset.id });
+    expectBuilt(built);
+
+    const good = await publishAndRun(env, built);
+    expect(good.run.status, good.why).toBe("succeeded");
+    expect(good.node("gate")?.status).toBe("succeeded");
+    expect(good.node("publish")?.status).toBe("succeeded");
+    expect(hub.createRepo).toHaveBeenCalledTimes(1);
+    expect(hub.commit).toHaveBeenCalledTimes(1);
+    const trained = outputOf(good.node("train"), "model").assetId!;
+    const after = records.getDeployment(PROJECT, deployment.asset.id)!;
+    expect(after.modelAssetId).toBe(trained); // the deployment follows the model it was published with
+    expect(after.publications["huggingface-space"]).toMatchObject({ target: expect.stringMatching(/^ana-ml\//), connection: "signin" });
+    expect(after.releases[0]).toMatchObject({ destination: "huggingface-space", checks: { ok: true } });
+    const reference = outputOf(good.node("publish"), "package");
+    expect(reference).toMatchObject({ kind: "DeploymentPackage", assetId: deployment.asset.id, label: expect.stringContaining("hf.space") });
+    // It is a record of a deployment, not one of the packages a pipeline builds.
+    expect(env.projectStore.getProjectAssets(PROJECT).filter((a) => a.type === "deploymentConfig" && a.metadata?.source === "pipeline")).toHaveLength(0);
+
+    // The next candidate scores badly: the gate rejects it, the run ends gated, and nothing more goes to the Space.
+    env.behaviour.accurate = false;
+    const bad = await runRevision(env, good.revision.id, { reuseResults: false });
+    expect(bad.run.status, bad.why).toBe("gated");
+    expect(bad.node("publish")?.status).not.toBe("succeeded");
+    expect(hub.commit).toHaveBeenCalledTimes(1);
+    expect(records.getDeployment(PROJECT, deployment.asset.id)!.modelAssetId).toBe(trained);
   });
 });
 

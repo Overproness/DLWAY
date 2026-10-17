@@ -216,7 +216,7 @@ export const COUNTRIES: readonly Country[] = [
 ];
 
 
-const fold = (s: string): string => s.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[.,]/g, "").replace(/\s+/g, " ").trim();
+export const fold = (s: string): string => s.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[.,]/g, "").replace(/\s+/g, " ").trim();
 
 const countryByKey = new Map<string, Country>();
 for (const c of COUNTRIES) for (const key of [c.code, c.name, ...c.aliases]) countryByKey.set(fold(key), c);

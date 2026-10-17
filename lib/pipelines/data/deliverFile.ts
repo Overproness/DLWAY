@@ -7,6 +7,10 @@ import "@/lib/dataHub/formats";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import { detectFileFormat } from "@/lib/dataHub/formats/detectFile";
+import { parseGeoJSON } from "@/lib/dataHub/parse/geojson";
+import { parseTopoJSON } from "@/lib/dataHub/parse/topojson";
+import { parseKml } from "@/lib/dataHub/parse/kml";
+import { dfFromRecords } from "@/lib/ml/preprocessing/types";
 import { getFormat } from "@/lib/dataHub/formats/registry";
 import { engineResultToDataFrame } from "@/lib/dataHub/transform/loadDatasetSource";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
@@ -70,6 +74,20 @@ export async function deliverFile(
 
   const file = new File([bytes as BlobPart], fileName, { type: contentType });
   const format = getFormat((await detectFileFormat(file)).formatId);
+  // A map file (GeoJSON, TopoJSON, KML) is a table of its features: a column for each property and a geometry column.
+  if (format && !format.duckdbReader && (format.id === "geojson" || format.id === "topojson" || format.id === "kml")) {
+    let df: DataFrame;
+    try {
+      const text = await file.text();
+      const parsed = format.id === "geojson" ? parseGeoJSON(text) : format.id === "topojson" ? parseTopoJSON(text) : parseKml(text);
+      df = dfFromRecords(parsed.rows.map((row) => Object.fromEntries(parsed.headers.map((h, i) => [h, row[i]]))));
+    } catch (err) {
+      return fail(`"${fileName}" couldn't be read as a table: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (df.rowCount === 0) return fail(`"${fileName}" has no rows.`);
+    if (df.rowCount > MAX_DELIVERED_ROWS) return fail(`"${fileName}" has ${df.rowCount.toLocaleString()} rows; reading a file in the browser is limited to ${MAX_DELIVERED_ROWS.toLocaleString()}.`);
+    return deliverFrame(ctx, { operationId: input.operationId, source: input.source, versionLabel: input.versionLabel, df, defaultName: fileName, detail: `${bytes.length.toLocaleString()} bytes, ${format.label}`, why: input.why, watermark: input.watermark });
+  }
   if (!format?.duckdbReader) return fail(`This pipeline can't read "${fileName}"${format ? ` (${format.label})` : ""}: only table formats such as CSV, JSON, Parquet or Excel work here.`);
   const registered = `pipe-fetch-${ctx.runId}-${ctx.nodeId}`;
   let df;

@@ -106,11 +106,11 @@ export const tuneClassicalAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   /** The Model Builder graph (a `modelGraph` asset) holding one classical-ML node to tune. */
   modelGraphAssetId: z.string().min(1),
-  method: z.enum(["random", "tpe", "grid"]),
+  method: z.enum(["random", "tpe", "grid", "hill-climb", "annealing", "genetic"]),
   metric: z.enum(["accuracy", "f1_macro", "roc_auc", "log_loss", "rmse", "mae", "r2"]).optional(),
   trials: z.number().int().min(1).max(500),
   timeLimitMinutes: z.number().min(0.1).max(720).optional(),
-  validation: z.enum(["validation", "3", "5"]),
+  validation: z.enum(["validation", "3", "5", "loo"]),
   seed: z.number().int().min(0).max(4294967295),
 });
 
@@ -214,6 +214,96 @@ export const stopAdapterConfigSchema = z.object({
 
 export type StopAdapterConfigInput = z.infer<typeof stopAdapterConfigSchema>;
 
+const variableNameSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/, "A variable name starts with a letter and uses letters, digits and _ (40 characters at most).");
+
+// Run variables: a step sets them from a row of a table and from formulas over the parameters and the variables set before.
+export const setVariablesAdapterConfigSchema = z
+  .object({
+    projectId: z.string().min(1),
+    fromRow: z
+      .object({
+        rowNumber: z.number().int().min(1).max(1_000_000).optional(),
+        columns: z.array(z.object({ column: z.string().trim().min(1, "Name the column to take."), variable: variableNameSchema })).min(1, "Pick at least one column to take.").max(30),
+      })
+      .optional(),
+    assignments: z.array(z.object({ name: variableNameSchema, expression: z.string().trim().min(1, "Write the formula for this variable.").max(500) })).max(30).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if ((value.fromRow?.columns.length ?? 0) + (value.assignments?.length ?? 0) === 0) ctx.addIssue({ code: "custom", message: "Set at least one variable: take a column of a row, or write a formula." });
+  });
+
+export const variablesToTableAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  names: z.array(z.string().min(1).max(80)).max(60).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+const parameterNameSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/, "A parameter name starts with a letter and uses letters, digits and _.");
+
+// Loop: run another published pipeline once for each pass and collect the tables the passes make.
+export const loopAdapterConfigSchema = z
+  .object({
+    projectId: z.string().min(1),
+    pipelineId: z.string().min(1, "Choose the pipeline to run on each pass."),
+    linkedRevisionId: z.string().max(120).optional(),
+    mode: z.enum(["count", "values", "columns", "groups", "chunks", "repeat"]),
+    count: z.number().int().min(1).max(200).optional(),
+    values: z.array(z.string().max(200)).max(200).optional(),
+    columnKind: z.enum(["all", "numeric", "text"]).optional(),
+    groupColumn: z.string().max(200).optional(),
+    chunkRows: z.number().int().min(1).max(10_000_000).optional(),
+    maxPasses: z.number().int().min(1).max(200).optional(),
+    stopWhen: z.enum(["noRows", "sameRowCount", "condition"]).optional(),
+    stopCondition: z.string().max(300).optional(),
+    itemParameter: parameterNameSchema.optional(),
+    indexParameter: parameterNameSchema.optional(),
+    datasetParameter: parameterNameSchema.optional(),
+    versionParameter: parameterNameSchema.optional(),
+    parameterValues: z.record(z.string().max(80), z.union([z.string().max(500), z.number(), z.boolean()])).optional(),
+    resultStepId: z.string().min(1, "Choose which step's table each pass hands back."),
+    resultPort: z.string().min(1, "Choose which output of that step."),
+    collect: z.enum(["concatenate", "last"]),
+    iterationColumn: z.string().max(80).optional(),
+    itemColumn: z.string().max(80).optional(),
+    parallel: z.number().int().min(1).max(3).optional(),
+    onPassFailure: z.enum(["stop", "skip"]).optional(),
+    output: datasetOutputPolicySchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.mode === "count" && value.count === undefined) ctx.addIssue({ code: "custom", message: "Say how many passes." });
+    if (value.mode === "values" && (value.values?.length ?? 0) === 0) ctx.addIssue({ code: "custom", message: "List the values, one for each pass." });
+    if (value.mode === "groups" && !value.groupColumn) ctx.addIssue({ code: "custom", message: "Name the column whose groups each get a pass." });
+    if (value.mode === "chunks" && value.chunkRows === undefined) ctx.addIssue({ code: "custom", message: "Say how many rows go in a chunk." });
+    if (value.mode === "repeat" && value.stopWhen === "condition" && !value.stopCondition) ctx.addIssue({ code: "custom", message: "Write the condition that stops the repeat." });
+    if (value.parallel && value.parallel > 1 && value.mode === "repeat") ctx.addIssue({ code: "custom", message: "A repeat works on the result of the pass before, so its passes can't go at the same time." });
+  });
+
+export const readFolderFileAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  path: z.string().trim().min(1, "Give the path of the file inside the project folder, such as incoming/orders.csv.").max(400),
+  format: z.enum(["auto", "csv", "tsv", "json", "ndjson", "parquet"]),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export const waitAdapterConfigSchema = z
+  .object({
+    projectId: z.string().min(1),
+    until: z.enum(["seconds", "time", "file", "datasetVersion"]),
+    seconds: z.number().min(0).max(24 * 3600).optional(),
+    time: z.string().max(40).optional(),
+    path: z.string().max(400).optional(),
+    datasetId: z.string().max(200).optional(),
+    checkEverySeconds: z.number().min(0.01).max(3600).optional(),
+    giveUpAfterSeconds: z.number().min(0.01).max(24 * 3600).optional(),
+    onTimeout: z.enum(["fail", "continue"]).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.until === "seconds" && value.seconds === undefined) ctx.addIssue({ code: "custom", message: "Say how many seconds to wait." });
+    if (value.until === "time" && !value.time) ctx.addIssue({ code: "custom", message: "Say the time to wait until, such as 07:30." });
+    if (value.until === "file" && !value.path) ctx.addIssue({ code: "custom", message: "Give the path of the file to wait for." });
+    if (value.until === "datasetVersion" && !value.datasetId) ctx.addIssue({ code: "custom", message: "Choose the dataset to wait for." });
+  });
+
 export const saveFilesAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   folder: z
@@ -224,8 +314,69 @@ export const saveFilesAdapterConfigSchema = z.object({
       if (!parsed.ok) ctx.addIssue({ code: "custom", message: parsed.message });
       else if (parsed.segments.length === 0) ctx.addIssue({ code: "custom", message: "Give a folder inside the project folder, such as pipeline-output." });
     }),
-  onExisting: z.enum(["rename", "replace"]),
-  dataFormat: z.enum(["original", "csv"]),
+  onExisting: z.enum(["rename", "replace", "fail", "append"]),
+  dataFormat: z.enum(["original", "csv", "json", "ndjson", "xml", "html", "xlsx", "xls", "xlsb", "xlsm", "ods", "arrow", "avro", "pdf", "docx", "pptx"]),
+  /** Word and PowerPoint: the template in the project folder, and the values of its {{placeholders}}; the rows of the table fill the rows marked {{row.column}}. */
+  document: z
+    .object({
+      template: z.string().min(1).max(400),
+      values: z.record(z.string().min(1).max(80), z.union([z.string(), z.number().finite(), z.boolean(), z.null()])).optional(),
+    })
+    .optional(),
+  /** PDF: how the table is printed. */
+  print: z
+    .object({
+      paper: z.enum(["A4", "A3", "A5", "Letter", "Legal"]).optional(),
+      orientation: z.enum(["portrait", "landscape"]).optional(),
+      repeatHeader: z.boolean().optional(),
+      fitToWidth: z.boolean().optional(),
+      gridLines: z.boolean().optional(),
+      rowNumbers: z.boolean().optional(),
+      fontSize: z.number().min(5).max(24).optional(),
+      pageBreaks: z.array(z.number().int().min(0)).max(500).optional(),
+      header: z.object({ left: z.string().max(120).optional(), center: z.string().max(120).optional(), right: z.string().max(120).optional() }).optional(),
+      footer: z.object({ left: z.string().max(120).optional(), center: z.string().max(120).optional(), right: z.string().max(120).optional() }).optional(),
+    })
+    .optional(),
+  csv: z
+    .object({
+      delimiter: z.enum([",", ";", "\t", "|"]).optional(),
+      quote: z.enum(["minimal", "all", "non-numeric", "none"]).optional(),
+      lineEnding: z.enum(["lf", "crlf"]).optional(),
+      bom: z.boolean().optional(),
+      header: z.boolean().optional(),
+      nullText: z.string().max(40).optional(),
+      decimalSeparator: z.enum([".", ","]).optional(),
+      dateFormat: z.string().max(40).optional(),
+    })
+    .optional(),
+  excel: z
+    .object({
+      sheetName: z.string().max(31).optional(),
+      startCell: z.string().regex(/^[A-Za-z]{1,3}\d{1,7}$/, "Write the start cell like B3.").optional(),
+      freezeHeader: z.boolean().optional(),
+      autofilter: z.boolean().optional(),
+      autoSize: z.boolean().optional(),
+      title: z.string().max(200).optional(),
+      headerFill: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      /** A workbook in the project folder whose look is kept: the table is written into it. */
+      template: z.string().max(400).optional(),
+      /** When the file is there and the step appends: a new sheet, the same sheet written again, or rows under its last row. */
+      sheetMode: z.enum(["add", "replace", "append-rows"]).optional(),
+      /** Values for single cells of the template, by address. */
+      cells: z.record(z.string().regex(/^[A-Za-z]{1,3}\d{1,7}$/), z.union([z.string(), z.number().finite(), z.boolean(), z.null()])).optional(),
+    })
+    .optional(),
+  /** Hive-style folders: columns (or "date_column:year|quarter|month|day") the files are divided by. */
+  partitionBy: z.array(z.string().min(1).max(120)).max(5).optional(),
+  /** One file for each value of this column, named after it. */
+  fileNameFrom: z.string().max(120).optional(),
+  /** A sensitivity label put in the files that can hold one. */
+  label: z.string().max(60).optional(),
+  /** The role the files are made for: what its masking rules hide from it is masked in them. */
+  maskFor: z.string().max(60).optional(),
+  /** With a file for each value: a list of the files, with who each is for, written beside them (distribution.csv) for whatever sends them. */
+  manifest: z.object({ recipients: z.record(z.string().max(120), z.string().max(400)).optional() }).optional(),
 });
 
 export type SaveFilesAdapterConfigInput = z.infer<typeof saveFilesAdapterConfigSchema>;
@@ -237,6 +388,7 @@ export const runPipelineAdapterConfigSchema = z
     parameterValues: z.record(z.string().min(1), z.union([z.string(), z.number().finite(), z.boolean()])).optional(),
     resultStepId: z.string().min(1).optional(),
     resultPort: z.string().min(1).optional(),
+    linkedRevisionId: z.string().max(120).optional(),
   })
   .refine((c) => (c.resultStepId === undefined) === (c.resultPort === undefined), { message: "Pick both a step and its output for the result, or neither." });
 
@@ -288,8 +440,10 @@ export const refreshDashboardAdapterConfigSchema = z.object({
 
 export type RefreshDashboardAdapterConfigInput = z.infer<typeof refreshDashboardAdapterConfigSchema>;
 
-const constraintBase = { id: z.string().min(1), column: z.string().trim().min(1, "Pick the column this rule checks.") };
+const constraintBase = { id: z.string().min(1), column: z.string().trim().min(1, "Pick the column this rule checks."), severity: z.enum(["error", "warn", "info"]).optional() };
 export const constraintSchema = z.discriminatedUnion("kind", [
+  z.object({ ...constraintBase, kind: z.literal("in-list"), values: z.array(z.string()).min(1, "List at least one allowed value."), ignoreCase: z.boolean().optional() }),
+  z.object({ ...constraintBase, kind: z.literal("length"), min: z.number().int().nonnegative().optional(), max: z.number().int().nonnegative().optional() }).refine((c) => c.min !== undefined || c.max !== undefined, { message: "A length rule needs a minimum, a maximum, or both." }),
   z.object({ ...constraintBase, kind: z.literal("range"), min: z.number().finite().optional(), max: z.number().finite().optional() }).refine((c) => c.min !== undefined || c.max !== undefined, { message: "A range rule needs a minimum, a maximum, or both." }),
   z.object({ ...constraintBase, kind: z.literal("unique") }),
   z.object({ ...constraintBase, kind: z.literal("not-null") }),
@@ -302,6 +456,17 @@ export const validateDatasetAdapterConfigSchema = z.object({
   minRows: z.number().int().min(1).optional(),
   extraConstraints: z.array(constraintSchema).max(50),
   onViolation: z.enum(["fail", "warn"]),
+  /** What a missing required column, and too few rows, mean. Errors unless set. */
+  requiredSeverity: z.enum(["error", "warn", "info"]).optional(),
+  minRowsSeverity: z.enum(["error", "warn", "info"]).optional(),
+  /** The newest date in a column is recent enough. */
+  freshness: z.object({ column: z.string().trim().min(1, "Pick the date column."), maxAgeDays: z.number().min(0), asOf: z.string().optional(), severity: z.enum(["error", "warn", "info"]).optional() }).optional(),
+  /** This run has about as many rows as the last few runs of this step had. */
+  volume: z.object({ tolerance: z.number().gt(0).max(10), lookback: z.number().int().min(1).max(50), minHistory: z.number().int().min(1).optional(), severity: z.enum(["error", "warn", "info"]).optional() }).optional(),
+  /** Put the rows that break a row-level rule aside in a dataset of their own, and let the rest go on. */
+  quarantine: z.object({ includeWarnings: z.boolean().optional() }).optional(),
+  /** Keep the result of every rule of every run in a table of its own. */
+  history: z.boolean().optional(),
 });
 
 export type ValidateDatasetAdapterConfigInput = z.infer<typeof validateDatasetAdapterConfigSchema>;
@@ -326,6 +491,18 @@ export const upsertRowsAdapterConfigSchema = z.object({
       z.object({ mode: z.literal("missing") }),
     ])
     .optional(),
+  /** Keep the history of a row that changes instead of overwriting it (a slowly changing dimension of type 2): the row is closed and a new one starts. */
+  history: z
+    .object({
+      trackColumns: z.array(z.string().trim().min(1)).max(100).optional(),
+      validFromColumn: z.string().trim().min(1).max(100).optional(),
+      validToColumn: z.string().trim().min(1).max(100).optional(),
+      currentColumn: z.string().trim().min(1).max(100).optional(),
+      /** The day a change takes effect (YYYY-MM-DD); today when not given. */
+      asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Write the date as YYYY-MM-DD.").optional(),
+      closeMissing: z.boolean().optional(),
+    })
+    .optional(),
   output: datasetOutputPolicySchema.optional(),
 });
 
@@ -335,6 +512,8 @@ export const runSqlAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   sql: z.string().min(1, "Write the query to run.").max(20_000, "A query is limited to 20,000 characters."),
   maxRows: z.number().int().min(1).max(10_000_000).optional(),
+  /** Publish a result with no rows instead of failing (a loop that runs until a pass finds nothing needs it). */
+  allowEmpty: z.boolean().optional(),
   output: datasetOutputPolicySchema.optional(),
 });
 
@@ -348,6 +527,28 @@ export const replacePartitionsAdapterConfigSchema = z.object({
 
 export type ReplacePartitionsAdapterConfigInput = z.infer<typeof replacePartitionsAdapterConfigSchema>;
 
+export const scoreEndpointAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  url: z.string().trim().min(1, "Enter the address of the scoring service.").max(2000),
+  headers: z.array(z.object({ name: z.string().max(200), value: z.string().max(4000) })).max(20).optional(),
+  format: z.enum(["records", "instances", "columns-data", "csv"]),
+  bodyKey: z.string().max(100).optional(),
+  columns: z.array(z.string()).max(500).optional(),
+  batchSize: z.number().int().min(1).max(10_000).optional(),
+  responsePath: z.string().max(200).optional(),
+  outputColumn: z.string().trim().max(100).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type ScoreEndpointAdapterConfigInput = z.infer<typeof scoreEndpointAdapterConfigSchema>;
+
+export const promoteModelAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  slot: z.string().trim().min(1, "Name what the model is used for, such as churn.").max(100),
+});
+
+export type PromoteModelAdapterConfigInput = z.infer<typeof promoteModelAdapterConfigSchema>;
+
 export const fetchUrlAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   url: z.string().trim().min(1, "Enter the address of the file to fetch.").max(2000),
@@ -357,6 +558,20 @@ export const fetchUrlAdapterConfigSchema = z.object({
 });
 
 export type FetchUrlAdapterConfigInput = z.infer<typeof fetchUrlAdapterConfigSchema>;
+
+export const callApiAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  connector: z.object({ baseUrl: z.string().min(1, "Choose or paste a connector: the file that says where the API is and how to read it.") }).passthrough(),
+  table: z.string().trim().min(1, "Choose the table of the connector to read."),
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  secrets: z.record(z.string(), z.string()).optional(),
+  maxRecords: z.number().int().min(1).optional(),
+  whenUnchanged: z.enum(["skip", "pass"]).optional(),
+  restartToken: z.number().int().min(0).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type CallApiAdapterConfigInput = z.infer<typeof callApiAdapterConfigSchema>;
 
 export const refreshKaggleAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
@@ -502,6 +717,23 @@ export const buildPackageAdapterConfigSchema = z.object({
 });
 
 export type BuildPackageAdapterConfigInput = z.infer<typeof buildPackageAdapterConfigSchema>;
+
+/** Where a pipeline can publish a deployment: the places the Deployment section's Publish section sends it to. */
+export const PUBLISH_DESTINATIONS = ["huggingface-space", "huggingface-model", "huggingface-app", "github-pages", "github-repo", "project-folder"] as const;
+
+export const publishAdapterConfigSchema = z
+  .object({
+    projectId: z.string().min(1),
+    /** The deployment to publish: the page, the settings and where it is live are kept on it. */
+    deploymentId: z.string().min(1, "Choose the deployment to publish."),
+    destination: z.enum(PUBLISH_DESTINATIONS),
+    /** For a Python Space: which app. */
+    app: z.enum(["gradio", "streamlit", "api"]).optional(),
+    name: z.string().trim().min(1).max(80).optional(),
+  })
+  .refine((config) => config.destination !== "huggingface-app" || !!config.app, { message: "Choose which app to publish: Gradio, Streamlit or the API.", path: ["app"] });
+
+export type PublishAdapterConfigInput = z.infer<typeof publishAdapterConfigSchema>;
 
 export const readFittedAdapterConfigSchema = z.object({
   projectId: z.string().min(1),

@@ -26,6 +26,24 @@ const SMOKES = [
   { name: 'head-tune-images', file: 'head-tune-images-smoke.mjs', network: true },
   { name: 'head-tune-images-gpu', file: 'head-tune-images-smoke.mjs', network: true, env: { SMOKE_ENCODER_DTYPE: 'fp32' } },
   { name: 'head-graph', file: 'head-graph-ui-smoke.mjs', network: true },
+  // Deployment: the page and every target (the downloaded sites load TensorFlow.js from jsDelivr), then publishing, with Hugging Face and GitHub answered by the test itself.
+  { name: 'deploy', file: 'deploy-ui-smoke.mjs', network: true },
+  // The ONNX side: the export held to TensorFlow.js in a sandboxed frame, pages on ONNX Runtime Web, smaller weights, files brought in. Writes the files it brings in with the unit tests' own code.
+  { name: 'deploy-onnx', file: 'deploy-onnx-smoke.mjs', network: true },
+  { name: 'deploy-publish', file: 'deploy-publish-smoke.mjs' },
+  { name: 'deploy-prep', file: 'deploy-prep-smoke.mjs' },
+  { name: 'deploy-heldout', file: 'deploy-heldout-smoke.mjs' },
+  // A Hugging Face model: its page in the Studio (the model, transformers.js and a sample recording come from the network).
+  { name: 'deploy-hub', file: 'deploy-hub-ui-smoke.mjs', network: true },
+  // The pages of Hugging Face models from a plain static server, on a phone-sized screen. They need the bundles written first:
+  //   DLWAY_HUB_FIXTURE=.research-validation/hub-fixture npx vitest run __tests__/deploy/hubFixture.test.ts
+  // and are left out when DLWAY_HUB_FIXTURE is not set. The graphics chip one stops where the browser has no WebGPU.
+  { name: 'deploy-hub-bundle', file: 'deploy-hub-bundle-smoke.mjs', network: true, needs: 'DLWAY_HUB_FIXTURE' },
+  { name: 'deploy-hub-tasks', file: 'deploy-hub-tasks-smoke.mjs', network: true, needs: 'DLWAY_HUB_FIXTURE' },
+  { name: 'deploy-hub-gpu', file: 'deploy-hub-gpu-smoke.mjs', network: true, needs: 'DLWAY_HUB_FIXTURE' },
+  { name: 'datahub-hf-signin', file: 'datahub-hf-signin-smoke.mjs' },
+  // The Python targets, run for real in a Python with the pinned libraries (see the top of the file); left out when DLWAY_PYTHON is not set.
+  { name: 'deploy-python', file: 'deploy-python-smoke.mjs', needs: 'DLWAY_PYTHON' },
   // A LoRA run on a real Jupyter server: it needs KERNEL_URL (see the top of the file) and is left out when there is none.
   { name: 'kernel-lora', file: 'kernel-lora-smoke.mjs', network: true, needs: 'KERNEL_URL' },
 ];

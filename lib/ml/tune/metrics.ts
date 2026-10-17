@@ -43,26 +43,64 @@ export function defaultMetric(task: "classification" | "regression", classCount:
 
 type Row = Record<string, unknown>;
 
-/** A classical model's score on validation rows, or null when it cannot be computed (no rows with a known target, an undefined R²). */
-export function scoreModelOn(file: ClassicalModelFile, rows: readonly Row[], metric: TuneMetric): number | null {
+/** What a model said about some rows: enough to score them, and to pool with what other models (each fold's) said about theirs. */
+export type Predictions =
+  | { task: "classification"; classes: string[]; /** Index into classes of the true class of each row. */ actual: number[]; predicted: number[]; probabilities: number[][] }
+  | { task: "regression"; actual: number[]; values: number[] };
+
+/** A classical model's predictions for rows that have a known target; null when none do. */
+export function predictionsOf(file: ClassicalModelFile, rows: readonly Row[]): Predictions | null {
   const target = file.targetColumn;
   if (file.task === "regression") {
     const usable = rows.filter((r) => r[target] !== null && r[target] !== undefined && String(r[target]).trim() !== "" && !Number.isNaN(Number(r[target])));
     if (usable.length === 0) return null;
     const result = scoreClassicalRecords(file, usable);
     if (result.task !== "regression") return null;
-    const m = regressionMetrics(usable.map((r) => Number(r[target])), result.values);
-    return metric === "mae" ? m.mae : metric === "r2" ? m.r2 : m.rmse;
+    return { task: "regression", actual: usable.map((r) => Number(r[target])), values: result.values };
   }
   const classes = file.classes ?? [];
   const usable = rows.filter((r) => classes.includes(String(r[target])));
   if (usable.length === 0) return null;
   const result = scoreClassicalRecords(file, usable);
   if (result.task !== "classification") return null;
-  const actual = usable.map((r) => classes.indexOf(String(r[target])));
-  if (metric === "accuracy") return classificationMetrics(actual, result.predicted, classes).accuracy;
-  if (metric === "f1_macro") return classificationMetrics(actual, result.predicted, classes).macro.f1;
-  const scores = scoreSummary(result.probabilities, actual, classes);
+  return { task: "classification", classes: [...classes], actual: usable.map((r) => classes.indexOf(String(r[target]))), predicted: result.predicted, probabilities: result.probabilities };
+}
+
+/** The score of some predictions on a metric; null when it cannot be computed. */
+export function scorePredictions(p: Predictions, metric: TuneMetric): number | null {
+  if (p.task === "regression") {
+    const m = regressionMetrics(p.actual, p.values);
+    return metric === "mae" ? m.mae : metric === "r2" ? m.r2 : m.rmse;
+  }
+  if (metric === "accuracy") return classificationMetrics(p.actual, p.predicted, p.classes).accuracy;
+  if (metric === "f1_macro") return classificationMetrics(p.actual, p.predicted, p.classes).macro.f1;
+  const scores = scoreSummary(p.probabilities, p.actual, p.classes);
   if (metric === "log_loss") return scores.logLoss;
-  return classes.length === 2 ? scores.rocAuc.value : scores.rocAuc.macro;
+  return p.classes.length === 2 ? scores.rocAuc.value : scores.rocAuc.macro;
+}
+
+/** Predictions of several models joined into one set, as if one model had made them all (a model of each fold, each scoring the rows it did not see). Classes are matched by name, so models
+ *  that saw the classes in a different order, or lacked one, still pool. */
+export function poolPredictions(parts: readonly Predictions[]): Predictions | null {
+  if (parts.length === 0) return null;
+  if (parts[0].task === "regression") {
+    const regressions = parts.filter((p): p is Extract<Predictions, { task: "regression" }> => p.task === "regression");
+    return { task: "regression", actual: regressions.flatMap((p) => p.actual), values: regressions.flatMap((p) => p.values) };
+  }
+  const classifications = parts.filter((p): p is Extract<Predictions, { task: "classification" }> => p.task === "classification");
+  const classes = [...new Set(classifications.flatMap((p) => p.classes))].sort();
+  const at = (p: Extract<Predictions, { task: "classification" }>, index: number): number => classes.indexOf(p.classes[index]);
+  return {
+    task: "classification",
+    classes,
+    actual: classifications.flatMap((p) => p.actual.map((a) => at(p, a))),
+    predicted: classifications.flatMap((p) => p.predicted.map((a) => at(p, a))),
+    probabilities: classifications.flatMap((p) => p.probabilities.map((row) => classes.map((c) => { const i = p.classes.indexOf(c); return i < 0 ? 0 : row[i]; }))),
+  };
+}
+
+/** A classical model's score on validation rows, or null when it cannot be computed (no rows with a known target, an undefined R²). */
+export function scoreModelOn(file: ClassicalModelFile, rows: readonly Row[], metric: TuneMetric): number | null {
+  const p = predictionsOf(file, rows);
+  return p ? scorePredictions(p, metric) : null;
 }

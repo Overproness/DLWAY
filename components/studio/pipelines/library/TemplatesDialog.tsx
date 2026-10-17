@@ -48,7 +48,7 @@ export function TemplatesDialog({ open, onOpenChange, projectId, onCreated }: { 
     const dashboardFirst = dashboardDatasetIds(projectId);
     return Object.fromEntries(
       template.slots.map((slot) => {
-        const found = candidatesFor(projectId, slot.types);
+        const found = candidatesFor(projectId, slot.types, slot.accepts);
         return [slot.id, slot.id === "dashboard" ? [...found].sort((a, b) => Number(dashboardFirst.includes(b.id)) - Number(dashboardFirst.includes(a.id))) : found];
       }),
     );

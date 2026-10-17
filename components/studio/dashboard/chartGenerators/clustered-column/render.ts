@@ -42,6 +42,7 @@ export function buildClusteredColumnCode(data: ChartDataRow[], cfg: ClusteredCol
     yAxisMax: cfg.yAxisMax,
     displayUnit: cfg.displayUnit,
     numberFormat: cfg.numberFormat,
+    axisLabelMode: cfg.axisLabelMode,
   });
 
   return `

@@ -14,7 +14,9 @@ const SECURITY_HEADERS = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   // FLoC's 'interest-cohort' feature was removed from Chrome; modern browsers
   // log "Unrecognized feature" if it's still listed here.
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  // Camera and microphone are allowed for the Studio's own pages (a picture or a clip for a model in Deployment, taken by the Studio and
+  // handed to the preview frame), and for no frame inside them. Location stays off.
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
 ];
 
@@ -46,6 +48,26 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: SECURITY_HEADERS,
+      },
+      // The deploy runtime and its preview frame (see proxy.ts for the frame's own policy). Files are public and read cross-origin by the
+      // frame, whose origin is opaque, so a module script or a fetch from it needs this header.
+      {
+        source: "/deploy-runtime/:path*",
+        headers: [{ key: "Access-Control-Allow-Origin", value: "*" }],
+      },
+      // The one page of ours that is framed: by the Studio only.
+      {
+        source: "/deploy-runtime/preview.html",
+        headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
+      },
+      // The pinned TensorFlow.js and each runtime build sit under a name that changes with their content.
+      {
+        source: "/deploy-runtime/vendor/:file",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/deploy-runtime/:version([0-9a-f]{12})/:file",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
       {
         source: `/duckdb/${DUCKDB_BUNDLE}/:file`,

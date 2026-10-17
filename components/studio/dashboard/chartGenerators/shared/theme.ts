@@ -76,7 +76,7 @@ export function crossFilterEmitSnippet(
   urlAction?: string | null,
 ): string {
   return `
-function __dlwayEmit(kind, value) {
+function __dlwayEmit(kind, value, field, path) {
   ${urlAction ? `
   if (kind === "cross-filter") {
     const url = ${JSON.stringify(urlAction)}.replace("{field}", encodeURIComponent(value));
@@ -84,7 +84,7 @@ function __dlwayEmit(kind, value) {
     return;
   }` : ""}
   ${rawGroupByField ? `
-  window.parent.postMessage({ source: "dlway-chart", type: kind, field: ${JSON.stringify(rawGroupByField)}, value, widgetId: ${JSON.stringify(widgetId ?? null)} }, "*");
+  window.parent.postMessage({ source: "dlway-chart", type: kind, field: field || ${JSON.stringify(rawGroupByField)}, value, path, widgetId: ${JSON.stringify(widgetId ?? null)}, multi: !!(window.event && (window.event.ctrlKey || window.event.metaKey)) }, "*");
   ` : "/* no bound dimension, cross-filter/drill-through unavailable */"}
 }`.trim();
 }

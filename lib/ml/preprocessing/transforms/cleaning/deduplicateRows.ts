@@ -1,35 +1,14 @@
 import type { Transform, DataFrame, TransformResult } from "../../types";
 import { registerTransform } from "../../registry";
-import { levenshtein } from "../../stringDistance";
+import { compareCells, groupDuplicates, isFilled } from "./duplicateGroups";
 
-interface Params { columns?: string[]; keepFirst: boolean; fuzzy?: boolean; fuzzyThreshold?: number; }
+interface Params { columns?: string[]; keepFirst: boolean; fuzzy?: boolean; fuzzyThreshold?: number; keepBy?: "position" | "largest" | "smallest" | "most-filled"; orderColumn?: string | string[]; blockColumn?: string | string[]; blockLength?: number; }
 type State = object;
 
-/** Bounds the O(n²) pairwise comparison for fuzzy dedupe — beyond this many distinct row keys,
- *  fuzzy grouping is skipped and dedupe falls back to exact-match only (diagnostics note this). */
-const MAX_FUZZY_KEYS = 2000;
-
-function rowKey(df: DataFrame, targetIdx: number[], i: number): string {
-  return JSON.stringify(targetIdx.map(ci => df.columns[ci].values[i]));
-}
-
-/** Maps each row's exact key to a canonical key — its own key normally, or the first-seen key
- *  in its similarity cluster when fuzzy matching is enabled (Levenshtein below threshold). */
-function buildCanonicalKeyMap(exactKeys: string[], threshold: number): Map<string, string> {
-  const uniqueKeys = [...new Set(exactKeys)];
-  const canonical = new Map<string, string>();
-  if (uniqueKeys.length > MAX_FUZZY_KEYS) {
-    uniqueKeys.forEach(k => canonical.set(k, k));
-    return canonical;
-  }
-  for (const key of uniqueKeys) {
-    let match: string | null = null;
-    for (const existing of canonical.values()) {
-      if (levenshtein(key, existing) <= threshold) { match = existing; break; }
-    }
-    canonical.set(key, match ?? key);
-  }
-  return canonical;
+/** A "columns" field holds one name as text (or a one-name list); the name, or "" for none. */
+function oneColumn(value: unknown): string {
+  if (Array.isArray(value)) return typeof value[0] === "string" ? value[0] : "";
+  return typeof value === "string" ? value : "";
 }
 
 /** A value as the example line writes it: in quotes, cut when long, "(empty)" for nothing. */
@@ -50,52 +29,76 @@ const deduplicateRows: Transform<Params, State> = {
   paramsSchema: {
     properties: {
       columns: { type: "multiselect", label: "Columns to check (empty = all)", default: [], columnRole: "input" },
-      keepFirst: { type: "boolean", label: "Keep first occurrence", default: true },
+      keepFirst: { type: "boolean", label: "Keep first occurrence", default: true, visibleWhen: { field: "keepBy", in: ["position"] } },
+      keepBy: {
+        type: "select",
+        label: "Which row of each group to keep",
+        enum: ["position", "largest", "smallest", "most-filled"],
+        options: [
+          { value: "position", label: "The first or last one", hint: "As the table is ordered" },
+          { value: "largest", label: "The one with the largest value of a column", hint: "The latest date, the highest score" },
+          { value: "smallest", label: "The one with the smallest value of a column", hint: "The earliest date, the lowest price" },
+          { value: "most-filled", label: "The one with the most fields filled in", hint: "The most complete record" },
+        ],
+        default: "position",
+      },
+      orderColumn: { type: "columns", label: "Column that decides", default: "", columnRole: "input", minColumns: 0, maxColumns: 1, visibleWhen: { field: "keepBy", in: ["largest", "smallest"] } },
       fuzzy: { type: "boolean", label: "Also treat near-identical text as duplicates", default: false, description: "Rows whose chosen columns differ by only a few characters count as the same. Above 2,000 different values it falls back to exact matching, and the result says so." },
       fuzzyThreshold: { type: "number", label: "How many characters may differ", minimum: 1, maximum: 10, default: 2, visibleWhen: { field: "fuzzy", in: [true] } },
+      blockColumn: { type: "columns", label: "Only compare rows that share the start of this column", default: "", columnRole: "input", minColumns: 0, maxColumns: 1, advanced: true, visibleWhen: { field: "fuzzy", in: [true] }, description: "Blocking: rows are compared only with rows whose value in this column starts the same way (a postcode, a surname's first letters), so a big table is not compared pair by pair." },
+      blockLength: { type: "number", label: "Characters of that column that must match", minimum: 0, maximum: 20, default: 3, advanced: true, visibleWhen: { field: "fuzzy", in: [true] }, description: "0 means the whole value." },
     },
   },
 
   fit(_df: DataFrame, _params: Params): State { return {}; },
 
-  transform(df: DataFrame, params: Params, _state: State): TransformResult {
-    const targetIdx = params.columns?.length
-      ? params.columns.map(n => df.columns.findIndex(c => c.name === n)).filter(i => i >= 0)
-      : df.columns.map((_, i) => i);
-    const exactKeys = Array.from({ length: df.rowCount }, (_, i) => rowKey(df, targetIdx, i));
-    const canonicalMap = params.fuzzy ? buildCanonicalKeyMap(exactKeys, params.fuzzyThreshold ?? 2) : null;
-    const skippedFuzzy = params.fuzzy && new Set(exactKeys).size > MAX_FUZZY_KEYS;
+  validateParams(params: Params): string | null {
+    const by = params.keepBy ?? "position";
+    if ((by === "largest" || by === "smallest") && !oneColumn(params.orderColumn)) return "Pick the column that decides which row to keep.";
+    return null;
+  },
 
-    const keyOf = (i: number) => (canonicalMap ? canonicalMap.get(exactKeys[i])! : exactKeys[i]);
-    const mask: boolean[] = new Array(df.rowCount).fill(false);
-    if (params.keepFirst) {
-      const seen = new Set<string>();
-      for (let i = 0; i < df.rowCount; i++) {
-        const key = keyOf(i);
-        if (!seen.has(key)) { seen.add(key); mask[i] = true; }
+  transform(df: DataFrame, params: Params, _state: State): TransformResult {
+    const keyColumns = params.columns?.length ? params.columns.filter((n) => df.columns.some((c) => c.name === n)) : [];
+    const grouping = groupDuplicates(df, keyColumns, { fuzzy: !!params.fuzzy, threshold: params.fuzzyThreshold ?? 2, blockColumn: oneColumn(params.blockColumn), blockLength: params.blockLength ?? 3 });
+    const { groupOf } = grouping;
+    const by = params.keepBy ?? "position";
+    const decider = by === "largest" || by === "smallest" ? df.columns.find((c) => c.name === oneColumn(params.orderColumn)) : undefined;
+    const filled = by === "most-filled" ? Array.from({ length: df.rowCount }, (_, i) => df.columns.reduce((n, c) => n + (isFilled(c.values[i]) ? 1 : 0), 0)) : [];
+    // The row that stays from each group, by the rule chosen; a tie keeps the earlier row.
+    const survivor = new Array<number>(grouping.groupCount).fill(-1);
+    for (let i = 0; i < df.rowCount; i++) {
+      const g = groupOf[i];
+      const current = survivor[g];
+      if (current < 0) {
+        survivor[g] = i;
+        continue;
       }
-    } else {
-      // Keep the LAST occurrence of each key: a forward pass overwriting lastIndex per key finds
-      // it, then only that index is marked kept — earlier occurrences are dropped, and the survivor
-      // stays at its own original position (matching keepFirst's own preserve-original-order style).
-      const lastIndex = new Map<string, number>();
-      for (let i = 0; i < df.rowCount; i++) lastIndex.set(keyOf(i), i);
-      for (const i of lastIndex.values()) mask[i] = true;
+      let better: boolean;
+      if (by === "largest" && decider) better = compareCells(decider.values[i], decider.values[current]) > 0;
+      else if (by === "smallest" && decider) better = isFilled(decider.values[i]) && (!isFilled(decider.values[current]) || compareCells(decider.values[i], decider.values[current]) < 0);
+      else if (by === "most-filled") better = filled[i] > filled[current];
+      else better = params.keepFirst === false;
+      if (better) survivor[g] = i;
     }
+    const mask: boolean[] = new Array(df.rowCount).fill(false);
+    for (const i of survivor) if (i >= 0) mask[i] = true;
     const kept = mask.filter(Boolean).length;
     const columns = df.columns.map(c => ({ ...c, values: c.values.filter((_, i) => mask[i]) }));
     const diagnostics = [`Removed ${df.rowCount - kept} duplicate rows${params.fuzzy ? " (fuzzy)" : ""}`];
     // One real example, so the form says WHICH rows go: the first group that has a row removed, how many times it appears, and which one stays.
     const firstRemoved = mask.indexOf(false);
     if (firstRemoved >= 0) {
-      const groupKey = keyOf(firstRemoved);
+      const g = groupOf[firstRemoved];
       const members: number[] = [];
-      for (let i = 0; i < df.rowCount; i++) if (keyOf(i) === groupKey) members.push(i);
-      const stays = members.find((i) => mask[i]);
-      const values = (JSON.parse(exactKeys[stays ?? firstRemoved]) as unknown[]).map(exampleValue).join(" \u00b7 ");
-      diagnostics.push(`For example ${values} appears ${members.length.toLocaleString()} times; the ${params.keepFirst ? "first" : "last"} is kept.`);
+      for (let i = 0; i < df.rowCount; i++) if (groupOf[i] === g) members.push(i);
+      const stays = survivor[g];
+      const shown = (keyColumns.length ? keyColumns.map((n) => df.columns.find((c) => c.name === n)!) : df.columns).map((c) => exampleValue(c.values[stays ?? firstRemoved])).join(" \u00b7 ");
+      const which = by === "largest" ? `the one with the largest ${oneColumn(params.orderColumn)}` : by === "smallest" ? `the one with the smallest ${oneColumn(params.orderColumn)}` : by === "most-filled" ? "the most complete" : params.keepFirst ? "the first" : "the last";
+      diagnostics.push(`For example ${shown} appears ${members.length.toLocaleString()} times; ${which} is kept.`);
     }
-    if (skippedFuzzy) diagnostics.push(`Too many distinct values for fuzzy grouping, fell back to exact match`);
+    if (grouping.windowedBlocks > 0) diagnostics.push(`${grouping.windowedBlocks} block${grouping.windowedBlocks === 1 ? " was" : "s were"} too large to compare pair by pair: each value was compared with its neighbours in sorted order instead. Pairs that sort far apart can be missed; add a blocking column to narrow it.`);
+    if (params.fuzzy && oneColumn(params.blockColumn)) diagnostics.push(`Compared ${grouping.comparisons.toLocaleString()} pairs of rows within blocks of ${oneColumn(params.blockColumn)}`);
     return { df: { ...df, columns, rowCount: kept }, diagnostics };
   },
 

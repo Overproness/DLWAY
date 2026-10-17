@@ -10,6 +10,8 @@
 // manifest to .dlway/project.json — see CodeEditor.tsx's onWriteVisualization
 // handler, which listens for the "studio:writeVisualization" event dispatched
 // below.
+import type { DashboardVersion } from "@/components/studio/dashboard/history";
+import type { QaTerm } from "@/components/studio/dashboard/qa/types";
 import type {
   DashboardPage,
   FilterCondition,
@@ -21,6 +23,7 @@ import type {
 import { createShelfState } from "@/components/studio/dashboard/types";
 import { withCanvasSize } from "@/components/studio/dashboard/canvasView";
 import { getActiveProjectId, getAsset, upsertAsset } from "@/lib/project-store";
+import { recordActivity } from "@/lib/governance/activity";
 import { mergeResearchWidget } from '@/lib/research/figures/widgetMerge';
 
 // Dashboard.tsx models a single dashboard (multiple pages within it) per
@@ -77,6 +80,11 @@ export interface DashboardDocument {
   globalFilters: FilterCondition[];
   bookmarks: DashboardBookmark[];
   stories?: DashboardStory[];
+  /** Named versions of the dashboard, newest first (components/studio/dashboard/history.ts). */
+  versions?: DashboardVersion[];
+  /** Words taught to the question box (qa/terms.ts), and the other names given to fields for questions. */
+  qaTerms?: QaTerm[];
+  qaSynonyms?: Record<string, string[]>;
   parameters: DashboardParameter[];
   calculatedFields: CalculatedField[];
   fieldTypeOverrides: Record<string, "dimension" | "measure">;
@@ -158,6 +166,16 @@ export function saveDashboardDocument(doc: DashboardDocument, projectId?: string
   if (!asset) return;
 
   void writeDashboardToDisk(id).catch(() => { /* The durable browser asset remains available. Research publication reports folder failures. */ });
+  logEdit(id);
+}
+
+// An edit of the dashboard goes in the activity log, once in a while rather than at every keystroke.
+const lastEditLogged = new Map<string, number>();
+function logEdit(projectId: string): void {
+  const now = Date.now();
+  if (now - (lastEditLogged.get(projectId) ?? 0) < 10 * 60_000) return;
+  lastEditLogged.set(projectId, now);
+  void recordActivity(projectId, { kind: "edit", action: "Edited the dashboard", target: DASHBOARD_ASSET_ID });
 }
 
 /** The dashboard's autosave: a save that waits out `delayMs` after the last edit, and can be made early.

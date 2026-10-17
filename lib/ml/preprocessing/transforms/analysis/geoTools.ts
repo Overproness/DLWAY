@@ -5,10 +5,12 @@ import type { CellValue, Column, ColumnType, DataFrame, Transform, TransformResu
 import { registerTransform } from "../../registry";
 import { area, bearing, buffer, centroid, fromWebMercator, geohash, haversine, hexBin, parseGeometry, perimeter, toWebMercator, toWkt } from "../../../../geo/geometry";
 import { geocode, reverseGeocode } from "../../../../geo/gazetteer";
+import { dissolve } from "../../../../geo/dissolve";
+import { getisOrdGiStar, hotspotClass } from "../../../../geo/hotspot";
 
 type Params = Record<string, unknown>;
 
-const OPERATIONS = ["geocode", "reverse-geocode", "distance", "bearing", "point", "buffer", "geohash", "hexbin", "mercator", "measure"] as const;
+const OPERATIONS = ["geocode", "reverse-geocode", "distance", "bearing", "point", "buffer", "geohash", "hexbin", "mercator", "measure", "dissolve", "hotspot"] as const;
 type Operation = (typeof OPERATIONS)[number];
 
 const text = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : v === undefined || v === null ? fallback : String(v));
@@ -64,13 +66,15 @@ const geoCalculate: Transform<Params, Record<string, never>> = {
           { value: "hexbin", label: "The hexagon a point falls in" },
           { value: "mercator", label: "Project to or from Web Mercator (EPSG:3857)" },
           { value: "measure", label: "Area, perimeter and centre of a polygon" },
+          { value: "dissolve", label: "Merge polygons into one outline", hint: "The union of the shapes, for each value of a column (counties into a state); the shared borders disappear" },
+          { value: "hotspot", label: "Hot spots and cold spots (Getis–Ord Gi*)", hint: "Is a value high (or low) among its neighbours more than chance would give?" },
         ],
       },
       cityColumn: { type: "string", label: "City column", default: "", visibleWhen: { field: "operation", in: ["geocode"] } },
       countryColumn: { type: "string", label: "Country column (optional; tells Paris, France from Paris, Texas)", default: "", visibleWhen: { field: "operation", in: ["geocode"] } },
       regionColumn: { type: "string", label: "State or province column (optional)", default: "", visibleWhen: { field: "operation", in: ["geocode"] } },
-      latColumn: { type: "string", label: "Latitude column", default: "", visibleWhen: { field: "operation", in: ["reverse-geocode", "distance", "bearing", "point", "buffer", "geohash", "hexbin", "mercator"] } },
-      lonColumn: { type: "string", label: "Longitude column", default: "", visibleWhen: { field: "operation", in: ["reverse-geocode", "distance", "bearing", "point", "buffer", "geohash", "hexbin", "mercator"] } },
+      latColumn: { type: "string", label: "Latitude column", default: "", visibleWhen: { field: "operation", in: ["reverse-geocode", "distance", "bearing", "point", "buffer", "geohash", "hexbin", "mercator", "hotspot"] } },
+      lonColumn: { type: "string", label: "Longitude column", default: "", visibleWhen: { field: "operation", in: ["reverse-geocode", "distance", "bearing", "point", "buffer", "geohash", "hexbin", "mercator", "hotspot"] } },
       lat2Column: { type: "string", label: "Second latitude column (or give a fixed place below)", default: "", visibleWhen: { field: "operation", in: ["distance", "bearing"] } },
       lon2Column: { type: "string", label: "Second longitude column", default: "", visibleWhen: { field: "operation", in: ["distance", "bearing"] } },
       fixedLat: { type: "number", label: "Or a fixed latitude", visibleWhen: { field: "operation", in: ["distance", "bearing"] } },
@@ -80,7 +84,10 @@ const geoCalculate: Transform<Params, Record<string, never>> = {
       length: { type: "number", label: "Geohash length (1 to 12 characters)", default: 7, minimum: 1, maximum: 12, visibleWhen: { field: "operation", in: ["geohash"] } },
       size: { type: "number", label: "Hexagon size, centre to corner (in the unit)", default: 10, minimum: 0, visibleWhen: { field: "operation", in: ["hexbin"] } },
       direction: { type: "select", label: "Direction", enum: ["forward", "inverse"], default: "forward", options: [{ value: "forward", label: "Latitude and longitude → x and y (metres)" }, { value: "inverse", label: "x and y (metres) → latitude and longitude" }], visibleWhen: { field: "operation", in: ["mercator"] } },
-      geometryColumn: { type: "string", label: "Column with the shape (written as WKT, or as a map shape)", default: "", visibleWhen: { field: "operation", in: ["measure"] } },
+      geometryColumn: { type: "string", label: "Column with the shape (written as WKT, or as a map shape)", default: "", visibleWhen: { field: "operation", in: ["measure", "dissolve"] } },
+      groupColumn: { type: "string", label: "Merge the shapes that share a value of this column (empty: all rows into one)", default: "", visibleWhen: { field: "operation", in: ["dissolve"] } },
+      valueColumn: { type: "string", label: "Column with the value to look for hot spots in", default: "", visibleWhen: { field: "operation", in: ["hotspot"] } },
+      band: { type: "number", label: "Places within this distance are neighbours (in the unit)", default: 50, minimum: 0, visibleWhen: { field: "operation", in: ["hotspot"] } },
       outputName: { type: "string", label: "Name of the new column (a prefix where there are several)", default: "", allowNewColumn: true },
     },
     required: ["operation"],
@@ -89,9 +96,10 @@ const geoCalculate: Transform<Params, Record<string, never>> = {
     const op = text(p.operation, "distance") as Operation;
     if (!OPERATIONS.includes(op)) return "Pick what to calculate.";
     if (op === "geocode" && !text(p.cityColumn) && !text(p.countryColumn)) return "Pick the city or the country column.";
-    if (["reverse-geocode", "distance", "bearing", "point", "buffer", "geohash", "hexbin", "mercator"].includes(op) && (!text(p.latColumn) || !text(p.lonColumn))) return "Pick the latitude and longitude columns.";
+    if (["reverse-geocode", "distance", "bearing", "point", "buffer", "geohash", "hexbin", "mercator", "hotspot"].includes(op) && (!text(p.latColumn) || !text(p.lonColumn))) return "Pick the latitude and longitude columns.";
     if ((op === "distance" || op === "bearing") && !((text(p.lat2Column) && text(p.lon2Column)) || (optionalNumber(p.fixedLat) !== null && optionalNumber(p.fixedLon) !== null))) return "Pick the second place: two columns, or a fixed latitude and longitude.";
-    if (op === "measure" && !text(p.geometryColumn)) return "Pick the column with the shapes.";
+    if ((op === "measure" || op === "dissolve") && !text(p.geometryColumn)) return "Pick the column with the shapes.";
+    if (op === "hotspot" && !text(p.valueColumn)) return "Pick the column with the value.";
     return null;
   },
   fit: () => ({}),
@@ -124,6 +132,39 @@ const geoCalculate: Transform<Params, Record<string, never>> = {
       if (missed > 0) diagnostics.push(`${missed} row${missed === 1 ? "" : "s"} not found in the gazetteer`);
       if (ambiguous > 0) diagnostics.push(`${ambiguous} row${ambiguous === 1 ? "" : "s"} share a name with another place and nothing told them apart: the largest was taken (add the country or state)`);
       return { df: put(df, [{ name: `${prefix}_lat`, type: "float64", values: lat }, { name: `${prefix}_lon`, type: "float64", values: lon }, { name: `${prefix}_match`, type: "string", values: level }]), diagnostics };
+    }
+
+    if (op === "dissolve") {
+      const g = col("geometryColumn", "shape");
+      const by = text(p.groupColumn) ? find(df, text(p.groupColumn), "group") : null;
+      const groups = new Map<string, { label: CellValue; shapes: NonNullable<ReturnType<typeof parseGeometry>>[]; rows: number }>();
+      let unreadable = 0;
+      for (let i = 0; i < n; i++) {
+        const k = by ? JSON.stringify(by.values[i] ?? null) : "all";
+        const entry = groups.get(k) ?? { label: by ? (by.values[i] ?? null) : "all", shapes: [], rows: 0 };
+        groups.set(k, entry);
+        entry.rows++;
+        const shape = parseGeometry(g.values[i]);
+        if (shape) entry.shapes.push(shape);
+        else if (g.values[i] !== null && g.values[i] !== undefined && g.values[i] !== "") unreadable++;
+      }
+      const merged = [...groups.values()].map((e) => ({ ...e, union: dissolve(e.shapes) }));
+      const outName = name || "dissolved";
+      if (unreadable > 0) diagnostics.push(`${unreadable} shape${unreadable === 1 ? "" : "s"} could not be read and left out`);
+      diagnostics.push(`${n} rows merged into ${merged.length} shape${merged.length === 1 ? "" : "s"}`);
+      return {
+        df: {
+          rowCount: merged.length,
+          columns: [
+            { name: by ? by.name : "group", type: (by ? by.type : "string") as ColumnType, values: merged.map((m) => m.label) },
+            { name: outName, type: "string" as ColumnType, values: merged.map((m) => (m.union ? toWkt(m.union) : null)) },
+            { name: `${outName}_rows`, type: "int64" as ColumnType, values: merged.map((m) => m.rows) },
+            { name: `${outName}_parts`, type: "int64" as ColumnType, values: merged.map((m) => (m.union ? (m.union.type === "MultiPolygon" ? m.union.coordinates.length : 1) : 0)) },
+            { name: `${outName}_area_km2`, type: "float64" as ColumnType, values: merged.map((m) => (m.union ? area(m.union) / 1e6 : null)) },
+          ],
+        },
+        diagnostics,
+      };
     }
 
     if (op === "measure") {
@@ -161,6 +202,41 @@ const geoCalculate: Transform<Params, Record<string, never>> = {
       const lo = num(lon.values[i]);
       return la === null || lo === null || la < -90 || la > 90 || lo < -180 || lo > 180 ? null : [lo, la];
     };
+
+    if (op === "hotspot") {
+      const value = find(df, text(p.valueColumn), "value");
+      const prefix = name || "gi";
+      const rows: number[] = [];
+      const places: [number, number][] = [];
+      const xs: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const a = at(i);
+        const v = num(value.values[i]);
+        if (a && v !== null) {
+          rows.push(i);
+          places.push(a);
+          xs.push(v);
+        }
+      }
+      if (rows.length > 10_000) throw new Error(`Hot-spot analysis compares every pair of places: use up to 10,000 (this has ${rows.length.toLocaleString()}). Group them by geohash or hexagon first.`);
+      if (rows.length < 3) throw new Error("Hot-spot analysis needs at least 3 places with a location and a number.");
+      const g = getisOrdGiStar(places, xs, numberOr(p.band, 50) * unit.factor);
+      const z: (number | null)[] = new Array(n).fill(null);
+      const pv: (number | null)[] = new Array(n).fill(null);
+      const cls: (string | null)[] = new Array(n).fill(null);
+      const nb: (number | null)[] = new Array(n).fill(null);
+      rows.forEach((r, k) => {
+        z[r] = g.z[k];
+        pv[r] = g.p[k];
+        cls[r] = hotspotClass(g.z[k]);
+        nb[r] = g.neighbours[k];
+      });
+      const hot = cls.filter((c) => c !== null && c.startsWith("Hot")).length;
+      const cold = cls.filter((c) => c !== null && c.startsWith("Cold")).length;
+      diagnostics.push(`${hot} hot spot${hot === 1 ? "" : "s"} and ${cold} cold spot${cold === 1 ? "" : "s"} among ${rows.length} places (neighbours: within ${numberOr(p.band, 50)} ${unit.label})`);
+      if (rows.length < n) diagnostics.push(`${n - rows.length} rows have no usable place or number`);
+      return { df: put(df, [{ name: `${prefix}_z`, type: "float64", values: z }, { name: `${prefix}_p`, type: "float64", values: pv }, { name: `${prefix}_class`, type: "string", values: cls }, { name: `${prefix}_neighbours`, type: "int64", values: nb }]), diagnostics };
+    }
 
     if (op === "distance" || op === "bearing") {
       const fixedLat = optionalNumber(p.fixedLat);

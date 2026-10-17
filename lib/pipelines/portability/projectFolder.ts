@@ -65,16 +65,20 @@ async function exists(dir: FileSystemDirectoryHandle, name: string): Promise<boo
   }
 }
 
-const sizeOf = (data: Blob | string): number => (typeof data === "string" ? new TextEncoder().encode(data).length : data.size);
+export type FileData = Blob | string | Uint8Array;
+const sizeOf = (data: FileData): number => (typeof data === "string" ? new TextEncoder().encode(data).length : data instanceof Uint8Array ? data.byteLength : data.size);
 
 /** Writes one file and reads its size back before saying it worked. `onExisting: "rename"` keeps whatever is there
  *  and writes "name (2).ext"; `"replace"` overwrites it. Throws with a plain reason when the write fails. */
-export async function writeFileInto(root: FileSystemDirectoryHandle, segments: string[], fileName: string, data: Blob | string, onExisting: "rename" | "replace"): Promise<WrittenFile> {
+export async function writeFileInto(root: FileSystemDirectoryHandle, segments: string[], fileName: string, data: FileData, onExisting: "rename" | "replace" | "fail"): Promise<WrittenFile> {
   const dir = await directoryAt(root, segments, true);
   let name = fileName;
   let renamed = false;
   let replaced = false;
   if (await exists(dir, name)) {
+    if (onExisting === "fail") {
+      throw new Error(`${[...segments, name].join("/")} already exists, and this step is set to stop rather than replace or rename it.`);
+    }
     if (onExisting === "replace") {
       replaced = true;
     } else {
@@ -87,7 +91,7 @@ export async function writeFileInto(root: FileSystemDirectoryHandle, segments: s
   const handle = await dir.getFileHandle(name, { create: true });
   const writable = await handle.createWritable();
   try {
-    await writable.write(data);
+    await writable.write(data instanceof Uint8Array ? (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer) : data);
     await writable.close();
   } catch (err) {
     await writable.abort?.().catch(() => {});
@@ -97,6 +101,17 @@ export async function writeFileInto(root: FileSystemDirectoryHandle, segments: s
   const landed = (await handle.getFile()).size;
   if (landed !== bytes) throw new Error(`${[...segments, name].join("/")} was written incompletely (${landed} of ${bytes} bytes).`);
   return { path: [...segments, name].join("/"), bytes, replaced, renamed };
+}
+
+/** The bytes of a file inside the folder, or null when it isn't there. */
+export async function readBytesFrom(root: FileSystemDirectoryHandle, segments: string[], fileName: string): Promise<Uint8Array | null> {
+  try {
+    const dir = await directoryAt(root, segments, false);
+    return new Uint8Array(await (await (await dir.getFileHandle(fileName)).getFile()).arrayBuffer());
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === "NotFoundError" || err.name === "TypeMismatchError")) return null;
+    throw err;
+  }
 }
 
 /** The text of a file inside the folder, or null when it isn't there. */
@@ -122,6 +137,22 @@ export async function listFolders(root: FileSystemDirectoryHandle, segments: str
   const names: string[] = [];
   for await (const [name, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
     if (handle.kind === "directory") names.push(name);
+  }
+  return names.sort();
+}
+
+/** The names of the files directly inside a folder — empty when it doesn't exist. */
+export async function listFilesIn(root: FileSystemDirectoryHandle, segments: string[]): Promise<string[]> {
+  let dir: FileSystemDirectoryHandle;
+  try {
+    dir = await directoryAt(root, segments, false);
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === "NotFoundError" || err.name === "TypeMismatchError")) return [];
+    throw err;
+  }
+  const names: string[] = [];
+  for await (const [name, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+    if (handle.kind === "file") names.push(name);
   }
   return names.sort();
 }

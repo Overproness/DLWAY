@@ -28,6 +28,8 @@ export interface DatabaseConnectionConfig {
   projectId?: string;
   dataset?: string;
   location?: string;
+  /** Where data read from or written to the connection may go: "public", "organizational" (the default) or "private" (lib/governance/privacy.ts). */
+  privacy?: "public" | "organizational" | "private";
   authMode?: "password" | "connectionString" | "serviceAccount" | "privateKey" | "none" | "bearer" | "header" | "basic";
   options?: Record<string, string | number | boolean>;
   // REST/GraphQL ("http") connector

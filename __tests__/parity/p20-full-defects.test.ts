@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, frameOf, scalar } from "./harness/engine";
 import { runOnFrame, step } from "./harness/recipe";
-import { gap, ok } from "./harness/parity";
+import { ok } from "./harness/parity";
 import { generateFull, expectedDefects, fullCounts, type FullCounts, type FullDefectCounts } from "./fixtures/globalmartFull";
 import { profileDataset } from "../../lib/dataHub/profile";
 import { detectQualityIssues } from "../../lib/dataHub/profile/qualityIssues";
@@ -280,5 +280,60 @@ describe("P20 R2 — the file-level defects D27–D30", () => {
     expect(names).toHaveLength(71);
     expect(missingPartitions(names)).toEqual(["2022-07"]);
   });
-  gap("P20.R2.D00", "Customers with SCD-2 history for about 8% of them, a 12-language survey, daily inventory snapshots (10M rows), a ragged employee tree seven deep, 40,000 postcodes of geography and 500,000 support tickets", "the generator makes a current-row customer table, a three-language survey and no inventory, employee tree, geography or ticket tables (see the header of fixtures/globalmartFull.ts)");
+  ok("P20.R2.D00", "The rest of the tables of the spec (scaled by 1/50): the customers with SCD-2 history for 8% of them (1,600 earlier rows, one current row for each of the 20,000, the history ending the day before the current row starts), a survey in twelve languages (every one of them, the tool tells each text's language), daily inventory snapshots (219,000 rows, the stock taken from the last day and not added over the days), an employee tree seven deep and ragged, 800 postcodes of geography and 10,000 support tickets in five categories", async () => {
+    // SCD type 2
+    expect(counts.customerVersions).toBe(21_600);
+    expect(await n("SELECT count(*) FROM dim_customer_scd")).toBe(21_600);
+    expect(await n("SELECT count(DISTINCT cust_id) FROM dim_customer_scd WHERE NOT is_current")).toBe(1600);
+    expect(1600 / 20_000).toBe(0.08);
+    expect(await n("SELECT count(*) FROM dim_customer_scd WHERE is_current")).toBe(20_000);
+    expect(await n("SELECT count(*) FROM (SELECT cust_id FROM dim_customer_scd WHERE is_current GROUP BY cust_id HAVING count(*) <> 1)")).toBe(0);
+    expect(await n("SELECT count(*) FROM dim_customer_scd WHERE is_current <> (valid_to IS NULL)")).toBe(0);
+    // the history ends the day before the current row starts: no gap, no overlap
+    expect(await n("SELECT count(*) FROM dim_customer_scd h JOIN dim_customer_scd c ON c.cust_id = h.cust_id AND c.is_current AND NOT h.is_current WHERE h.valid_to + 1 <> c.valid_from OR h.valid_from >= c.valid_from")).toBe(0);
+    // the earlier row had another segment: that is what changed
+    expect(await n("SELECT count(*) FROM dim_customer_scd h JOIN dim_customer_scd c ON c.cust_id = h.cust_id AND c.is_current AND NOT h.is_current WHERE h.segment = c.segment")).toBe(0);
+    // a person's segment on a day: the version that was valid then
+    const day = "2020-03-15";
+    expect(await n(`SELECT count(*) FROM (SELECT cust_id FROM dim_customer_scd WHERE valid_from <= DATE '${day}' AND (valid_to IS NULL OR valid_to >= DATE '${day}') GROUP BY cust_id HAVING count(*) > 1)`)).toBe(0);
+
+    // twelve languages, each one's texts told apart by the tool
+    const { SURVEY_LANGUAGES, INVENTORY_DAYS, INVENTORY_PAIRS, TICKET_CATEGORIES } = await import("./fixtures/globalmartFull");
+    const surveys = await frameOf(engine, "survey_responses");
+    const languages = col(surveys, "language") as string[];
+    expect([...new Set(languages)].sort()).toEqual([...SURVEY_LANGUAGES].sort());
+    for (const language of SURVEY_LANGUAGES) expect(languages.filter((l) => l === language).length, language).toBeGreaterThan(surveys.rowCount / 12 / 2);
+    const detected = (await runOnFrame(surveys, [step("detect-language", { column: "comment" })])).df;
+    const told = col(detected, "language") as string[];
+    const right = languages.filter((l, i) => told[i] === l).length / languages.length;
+    expect(right).toBeGreaterThan(0.95);
+
+    // the inventory snapshot: semi-additive, so the stock of a month is the last day's, not the sum of its days
+    expect(counts.snapshots).toBe(INVENTORY_DAYS * INVENTORY_PAIRS);
+    expect(await n("SELECT count(*) FROM fact_inventory_snapshot")).toBe(219_000);
+    expect(await n("SELECT count(DISTINCT snapshot_date) FROM fact_inventory_snapshot")).toBe(2190);
+    expect(await n("SELECT count(*) FROM fact_inventory_snapshot WHERE on_hand < 0")).toBe(0);
+    const closing = await n("SELECT sum(on_hand) FROM fact_inventory_snapshot WHERE snapshot_date = DATE '2019-01-31'");
+    const added = await n("SELECT sum(on_hand) FROM fact_inventory_snapshot WHERE snapshot_date BETWEEN DATE '2019-01-01' AND DATE '2019-01-31'");
+    expect(added).toBeGreaterThan(closing * 20);
+    expect(await n("SELECT count(*) FROM (SELECT snapshot_date, store_id, prod_id FROM fact_inventory_snapshot GROUP BY ALL HAVING count(*) > 1)")).toBe(0);
+
+    // the employee tree: one root, every other person under someone, as deep as seven and ragged
+    expect(await n("SELECT count(*) FROM dim_employee")).toBe(100);
+    expect(await n("SELECT count(*) FROM dim_employee WHERE manager_id IS NULL")).toBe(1);
+    expect(await n("SELECT count(*) FROM dim_employee e WHERE manager_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dim_employee m WHERE m.emp_id = e.manager_id)")).toBe(0);
+    const depths = await engine.query("WITH RECURSIVE t(emp_id, depth) AS (SELECT emp_id, 1 FROM dim_employee WHERE manager_id IS NULL UNION ALL SELECT e.emp_id, t.depth + 1 FROM dim_employee e JOIN t ON e.manager_id = t.emp_id) SELECT max(depth), count(*), (SELECT min(depth) FROM t WHERE emp_id NOT IN (SELECT manager_id FROM dim_employee WHERE manager_id IS NOT NULL)) FROM t");
+    expect(depths.rows[0].map(Number)).toEqual([7, 100, expect.any(Number)]);
+    expect(Number(depths.rows[0][2])).toBeLessThan(7);
+
+    // geography and tickets
+    expect(await n("SELECT count(*) FROM dim_geo")).toBe(800);
+    expect(await n("SELECT count(DISTINCT postcode) FROM dim_geo")).toBe(800);
+    expect(await n("SELECT count(*) FROM dim_geo WHERE lat NOT BETWEEN -90 AND 90 OR lon NOT BETWEEN -180 AND 180")).toBe(0);
+    expect(await n("SELECT count(*) FROM support_tickets")).toBe(10_000);
+    const byCategory = (await engine.query("SELECT category, count(*) FROM support_tickets GROUP BY category ORDER BY category")).rows.map((r) => [String(r[0]), Number(r[1])]);
+    expect(byCategory).toEqual([...TICKET_CATEGORIES].sort().map((c) => [c, 2000]));
+    // a ticket's words say its category: no sentence is in two categories
+    expect(await n("SELECT count(*) FROM (SELECT text FROM support_tickets GROUP BY text HAVING count(DISTINCT category) > 1)")).toBe(0);
+  }, { timeout: 180_000 });
 });

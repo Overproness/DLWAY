@@ -277,8 +277,8 @@ export function ResultPanel({ view, onTuneAgain, onSaveRecipe, kernel }: { view:
         {lora && kernel && <KernelResultActions view={view} handlers={kernel} />}
         {kept && (
           <>
-            <HubButton variant="gradient" size="sm" onClick={() => openDeploymentWith(browserModelPath(kept))}>
-              Use in Deployment
+            <HubButton variant="gradient" size="sm" onClick={() => openDeploymentWith(browserModelPath(kept))} title="Deploy this model: Deployment opens with a page already built">
+              Deploy
             </HubButton>
             {!head && (
               <HubButton size="sm" variant="outline" onClick={() => onTuneAgain(kept)}>

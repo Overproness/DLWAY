@@ -3,13 +3,14 @@
 
 import { FUNCTIONS } from "./dax/functions";
 import { parseExpression } from "./dax/parser";
+import { groupAndBinColumns } from "./groupsAndBins";
 import type { Node } from "./dax/ast";
 import type { ModelDefinition } from "./types";
 
 export type Validation = { ok: true } | { ok: false; message: string };
 
 /** The names a model has: tables (with their columns) and measures. */
-function namesOf(def: Pick<ModelDefinition, "tables" | "measures" | "calculatedColumns" | "calculatedTables" | "calculationGroups" | "fieldParameters">): { tables: Map<string, Set<string> | null>; measures: Set<string>; columns: Set<string> } {
+function namesOf(def: Pick<ModelDefinition, "tables" | "measures" | "calculatedColumns" | "calculatedTables" | "calculationGroups" | "fieldParameters" | "groups" | "bins">): { tables: Map<string, Set<string> | null>; measures: Set<string>; columns: Set<string> } {
   const tables = new Map<string, Set<string> | null>();
   const columns = new Set<string>();
   for (const t of def.tables) {
@@ -17,7 +18,7 @@ function namesOf(def: Pick<ModelDefinition, "tables" | "measures" | "calculatedC
     tables.set(t.name.toLowerCase(), set);
     for (const c of set) columns.add(c);
   }
-  for (const c of def.calculatedColumns ?? []) {
+  for (const c of [...(def.calculatedColumns ?? []), ...groupAndBinColumns(def)]) {
     tables.get(c.table.toLowerCase())?.add(c.name.toLowerCase());
     columns.add(c.name.toLowerCase());
   }
@@ -28,7 +29,7 @@ function namesOf(def: Pick<ModelDefinition, "tables" | "measures" | "calculatedC
   return { tables, measures: new Set((def.measures ?? []).map((m) => m.name.toLowerCase())), columns };
 }
 
-export function validateDax(def: Pick<ModelDefinition, "tables" | "measures" | "calculatedColumns" | "calculatedTables" | "calculationGroups" | "fieldParameters">, formula: string, options: { allowRowColumns?: boolean } = {}): Validation {
+export function validateDax(def: Pick<ModelDefinition, "tables" | "measures" | "calculatedColumns" | "calculatedTables" | "calculationGroups" | "fieldParameters" | "groups" | "bins">, formula: string, options: { allowRowColumns?: boolean } = {}): Validation {
   let ast: Node;
   try {
     ast = parseExpression(formula);

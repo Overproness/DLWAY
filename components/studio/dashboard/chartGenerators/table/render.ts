@@ -1,5 +1,8 @@
-import { fmtSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
+import { fmtSnippet, paletteSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER, PANEL_BG } from "../shared/theme";
+import { conditionalFormatSnippet } from "../shared/conditionalFormat";
+import { sparklineSnippet } from "../shared/sparkline";
 import { htmlRootSnippet } from "../shared/html";
+import { cellRuleSnippet, ruleStylesFor } from "../shared/cellRuleSnippet";
 import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { TableChartConfig } from "./types";
@@ -13,10 +16,15 @@ export function buildTableCode(data: ChartDataRow[], cfg: TableChartConfig): str
   data = applySortOrder(data, keys, cfg.sortOrder, cfg.customSortValues);
 
   return `
+${paletteSnippet(cfg.palette)}
 ${fmtSnippet}
 const data = ${JSON.stringify(data)};
 const keys = ${JSON.stringify(keys)};
 const columns = ["name", ...keys];
+const sparkKind = ${JSON.stringify(cfg.sparklines ?? "none")};
+${sparklineSnippet}
+${conditionalFormatSnippet(cfg.conditionalFormat)}
+${cellRuleSnippet(ruleStylesFor(data, keys, cfg.cellRules, true))}
 
 ${htmlRootSnippet}
 root.style.height = "100%";
@@ -84,6 +92,17 @@ columns.forEach(col => {
   });
   headRow.appendChild(th);
 });
+if (sparkKind !== "none") {
+  const th = document.createElement("th");
+  th.textContent = "Trend";
+  th.style.position = "sticky";
+  th.style.top = "0";
+  th.style.background = "${PANEL_BG}";
+  th.style.textAlign = "right";
+  th.style.padding = "6px 10px";
+  th.style.borderBottom = "1px solid ${BORDER}";
+  headRow.appendChild(th);
+}
 thead.appendChild(headRow);
 tableEl.appendChild(thead);
 
@@ -120,8 +139,23 @@ function renderRows() {
       td.style.textAlign = col === "name" ? "left" : "right";
       td.style.color = col === "name" ? "${TEXT_BRIGHT}" : "${TEXT_DIM}";
       td.style.whiteSpace = "nowrap";
+      if (col !== "name") {
+        const bg = colorForCell(col, raw, d);
+        td.style.background = bg;
+        if (bg) td.style.color = d3.lab(bg).l > 60 ? "#0f1117" : "${TEXT_BRIGHT}";
+      }
+      applyRuleStyle(td, String(d.name), col);
       tr.appendChild(td);
     });
+    if (sparkKind !== "none") {
+      const td = document.createElement("td");
+      td.className = "spark-cell";
+      td.style.padding = "3px 10px";
+      td.style.textAlign = "right";
+      td.style.borderBottom = "1px solid rgba(148,163,184,0.08)";
+      td.appendChild(makeSparkline(keys.map(k => d[k]), sparkKind, COLORS[0]));
+      tr.appendChild(td);
+    }
     tbody.appendChild(tr);
   });
 

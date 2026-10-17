@@ -59,7 +59,7 @@ export function buildScatterCode(data: ChartDataRow[], cfg: ScatterChartConfig):
   // Reference lines (e.g. a y=0 residual line) default to the Y measure — the axis a residual
   // plot's "how far off zero" question is actually about — falling back to X only when there's
   // no bound Y measure at all (a single-measure scatter, Y = row index).
-  const refMarks = resolveReferenceMarks(data, cfg.referenceMarks, keyY ?? keyX);
+  const refMarks = resolveReferenceMarks(data, cfg.referenceMarks, keyY ?? keyX, keyX);
   const divergingColors = DIVERGING_PALETTES[0].colors;
 
   return `

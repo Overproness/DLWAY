@@ -17,7 +17,10 @@ export const OPERATION_LABELS: Record<string, string> = {
   "ml.applyPreprocessing": "Apply Preprocessing",
   "ml.readFitted": "Use Fitted Preprocessing",
   "ml.qualityGate": "Quality Gate",
+  "ml.promoteModel": "Promote Model",
+  "ml.scoreEndpoint": "Score with Endpoint",
   "deploy.buildPackage": "Build Package",
+  "deploy.publish": "Publish Deployment",
   "ml.fineTuneModel": "Fine-tune Model",
   "ml.exportFineTuneScript": "Export Fine-tune Script",
   "code.runScript": "Run Code",
@@ -28,6 +31,7 @@ export const OPERATION_LABELS: Record<string, string> = {
   "data.runSql": "Run SQL",
   "data.replacePartitions": "Replace Partitions",
   "data.fetchUrl": "Fetch from URL",
+  "data.callApi": "Read from an API",
   "data.refreshKaggle": "Refresh from Kaggle",
   "data.refreshHuggingFace": "Refresh from Hugging Face",
   "data.refreshDatabase": "Refresh from Database",
@@ -37,6 +41,11 @@ export const OPERATION_LABELS: Record<string, string> = {
   "control.stop": "Stop",
   "files.saveToFolder": "Save Files",
   "pipeline.run": "Run Pipeline",
+  "pipeline.setVariables": "Set Variables",
+  "pipeline.variablesToTable": "Variables to Table",
+  "control.wait": "Wait",
+  "files.readFromFolder": "Read File",
+  "control.loop": "Loop",
 };
 
 export function operationLabel(operationId: string): string {

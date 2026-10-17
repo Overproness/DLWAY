@@ -26,7 +26,7 @@ export function KeptModelStrip({ kept }: { kept: KeptModel }) {
         <HubButton size="xs" variant="outline" onClick={() => openFineTuneWith(kept.path)} title="Open Fine-Tune with this model chosen">
           Fine-tune
         </HubButton>
-        <HubButton size="xs" variant="outline" onClick={() => openDeploymentWith(kept.path)} title="Open Deployment with this model chosen">
+        <HubButton size="xs" variant="outline" onClick={() => openDeploymentWith(kept.path)} title="Deploy this model: Deployment opens with a page already built">
           Deploy
         </HubButton>
         {kept.assetId && projectId && (

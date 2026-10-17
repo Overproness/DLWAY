@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 
 export interface DeletableEdgeData extends Record<string, unknown> {
   onDelete?: (edgeId: string) => void;
+  readOnly?: boolean;
 }
 
 /** A small, local, self-contained hover-delete-button edge — written fresh rather than imported
@@ -27,13 +28,15 @@ export function DeletableEdge({
   const [hovered, setHovered] = useState(false);
   const [edgePath, labelX, labelY] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
   const onDelete = (data as DeletableEdgeData | undefined)?.onDelete;
+  // a wire drawn to a collapsed group's box stands for a wire inside it: it is removed by expanding the group
+  const readOnly = (data as DeletableEdgeData | undefined)?.readOnly === true;
 
   return (
     <>
       {/* Wide, invisible hit-path — the visible stroke is too thin to reliably hover otherwise. */}
       <path d={edgePath} fill="none" stroke="transparent" strokeWidth={20} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} />
       <BaseEdge id={id} path={edgePath} style={style} markerEnd={markerEnd} />
-      <EdgeLabelRenderer>
+      {!readOnly && <EdgeLabelRenderer>
         <div
           style={{
             position: "absolute",
@@ -57,7 +60,7 @@ export function DeletableEdge({
             <X className="h-2.5 w-2.5" />
           </button>
         </div>
-      </EdgeLabelRenderer>
+      </EdgeLabelRenderer>}
     </>
   );
 }

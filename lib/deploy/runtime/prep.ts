@@ -7,6 +7,7 @@
 import type * as TfNamespace from "@tensorflow/tfjs";
 import type { ModelEncoderRef } from "../../ml/modelArtifact";
 import type { SignatureField, SignatureInput } from "../signature/types";
+import { runProgram, type Cell, type Row } from "./program";
 
 export type Tf = typeof TfNamespace;
 
@@ -31,6 +32,47 @@ export function tabularRow(fields: SignatureField[], values: FieldValues): numbe
   return fields.map((field) => fieldNumber(field, values[field.name]));
 }
 
+const TRUE_WORDS = new Set(["true", "yes", "1"]);
+const FALSE_WORDS = new Set(["false", "no", "0"]);
+
+/**
+ * One raw field's value as the cell the prep program reads. A blank takes the field's starting value, or is a missing value that the program may fill (a field the
+ * preprocessing filled is not "required") and otherwise is an error that names the field: never a hidden 0.
+ */
+export function rawCell(field: SignatureField, raw: FieldValues[string]): Cell {
+  const blank = raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "");
+  const value = blank ? field.default : raw;
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
+    if (field.required) throw new Error(`Enter a value for ${field.label}.`);
+    return null;
+  }
+  switch (field.type) {
+    case "number":
+    case "integer": {
+      const n = typeof value === "boolean" ? (value ? 1 : 0) : typeof value === "number" ? value : Number(String(value).trim());
+      if (!Number.isFinite(n)) throw new Error(`${field.label} must be a number, not "${String(value)}".`);
+      return n;
+    }
+    case "boolean": {
+      if (typeof value === "boolean") return value;
+      const word = String(value).trim().toLowerCase();
+      if (TRUE_WORDS.has(word)) return true;
+      if (FALSE_WORDS.has(word)) return false;
+      throw new Error(`${field.label} must be yes or no, not "${String(value)}".`);
+    }
+    default:
+      return typeof value === "string" ? value : String(value);
+  }
+}
+
+/** The numbers a tabular model reads for what a person entered: the values themselves, or what the prep program makes of the raw columns. */
+export function tabularFeatures(input: Extract<SignatureInput, { kind: "tabular" }>, values: FieldValues): number[] {
+  if (!input.prep) return tabularRow(input.fields, values);
+  const raw: Row = {};
+  for (const field of input.fields) raw[field.name] = rawCell(field, values[field.name]);
+  return runProgram(input.prep, raw);
+}
+
 /** Fields whose value lies outside the range seen in training. Allowed, and worth saying. */
 export function outOfRange(fields: SignatureField[], values: FieldValues): { field: SignatureField; value: number }[] {
   const out: { field: SignatureField; value: number }[] = [];
@@ -49,6 +91,46 @@ function hashToken(token: string, vocabSize: number): number {
   let hash = 0;
   for (let i = 0; i < token.length; i++) hash = (hash * 31 + token.charCodeAt(i)) >>> 0;
   return (hash % (vocabSize - 1)) + 1; // id 0 is padding
+}
+
+/** Pads with 0, or cuts, to `length`. */
+const fitLength = (ids: number[], length: number): number[] => (ids.length >= length ? ids.slice(0, length) : [...ids, ...new Array<number>(length - ids.length).fill(0)]);
+
+/** PrepFlow's hashing of a word: djb2 over its UTF-16 units, as an unsigned 32-bit number. */
+function djb2(word: string): number {
+  let h = 5381;
+  for (let i = 0; i < word.length; i++) h = ((h << 5) + h) ^ word.charCodeAt(i);
+  return h >>> 0;
+}
+
+/** A text as the ids a text model reads, by the scheme it was trained with, padded with 0 (or cut) to `maxLength`. */
+export function tokenizeWith(tokenizer: { scheme: string; vocabSize: number; vocab?: Record<string, number> }, text: string, maxLength: number): number[] {
+  switch (tokenizer.scheme) {
+    case "whitespace": {
+      const vocab = tokenizer.vocab ?? {};
+      return fitLength(
+        text
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((word) => (Object.prototype.hasOwnProperty.call(vocab, word) ? vocab[word] : 0)),
+        maxLength,
+      );
+    }
+    case "wordpiece-hashing":
+      return fitLength(
+        text
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((word) => (djb2(word) % (tokenizer.vocabSize - 1)) + 1),
+        maxLength,
+      );
+    case "character":
+      return fitLength(Array.from(text).map((ch) => (ch.codePointAt(0) ?? 0) % tokenizer.vocabSize), maxLength);
+    default:
+      return tokenize(text, maxLength, tokenizer.vocabSize);
+  }
 }
 
 /** The hashing tokenizer's ids for a text, padded with 0 (or cut) to `maxLength`. */
@@ -76,6 +158,77 @@ export async function imageTensor(tf: Tf, source: ImageSource, input: Extract<Si
   } finally {
     if (source instanceof Blob && "close" in pixelSource) (pixelSource as ImageBitmap).close();
   }
+}
+
+/** The red, green, blue and alpha bytes of a picture, row by row: what a canvas gives, and what `ImageData` and TF.js's own pixel type are. */
+export interface PixelBytes {
+  width: number;
+  height: number;
+  data: ArrayLike<number>;
+}
+
+const isPixelBytes = (source: unknown): source is PixelBytes => {
+  const s = source as Partial<PixelBytes> | null;
+  return !!s && typeof s === "object" && typeof s.width === "number" && typeof s.height === "number" && !!s.data && typeof s.data.length === "number" && s.data.length === s.width * s.height * 4;
+};
+
+/** The bytes of any picture the page can hold, by drawing it on a canvas the way TF.js's `fromPixels` does. */
+export async function readPixels(source: ImageSource): Promise<PixelBytes> {
+  if (isPixelBytes(source)) return source;
+  const bitmap = source instanceof Blob ? await createImageBitmap(source) : source;
+  try {
+    const image = bitmap as ImageBitmap & HTMLImageElement;
+    const width = image.naturalWidth || image.width;
+    const height = image.naturalHeight || image.height;
+    const canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(width, height) : Object.assign(document.createElement("canvas"), { width, height });
+    const context = canvas.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+    if (!context) throw new Error("This browser cannot read the pixels of a picture.");
+    context.drawImage(bitmap as CanvasImageSource, 0, 0, width, height);
+    return context.getImageData(0, 0, width, height);
+  } finally {
+    if (source instanceof Blob && "close" in bitmap) (bitmap as ImageBitmap).close();
+  }
+}
+
+/**
+ * Pixels scaled to a model's size, as TF.js does it: the first `channels` of red, green, blue and alpha, then `tf.image.resizeBilinear` without aligned corners or half pixels (the
+ * older rule, which is what the model was trained with). Values are 0..255; the result is [height, width, channels] row by row.
+ */
+export function resizeToModel(pixels: PixelBytes, channels: number, height: number, width: number): Float32Array {
+  const { width: inW, height: inH, data } = pixels;
+  const out = new Float32Array(height * width * channels);
+  const rowScale = inH / height;
+  const colScale = inW / width;
+  for (let y = 0; y < height; y++) {
+    const rowFloat = y * rowScale;
+    const top = Math.floor(rowFloat);
+    const bottom = Math.min(inH - 1, Math.ceil(rowFloat));
+    const rowFrac = rowFloat - top;
+    for (let x = 0; x < width; x++) {
+      const colFloat = x * colScale;
+      const left = Math.floor(colFloat);
+      const right = Math.min(inW - 1, Math.ceil(colFloat));
+      const colFrac = colFloat - left;
+      for (let c = 0; c < channels; c++) {
+        const topLeft = data[(top * inW + left) * 4 + c];
+        const topRight = data[(top * inW + right) * 4 + c];
+        const bottomLeft = data[(bottom * inW + left) * 4 + c];
+        const bottomRight = data[(bottom * inW + right) * 4 + c];
+        const upper = topLeft + (topRight - topLeft) * colFrac;
+        const lower = bottomLeft + (bottomRight - bottomLeft) * colFrac;
+        out[(y * width + x) * channels + c] = upper + (lower - upper) * rowFrac;
+      }
+    }
+  }
+  return out;
+}
+
+/** A picture as the numbers `imageTensor` makes, with no TF.js: [1, height, width, channels] in 0..1 (or -1..1), for a model that does not run on it. */
+export async function imageArray(source: ImageSource, input: Extract<SignatureInput, { kind: "image" }>): Promise<Float32Array> {
+  const values = resizeToModel(await readPixels(source), input.channels, input.height, input.width);
+  if (input.scale === "-1..1") for (let i = 0; i < values.length; i++) values[i] = values[i] / 127.5 - 1;
+  else for (let i = 0; i < values.length; i++) values[i] = values[i] / 255;
+  return values;
 }
 
 // ── A head on an encoder ─────────────────────────────────────────────────────
@@ -142,8 +295,8 @@ export function loadEncoder(ref: ModelEncoderRef, onProgress?: (message: string)
 
 /** The vector a head reads for one input: the encoder run on that input alone (a quantized encoder's vector depends on its batch,
  *  and training embedded one input at a time for that reason). */
-export async function encodeInput(ref: ModelEncoderRef, input: string | Blob, onProgress?: (message: string) => void): Promise<Float32Array> {
-  const encoder = await loadEncoder(ref, onProgress);
+export async function encodeInput(ref: ModelEncoderRef, input: string | Blob, onProgress?: (message: string) => void, library?: string): Promise<Float32Array> {
+  const encoder = await loadEncoder(ref, onProgress, library);
   let vector: Float32Array;
   if (ref.kind === "text") {
     if (typeof input !== "string" || !input.trim()) throw new Error("Enter some text first.");

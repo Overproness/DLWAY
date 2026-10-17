@@ -30,6 +30,8 @@ export interface CacheKeyInput {
   /** The graphs the revision pinned, by asset id — only the ones this step reads matter. */
   pinned: Record<string, unknown>;
   pinnedIds: string[];
+  /** What the step's result depends on beyond its settings and connected inputs (see OperationAdapter.cacheIdentity). */
+  identity?: unknown;
 }
 
 /** Identifies what a step's result depends on: the operation and its version, its settings, the exact
@@ -42,7 +44,7 @@ export async function computeCacheKey(input: CacheKeyInput): Promise<string> {
   );
   const pinned = Object.fromEntries(input.pinnedIds.filter((id) => id in input.pinned).map((id) => [id, input.pinned[id]]));
   return hashBlob(
-    new Blob([stableStringify({ v: 1, definitionId: input.definitionId, nodeId: input.node.id, operationId: input.node.operationId, operationVersion: input.node.operationVersion, config: input.node.config, inputs, pinned })], {
+    new Blob([stableStringify({ v: 1, definitionId: input.definitionId, nodeId: input.node.id, operationId: input.node.operationId, operationVersion: input.node.operationVersion, config: input.node.config, inputs, pinned, ...(input.identity !== undefined ? { identity: input.identity } : {}) })], {
       type: "application/json",
     }),
   );

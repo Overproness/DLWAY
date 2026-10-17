@@ -7,6 +7,7 @@ import { registerTransform } from "../../registry";
 import { anovaOneWay, chiSquareIndependence } from "../../../../stats/tests";
 import { fRightTail } from "../../../../stats/distributions";
 import { pearson, variance } from "../../../../stats/descriptive";
+import { wrapperSelect, type WrapperMethod } from "./wrapperSelection";
 
 type Params = Record<string, unknown>;
 
@@ -27,7 +28,7 @@ interface State {
   scores: Score[];
 }
 
-const METHODS = ["variance", "correlation", "missing", "anova", "chi2", "mutual-info"] as const;
+const METHODS = ["variance", "correlation", "missing", "anova", "chi2", "mutual-info", "rfe", "forward", "backward"] as const;
 type Method = (typeof METHODS)[number];
 
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : typeof v === "string" && v !== "" ? [v] : []);
@@ -103,7 +104,7 @@ function score(df: DataFrame, params: Params): State {
   if (!METHODS.includes(method)) throw new Error(`Unknown method "${method}".`);
   const targetName = text(params.target) || text(params._targetColumn);
   const target = targetName ? df.columns.find((c) => c.name === targetName) : undefined;
-  if ((method === "anova" || method === "chi2" || method === "mutual-info") && !target) throw new Error("Pick the target column: the column the model will predict.");
+  if ((method === "anova" || method === "chi2" || method === "mutual-info" || method === "rfe" || method === "forward" || method === "backward") && !target) throw new Error("Pick the target column: the column the model will predict.");
   const features = featuresOf(df, params, targetName);
   const keepTop = Math.max(0, Math.trunc(numberOr(params.keepTop, 0)));
   const threshold = params.threshold === undefined || params.threshold === null || params.threshold === "" ? null : numberOr(params.threshold, Number.NaN);
@@ -123,6 +124,17 @@ function score(df: DataFrame, params: Params): State {
       const share = df.rowCount === 0 ? 0 : c.values.filter(missing).length / df.rowCount;
       scores.push({ column: c.name, score: share, drop: share > limit });
     }
+  } else if (method === "rfe" || method === "forward" || method === "backward") {
+    const numericFeatures = features.filter(isNumeric);
+    for (const c of features) if (!isNumeric(c)) scores.push({ column: c.name, score: null, drop: false, note: "not a number: the search fits a regression, so it stays" });
+    const found = wrapperSelect({
+      names: numericFeatures.map((c) => c.name),
+      columns: numericFeatures.map((c) => c.values.map((v) => (typeof v === "number" && !Number.isNaN(v) ? v : null))),
+      target: target!.values,
+      method: method as WrapperMethod,
+      keepTop,
+    });
+    for (const r of found.rows) scores.push({ column: r.column, score: r.score, drop: r.drop, note: `${r.note} (${found.model})` });
   } else if (method === "correlation") {
     const limit = threshold ?? 0.9;
     const numeric = features.filter(isNumeric);
@@ -273,12 +285,15 @@ const selectFeatures: Transform<Params, State> = {
           { value: "anova", label: "ANOVA F against the target", hint: "How much the target's classes differ in a number column (or F-regression for a number target)" },
           { value: "chi2", label: "Chi-squared against the target", hint: "How far a column and the target are from independent (number columns in ten equal-count bins)" },
           { value: "mutual-info", label: "Mutual information with the target", hint: "How much knowing the column tells about the target (number columns in ten equal-count bins)" },
+          { value: "rfe", label: "Recursive elimination (a model inside)", hint: "Fit a regression, drop the column with the smallest standardized coefficient, fit again, until the number to keep is left" },
+          { value: "forward", label: "Forward selection (a model inside)", hint: "Start with none and add the column that lowers the AIC most, while one does" },
+          { value: "backward", label: "Backward elimination (a model inside)", hint: "Start with all and drop the column whose removal lowers the AIC most, while one does" },
         ],
       },
       columns: { type: "multiselect", label: "Columns to judge (empty = all but the target)", default: [], columnRole: "input" },
-      target: { type: "columns", label: "Target column", columnRole: "input", minColumns: 0, maxColumns: 1, visibleWhen: { field: "method", in: ["correlation", "anova", "chi2", "mutual-info"] } },
+      target: { type: "columns", label: "Target column", columnRole: "input", minColumns: 0, maxColumns: 1, visibleWhen: { field: "method", in: ["correlation", "anova", "chi2", "mutual-info", "rfe", "forward", "backward"] } },
       threshold: { type: "number", label: "Limit (variance 0, correlation 0.9, empty share 0.5, p-value 0.05, information 0)", description: "Leave empty for the usual limit of the method." },
-      keepTop: { type: "number", label: "Keep only the best this many (0 = use the limit)", default: 0, minimum: 0, visibleWhen: { field: "method", in: ["anova", "chi2", "mutual-info"] } },
+      keepTop: { type: "number", label: "Keep only the best this many (0 = use the limit; recursive elimination: half of the columns)", default: 0, minimum: 0, visibleWhen: { field: "method", in: ["anova", "chi2", "mutual-info", "rfe"] } },
       action: { type: "select", label: "Then", enum: ["remove", "report"], default: "remove", options: [{ value: "remove", label: "Remove the columns that fail" }, { value: "report", label: "Only report the scores" }] },
     },
     required: ["method"],
@@ -286,7 +301,7 @@ const selectFeatures: Transform<Params, State> = {
   validateParams: (p) => {
     const method = text(p.method, "variance");
     if (!METHODS.includes(method as Method)) return "Pick how to choose the columns.";
-    if (["anova", "chi2", "mutual-info"].includes(method) && !text(p.target) && !text(p._targetColumn)) return "Pick the target column.";
+    if (["anova", "chi2", "mutual-info", "rfe", "forward", "backward"].includes(method) && !text(p.target) && !text(p._targetColumn)) return "Pick the target column.";
     return null;
   },
 

@@ -20,8 +20,11 @@ import { ReferenceMarksEditor } from "./ReferenceMarksEditor";
 import { ValueFormatEditor } from "./ValueFormatEditor";
 import { legacyValueFormat } from "./chartGenerators/shared/valueFormat";
 import { AnnotationsEditor } from "./AnnotationsEditor";
+import { ChartExtras, FormatPainterButtons, SlicerSettings, TrendExtras } from "./ChartExtrasPanel";
+import { SLICER_STYLES } from "./slicerModel";
 import type { ConditionalFormatRule, ThresholdBasis, ThresholdScope } from "./chartGenerators/shared/conditionalFormat";
-import { CROSSTAB_TYPES } from "./shelfConfig";
+import { CROSSTAB_TYPES, OBJECT_WIDGET_TYPES } from "./shelfConfig";
+import { MATRIX_STYLES } from "./matrixStyles";
 
 // Radix's Select requires a non-empty item value, so "no bookmark chosen"
 // needs a real sentinel string rather than "".
@@ -76,6 +79,8 @@ interface MarksPanelProps {
   onCustomBackgroundChange?: (bg: { url: string; opacity: number } | undefined) => void;
   /** For chartType === "histogram" — number-kind parameters that can drive bin count. */
   parameters?: DashboardParameter[];
+  /** More settings, shown after the groups (the settings of the visual that are about the page). */
+  extra?: React.ReactNode;
 }
 
 function moveItem<T>(arr: T[], from: number, to: number): T[] {
@@ -97,12 +102,14 @@ const AXIS_TITLE_TYPES = new Set([
   "stacked-column", "stacked-bar-100", "stacked-column-100",
   "waterfall", "line", "dual-line", "combo", "stacked-area",
   "scatter", "scatter-plot", "histogram", "boxplot", "violin",
+  "lollipop", "dumbbell", "candlestick", "ohlc",
 ]);
 const LEGEND_TYPES = new Set([
   "count-plot", "clustered-column", "clustered-bar", "stacked-column",
   "stacked-bar-100", "stacked-column-100", "stacked-area",
   "dual-line", "combo", "line", "donut",
   "scatter", "scatter-plot", "packed-bubble",
+  "radar", "lollipop", "dumbbell", "marimekko",
 ]);
 const SORT_ORDER_TYPES = new Set([
   "column", "bar", "count-plot", "clustered-column", "clustered-bar",
@@ -111,6 +118,7 @@ const SORT_ORDER_TYPES = new Set([
   "line", "dual-line", "combo", "stacked-area", "waterfall",
   "gantt", "boxplot", "violin", "table", "matrix",
   "highlight-table", "heatmap", "multi-row-card", "symbol-map", "word-cloud",
+  "radar", "lollipop", "dumbbell", "slope", "butterfly", "marimekko",
 ]);
 const SMOOTHING_TYPES = new Set(["line", "dual-line", "combo", "stacked-area"]);
 // The 9 chart types built on chartGenerators/shared/cartesian.ts's shared
@@ -119,17 +127,20 @@ const SMOOTHING_TYPES = new Set(["line", "dual-line", "combo", "stacked-area"]);
 const CARTESIAN_FRAME_TYPES = new Set([
   "column", "bar", "count-plot", "clustered-column", "clustered-bar",
   "stacked-column", "stacked-bar-100", "waterfall", "stacked-area", "boxplot", "violin",
+  "lollipop", "dumbbell", "candlestick", "ohlc",
 ]);
 // Reference lines/bands specifically: CARTESIAN_FRAME_TYPES above, plus histogram (vertical
 // mean/median/min/max lines against the binned measure) and scatter (horizontal lines against
 // the Y measure, e.g. a residual plot's y=0 line) — each wired individually in their own
 // render.ts rather than through cartesian.ts's shared frame, since neither chart type uses it.
-const REFERENCE_LINE_TYPES = new Set([...CARTESIAN_FRAME_TYPES, "histogram", "scatter"]);
+const REFERENCE_LINE_TYPES = new Set([...CARTESIAN_FRAME_TYPES, "histogram", "scatter", "line"]);
 // No axis (or no meaningfully colorable axis text) — skip the axis-label-color picker.
 const NO_AXIS_TYPES = new Set([
   "donut", "treemap", "packed-bubble", "card", "kpi", "gauge",
   "multi-row-card", "table", "matrix", "highlight-table", "slicer", "button",
   "smart-narrative", "word-cloud", "network-diagram", "choropleth",
+  "radar", "sunburst", "sankey", "chord", "calendar-heatmap", "slope", "bump", "butterfly", "marimekko",
+  "scatter-matrix", "parallel-coordinates", "contour", "surface", "density-map", "flow-map", "layered-map", "shape-map",
 ]);
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -298,6 +309,7 @@ export function MarksPanel({
   customBackground,
   onCustomBackgroundChange,
   parameters = [],
+  extra,
 }: MarksPanelProps) {
   const numberParameters = parameters.filter((p) => p.kind === "number");
   const segmentEntries = Object.entries(filters.segments);
@@ -316,6 +328,7 @@ export function MarksPanel({
   const hasAnalyticsSection =
     CARTESIAN_FRAME_TYPES.has(chartType) ||
     chartType === "matrix" ||
+    chartType === "table" ||
     chartType === "highlight-table" ||
     chartType === "scatter" ||
     chartType === "scatter-plot" ||
@@ -739,6 +752,66 @@ export function MarksPanel({
                 </Section>
               )}
 
+              {chartType === "matrix" && (
+                <Section title="Layout">
+                  <p className="mb-1 text-[10px] text-muted-foreground">For a matrix with more than one field in Columns.</p>
+                  <Select value={marks.matrixLayout ?? "compact"} onValueChange={(v) => onMarksChange({ ...marks, matrixLayout: v as "compact" | "outline" | "tabular" })}>
+                    <SelectTrigger className="h-8 text-xs" aria-label="Report layout">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="compact">Compact: levels in one column</SelectItem>
+                      <SelectItem value="outline">Outline: a column for each level</SelectItem>
+                      <SelectItem value="tabular">Tabular: subtotals under the rows</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select value={marks.subtotals ?? "default"} onValueChange={(v) => onMarksChange({ ...marks, subtotals: v === "default" ? undefined : (v as "top" | "bottom" | "off") })}>
+                    <SelectTrigger className="mt-1.5 h-8 text-xs" aria-label="Subtotals">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="default">Subtotals: as the layout does</SelectItem>
+                      <SelectItem value="top">Subtotals above the rows</SelectItem>
+                      <SelectItem value="bottom">Subtotals under the rows</SelectItem>
+                      <SelectItem value="off">No subtotals (the item is a heading)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <div className="mt-1.5 flex items-center">
+                    <Checkbox checked={marks.repeatLabels ?? false} onCheckedChange={(c) => onMarksChange({ ...marks, repeatLabels: !!c })} />
+                    <span className="text-xs ml-2">Repeat item labels</span>
+                  </div>
+                  <div className="mt-1 flex items-center">
+                    <Checkbox checked={marks.blankRows ?? false} onCheckedChange={(c) => onMarksChange({ ...marks, blankRows: !!c })} />
+                    <span className="text-xs ml-2">Blank row after each item</span>
+                  </div>
+                </Section>
+              )}
+
+              {chartType === "matrix" && (
+                <Section title="Style">
+                  <Select value={marks.matrixStyle ?? "default"} onValueChange={(v) => onMarksChange({ ...marks, matrixStyle: v === "default" ? undefined : v })}>
+                    <SelectTrigger className="h-8 text-xs" aria-label="Matrix style">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {MATRIX_STYLES.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <div className="mt-1.5 flex items-center">
+                    <Checkbox checked={marks.bandedRows ?? true} onCheckedChange={(c) => onMarksChange({ ...marks, bandedRows: !!c })} />
+                    <span className="text-xs ml-2">Banded rows</span>
+                  </div>
+                  <div className="mt-1 flex items-center">
+                    <Checkbox checked={marks.bandedColumns ?? false} onCheckedChange={(c) => onMarksChange({ ...marks, bandedColumns: !!c })} />
+                    <span className="text-xs ml-2">Banded columns</span>
+                  </div>
+                </Section>
+              )}
+
               {SORT_ORDER_TYPES.has(chartType) && isCrosstab && (
                 <SortControl
                   title="Column Sort"
@@ -831,6 +904,8 @@ export function MarksPanel({
                   <ReferenceMarksEditor
                     marks={marks.referenceMarks ?? []}
                     onChange={(referenceMarks) => onMarksChange({ ...marks, referenceMarks })}
+                    scatter={chartType === "scatter" || chartType === "scatter-plot"}
+                    parameters={parameters}
                   />
                 </Section>
               )}
@@ -845,7 +920,7 @@ export function MarksPanel({
                 </Section>
               )}
 
-              {(chartType === "matrix" || chartType === "highlight-table") && (
+              {(chartType === "matrix" || chartType === "table" || chartType === "highlight-table") && (
                 <Section title="Conditional Formatting">
                   <Select
                     value={marks.conditionalFormat?.rule ?? (chartType === "highlight-table" ? "gradient" : "none")}
@@ -1033,11 +1108,16 @@ export function MarksPanel({
                         <SelectItem value="linear">Linear</SelectItem>
                         <SelectItem value="polynomial2">Polynomial (degree 2)</SelectItem>
                         <SelectItem value="polynomial3">Polynomial (degree 3)</SelectItem>
+                        <SelectItem value="polynomial4">Polynomial (degree 4)</SelectItem>
+                        <SelectItem value="polynomial5">Polynomial (degree 5)</SelectItem>
+                        <SelectItem value="polynomial6">Polynomial (degree 6)</SelectItem>
                         <SelectItem value="exponential">Exponential</SelectItem>
                         <SelectItem value="logarithmic">Logarithmic</SelectItem>
+                        <SelectItem value="power">Power</SelectItem>
                       </SelectContent>
                     </Select>
                   )}
+                  <TrendExtras marks={marks} onMarksChange={onMarksChange} />
                   <div className="mb-2">
                     <label className="text-[10px] text-muted-foreground mb-1 block">
                       Moving average {marks.movingAverageWindow ? `(${marks.movingAverageWindow}-pt)` : "(off)"}
@@ -1095,6 +1175,14 @@ export function MarksPanel({
             </Group>
           )}
 
+          {extra && <Group title="On the page" defaultOpen={false}>{extra}</Group>}
+
+          {/* ── Advanced — error bars, missing values, sparklines, outlines, badge, animation, format painter ── */}
+          <Group key={chartType} title={OBJECT_WIDGET_TYPES.has(chartType) || chartType === "button" ? "Settings" : "Advanced"} defaultOpen={OBJECT_WIDGET_TYPES.has(chartType) || chartType === "button"}>
+            <FormatPainterButtons marks={marks} customPalette={customPalette} onMarksChange={onMarksChange} onPaletteChange={onPaletteChange} />
+            <ChartExtras chartType={chartType} marks={marks} onMarksChange={onMarksChange} parameters={parameters} />
+          </Group>
+
           {/* ── Actions & Filters — bookmarks, slicer style, URL actions, legacy segment/region filters ── */}
           <Group title="Actions & Filters" defaultOpen={false}>
               {chartType === "button" && (
@@ -1123,19 +1211,16 @@ export function MarksPanel({
 
               {chartType === "slicer" && (
                 <Section title="Slicer Style">
-                  <div className="flex gap-1">
-                    {(["list", "tile"] as const).map((s) => (
-                      <Button
-                        key={s}
-                        size="sm"
-                        variant={(marks.slicerStyle ?? "list") === s ? "default" : "outline"}
-                        className="h-6 text-[10px] flex-1 px-1"
-                        onClick={() => onMarksChange({ ...marks, slicerStyle: s })}
-                      >
-                        {s === "list" ? "List" : "Tiles"}
-                      </Button>
-                    ))}
-                  </div>
+                  <Select value={marks.slicerStyle ?? "list"} onValueChange={(s) => onMarksChange({ ...marks, slicerStyle: s as MarksConfig["slicerStyle"] })}>
+                    <SelectTrigger className="h-7 w-full text-xs" aria-label="Slicer style">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SLICER_STYLES.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>{s.label}: {s.hint}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <p className="text-[9px] text-muted-foreground/60 mt-1.5">
                     A measure on Columns switches this to a numeric range slider automatically.
                   </p>
@@ -1147,6 +1232,7 @@ export function MarksPanel({
                     />
                     Only values left by the other filters
                   </label>
+                  <SlicerSettings marks={marks} onMarksChange={onMarksChange} />
                 </Section>
               )}
 

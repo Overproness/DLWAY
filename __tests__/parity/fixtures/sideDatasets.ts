@@ -275,3 +275,26 @@ export function workbookFormulas(): Uint8Array {
   XLSX.utils.book_append_sheet(wb, ws, "Lines");
   return new Uint8Array(XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer);
 }
+
+/** The styles and cell styles of a workbook with coloured cells (the theme is the default one SheetJS writes): the community build does not write them. `styled` maps a cell ("A2") to a style: 1 bold red font, 2 yellow fill, 3 italic theme-blue font on a pale theme fill (tinted), 4 indexed-red font. */
+export function addCellStyles(xlsx: Uint8Array, sheetFile: string, styled: Record<string, number>): Uint8Array {
+  const files = unzipSync(xlsx);
+  const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  files["xl/styles.xml"] = strToU8(
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="${main}">` +
+      `<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFF0000"/><name val="Calibri"/></font>` +
+      `<font><i/><sz val="11"/><color theme="4"/><name val="Calibri"/></font><font><sz val="11"/><color indexed="10"/><name val="Calibri"/></font></fonts>` +
+      `<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>` +
+      `<fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/><bgColor indexed="64"/></patternFill></fill>` +
+      `<fill><patternFill patternType="solid"><fgColor theme="4" tint="0.79998168889431442"/><bgColor indexed="64"/></patternFill></fill></fills>` +
+      `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+      `<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
+      `<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` +
+      `<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>`,
+  );
+  const sheetPath = `xl/worksheets/${sheetFile}`;
+  let sheet = strFromU8(files[sheetPath]);
+  for (const [ref, style] of Object.entries(styled)) sheet = sheet.replace(new RegExp(`<c r="${ref}"(?! s=)`), `<c r="${ref}" s="${style}"`);
+  files[sheetPath] = strToU8(sheet);
+  return zipSync(files);
+}

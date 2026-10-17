@@ -21,6 +21,34 @@ export function levenshtein(a: string, b: string): number {
   return prev[n];
 }
 
+/** Whether two strings are within `max` edits of each other, without working out the distance: only the band of cells within `max` of the diagonal is filled, and it stops as soon as no cell of a row is still within `max`. O(max × length), against O(length²) for levenshtein. */
+export function withinDistance(a: string, b: string, max: number): boolean {
+  if (a === b) return true;
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > max) return false;
+  if (max <= 0) return false;
+  const big = max + 1;
+  let prev = new Array<number>(n + 1).fill(big);
+  let curr = new Array<number>(n + 1).fill(big);
+  for (let j = 0; j <= Math.min(n, max); j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    const from = Math.max(1, i - max);
+    const to = Math.min(n, i + max);
+    curr.fill(big);
+    if (i <= max) curr[0] = i;
+    let best = curr[0];
+    for (let j = from; j <= to; j++) {
+      const v = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? prev[j - 1] : 1 + Math.min(prev[j], curr[j - 1], prev[j - 1]);
+      curr[j] = v > big ? big : v;
+      if (curr[j] < best) best = curr[j];
+    }
+    if (best > max) return false;
+    [prev, curr] = [curr, prev];
+  }
+  return prev[n] <= max;
+}
+
 /** Jaro similarity — 0 (no similarity) to 1 (identical). */
 function jaro(a: string, b: string): number {
   if (a === b) return 1;

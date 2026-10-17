@@ -16,7 +16,7 @@ import { browserModelPath, isBrowserModelAsset, readBrowserModelArtifact } from 
 import type { ModelArtifactFile } from "../modelArtifact";
 import { modelReadsImages, resolveModelHead } from "../modelHeads";
 import { encodeRecord } from "../classical/score";
-import { explainClassical, defaultPositive, permutationForClassical } from "./classical";
+import { explainClassical, defaultPositive, permutationForClassical, limeForClassical, counterfactualsForClassical, type ClassicalCounterfactuals, type ClassicalLimeExplanation } from "./classical";
 import { estimateClassical, estimateNeural, measurePredictionRate, methodOfClassical, presetBlock, type ExplainEstimate } from "./estimate";
 import { explainNeural, permutationForNeural } from "./neural";
 import { detectOneHotGroups, groupExplanation, groupsForPermutation, type FeatureGroup } from "./grouping";
@@ -248,4 +248,37 @@ export async function permutationOfModel(job: ExplainJob): Promise<{ result: Per
     ? await permutationForClassical(loaded.classical, common)
     : await permutationForNeural({ ...common, artifact: loaded.neural!.artifact, modelName: loaded.asset.name, metadata: loaded.asset.metadata, workerFactory: job.workerFactory });
   return { result, rows: chosen, model: loaded.asset };
+}
+
+export interface LocalExplainJob {
+  projectId: string;
+  modelAssetId: string;
+  data: ExplainData;
+  part?: ExplainPart;
+  positiveClass?: string;
+  /** The row to explain, by its place among the rows being explained. */
+  rowAt: number;
+  seed?: number;
+}
+
+/** A local surrogate (LIME) of a classical model around one row of the open dataset. */
+export async function limeOfModel(job: LocalExplainJob & { samples?: number }): Promise<ClassicalLimeExplanation> {
+  const { loaded, chosen } = await localSetup(job);
+  return limeForClassical(loaded, { record: chosen.explain[job.rowAt], background: chosen.background, positiveClass: job.positiveClass, samples: job.samples, seed: job.seed });
+}
+
+/** What would change a classical model's answer for one row of the open dataset. */
+export async function counterfactualsOfModel(job: LocalExplainJob & { threshold?: number; maxChanges?: number; count?: number }): Promise<ClassicalCounterfactuals> {
+  const { loaded, chosen } = await localSetup(job);
+  return counterfactualsForClassical(loaded, { record: chosen.explain[job.rowAt], background: chosen.background, positiveClass: job.positiveClass, threshold: job.threshold, maxChanges: job.maxChanges, count: job.count });
+}
+
+async function localSetup(job: LocalExplainJob): Promise<{ loaded: ClassicalModelFile; chosen: ChosenRows }> {
+  const loaded = await loadModel(job);
+  if (!loaded.classical) throw new Error("A local surrogate and counterfactuals are offered for classical models. For a neural network, use SHAP.");
+  const missing = [...loaded.features, loaded.targetColumn].filter((c) => !job.data.headers.includes(c));
+  if (missing.length > 0) throw new Error(`The open dataset has no ${missing.map((m) => `"${m}"`).join(", ")} column, which this model reads.`);
+  const chosen = await chooseRows(job.projectId, loaded.asset, job.data, loaded.targetColumn, loaded.regression, job.part);
+  if (!chosen.explain[job.rowAt]) throw new Error("That row is not among the rows being explained.");
+  return { loaded: loaded.classical, chosen };
 }

@@ -10,6 +10,8 @@ import type { EvaluateModelAdapterConfig } from "@/lib/pipelines/adapters/evalua
 import type { SplitDatasetAdapterConfig } from "@/lib/pipelines/adapters/splitDatasetAdapter";
 import type { TrainModelGraphAdapterConfig } from "@/lib/pipelines/adapters/trainModelGraphAdapter";
 import { DatasetVersionPicker } from "./config/DatasetVersionPicker";
+import { PublishDeploymentForm } from "./config/PublishDeploymentForm";
+import type { PublishAdapterConfig } from "@/lib/pipelines/adapters/publishAdapter";
 import { ApplyPreprocessingForm, BatchPredictForm, BuildPackageForm, EvaluateModelForm, ExportFineTuneScriptForm, FineTuneModelForm, FitPreprocessingForm, QualityGateForm, SplitDatasetForm, TrainClassicalForm, TrainModelForm, TuneClassicalForm, TuneNeuralForm } from "./config/MlForms";
 import type { TrainClassicalAdapterConfig } from "@/lib/pipelines/adapters/trainClassicalAdapter";
 import type { TuneClassicalAdapterConfig } from "@/lib/pipelines/adapters/tuneClassicalAdapter";
@@ -24,6 +26,8 @@ import { NewRowsForm } from "./config/NewRowsForm";
 import { UpsertRowsForm } from "./config/UpsertRowsForm";
 import { RunSqlForm } from "./config/RunSqlForm";
 import { FetchUrlForm } from "./config/FetchUrlForm";
+import { CallApiForm } from "./config/CallApiForm";
+import type { CallApiAdapterConfig } from "@/lib/pipelines/adapters/callApiAdapter";
 import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
 import { ReplacePartitionsForm } from "./config/ReplacePartitionsForm";
 import type { ReplacePartitionsAdapterConfig } from "@/lib/pipelines/adapters/replacePartitionsAdapter";
@@ -38,7 +42,8 @@ import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refres
 import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRowsAdapter";
 import type { RunSqlAdapterConfig } from "@/lib/pipelines/adapters/runSqlAdapter";
 import type { NewRowsAdapterConfig } from "@/lib/pipelines/adapters/newRowsAdapter";
-import { BranchForm, StopForm } from "./config/ControlForms";
+import { BranchForm, PromoteModelForm, StopForm } from "./config/ControlForms";
+import { ScoreEndpointForm } from "./config/ScoreEndpointForm";
 import { SaveFilesForm } from "./config/SaveFilesForm";
 import { RunPipelineForm } from "./config/RunPipelineForm";
 import type { RunPipelineAdapterConfig } from "@/lib/pipelines/adapters/runPipelineAdapter";
@@ -47,12 +52,20 @@ import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter
 import type { StopAdapterConfig } from "@/lib/pipelines/adapters/stopAdapter";
 import { ParameterBindings } from "./config/ParameterBindings";
 import { Retries } from "./config/Retries";
+import { LoopForm, otherSteps, ReadFolderFileForm, SetVariablesForm, StepBehaviour, VariablesToTableForm, WaitForm } from "./config/WorkflowForms";
+import type { ReadFolderFileConfig } from "@/lib/pipelines/adapters/readFolderFileAdapter";
+import type { LoopConfig } from "@/lib/pipelines/adapters/loopAdapter";
+import type { WaitConfig } from "@/lib/pipelines/adapters/waitAdapter";
+import type { VariablesToTableConfig } from "@/lib/pipelines/adapters/variablesToTableAdapter";
+import type { SetVariablesConfig } from "@/lib/pipelines/variables";
 import { TimeLimit } from "./config/TimeLimit";
 import { getOperationAdapter } from "@/lib/pipelines/adapters/registry";
 import type { ValidateDatasetAdapterConfig } from "@/lib/pipelines/adapters/validateDatasetAdapter";
 import type { RefreshDashboardAdapterConfig } from "@/lib/pipelines/adapters/refreshDashboardAdapter";
 import type { BuildPackageAdapterConfig } from "@/lib/pipelines/adapters/buildPackageAdapter";
 import type { QualityGateAdapterConfig } from "@/lib/pipelines/adapters/qualityGateAdapter";
+import type { PromoteModelAdapterConfig } from "@/lib/pipelines/adapters/promoteModelAdapter";
+import type { ScoreEndpointAdapterConfig } from "@/lib/pipelines/adapters/scoreEndpointAdapter";
 import type { ApplyPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/applyPreprocessingAdapter";
 import type { FitPreprocessingAdapterConfig } from "@/lib/pipelines/adapters/fitPreprocessingAdapter";
 import type { BatchPredictAdapterConfig } from "@/lib/pipelines/adapters/batchPredictAdapter";
@@ -93,6 +106,8 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "ml.evaluateModel": "Scores a trained model on held-out rows.",
   "ml.batchPredict": "Adds a model's predictions to every row of a dataset.",
   "ml.qualityGate": "Approves or rejects an evaluation against conditions you set.",
+  "ml.scoreEndpoint": "Sends the rows to a hosted model and adds its predictions to them.",
+  "ml.promoteModel": "Makes a model the champion of what it is used for when the quality gate approved it; the old champion is retired.",
   "ml.fineTuneModel": "Continues training a trained model on the train rows of a split dataset.",
   "ml.exportFineTuneScript": "Exports a fine-tuning script and its data to run outside DLWAY.",
   "code.runScript": "Runs your own script over a dataset and publishes the rows it returns.",
@@ -103,11 +118,13 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "data.runSql": "Runs a SQL query over the connected datasets and publishes the result.",
   "data.replacePartitions": "Replaces whole partitions of a table with the connected rows.",
   "data.fetchUrl": "Downloads a file from a public address and publishes it when it changed.",
+  "data.callApi": "Reads a table from a web API (a REST service, a SharePoint list) and publishes it when its rows changed.",
   "data.refreshKaggle": "Downloads a Kaggle dataset when it has a newer version and publishes it.",
   "data.refreshHuggingFace": "Downloads a public Hugging Face dataset file when it has a newer commit and publishes it.",
   "data.refreshDatabase": "Reads a table of a saved database connection and publishes it when its rows changed.",
   "data.writeDatabase": "Writes the connected rows into a table of a saved database connection, once the connection allows pipeline writes.",
   "deploy.buildPackage": "Packages a trained model into a browser demo and a model file.",
+  "deploy.publish": "Sends a deployment's newest build to where it is live (a Space, a repository, GitHub Pages or the project folder), after a quality gate approves.",
   "ml.readModel": "Uses a model already trained in this project.",
   "ml.fitPreprocessing": "Fits preprocessing on the training rows only.",
   "ml.applyPreprocessing": "Applies already-fitted preprocessing to a dataset.",
@@ -117,6 +134,11 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "control.stop": "Ends the run at this point.",
   "files.saveToFolder": "Writes results into a folder inside the project folder on disk.",
   "pipeline.run": "Runs another published pipeline of this project and waits for it.",
+  "pipeline.setVariables": "Works out values (from a row of a table, from formulas) that later steps use.",
+  "pipeline.variablesToTable": "Puts the run's parameters and variables in a one-row table.",
+  "control.wait": "Holds the run until a time passes, a file turns up or a dataset gets a new version.",
+  "files.readFromFolder": "Reads a CSV, JSON or Parquet file of the project folder as a dataset.",
+  "control.loop": "Runs another published pipeline once for each pass and collects what the passes make.",
 };
 
 interface NodeConfigSheetProps {
@@ -136,6 +158,10 @@ interface NodeConfigSheetProps {
   onBindingsChange: (nodeId: string, bindings: Record<string, string> | undefined) => void;
   onTimeoutChange: (nodeId: string, timeoutMs: number | undefined) => void;
   onRetryChange: (nodeId: string, retryPolicy: OperationNodeData["retryPolicy"]) => void;
+  /** Every step of the pipeline, for "Run after". */
+  allSteps?: { id: string; operationId: string }[];
+  /** What every step can be told apart from what it does: steps to run after, what to do on failure, a breakpoint, a note. */
+  onExtrasChange?: (nodeId: string, extras: { runAfter?: string[]; onFailure?: OperationNodeData["onFailure"]; breakpoint?: OperationNodeData["breakpoint"]; comment?: string }) => void;
 }
 
 function NoBinding() {
@@ -214,7 +240,7 @@ function PrepFlowForm({ config, update }: { config: PrepFlowConfig; update: (con
  *  (AssetDragPanel), the same way a PrepFlow Step node's transform identity is fixed at drop time
  *  and only its params are edited afterward; this sheet edits the orchestration choices around it —
  *  which dataset versions it reads and where its output goes. */
-export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDatasetId, parameters, definitionId, onClose, onChange, onBindingsChange, onTimeoutChange, onRetryChange }: NodeConfigSheetProps) {
+export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDatasetId, parameters, definitionId, onClose, onChange, onBindingsChange, onTimeoutChange, onRetryChange, allSteps, onExtrasChange }: NodeConfigSheetProps) {
   if (!node) return null;
   const update = (config: unknown) => onChange(node.id, config);
   const config = node.data.config;
@@ -260,6 +286,9 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
     case "data.fetchUrl":
       body = <FetchUrlForm key={`form-${node.id}`} config={config as FetchUrlAdapterConfig} update={update} />;
       break;
+    case "data.callApi":
+      body = <CallApiForm key={`form-${node.id}`} config={config as CallApiAdapterConfig} update={update} />;
+      break;
     case "data.refreshKaggle":
       body = <RefreshKaggleForm key={`form-${node.id}`} config={config as RefreshKaggleAdapterConfig} update={update} />;
       break;
@@ -302,8 +331,17 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
     case "deploy.buildPackage":
       body = <BuildPackageForm config={config as BuildPackageAdapterConfig} decisionConnected={connectedPorts.includes("decision")} update={update} />;
       break;
+    case "deploy.publish":
+      body = <PublishDeploymentForm config={config as PublishAdapterConfig} modelConnected={connectedPorts.includes("model")} decisionConnected={connectedPorts.includes("decision")} update={update} />;
+      break;
     case "ml.qualityGate":
       body = <QualityGateForm config={config as QualityGateAdapterConfig} baselineConnected={connectedPorts.includes("baseline")} update={update} />;
+      break;
+    case "ml.scoreEndpoint":
+      body = <ScoreEndpointForm key={`form-${node.id}`} config={config as ScoreEndpointAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "ml.promoteModel":
+      body = <PromoteModelForm config={config as PromoteModelAdapterConfig} update={update} />;
       break;
     case "control.branch":
       body = <BranchForm config={config as BranchAdapterConfig} testConnected={connectedPorts.includes("check")} update={update} />;
@@ -313,6 +351,21 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
       break;
     case "files.saveToFolder":
       body = <SaveFilesForm config={config as SaveFilesAdapterConfig} connectedPorts={connectedPorts} update={update} />;
+      break;
+    case "pipeline.setVariables":
+      body = <SetVariablesForm config={config as SetVariablesConfig} tableConnected={connectedPorts.includes("data")} update={update} />;
+      break;
+    case "pipeline.variablesToTable":
+      body = <VariablesToTableForm config={config as VariablesToTableConfig} update={update} />;
+      break;
+    case "control.wait":
+      body = <WaitForm config={config as WaitConfig} update={update} />;
+      break;
+    case "files.readFromFolder":
+      body = <ReadFolderFileForm config={config as ReadFolderFileConfig} update={update} />;
+      break;
+    case "control.loop":
+      body = <LoopForm key={`form-${node.id}`} config={config as LoopConfig} definitionId={definitionId} update={update} />;
       break;
     case "control.merge":
       body = <p className="text-xs text-muted-foreground">Continues with whichever connected path produced a result. The path a branch did not take is simply absent. Connect the two paths to its inputs. Nothing to configure.</p>;
@@ -351,6 +404,15 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
         {/* Steps that run a TF.js worker can be tried again when it fails to start. */}
         {getOperationAdapter(node.data.operationId)?.capabilities.retries && getOperationAdapter(node.data.operationId)?.capabilities.cancellation && node.data.operationId !== "code.runScript" && (
           <Retries key={`retries-${node.id}`} retryPolicy={node.data.retryPolicy} onChange={(policy) => onRetryChange(node.id, policy)} />
+        )}
+        {onExtrasChange && (
+          <StepBehaviour
+            key={`extras-${node.id}`}
+            extras={{ runAfter: node.data.runAfter, onFailure: node.data.onFailure, breakpoint: node.data.breakpoint, comment: node.data.comment }}
+            others={otherSteps(allSteps ?? [], node.id)}
+            projectId={(node.data.config as { projectId?: string } | undefined)?.projectId}
+            onChange={(extras) => onExtrasChange(node.id, extras)}
+          />
         )}
         <ParameterBindings
           key={node.id}

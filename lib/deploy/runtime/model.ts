@@ -1,58 +1,31 @@
 // Loading a bundle's model and asking it things: the runtime proper. The Studio's preview, a published site and the check
 // engine all go through this one file, so what is tested is what ships.
 //
-// It needs a TF.js (`tf`) handed to it rather than importing one: a page brings its own from the CDN, the Studio brings
-// the one it already has, and a test brings one that runs on the CPU.
+// It needs the model's library handed to it rather than importing one: a page brings its own from the CDN, the Studio brings
+// the one it already has, and a test brings one that runs on the CPU. A model in TF.js layers files runs on TF.js (`tf`); a model
+// that was exported to ONNX runs on ONNX Runtime (`ort`, onnx.ts). The bundle's manifest says which.
 
 import type * as TfNamespace from "@tensorflow/tfjs";
-import { MANIFEST_PATH, type BundleManifest, type BundleTestCase, type BundleTestFile } from "../bundle/manifest";
-import type { ModelSignature } from "../signature/types";
-import { decodeOutput, type OutputResult } from "./decode";
+import { MANIFEST_PATH, type BundleManifest } from "../bundle/manifest";
 import { dirOf, type FileSource } from "./files";
-import { encodeInput, imageTensor, tabularRow, tokenize, type FieldValues, type ImageSource, type Tf } from "./prep";
+import { finishModel, type LoadedModel, type PredictInput } from "./loaded";
+import { loadOnnxModel, type Ort, type OrtOptions } from "./onnx";
+import { encodeInput, imageTensor, tabularFeatures, tokenizeWith, type FieldValues, type ImageSource, type Tf } from "./prep";
 
-/** What a person gives a model, by the kind of input its signature says it takes. */
-export type PredictInput =
-  /** A tabular model: a value for each field, by the field's name. */
-  | FieldValues
-  /** A text model, or a head on a text encoder. */
-  | string
-  /** A picture model, or a head on a picture encoder. */
-  | ImageSource
-  /** Any model, for a developer: the raw numbers of one input. */
-  | { tensor: number[]; shape?: number[] };
-
-export interface TestReport {
-  total: number;
-  passed: number;
-  /** The cases whose answers were not the Studio's, with how far off the worst number was. */
-  failures: { label: string; worstDifference: number; message?: string }[];
-  /** The bundle carries no test cases. */
-  skipped: boolean;
-}
-
-export interface LoadedModel {
-  manifest: BundleManifest;
-  signature: ModelSignature;
-  /** The TF.js backend in use ("webgl", "webgpu", "wasm", "cpu"). */
-  backend: string;
-  parameterCount: number;
-  /** The raw rows the model answers with, one per output. */
-  predictRaw(input: PredictInput): Promise<number[][]>;
-  /** The raw rows for one all-zero input of this shape (without the batch dimension). Any kind of model has one, which is why checks use it. */
-  predictZeros(shape: number[]): Promise<number[][]>;
-  /** The model's answer, read by its signature and keyed by each output's name. */
-  predict(input: PredictInput): Promise<Record<string, OutputResult>>;
-  /** Runs the bundle's own test cases and says whether this copy answers as the Studio did. */
-  runTests(): Promise<TestReport>;
-  dispose(): void;
-}
+export type { LoadedModel, PredictInput, RawTensor, TestReport } from "./loaded";
 
 export interface LoadOptions {
-  tf: Tf;
+  /** TensorFlow.js, for a model in TF.js layers files. */
+  tf?: Tf;
+  /** ONNX Runtime Web (or `onnxruntime-node` in a test), for a model that was exported to ONNX. */
+  ort?: Ort;
   source: FileSource;
-  /** Said while something slow happens (an encoder downloading). */
-  onProgress?: (message: string) => void;
+  /** Said while something slow happens: the model's files arriving, an encoder downloading. The fraction is how far along, 0 to 1, when that is known. */
+  onProgress?: (message: string, fraction?: number) => void;
+  /** Where a head's encoder library is imported from. The pinned transformers.js unless a test (or a page that hosts its own copy) says otherwise. */
+  encoderLibrary?: string;
+  /** ONNX Runtime's own settings for this page (where its engine files are, how a session is made), for a page that cannot take the manifest's. */
+  onnx?: OrtOptions;
 }
 
 interface WeightGroup {
@@ -85,8 +58,18 @@ export async function readManifest(source: FileSource): Promise<BundleManifest> 
 }
 
 /** Loads a bundle's model, ready to answer. */
-export async function loadModel({ tf, source, onProgress }: LoadOptions): Promise<LoadedModel> {
+export async function loadModel(options: LoadOptions): Promise<LoadedModel> {
+  const { source } = options;
   const manifest = await readManifest(source);
+  if (manifest.model.format === "onnx") {
+    if (!options.ort) throw new Error("ONNX Runtime is not loaded on this page. Add its script tag before the DLWAY runtime's.");
+    return loadOnnxModel({ ...options, ort: options.ort, manifest, model: manifest.model });
+  }
+  if (!options.tf) throw new Error("TensorFlow.js is not loaded on this page. Add its script tag before the DLWAY runtime's.");
+  return loadTfjsModel({ ...options, tf: options.tf }, manifest);
+}
+
+async function loadTfjsModel({ tf, source, onProgress, encoderLibrary }: LoadOptions & { tf: Tf }, manifest: BundleManifest): Promise<LoadedModel> {
   const { signature } = manifest;
 
   const modelJson = JSON.parse(await source.readText(manifest.model.url)) as { modelTopology: unknown; weightsManifest?: WeightGroup[] };
@@ -94,23 +77,36 @@ export async function loadModel({ tf, source, onProgress }: LoadOptions): Promis
   const groups = modelJson.weightsManifest ?? [];
   const paths = groups.flatMap((g) => g.paths);
   const weightSpecs = groups.flatMap((g) => g.weights);
-  const weightData = paths.length > 0 ? concat(await Promise.all(paths.map((p) => source.read(dir + p)))) : new ArrayBuffer(0);
-  const model = await tf.loadLayersModel(tf.io.fromMemory(modelJson.modelTopology as object, weightSpecs, weightData));
+  let arrived = 0;
+  const weightData =
+    paths.length > 0
+      ? concat(
+          await Promise.all(
+            paths.map(async (p) => {
+              const buffer = await source.read(dir + p);
+              arrived += 1;
+              onProgress?.(`Downloading the model: ${arrived} of ${paths.length} file${paths.length === 1 ? "" : "s"}`, arrived / paths.length);
+              return buffer;
+            }),
+          ),
+        )
+      : new ArrayBuffer(0);
+  const model = await tf.loadLayersModel(tf.io.fromMemory({ modelTopology: modelJson.modelTopology as object, weightSpecs, weightData }));
 
   /** The tensor a model reads for one input. The caller disposes it. */
   async function tensorFor(input: PredictInput): Promise<TfNamespace.Tensor> {
     const kind = signature.input;
     switch (kind.kind) {
       case "tabular":
-        return tf.tensor2d([tabularRow(kind.fields, input as FieldValues)]);
+        return tf.tensor2d([tabularFeatures(kind, input as FieldValues)]);
       case "text": {
         if (typeof input !== "string") throw new Error("This model reads text. Give it a string.");
-        return tf.tensor2d([tokenize(input, kind.maxLength, kind.tokenizer.vocabSize)], [1, kind.maxLength], "int32");
+        return tf.tensor2d([tokenizeWith(kind.tokenizer, input, kind.maxLength)], [1, kind.maxLength], "int32");
       }
       case "image":
         return imageTensor(tf, input as ImageSource, kind);
       case "encoded": {
-        const vector = await encodeInput(kind.encoder, input as string | Blob, onProgress);
+        const vector = await encodeInput(kind.encoder, input as string | Blob, (message) => onProgress?.(message), encoderLibrary);
         return tf.tensor2d([Array.from(vector)], [1, vector.length]);
       }
       case "tensor": {
@@ -139,56 +135,12 @@ export async function loadModel({ tf, source, onProgress }: LoadOptions): Promis
     }
   }
 
-  const predictRaw = async (input: PredictInput) => run(await tensorFor(input));
-
-  const predict = async (input: PredictInput) => {
-    const rows = await predictRaw(input);
-    if (rows.length !== signature.outputs.length) {
-      throw new Error(`The model answered with ${rows.length} output${rows.length === 1 ? "" : "s"}, but its signature lists ${signature.outputs.length}.`);
-    }
-    const results: Record<string, OutputResult> = {};
-    rows.forEach((row, i) => {
-      const result = decodeOutput(signature.outputs[i], row);
-      results[result.name in results ? `${result.name}_${i}` : result.name] = result;
-    });
-    return results;
-  };
-
-  const predictZeros = (shape: number[]) => run(tf.zeros([1, ...shape]));
-
-  const rowsFor = (testCase: BundleTestCase): Promise<number[][]> => {
-    if (testCase.kind === "values") return predictRaw(testCase.values);
-    if (testCase.kind === "text") return predictRaw(testCase.text);
-    return predictZeros(testCase.shape);
-  };
-
-  async function runTests(): Promise<TestReport> {
-    if (!manifest.tests) return { total: 0, passed: 0, failures: [], skipped: true };
-    const file = JSON.parse(await source.readText(manifest.tests.url)) as BundleTestFile;
-    const { abs, rel } = file.tolerance;
-    const failures: TestReport["failures"] = [];
-    for (const testCase of file.cases) {
-      try {
-        const rows = await rowsFor(testCase);
-        let worst = 0;
-        let shapeOk = rows.length === testCase.expected.length;
-        for (let i = 0; shapeOk && i < rows.length; i++) {
-          shapeOk = rows[i].length === testCase.expected[i].length;
-          for (let j = 0; shapeOk && j < rows[i].length; j++) {
-            const expected = testCase.expected[i][j];
-            const difference = Math.abs(rows[i][j] - expected);
-            // `!(x <= y)` so a NaN answer fails instead of passing every comparison.
-            if (!(difference <= abs + rel * Math.abs(expected))) worst = Math.max(worst, Number.isNaN(difference) ? Infinity : difference);
-          }
-        }
-        if (!shapeOk) failures.push({ label: testCase.label, worstDifference: Infinity, message: "The answer has a different shape from the Studio's." });
-        else if (worst > 0) failures.push({ label: testCase.label, worstDifference: worst });
-      } catch (error) {
-        failures.push({ label: testCase.label, worstDifference: Infinity, message: error instanceof Error ? error.message : String(error) });
-      }
-    }
-    return { total: file.cases.length, passed: file.cases.length - failures.length, failures, skipped: false };
-  }
-
-  return { manifest, signature, backend: tf.getBackend(), parameterCount: model.countParams(), predictRaw, predictZeros, predict, runTests, dispose: () => model.dispose() };
+  return finishModel(manifest, source, {
+    backend: tf.getBackend(),
+    parameterCount: model.countParams(),
+    predictRaw: async (input) => run(await tensorFor(input)),
+    predictZeros: (shape) => run(tf.zeros([1, ...shape])),
+    predictTensor: ({ data, shape, dtype }) => run(tf.tensor(Array.from(data), [1, ...shape], dtype === "int32" || dtype === "int64" ? "int32" : "float32")),
+    dispose: () => model.dispose(),
+  });
 }

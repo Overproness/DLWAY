@@ -19,27 +19,66 @@ export interface BundleFileEntry {
   hash: string;
 }
 
+/** One input or output of an ONNX model, as the file declares it. */
+export interface OnnxPortInfo {
+  name: string;
+  /** "float" is a 32-bit float, "int32" and "int64" whole numbers (what a text model's ids are). */
+  type: "float" | "int32" | "int64";
+  /** The shape in the Keras model; null is a size left open (the batch). */
+  shape: (number | null)[];
+}
+
+/** The model of a bundle: TF.js layers files, or one ONNX file. */
+export type BundleModel =
+  | {
+      /** Standard TF.js layers format: loadable with `tf.loadLayersModel` without DLWAY. */
+      format: "tfjs-layers";
+      /** Path of the model's `model.json` inside the bundle. */
+      url: string;
+      /** The model's own name. */
+      name: string;
+    }
+  | {
+      /** An ONNX file, written by DLWAY's exporter from the same layers and weights, and held to TF.js's numbers before it was offered. */
+      format: "onnx";
+      /** Path of the `.onnx` file inside the bundle. */
+      url: string;
+      name: string;
+      onnx: {
+        opset: number;
+        /** Which version of DLWAY's exporter wrote the file. */
+        exporter: string;
+        /** How many numbers the model holds, which is what the TF.js model counts too. */
+        parameters: number;
+        inputs: OnnxPortInfo[];
+        outputs: OnnxPortInfo[];
+      };
+    };
+
+/** What runs the model: which library the page loads, and the hash its script tag is held to. */
+export type BundleRuntime =
+  | {
+      /** Which build of the DLWAY runtime the bundle carries. */
+      version: string;
+      backend: "tfjs";
+      /** The TF.js the bundle's page loads, and the hash its script tag is held to. */
+      tfjs: { version: string; url: string; integrity: string };
+    }
+  | {
+      version: string;
+      backend: "onnx";
+      /** The ONNX Runtime Web the bundle's page loads, and the hash its script tag is held to. (The library fetches its own engine, the WebAssembly, from the folder the script is in.) */
+      onnx: { version: string; url: string; integrity: string };
+    };
+
 export interface BundleManifest {
   formatVersion: typeof BUNDLE_FORMAT_VERSION;
   kind: "dlway-bundle";
   /** What the bundle is called (a page title, a file name stem). */
   name: string;
-  model: {
-    /** Standard TF.js layers format: loadable with `tf.loadLayersModel` without DLWAY. */
-    format: "tfjs-layers";
-    /** Path of the model's `model.json` inside the bundle. */
-    url: string;
-    /** The model's own name. */
-    name: string;
-  };
+  model: BundleModel;
   signature: ModelSignature;
-  runtime: {
-    /** Which build of the DLWAY runtime the bundle carries. */
-    version: string;
-    backend: "tfjs";
-    /** The TF.js the bundle's page loads, and the hash its script tag is held to. */
-    tfjs: { version: string; url: string; integrity: string };
-  };
+  runtime: BundleRuntime;
   /** The sample inputs, with the outputs the Studio got for them, that any copy of the bundle must reproduce. */
   tests?: { url: string; count: number };
   /** Every file but this one. */
@@ -52,7 +91,9 @@ export type BundleTestCase =
   | { kind: "values"; label: string; values: Record<string, number | string | boolean>; expected: number[][] }
   /** A text. */
   | { kind: "text"; label: string; text: string; expected: number[][] }
-  /** Zeros through the model's own input, for a model a person cannot make a sample for (pictures, encoded inputs). */
+  /** A small picture, as the bytes of its red, green, blue and alpha values (base64), which a picture model scales to its own size. */
+  | { kind: "pixels"; label: string; width: number; height: number; data: string; expected: number[][] }
+  /** Zeros through the model's own input, for a model a person cannot make a sample for (encoded inputs). */
   | { kind: "zeros"; label: string; shape: number[]; expected: number[][] };
 
 export interface BundleTestFile {

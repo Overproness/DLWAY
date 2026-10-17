@@ -31,6 +31,7 @@ import { PipelineCanvas } from "./PipelineCanvas";
 import { NodeConfigSheet } from "./NodeConfigSheet";
 import { RunPanel } from "./RunPanel";
 import { PinnedUpdatesBanner } from "./PinnedUpdatesBanner";
+import { ComponentUpdatesBanner } from "./ComponentUpdatesBanner";
 import { RevisionHistoryDialog } from "./RevisionHistoryDialog";
 import { PipelineDetailsPopover } from "./PipelineDetailsPopover";
 import { DefinitionEditorDialog } from "./DefinitionEditorDialog";
@@ -44,6 +45,7 @@ import type { AppliedText } from "@/lib/pipelines/portability/workingCopy";
 import { copyStepsText, pasteStepsText } from "@/lib/pipelines/portability/clipboard";
 import type { Area } from "@/lib/studio/canvasPlacement";
 import { toFlowGraph, toLayout, toPipelineGraph, type OperationNodeData } from "./graphMapping";
+import { EMPTY_CANVAS, normalizeCanvas, type CanvasObjects } from "@/lib/pipelines/canvasObjects";
 
 const DEFAULT_NAME = "Untitled pipeline";
 
@@ -52,8 +54,8 @@ function newNodeId(): string {
 }
 
 /** Everything a save would write, as one comparable string (see editorState.ts). */
-function snapshotOf(name: string, nodes: Node<OperationNodeData>[], edges: Edge[], parameters: PipelineParameter[], description = "", tags: string[] = []): string {
-  return snapshotOfState({ name, description, tags, nodes, edges, parameters });
+function snapshotOf(name: string, nodes: Node<OperationNodeData>[], edges: Edge[], parameters: PipelineParameter[], description = "", tags: string[] = [], canvas: CanvasObjects = EMPTY_CANVAS): string {
+  return snapshotOfState({ name, description, tags, nodes, edges, parameters, canvas });
 }
 
 interface PipelineEditorProps {
@@ -79,6 +81,8 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
   const [parameters, setParameters] = useState<PipelineParameter[]>([]);
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState<string[]>([]);
+  // Annotations and groups of steps on the canvas
+  const [canvas, setCanvas] = useState<CanvasObjects>(EMPTY_CANVAS);
   const [configNodeId, setConfigNodeId] = useState<string | null>(null);
   const [definitionOpen, setDefinitionOpen] = useState(false);
   // The steps as a picture (the canvas) or as a list (the outline): the same pipeline, either way.
@@ -95,12 +99,12 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
   const [saveError, setSaveError] = useState<string | null>(null);
   const [leavePromptOpen, setLeavePromptOpen] = useState(false);
 
-  const snapshot = useMemo(() => snapshotOf(name, nodes, edges, parameters, description, tags), [name, nodes, edges, parameters, description, tags]);
+  const snapshot = useMemo(() => snapshotOf(name, nodes, edges, parameters, description, tags, canvas), [name, nodes, edges, parameters, description, tags, canvas]);
   const loading = savedSnapshot === null;
   const dirty = !loading && snapshot !== savedSnapshot;
 
   // Undo and redo over everything the editor holds (steps, wires, positions, settings, parameters, name, description, tags).
-  const editorState = useMemo<EditorState>(() => ({ name, description, tags, nodes, edges, parameters }), [name, description, tags, nodes, edges, parameters]);
+  const editorState = useMemo<EditorState>(() => ({ name, description, tags, nodes, edges, parameters, canvas }), [name, description, tags, nodes, edges, parameters, canvas]);
   const applyEditorState = useCallback((state: EditorState) => {
     setName(state.name);
     setDescription(state.description);
@@ -108,6 +112,7 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
     setNodes(state.nodes.map((n) => ({ ...n, selected: false })));
     setEdges(state.edges.map((e) => ({ ...e, selected: false })));
     setParameters(state.parameters);
+    setCanvas(state.canvas);
   }, []);
   const { undo, redo, canUndo, canRedo } = useEditorHistory({ ready: !loading, state: editorState, stateKey: snapshot, apply: applyEditorState });
 
@@ -167,7 +172,9 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
       setNodes(flow.nodes);
       setEdges(flow.edges);
       setParameters(loadedParameters);
-      setSavedSnapshot(snapshotOf(definition.name, flow.nodes, flow.edges, loadedParameters, definition.description ?? "", definition.tags ?? []));
+      const loadedCanvas = normalizeCanvas(definition.draft?.canvas, flow.nodes.map((n) => n.id));
+      setCanvas(loadedCanvas);
+      setSavedSnapshot(snapshotOf(definition.name, flow.nodes, flow.edges, loadedParameters, definition.description ?? "", definition.tags ?? [], loadedCanvas));
     })();
     return () => {
       cancelled = true;
@@ -192,9 +199,9 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
     });
   }, [addStep, loading, definitionId]);
 
-  const latest = useRef({ projectId, definitionId: currentDefinitionId, name, description, tags, nodes, edges, parameters, dirty });
+  const latest = useRef({ projectId, definitionId: currentDefinitionId, name, description, tags, nodes, edges, parameters, canvas, dirty });
   useEffect(() => {
-    latest.current = { projectId, definitionId: currentDefinitionId, name, description, tags, nodes, edges, parameters, dirty };
+    latest.current = { projectId, definitionId: currentDefinitionId, name, description, tags, nodes, edges, parameters, canvas, dirty };
   });
   const skipAutosaveRef = useRef(false);
 
@@ -205,7 +212,7 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
       const s = latest.current;
       if (!s.dirty || skipAutosaveRef.current) return;
       const graph = toPipelineGraph(s.nodes, s.edges);
-      void saveDraft({ projectId: s.projectId, definitionId: s.definitionId, name: s.name, description: s.description, tags: s.tags, nodes: graph.nodes, edges: graph.edges, parameters: s.parameters, layout: toLayout(s.nodes) }).catch(() => {});
+      void saveDraft({ projectId: s.projectId, definitionId: s.definitionId, name: s.name, description: s.description, tags: s.tags, nodes: graph.nodes, edges: graph.edges, parameters: s.parameters, layout: toLayout(s.nodes), canvas: s.canvas }).catch(() => {});
     },
     [],
   );
@@ -221,10 +228,10 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
   const save = useCallback(async (): Promise<string> => {
     setSaving(true);
     setSaveError(null);
-    const savedSnapshotValue = snapshotOf(name, nodes, edges, parameters, description, tags);
+    const savedSnapshotValue = snapshotOf(name, nodes, edges, parameters, description, tags, canvas);
     try {
       const graph = toPipelineGraph(nodes, edges);
-      const definition = await saveDraft({ projectId, definitionId: currentDefinitionId, name, description, tags, nodes: graph.nodes, edges: graph.edges, parameters, layout: toLayout(nodes) });
+      const definition = await saveDraft({ projectId, definitionId: currentDefinitionId, name, description, tags, nodes: graph.nodes, edges: graph.edges, parameters, layout: toLayout(nodes), canvas });
       setCurrentDefinitionId(definition.id);
       setSavedSnapshot(savedSnapshotValue);
       return definition.id;
@@ -234,7 +241,7 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
     } finally {
       setSaving(false);
     }
-  }, [projectId, currentDefinitionId, name, description, tags, nodes, edges, parameters]);
+  }, [projectId, currentDefinitionId, name, description, tags, nodes, edges, parameters, canvas]);
 
   /** Saves the working copy and publishes it as a new revision (a no-op revision-wise when nothing executable changed) — without running it. */
   const publish = useCallback(async () => {
@@ -265,6 +272,7 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
       setNodes(flow.nodes);
       setEdges(flow.edges);
       setParameters(applied.parameters);
+      setCanvas(applied.canvas);
       setName(applied.name);
       setConfigNodeId(null);
       setFitSignal((n) => n + 1);
@@ -333,7 +341,7 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
   // ── Copy, cut and paste of steps, as the text Export writes (lib/pipelines/portability/clipboard.ts) ──
   const workingCopy = () => {
     const graph = toPipelineGraph(nodes, edges);
-    return { name, nodes: graph.nodes, edges: graph.edges, parameters, layout: toLayout(nodes) };
+    return { name, nodes: graph.nodes, edges: graph.edges, parameters, layout: toLayout(nodes), canvas };
   };
   const copySteps = (ids: string[], cut: boolean): string | null => {
     const text = copyStepsText(projectId, workingCopy(), new Set(ids));
@@ -412,6 +420,11 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
         </HubButton>
       </div>
 
+      <ComponentUpdatesBanner
+        nodes={nodes.map((n) => ({ id: n.id, operationId: n.data.operationId, config: n.data.config }))}
+        nameOf={(id) => stepNames.get(id) ?? id}
+        onUpdate={(updates) => setNodes((prev) => prev.map((n) => { const u = updates.find((x) => x.nodeId === n.id); return u ? { ...n, data: { ...n.data, config: { ...(n.data.config as Record<string, unknown>), linkedRevisionId: u.currentRevisionId } } } : n; }))}
+      />
       <PinnedUpdatesBanner projectId={projectId} definitionId={currentDefinitionId} onPublish={publish} checkKey={publishedTick} disabled={loading || saving} />
 
       <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1 overflow-hidden">
@@ -440,6 +453,8 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
             edges={edges}
             onNodesUpdate={setNodes}
             onEdgesUpdate={setEdges}
+            canvas={canvas}
+            onCanvasUpdate={setCanvas}
             fitSignal={fitSignal}
             onOpenNodeConfig={setConfigNodeId}
             onDropAsset={(payload, position) => void handleDropAsset(payload, position)}
@@ -458,7 +473,7 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
         </ResizablePanel>
       </ResizablePanelGroup>
 
-      <DefinitionEditorDialog open={definitionOpen} onOpenChange={setDefinitionOpen} projectId={projectId} working={{ name, nodes: workingGraph.nodes, edges: workingGraph.edges, parameters: workingGraph.parameterSchema, layout: toLayout(nodes) }} onApply={applyDefinition} />
+      <DefinitionEditorDialog open={definitionOpen} onOpenChange={setDefinitionOpen} projectId={projectId} working={{ name, nodes: workingGraph.nodes, edges: workingGraph.edges, parameters: workingGraph.parameterSchema, layout: toLayout(nodes), canvas }} onApply={applyDefinition} />
       <RevisionHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} projectId={projectId} definitionId={currentDefinitionId} working={workingGraph} hasUnsavedChanges={dirty} onRestore={restoreRevision} />
 
       <NodeConfigSheet
@@ -484,6 +499,8 @@ export function PipelineEditor({ projectId, definitionId, focusRunId, addStep, o
             );
           }
         }}
+        allSteps={nodes.map((n) => ({ id: n.id, operationId: n.data.operationId }))}
+        onExtrasChange={(nodeId, extras) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, runAfter: extras.runAfter, onFailure: extras.onFailure, breakpoint: extras.breakpoint, comment: extras.comment } } : n)))}
         onRetryChange={(nodeId, retryPolicy) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, retryPolicy } } : n)))}
         onTimeoutChange={(nodeId, timeoutMs) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, timeoutMs } } : n)))}
         onBindingsChange={(nodeId, parameterBindings) => setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, parameterBindings } } : n)))}

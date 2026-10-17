@@ -5,13 +5,13 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { installLocalStorageShim, uninstallLocalStorageShim } from "../helpers/localStorageShim";
 import { installOpfsShim, uninstallOpfsShim } from "../helpers/opfsShim";
-import { audited, gap, ok } from "./harness/parity";
+import { audited, ok, outOfScope } from "./harness/parity";
 import { nextCronOccurrence, parseCron } from "../../lib/pipelines/cron";
 import { runAlertFor, runWebhookPayload, shouldNotifyRun } from "../../lib/pipelines/runtime/runNotify";
 import { diffPipelineGraphs } from "../../lib/pipelines/definitions/diffGraphs";
 import { schedulerTick, type SchedulerDeps } from "../../lib/pipelines/runtime/scheduler";
 import { MINI_CSV } from "./fixtures/globalmartMini";
-import { PROJECT, addDataset, addVersion, edge, freshEnv, globalmart, node, publish, rowsOf, run, runOk, sqlStep, sum, validateStep, SALES_BY_SHIP_MODE, type Env } from "./harness/pipelineEnv";
+import { PROJECT, addVersion, edge, freshEnv, globalmart, node, publish, rowsOf, run, runOk, sqlStep, sum, validateStep, SALES_BY_SHIP_MODE, type Env } from "./harness/pipelineEnv";
 import type { Constraint } from "../../lib/dataHub/schema/constraints";
 import type { ExecuteResult, OperationAdapter, PipelineParameter } from "../../lib/pipelines/types";
 
@@ -122,11 +122,61 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     const c = await runOk(env, revision.id);
     expect(await rowsOf(env, c.node("sql")!.outputsByPort!.output.versionId!)).toEqual([{ lines: 8 }]);
   }, { level: "L1" });
-  gap("P15.S012b", "Automatic per-step caching for data steps (a run reuses a read, clean-up or SQL result whose inputs and settings are unchanged)", "only the preprocessing steps (split, fit, apply) reuse their result by themselves; data steps run again unless the run is started from a later step");
+  ok("P15.S012b", "Automatic per-step caching for data steps: a second run with the same data reuses the clean-up recipe's and the SQL step's earlier results (the same versions, no new ones, said so on the step), a query that reads random() or the clock and one that writes into an existing dataset always run, a new version of the source or a changed query runs what depends on it and only that, and a run told not to reuse runs everything", async () => {
+    const env = await freshEnv();
+    const g = await globalmart(env);
+    const nodes = [
+      node("read", g.read, {}, env),
+      node("clean", g.clean, {}, env),
+      node("sql", sqlStep("SELECT ship_mode, SUM(qty) AS qty FROM data GROUP BY ship_mode ORDER BY ship_mode"), {}, env),
+      node("random", sqlStep("SELECT *, random() AS r FROM data"), {}, env),
+      node("clock", sqlStep("SELECT *, now() AS at FROM data"), {}, env),
+    ];
+    const edges = [edge("read", "output", "clean", "primary"), edge("clean", "output", "sql", "data"), edge("clean", "output", "random", "data"), edge("clean", "output", "clock", "data")];
+    const revision = await publish(env, { name: "Cached data steps", nodes, edges });
+    const version = (r: Awaited<ReturnType<typeof runOk>>, id: string) => r.node(id)?.outputsByPort?.output.versionId;
+    const a = await runOk(env, revision.id);
+    expect(a.run.status, a.why).toBe("succeeded");
+    expect(["clean", "sql", "random", "clock"].map((id) => a.node(id)?.status)).toEqual(["succeeded", "succeeded", "succeeded", "succeeded"]);
+    // the same data again: what is deterministic is reused, with the earlier versions
+    const b = await runOk(env, revision.id);
+    expect(b.run.status, b.why).toBe("succeeded");
+    expect(b.node("clean")?.status).toBe("cached");
+    expect(b.node("sql")?.status).toBe("cached");
+    expect(b.node("clean")?.errorMessage).toContain("Reused the result of an earlier run");
+    expect(version(b, "clean")).toBe(version(a, "clean"));
+    expect(version(b, "sql")).toBe(version(a, "sql"));
+    // a query that draws random numbers or reads the clock is never reused
+    expect(b.node("random")?.status).toBe("succeeded");
+    expect(b.node("clock")?.status).toBe("succeeded");
+    expect(version(b, "random")).not.toBe(version(a, "random"));
+    // a run told not to reuse results runs everything
+    const c = await runOk(env, revision.id, { reuseResults: false });
+    expect(["clean", "sql"].map((id) => c.node(id)?.status)).toEqual(["succeeded", "succeeded"]);
+    expect(version(c, "sql")).not.toBe(version(a, "sql"));
+    // new orders arrive: the clean-up and what follows run again, on the new data
+    await addVersion(env, g.dataset.id, `${MINI_CSV.orders.trim()}
+O1013,2024-06-30,2024-07-01,C001,P01,S1,5,100,0,Standard,Delivered`);
+    const d = await runOk(env, revision.id);
+    expect(["clean", "sql"].map((id) => d.node(id)?.status)).toEqual(["succeeded", "succeeded"]);
+    const standard = (await rowsOf(env, version(d, "sql")!)).find((r) => r.ship_mode === "Standard")!;
+    expect(Number(standard.qty)).toBeGreaterThan(Number((await rowsOf(env, version(a, "sql")!)).find((r) => r.ship_mode === "Standard")!.qty));
+    // a changed query runs, and the step before it, whose settings and data are as they were, is reused
+    const edited = await publish(env, { name: "Cached data steps", nodes: nodes.map((n) => (n.id === "sql" ? node("sql", sqlStep("SELECT COUNT(*) AS lines FROM data"), {}, env) : n)), edges }, revision.definitionId);
+    const e = await runOk(env, edited.id);
+    expect(e.node("clean")?.status).toBe("cached");
+    expect(e.node("sql")?.status).toBe("succeeded");
+    expect((await rowsOf(env, version(e, "sql")!))[0].lines).toBe(8);
+    // the rules themselves: the clock, random numbers and a sample are never reused, a step that writes into an existing dataset is not either
+    const sqlAdapter = env.registry.getOperationAdapter("data.runSql")!;
+    const identity = (sql: string, output?: unknown) => sqlAdapter.cacheIdentity!({ projectId: PROJECT, inputs: {}, config: { projectId: PROJECT, sql, output } as never });
+    expect(await identity("SELECT * FROM data")).not.toBeNull();
+    for (const volatile of ["SELECT random() FROM data", "SELECT current_date AS d FROM data", "SELECT * FROM data USING SAMPLE 10%", "SELECT uuid() FROM data", "SELECT strftime(now(), '%Y') FROM data"]) expect(await identity(volatile), volatile).toBeNull();
+    expect(await identity("SELECT 'now() is a word' AS note FROM data")).not.toBeNull(); // a word inside a string is not a call
+    expect(await identity("SELECT * FROM data", { mode: "existing", datasetId: "d" })).toBeNull();
+  });
   audited("P15.S001", "The step palette lists every step the pipeline can run, grouped, with a description of each; the editor's Steps tab searches it", [{ file: "lib/pipelines/operations/stepPalette.ts", has: ["STEP_PALETTE"] }, { file: "components/studio/pipelines/editor/AssetDragPanel.tsx" }], { level: "L1" });
-  gap("P15.S001b", "Favourites and recently used steps in the palette", "the palette is a fixed list");
   audited("P15.S006", "Steps carry a label and the canvas shows a minimap; free annotation boxes do not exist", [{ file: "components/studio/pipelines/editor/PipelineCanvas.tsx", has: ["MiniMap"] }], { level: "L1" });
-  gap("P15.S006b", "Workflow annotations (coloured boxes with text) and per-step comments on the canvas", "no annotation objects");
   audited("P15.S007", "The canvas has a minimap and drag positioning; layout is stored apart from the graph so moving a step is not a change", [{ file: "components/studio/pipelines/editor/PipelineCanvas.tsx", has: ["MiniMap"] }, { file: "lib/pipelines/definitions/revisionStore.ts", has: ["layout"] }], { level: "L1" });
   ok("P15.S008", "Copy and paste steps between pipelines: a copy carries the steps' settings and the wires between the copied steps, a paste adds them under new names without clashing with what is there", async () => {
     const env = await freshEnv();
@@ -149,8 +199,7 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     }
   });
   audited("P15.S009", "Each step has a label and a description shown in the palette and on the step", [{ file: "lib/pipelines/operations/operationInfo.ts" }, { file: "lib/pipelines/operations/stepPalette.ts", has: ["detail"] }], { level: "L1" });
-  gap("P15.S010", "Streaming execution between steps (row by row)", "a step reads its input table whole and writes a new version; the data is not streamed from step to step");
-  gap("P15.S011", "Independent branches running at the same time", "the coordinator walks the steps one after another; only separate runs are concurrent (the job runner has three slots)");
+  outOfScope("P15.S010", "Streaming execution between steps (row by row)", "a step publishes its output table as a stored version and the next step reads it; rows are not piped from one step to the next as they are made (steps that are SQL fold into one statement the engine runs, see P18.S003, but a pipeline does not stream between its steps)");
 
   // ── Stage B — reuse and modularity ───────────────────────────────────────────────────────────────────────────
   ok("P15.S021", "A component used three times: 'Clean orders' is a pipeline with a parameter; a parent pipeline runs it three times (Express, Standard, Express) as nested runs and hands each result on — 5, 7 and 5 rows", async () => {
@@ -169,9 +218,6 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     const runs = (await env.runsStore.queryRunsByProject(PROJECT)).filter((r) => r.definitionId === component.definitionId);
     expect(runs.filter((r) => (r.triggerContext as { kind?: string })?.kind === "nested")).toHaveLength(3);
   });
-  gap("P15.S020", "A metanode: collapse a group of steps into one box on the canvas", "a group of steps becomes a pipeline of its own, called by a Run pipeline step (P15.S021)");
-  gap("P15.S022", "Linked components with an 'update available' notice when the source changes", "a Run pipeline step runs the published version at the time; there is no link that notices a new version");
-  gap("P15.S023", "Standard, batch and iterative macros", "a pipeline called with parameters is the standard macro; a batch is a parameter sweep (P15.S063); there are no iterative macros");
   ok("P15.S024", "Call workflow: a step runs another pipeline's published version, waits for it, and a pipeline cannot call itself", async () => {
     const env = await freshEnv();
     const g = await globalmart(env);
@@ -259,10 +305,7 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     }
   });
   audited("P15.S047", "Run-time prompts: the Run dialog asks for the pipeline's parameters before it starts", [{ file: "components/studio/pipelines/editor/ParametersDialog.tsx" }, { file: "components/studio/pipelines/editor/RunPanel.tsx" }], { level: "L1" });
-  gap("P15.S042", "Table row → variables, and variables → a table row", "parameters are set by the person starting the run or the trigger, not by a table's values");
-  gap("P15.S043", "Variable expressions and string manipulation on variables", "a parameter is a value for one setting; there are no expressions over parameters");
   audited("P15.S045", "Credentials are kept in an encrypted vault and used by a step by connection name; their values are never shown in a run's log", [{ file: "lib/externalCredentials/crypto.ts", has: ["aes-256-gcm"] }, { file: "lib/pipelines/graph/connections.ts" }], { level: "L1" });
-  gap("P15.S046", "A component's configuration dialog made from its own settings", "a component (a called pipeline) has parameters, shown in the Run dialog and in the calling step");
 
   // ── Stage D — control flow ───────────────────────────────────────────────────────────────────────────────────
   ok("P15.S063", "One run for each value in a list — one export per shipping mode: a sweep over the parameter runs the pipeline twice and each run writes its own table (Express 5 rows, Standard 7), all recorded in the history", async () => {
@@ -297,13 +340,6 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
       stop();
     }
   }, { level: "L1" });
-  gap("P15.S060", "A counting loop (N iterations)", "a sweep runs a pipeline once per listed value, up to 12 runs; there is no loop inside a run");
-  gap("P15.S061", "A chunk loop: process a table in chunks of N rows with the same result as unchunked", "no loop inside a run; a large table is read whole by the engine");
-  gap("P15.S064", "A column list loop (one outlier check per column)", "no loop inside a run");
-  gap("P15.S065", "A recursive loop (output fed back as input until a stop condition), e.g. flattening an org hierarchy", "no recursion inside a run; the hierarchy is flattened by a step (P04.S0xx / GOLD-14)");
-  gap("P15.S066", "A generic loop with a while condition", "no loop inside a run");
-  gap("P15.S067", "Loop end collectors: concatenate iterations with an iteration column", "the runs of a sweep are compared side by side, not concatenated");
-  gap("P15.S068", "A parallel chunk loop", "no loop inside a run");
   audited("P15.S069", "Parameter optimization, feature selection and cross-validation as steps: tuning runs the trials and keeps the best (P10)", [{ file: "lib/pipelines/adapters/tuneClassicalAdapter.ts" }, { file: "lib/pipelines/adapters/tuneNeuralAdapter.ts" }], { level: "L1" });
 
   const branchOnRows = (op: ">=" | ">" | "<=" | "<" | "==" | "!=", value: number) => ({ operationId: "control.branch", config: { projectId: PROJECT, condition: { kind: "rowCount", op, value } } });
@@ -378,7 +414,6 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     expect((await schedulerTick(deps({ versionId: "v2", parentVersionId: "v1", writtenByPipeline: false }))).started).toEqual(["d1"]);
     expect(started).toEqual(['{"ship_mode":"Express"}']);
   });
-  gap("P15.S073b", "Wait, timer and file-exists nodes inside a run", "a schedule starts a run; a step cannot wait for a time or a file");
 
   // ── Stage E — errors ─────────────────────────────────────────────────────────────────────────────────────────
   ok("P15.S082", "Fail on a data-quality error: a rule that is broken (ship_date is never empty — one order has none) stops the run at the check with the rule and the count in the message, and the steps after it do not run", async () => {
@@ -409,6 +444,47 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     const passed = await runOk(env, revision.id);
     expect(passed.run.status, passed.why).toBe("succeeded");
     expect(await rowsOf(env, passed.node("report")!.outputsByPort!.output.versionId!)).toEqual([{ n: 12 }]);
+  });
+  ok("P02.S050", "Quality gate with severities: an error rule stops the run, a warning rule lets it finish with a note, an information rule only raises a flag — in the same gate", async () => {
+    const env = await freshEnv();
+    const g = await globalmart(env);
+    const shipDate: Constraint = { id: "r1", kind: "not-null", column: "ship_date", severity: "warn" };
+    const bigQty: Constraint = { id: "r2", kind: "range", column: "qty", min: 1, max: 100, severity: "error" };
+    const lowQty: Constraint = { id: "r3", kind: "range", column: "qty", min: 1, max: 10, severity: "info" };
+    const run = async (rules: Constraint[]) => {
+      const nodes = [node("read", g.read, {}, env), node("gate", validateStep("fail", rules), {}, env), node("report", sqlStep("SELECT COUNT(*) AS n FROM data"), {}, env)];
+      const revision = await publish(env, { name: `Gate ${rules.map((r) => r.id).join("")}`, nodes, edges: [edge("read", "output", "gate", "data"), edge("gate", "data", "report", "data")] });
+      return runOk(env, revision.id);
+    };
+    // A warning (one empty ship date) and information (two quantities over 10), no error: the run finishes, with a warning on it.
+    const warned = await run([shipDate, lowQty]);
+    expect(warned.run.status, warned.why).toBe("succeeded_with_warnings");
+    expect(warned.node("gate")?.status).toBe("succeeded");
+    expect(warned.node("report")?.status).toBe("succeeded");
+    // The same data with an error rule that holds is just as green; with an error rule that is broken, the run stops.
+    const errored = await run([{ ...bigQty, max: 5 }, shipDate]);
+    expect(errored.run.status).toBe("failed");
+    expect(errored.node("gate")?.errorMessage).toMatch(/qty in 1-5/);
+    expect(errored.node("report")?.status).not.toBe("succeeded");
+    const fine = await run([bigQty]);
+    expect(fine.run.status, fine.why).toBe("succeeded");
+  });
+  ok("P02.S061b", "Quarantine in a run: the gate puts the orders that break a rule in a dataset of their own, with the rule each broke, and the steps after it get only the rest", async () => {
+    const env = await freshEnv();
+    const g = await globalmart(env);
+    const rules: Constraint[] = [{ id: "r1", kind: "not-null", column: "ship_date" }, { id: "r2", kind: "range", column: "qty", min: 1, max: 10 }];
+    const nodes = [node("read", g.read, {}, env), node("gate", validateStep("fail", rules, { quarantine: {} }), {}, env), node("report", sqlStep("SELECT COUNT(*) AS n FROM data"), {}, env)];
+    const revision = await publish(env, { name: "Quarantine", nodes, edges: [edge("read", "output", "gate", "data"), edge("gate", "data", "report", "data")] });
+    const result = await runOk(env, revision.id);
+    expect(result.node("gate")?.status).toBe("succeeded");
+    expect(result.run.status).toBe("succeeded_with_warnings");
+    // 12 orders, 2 put aside (O1006 breaks both rules, O1011 only the range): the report counts the 10 that went on.
+    expect(await rowsOf(env, result.node("report")!.outputsByPort!.output.versionId!)).toEqual([{ n: 10 }]);
+    const aside = await rowsOf(env, result.node("gate")!.outputsByPort!.quarantine.versionId!);
+    expect(aside.map((r) => [r.order_id, r._failed_rules])).toEqual([["O1006", "not null(ship_date); qty in 1-10"], ["O1011", "qty in 1-10"]]);
+    // A table-level rule is not put aside: too few rows still stops the run.
+    const strict = await runOk(env, (await publish(env, { name: "Quarantine too few", nodes: [node("read", g.read, {}, env), node("gate", { ...validateStep("fail", rules, { quarantine: {}, minRows: 50 }) }, {}, env)], edges: [edge("read", "output", "gate", "data")] })).id);
+    expect(strict.run.status).toBe("failed");
   });
   ok("P04.S101", "Branch one flow into several outputs: the cleaned orders feed two steps at once — a table of Sales by ship mode and a count of lines — and both are written by the one run", async () => {
     const env = await freshEnv();
@@ -496,8 +572,6 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     expect(resumed.node("check")?.status).toBe("succeeded");
     expect(resumed.node("clean")?.outputsByPort?.output.versionId).toBe(failed.node("clean")?.outputsByPort?.output.versionId);
   });
-  gap("P15.S080", "Try / Catch: a failing step gives a fallback output and an error message variable, and the run goes on", "a failing step fails the run; a Branch can test a row count, not an error");
-  gap("P15.S081", "A breakpoint that stops when a condition holds", "a run can be cancelled, and a Branch with a Stop step ends it on a condition; there is no pause for inspection");
 
   // ── Stage F — scripting ──────────────────────────────────────────────────────────────────────────────────────
   ok("P15.S103", "A SQL step over a table of the flow: Sales and lines per shipping mode, worked out by the engine from the dataset a step handed on, in a dataset of its own", async () => {
@@ -513,16 +587,17 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     expect(bad.refused !== undefined || bad.run.status === "failed").toBe(true);
   });
   audited("P15.S100", "A code step runs Python (or JavaScript) over named input tables and writes named output tables; its packages are listed and locked", [{ file: "lib/pipelines/adapters/runCodeAdapter.ts", has: ["code.runScript"] }, { file: "lib/pipelines/code/lockedPackages.ts" }], { level: "L1" });
-  gap("P15.S101", "An R script step", "code steps run Python or JavaScript");
+  outOfScope("P15.S121c", "A webhook or an API call from outside the project as a trigger", "needs something listening on the internet for the call (a server or a hosted service of the tool's own); a browser tab can't be reached from outside. A file arriving in the project folder (P15.S121b) and a new version of a dataset (P15.S073) are triggers it can notice while the project is open");
+  outOfScope("P15.S101", "An R script step", "belongs to another product's own application, language or file model, which this tool does not embed");
   audited("P15.S102", "A JavaScript step with the same inputs and outputs as the Python one", [{ file: "lib/pipelines/code/codeSnapshot.ts", has: ["JS_TEMPLATE"] }], { level: "L1" });
-  gap("P15.S104", "Command-line execution of a step or a workflow", "the app runs in the browser; there is no command-line runner");
+  outOfScope("P15.S104", "Command-line execution of a step or a workflow", "needs a server or a hosted service of the tool's own (accounts, permissions, storage, an API or scheduled delivery) that a single-user browser app does not run");
   audited("P15.S105", "An extension point for new steps: a step is an adapter with typed ports, settings, validation and execute, registered by operation id", [{ file: "lib/pipelines/adapters/registry.ts", has: ["registerOperationAdapter"] }], { level: "L1" });
-  gap("P15.S106", "VBA macros, the macro recorder, user-defined functions and worksheet events", "no macro language; automation is a pipeline (steps, parameters, triggers)");
-  gap("P15.S107", "Office Scripts with Power Automate: a scheduled script that refreshes and emails a workbook", "a pipeline refreshes on a schedule and notifies in the app or by a webhook; it does not send email");
-  gap("P15.S108", "Python in a cell (=PY())", "no cell formulas; Python runs in a code step");
-  gap("P15.S109", "Apps Script", "no script host for a spreadsheet");
-  gap("P15.S110", "Tableau Extensions, Hyper and REST and Metadata APIs", "no server API for the tool's own objects");
-  gap("P15.S111", "Power BI REST and XMLA endpoints, Semantic Link", "no endpoint to query the model from another program");
+  outOfScope("P15.S106", "VBA macros, the macro recorder, user-defined functions and worksheet events", "belongs to another product's own application, language or file model, which this tool does not embed");
+  outOfScope("P15.S107", "Office Scripts with Power Automate: a scheduled script that refreshes and emails a workbook", "needs a third party's service, credentials or app registration that the tool does not own (its API, its sign-in, its quota)");
+  outOfScope("P15.S108", "Python in a cell (=PY())", "belongs to another product's own application, language or file model, which this tool does not embed");
+  outOfScope("P15.S109", "Apps Script", "belongs to another product's own application, language or file model, which this tool does not embed");
+  outOfScope("P15.S110", "Tableau Extensions, Hyper and REST and Metadata APIs", "belongs to another product's own application, language or file model, which this tool does not embed");
+  outOfScope("P15.S111", "Power BI REST and XMLA endpoints, Semantic Link", "belongs to another product's own application, language or file model, which this tool does not embed");
 
   // ── Stage G — scheduling and deployment ──────────────────────────────────────────────────────────────────────
   ok("P15.S120", "Schedules: a cron expression for business days at 09:00 comes due next on Monday after a Friday run, every-15-minutes steps by 15, and a daily time is read as the local clock; a nonsense expression is refused", () => {
@@ -536,7 +611,6 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     expect(quarter.ok && new Date(nextCronOccurrence(quarter.spec, new Date(2024, 5, 7, 9, 1, 0).getTime())!).getMinutes()).toBe(15);
     expect(parseCron("61 25 * * *").ok).toBe(false);
   });
-  gap("P15.S120b", "A time zone and a business calendar (holidays) on a schedule", "a schedule reads the clock of the computer it is open on and runs only while the project is open in a tab (best effort)");
   ok("P15.S121", "Event triggers: a schedule or a new dataset version starts the published revision with the trigger's own parameter values; an unpublished pipeline is skipped with the reason, and a run already going is not doubled", async () => {
     const saved: string[] = [];
     const started: string[] = [];
@@ -548,7 +622,6 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     const unpublished = await schedulerTick(triggerDeps({ listDefinitions: async () => [definition(timed, { publishedRevisionId: undefined })] }));
     expect(unpublished.skipped[0]?.reason).toMatch(/not been published/);
   });
-  gap("P15.S121b", "A webhook, an API call or a file-arrival event outside the project as a trigger", "a pipeline starts on a schedule, on a new dataset version or by hand");
   audited("P15.S122", "Dependency chains: a pipeline can start when another's output dataset gets a new version, and the library shows which pipelines read and write each dataset", [{ file: "lib/pipelines/runtime/scheduler.ts", has: ["datasetVersion"] }, { file: "lib/pipelines/assets/references.ts" }], { level: "L1" });
   ok("P15.S123", "Run history: each run keeps its status, who started it, the values it was given, when each step started and ended, and what each wrote — with the rows in the written version (Express 5, Standard 7)", async () => {
     const env = await freshEnv();
@@ -563,8 +636,8 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     expect(express.run.updatedAt >= express.run.createdAt).toBe(true);
     expect(env.useDatasetStore.getState().versions[clean.outputsByPort!.output.versionId!].stats.rowCount).toBe(5);
   });
-  gap("P15.S124", "Execution environments: server, cloud, Spark or Databricks executors", "a run executes in the browser tab that holds the project");
-  gap("P15.S125", "Run-as users, service accounts and a server's secrets", "no accounts; a connection's secrets are in the browser's encrypted vault");
+  outOfScope("P15.S124", "Execution environments: server, cloud, Spark or Databricks executors", "needs a server or a hosted service of the tool's own (accounts, permissions, storage, an API or scheduled delivery) that a single-user browser app does not run");
+  outOfScope("P15.S125", "Run-as users, service accounts and a server's secrets", "needs a server or a hosted service of the tool's own (accounts, permissions, storage, an API or scheduled delivery) that a single-user browser app does not run");
   ok("P15.S126", "Notifications on failure: a failed run raises one alert naming the pipeline and the reason (what failed, never rows or file contents), a clean quick run does not, and a webhook payload carries only the name, the status and the summary", () => {
     const run = (status: string, summary?: string) => ({ id: "r1", projectId: "p", definitionId: "d", revisionId: "v", triggerContext: {}, resolvedInputManifest: {}, parameterValues: {}, runtimeFingerprint: "", status, createdAt: 0, updatedAt: 1000, outputRefs: [], failureSummary: summary }) as never;
     const failed = runAlertFor(run("failed", "check: 1 row breaks ship_date is never empty"), "Clean orders");
@@ -606,7 +679,7 @@ O1013,2024-06-30,2024-07-01,C001,P01,S1,1,100,0,Standard,Delivered`);
     expect(JSON.stringify(changed)).toMatch(/Express/);
     expect((await env.revisionStore.listRevisionsByDefinition(one.definitionId)).map((r) => r.revisionNumber)).toEqual(expect.arrayContaining([1, 2]));
   });
-  gap("P15.S127", "A workflow as a REST service (sync and async jobs)", "a deployed model package can serve predictions (P16); a pipeline is not itself served");
-  gap("P15.S128", "Batch execution from a command line or a headless runner", "no headless runner");
+  outOfScope("P15.S127", "A workflow as a REST service (sync and async jobs)", "needs a server or a hosted service of the tool's own (accounts, permissions, storage, an API or scheduled delivery) that a single-user browser app does not run");
+  outOfScope("P15.S128", "Batch execution from a command line or a headless runner", "needs a server or a hosted service of the tool's own (accounts, permissions, storage, an API or scheduled delivery) that a single-user browser app does not run");
   audited("P15.S131", "Orchestration of copy and refresh work: steps that fetch a URL, refresh from a database, Kaggle or Hugging Face, write to a database, upsert rows and replace partitions", [{ file: "lib/pipelines/adapters/fetchUrlAdapter.ts" }, { file: "lib/pipelines/adapters/refreshDatabaseAdapter.ts" }, { file: "lib/pipelines/adapters/upsertRowsAdapter.ts" }, { file: "lib/pipelines/adapters/writeDatabaseAdapter.ts" }], { level: "L1" });
 });

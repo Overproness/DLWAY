@@ -34,6 +34,20 @@ export function typeLabel(type: ColumnType | CastTargetType | undefined): string
       return "True / False";
     case "datetime":
       return "Date and time";
+    case "date":
+      return "Date";
+    case "time":
+      return "Time";
+    case "duration":
+      return "Duration (seconds)";
+    case "currency":
+      return "Currency";
+    case "percentage":
+      return "Percentage";
+    case "binary":
+      return "Binary (bytes)";
+    case "datetimezone":
+      return "Date and time with time zone";
     case "mediaRef":
       return "File reference";
     case "json":

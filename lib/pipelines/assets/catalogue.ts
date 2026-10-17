@@ -58,6 +58,9 @@ const TYPE_BUCKET: Record<ProjectAssetType, AssetCatalogueBucket> = {
   // What explains a model (SHAP values, permutation importance) and the record of a settings search; results, not steps.
   explanation: "historical-evidence-only",
   tuningStudy: "historical-evidence-only",
+  // The notes and comment threads people left on cells, visuals and pages; conversation, not a step.
+  commentThreads: "historical-evidence-only",
+  projectGovernance: "historical-evidence-only",
   // What ml.batchPredict produces (registered with the predictions' lineage); a result, not a step.
   predictionDataset: "historical-evidence-only",
   // What deploy.buildPackage produces (a generated package's files and manifest); a result, not a step.

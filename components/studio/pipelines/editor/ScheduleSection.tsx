@@ -7,10 +7,12 @@ import { parseCron, nextCronOccurrence } from "@/lib/pipelines/cron";
 import { definitionStatus, getDefinition, getRevision, setTrigger } from "@/lib/pipelines/definitions/revisionStore";
 import { coerceParameterValue } from "@/lib/pipelines/parameters";
 import { pipelineSettings } from "@/lib/pipelines/settings";
+import { parseFolderPath } from "@/lib/pipelines/portability/folderPath";
+import { knownTimeZones, scheduleOptionsProblem, WEEKENDS, type ScheduleOptions } from "@/lib/pipelines/schedule";
 import { INTERVAL_CHOICES, formatClock, initialCron, initialDaily, initialInterval, parseClock } from "@/lib/pipelines/triggers";
 import type { ParameterValue, PipelineDefinition, PipelineParameter, PipelineTriggerConfig } from "@/lib/pipelines/types";
 
-type Mode = "off" | "timed" | "datasetVersion";
+type Mode = "off" | "timed" | "datasetVersion" | "fileArrival";
 
 interface Form {
   mode: Mode;
@@ -19,12 +21,21 @@ interface Form {
   clock: string;
   cron: string;
   datasetId: string;
+  /** For a new file: the folder watched, the names that count, and the parameter that receives the file's path. */
+  folder: string;
+  pattern: string;
+  fileParameter: string;
   skipMissed: boolean;
+  /** The time zone the times are read in (blank: this computer's clock), and the business calendar: weekends off, holidays, and whether a run due on a closed day moves to the next open one. */
+  timeZone: string;
+  weekdaysOnly: boolean;
+  holidays: string;
+  moveClosed: boolean;
   /** What was typed for each parameter of the automatic runs; blank = the default. */
   values: Record<string, string>;
 }
 
-const DEFAULT_FORM: Form = { mode: "off", timed: "interval:60", clock: "08:00", cron: "0 8 * * 1-5", datasetId: "", skipMissed: false, values: {} };
+const DEFAULT_FORM: Form = { mode: "off", timed: "interval:60", clock: "08:00", cron: "0 8 * * 1-5", datasetId: "", folder: "incoming", pattern: "*.csv", fileParameter: "", skipMissed: false, timeZone: "", weekdaysOnly: false, holidays: "", moveClosed: false, values: {} };
 
 /** A new schedule's form: what the person's pipeline settings say to do about a missed run. */
 const defaultForm = (): Form => ({ ...DEFAULT_FORM, skipMissed: pipelineSettings().catchUp === "skip" });
@@ -34,10 +45,17 @@ function formFrom(trigger: PipelineTriggerConfig | undefined): Form {
   if (!trigger?.enabled) return defaultForm();
   const values = Object.fromEntries(Object.entries(trigger.parameterValues ?? {}).map(([k, v]) => [k, String(v)]));
   if (trigger.kind === "datasetVersion") return { ...defaultForm(), mode: "datasetVersion", datasetId: trigger.datasetId, values };
+  if (trigger.kind === "fileArrival") return { ...defaultForm(), mode: "fileArrival", folder: trigger.folder, pattern: trigger.pattern ?? "", fileParameter: trigger.fileParameter ?? "", values };
   const skipMissed = trigger.catchUp === "skip";
-  if (trigger.kind === "interval") return { ...defaultForm(), mode: "timed", timed: `interval:${trigger.everyMinutes}`, skipMissed, values };
-  if (trigger.kind === "daily") return { ...defaultForm(), mode: "timed", timed: "daily", clock: formatClock(trigger.atMinutes), skipMissed, values };
-  return { ...defaultForm(), mode: "timed", timed: "cron", cron: trigger.expression, skipMissed, values };
+  const where = {
+    timeZone: trigger.timeZone ?? "",
+    weekdaysOnly: !!trigger.calendar?.closedWeekdays?.includes(0) && !!trigger.calendar.closedWeekdays.includes(6),
+    holidays: (trigger.calendar?.holidays ?? []).join(", "),
+    moveClosed: trigger.calendar?.onClosedDay === "next",
+  };
+  if (trigger.kind === "interval") return { ...defaultForm(), mode: "timed", timed: `interval:${trigger.everyMinutes}`, skipMissed, ...where, values };
+  if (trigger.kind === "daily") return { ...defaultForm(), mode: "timed", timed: "daily", clock: formatClock(trigger.atMinutes), skipMissed, ...where, values };
+  return { ...defaultForm(), mode: "timed", timed: "cron", cron: trigger.expression, skipMissed, ...where, values };
 }
 
 type CronPreview = { ok: true; text: string } | { ok: false; message: string };
@@ -65,6 +83,13 @@ function buildTrigger(form: Form, schema: PipelineParameter[]): Built {
   }
   const extras = Object.keys(parameterValues).length > 0 ? { parameterValues } : {};
 
+  if (form.mode === "fileArrival") {
+    const folder = parseFolderPath(form.folder);
+    if (!folder.ok || folder.segments.length === 0) return { ok: false, message: folder.ok ? "Give the folder to watch, inside the project folder, such as incoming." : folder.message };
+    const parameter = schema.find((p) => p.name === form.fileParameter);
+    if (form.fileParameter && (!parameter || parameter.type !== "string")) return { ok: false, message: "The parameter that receives the file's path has to be a text parameter of the pipeline." };
+    return { ok: true, trigger: { kind: "fileArrival", folder: folder.segments.join("/"), ...(form.pattern.trim() ? { pattern: form.pattern.trim() } : {}), ...(form.fileParameter ? { fileParameter: form.fileParameter } : {}), enabled: true, ...extras } };
+  }
   if (form.mode === "datasetVersion") {
     if (!form.datasetId) return { ok: false, message: "Choose a dataset to watch." };
     // Start from the version that exists now, so nothing runs for data that was already there.
@@ -72,18 +97,27 @@ function buildTrigger(form: Form, schema: PipelineParameter[]): Built {
     return { ok: true, trigger: { kind: "datasetVersion", datasetId: form.datasetId, enabled: true, ...(current ? { lastVersionId: current } : {}), ...extras } };
   }
 
+  // The zone and the closed days
+  const holidays = form.holidays.split(/[\s,;]+/).filter(Boolean);
+  const options: ScheduleOptions = {
+    ...(form.timeZone.trim() ? { timeZone: form.timeZone.trim() } : {}),
+    ...(form.weekdaysOnly || holidays.length > 0 ? { calendar: { ...(form.weekdaysOnly ? { closedWeekdays: WEEKENDS } : {}), ...(holidays.length > 0 ? { holidays } : {}), ...(form.moveClosed ? { onClosedDay: "next" as const } : {}) } } : {}),
+  };
+  const problem = scheduleOptionsProblem(options);
+  if (problem) return { ok: false, message: problem };
+
   let base: PipelineTriggerConfig | null;
   if (form.timed === "daily") {
     const at = parseClock(form.clock);
-    base = at === null ? null : initialDaily(at);
+    base = at === null ? null : initialDaily(at, Date.now(), options);
     if (!base) return { ok: false, message: "Choose a time of day." };
   } else if (form.timed === "cron") {
     const parsed = parseCron(form.cron);
     if (!parsed.ok) return { ok: false, message: parsed.message };
-    base = initialCron(form.cron);
+    base = initialCron(form.cron, Date.now(), options);
     if (!base) return { ok: false, message: "That schedule can't be read." };
   } else {
-    base = initialInterval(Number(form.timed.split(":")[1]) || 60);
+    base = initialInterval(Number(form.timed.split(":")[1]) || 60, Date.now(), options);
   }
   return { ok: true, trigger: { ...base, ...(form.skipMissed ? { catchUp: "skip" as const } : {}), ...extras } as PipelineTriggerConfig };
 }
@@ -190,6 +224,7 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
         options={[
           { value: "off", label: "Off" },
           { value: "timed", label: "On a schedule", disabled: !published, title: published ? "Run at times you choose" : "Publish the pipeline first" },
+          { value: "fileArrival", label: "New file", disabled: !published, title: published ? "Run when a file turns up in a folder of the project folder" : "Publish the pipeline first" },
           { value: "datasetVersion", label: "New data", disabled: !published, title: published ? "Run when a dataset gets a new version" : "Publish the pipeline first" },
         ]}
       />
@@ -217,10 +252,38 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
               </p>
             </div>
           )}
+          <div className="space-y-1.5 rounded border border-border/60 p-1.5">
+            <p className="text-[11px] font-medium">Time zone and calendar</p>
+            <input aria-label="Time zone" list="schedule-time-zones" className={hubInputClass} value={form.timeZone} placeholder="This computer's clock (or a zone, such as Europe/London)" onChange={(e) => change({ timeZone: e.target.value }, true)} />
+            <datalist id="schedule-time-zones">
+              {knownTimeZones().map((z) => <option key={z} value={z} />)}
+            </datalist>
+            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <input type="checkbox" checked={form.weekdaysOnly} onChange={(e) => change({ weekdaysOnly: e.target.checked }, true)} /> Not on Saturdays and Sundays
+            </label>
+            <input aria-label="Holidays" className={hubInputClass} value={form.holidays} placeholder="Holidays: 2026-12-25, 2027-01-01" onChange={(e) => change({ holidays: e.target.value }, true)} />
+            {(form.weekdaysOnly || form.holidays.trim() !== "") && (
+              <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <input type="checkbox" checked={form.moveClosed} onChange={(e) => change({ moveClosed: e.target.checked }, true)} /> A run due on a closed day moves to the next open day (otherwise it is dropped)
+              </label>
+            )}
+          </div>
           <label className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
             <input type="checkbox" className="mt-0.5" checked={form.skipMissed} onChange={(e) => change({ skipMissed: e.target.checked }, false)} />
             <span>Skip a run that came due while DLWAY was closed (otherwise it runs once when you&rsquo;re back).</span>
           </label>
+        </div>
+      )}
+
+      {form.mode === "fileArrival" && (
+        <div className="mt-2 space-y-1.5">
+          <input aria-label="Folder to watch" className={hubInputClass} value={form.folder} placeholder="incoming" onChange={(e) => change({ folder: e.target.value }, true)} />
+          <input aria-label="File names" className={hubInputClass} value={form.pattern} placeholder="*.csv (blank: every file)" onChange={(e) => change({ pattern: e.target.value }, true)} />
+          <select aria-label="Parameter for the file" className={`${hubSelectClass} w-full`} value={form.fileParameter} onChange={(e) => change({ fileParameter: e.target.value }, true)}>
+            <option value="">Don&rsquo;t hand the file&rsquo;s name on</option>
+            {schema.filter((p) => p.type === "string").map((p) => <option key={p.name} value={p.name}>Give its path to {p.label || p.name}</option>)}
+          </select>
+          <p className="text-[10px] leading-snug text-muted-foreground">Looked at every half minute while DLWAY is open and the project folder is connected. Files already there when you turn this on start nothing. Watch a folder this pipeline does not write to, or each file it saves would start another run. A &ldquo;Read file&rdquo; step set from that parameter reads the file that arrived.</p>
         </div>
       )}
 
@@ -272,7 +335,7 @@ export function ScheduleSection({ definitionId, reloadKey }: { definitionId?: st
 
       {trigger?.enabled && (
         <div className="mt-2 space-y-0.5 text-[11px] text-muted-foreground">
-          {trigger.kind !== "datasetVersion" && trigger.nextDueAt !== undefined && <p>Next run: {formatWhen(trigger.nextDueAt)}</p>}
+          {trigger.kind !== "datasetVersion" && trigger.kind !== "fileArrival" && trigger.nextDueAt !== undefined && <p>Next run: {formatWhen(trigger.nextDueAt)}</p>}
           {trigger.kind === "datasetVersion" && <p>Runs once when the dataset gets a version that a pipeline didn&rsquo;t write.</p>}
           {trigger.lastTriggeredAt !== undefined && (
             <p>

@@ -23,6 +23,7 @@ export type FieldControl =
   | "column-pairs"
   | "ordered-columns"
   | "suggested-text"
+  | "recipe"
   | "text";
 
 export function fieldControl(schema: ParamsFieldSchema): FieldControl {
@@ -59,6 +60,8 @@ export function fieldControl(schema: ParamsFieldSchema): FieldControl {
       return "column-pairs";
     case "orderedColumns":
       return "ordered-columns";
+    case "recipe":
+      return "recipe";
     case "string":
       return schema.suggestions ? "suggested-text" : "text";
   }

@@ -8,6 +8,8 @@ import { getAsset } from "@/lib/project-store";
 import { stableStringify } from "@/lib/stableStringify";
 import { currentGraph } from "../definitions/currentGraph";
 import { definitionStatus } from "../definitions/revisionStore";
+import { extrasOf } from "../nodeExtras";
+import type { CanvasObjects } from "../canvasObjects";
 import type { PipelineDefinition, PipelineEdge, PipelineNode, PipelineParameter } from "../types";
 
 export const PIPELINE_EXPORT_FORMAT = "dlway-pipeline";
@@ -35,11 +37,13 @@ export interface PipelineExportFile {
     publishedRevision?: number;
     hasUnpublishedChanges?: boolean;
   };
-  nodes: { id: string; operationId: string; operationVersion: number; config: Record<string, unknown>; parameterBindings?: Record<string, string>; timeoutMs?: number; retryPolicy?: { maxAttempts: number; baseDelayMs?: number } }[];
+  nodes: { id: string; operationId: string; operationVersion: number; config: Record<string, unknown>; parameterBindings?: Record<string, string>; timeoutMs?: number; retryPolicy?: { maxAttempts: number; baseDelayMs?: number }; runAfter?: string[]; onFailure?: PipelineNode["onFailure"]; breakpoint?: PipelineNode["breakpoint"]; comment?: string }[];
   edges: PipelineEdge[];
   /** What a run can change (plan §8.4); each step's `parameterBindings` says which of its settings take a parameter's value. */
   parameters: PipelineParameter[];
   layout: Record<string, { x: number; y: number }>;
+  /** Annotations and groups of steps on the canvas. */
+  canvas?: CanvasObjects;
   references: ExportReference[];
   notice: string;
 }
@@ -89,6 +93,7 @@ export interface ExportGraph {
   edges: PipelineEdge[];
   parameters: PipelineParameter[];
   layout: Record<string, { x: number; y: number }>;
+  canvas?: CanvasObjects;
 }
 
 /** The export file for a graph as it is given, with nothing looked up: what `buildPipelineExport` writes for a saved pipeline, and what
@@ -106,6 +111,7 @@ export function exportFileOf(projectId: string, pipeline: PipelineExportFile["pi
       ...(node.parameterBindings && Object.keys(node.parameterBindings).length > 0 ? { parameterBindings: node.parameterBindings } : {}),
       ...(node.timeoutMs !== undefined ? { timeoutMs: node.timeoutMs } : {}),
       ...(node.retryPolicy !== undefined ? { retryPolicy: node.retryPolicy } : {}),
+      ...extrasOf(node),
     };
   });
   references.sort((a, b) => (a.step + a.field < b.step + b.field ? -1 : 1));
@@ -120,6 +126,7 @@ export function exportFileOf(projectId: string, pipeline: PipelineExportFile["pi
     edges: graph.edges,
     parameters: graph.parameters,
     layout: graph.layout,
+    ...(graph.canvas && (graph.canvas.annotations.length > 0 || graph.canvas.groups.length > 0) ? { canvas: graph.canvas } : {}),
     references,
     notice: EXPORT_NOTICE,
   };
@@ -136,7 +143,7 @@ export async function buildPipelineExport(projectId: string, definition: Pipelin
     ...(graph.revisionNumber !== undefined ? { publishedRevision: graph.revisionNumber } : {}),
     ...(unpublished ? { hasUnpublishedChanges: true } : {}),
   };
-  return { ok: true, file: exportFileOf(projectId, pipeline, graph, now) };
+  return { ok: true, file: exportFileOf(projectId, pipeline, { ...graph, canvas: definition.draft?.canvas }, now) };
 }
 
 /** The text of the file: sorted keys, indented for reading. */

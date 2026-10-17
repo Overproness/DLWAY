@@ -3,9 +3,11 @@
 // the rows, to the row. `orders` must be a multiple of 10,000 (5,000,000 is the real size) for every rate to be a whole number of rows.
 //
 // What is made, and how it differs from the spec (listed in feature-parity-pipelines/STATUS.md too):
-//  - dim_customer: no SCD-2 history rows (every row is current), 3 near-duplicates per 1,000 customers copy the 500th person, not random people.
-//  - fact_inventory_snapshot, dim_employee (depth 7), dim_geo, support_tickets and dim_date are not made (dim_date is made by the tool, P07).
-//  - survey_responses: three languages (en, fr, es), not twelve.
+//  - dim_customer: every row is current, and 3 near-duplicates per 1,000 customers copy the 500th person, not random people. The SCD Type 2 history is its own table, dim_customer_scd: all the rows of dim_customer, with one
+//    earlier row (a different segment, valid until the day before the current row's valid_from) for 8% of the customers (2 in every 25).
+//  - fact_inventory_snapshot is a sample of 100 (store, product) pairs on each of 2,190 days (219,000 rows at 100,000 orders; the spec samples 10M), dim_employee is a tree of orders / 1,000 people at most seven deep,
+//    dim_geo has one postcode for every 125 orders (800; the spec 40,000) and support_tickets one ticket for every 10 orders (10,000; the spec 500,000). dim_date is not made (the tool makes it, P07).
+//  - survey_responses: twelve languages (en, fr, es, de, it, pt, nl, sv, ru, zh, ja, ar) in turn; the rows with mojibake are French, since only a text with an accented e shows it.
 //  - D11: the 5% of rows with a different date format rotate through four formats (dd/mm/yyyy, mm/dd/yyyy, d-Mon-yy and an Excel serial), not ISO, so the rows that are not ISO are exactly the defect.
 //  - Customers are drawn by u³ (a heavy-tailed pick), not an exact Zipf(1.3); quantities follow Poisson(2) + 1 by its cumulative table.
 import type { EngineHandle } from "../../../lib/dataHub/engine/types";
@@ -20,7 +22,18 @@ export interface FullCounts {
   returns: number;
   sessions: number;
   surveys: number;
+  /** The rows of dim_customer_scd: the customers and the history of 8% of them. */
+  customerVersions: number;
+  snapshots: number;
+  employees: number;
+  postcodes: number;
+  tickets: number;
 }
+
+export const INVENTORY_DAYS = 2190;
+export const INVENTORY_PAIRS = 100;
+export const SURVEY_LANGUAGES = ["en", "fr", "es", "de", "it", "pt", "nl", "sv", "ru", "zh", "ja", "ar"] as const;
+export const TICKET_CATEGORIES = ["Billing", "Delivery", "Product quality", "Account", "Returns"] as const;
 
 export interface FullDefectCounts {
   /** What each defect should find, as a whole number of rows: the rate times the rows. */
@@ -32,7 +45,10 @@ export interface FullDefectCounts {
 export function fullCounts(orders: number): FullCounts {
   if (orders % 10_000 !== 0 || orders < 10_000) throw new Error("GlobalMart Full needs a number of orders that is a multiple of 10,000, so every defect rate is a whole number of rows.");
   const products = Math.max(1000, Math.round(orders / 250 / 1000) * 1000);
-  return { orders, customers: orders / 5, products, stores: 500, returns: -1, sessions: orders * 4, surveys: Math.round(orders * 0.04) };
+  return {
+    orders, customers: orders / 5, products, stores: 500, returns: -1, sessions: orders * 4, surveys: Math.round(orders * 0.04),
+    customerVersions: orders / 5 + (orders / 5 / 25) * 2, snapshots: INVENTORY_DAYS * INVENTORY_PAIRS, employees: Math.max(100, orders / 1000), postcodes: orders / 125, tickets: orders / 10,
+  };
 }
 
 export function expectedDefects(orders: number): FullDefectCounts {
@@ -222,16 +238,82 @@ export async function generateFull(engine: EngineHandle, orders: number): Promis
 
   // ── survey_responses: templated sentences with a known sentiment, 2% with HTML, emoji or mojibake (D25) ───────────
   await q(engine, `CREATE OR REPLACE TABLE survey_responses AS
-    WITH s AS (SELECT i, CASE WHEN rnd(i, 110) < 0.45 THEN 'positive' WHEN rnd(i, 110) < 0.75 THEN 'neutral' ELSE 'negative' END AS sentiment, i % 3 AS lang FROM range(${c.surveys}) r(i)),
+    WITH s AS (SELECT i, CASE WHEN rnd(i, 110) < 0.45 THEN 'positive' WHEN rnd(i, 110) < 0.75 THEN 'neutral' ELSE 'negative' END AS sentiment,
+        CASE WHEN i % 50 = 3 AND (i // 50) % 3 = 2 THEN 1 ELSE i % 12 END AS lang FROM range(${c.surveys}) r(i)),
     t AS (SELECT *, CASE lang
         WHEN 0 THEN CASE sentiment WHEN 'positive' THEN 'I love this café, great service' WHEN 'neutral' THEN 'The order arrived on Tuesday' ELSE 'Terrible delivery, it broke at once' END
         WHEN 1 THEN CASE sentiment WHEN 'positive' THEN 'J''adore ce café, service excellent' WHEN 'neutral' THEN 'La commande est arrivée mardi' ELSE 'Livraison terrible, tout est cassé' END
-        ELSE CASE sentiment WHEN 'positive' THEN 'Me encanta este café, servicio excelente' WHEN 'neutral' THEN 'El pedido llegó el martes' ELSE 'Entrega terrible, llegó roto' END END AS text FROM s)
+        WHEN 2 THEN CASE sentiment WHEN 'positive' THEN 'Me encanta este café, servicio excelente' WHEN 'neutral' THEN 'El pedido llegó el martes' ELSE 'Entrega terrible, el paquete llegó roto' END
+        WHEN 3 THEN CASE sentiment WHEN 'positive' THEN 'Ich liebe dieses Café, toller Service' WHEN 'neutral' THEN 'Die Bestellung kam am Dienstag an' ELSE 'Schreckliche Lieferung, alles war kaputt' END
+        WHEN 4 THEN CASE sentiment WHEN 'positive' THEN 'Adoro questo caffè, servizio eccellente' WHEN 'neutral' THEN 'L''ordine è arrivato martedì' ELSE 'Consegna terribile, è arrivato rotto' END
+        WHEN 5 THEN CASE sentiment WHEN 'positive' THEN 'Adoro este café, serviço excelente' WHEN 'neutral' THEN 'O pedido chegou na terça-feira' ELSE 'Entrega terrível, não gostei nada' END
+        WHEN 6 THEN CASE sentiment WHEN 'positive' THEN 'Ik hou van dit café, geweldige service' WHEN 'neutral' THEN 'De bestelling kwam dinsdag aan' ELSE 'Vreselijke levering, alles was kapot' END
+        WHEN 7 THEN CASE sentiment WHEN 'positive' THEN 'Jag älskar det här caféet, fantastisk service' WHEN 'neutral' THEN 'Jag fick beställningen på tisdag' ELSE 'Hemsk leverans, allt var trasigt' END
+        WHEN 8 THEN CASE sentiment WHEN 'positive' THEN 'Мне нравится это кафе, отличный сервис' WHEN 'neutral' THEN 'Заказ пришёл во вторник' ELSE 'Ужасная доставка, всё сломано' END
+        WHEN 9 THEN CASE sentiment WHEN 'positive' THEN '我喜欢这家咖啡馆，服务很好' WHEN 'neutral' THEN '订单星期二到达' ELSE '送货太糟糕了，东西全坏了' END
+        WHEN 10 THEN CASE sentiment WHEN 'positive' THEN 'このカフェが大好きです、サービスが素晴らしい' WHEN 'neutral' THEN '注文は火曜日に届きました' ELSE '配達がひどく、すぐに壊れました' END
+        ELSE CASE sentiment WHEN 'positive' THEN 'أحب هذا المقهى، الخدمة ممتازة' WHEN 'neutral' THEN 'وصل الطلب يوم الثلاثاء' ELSE 'توصيل سيئ للغاية، وصل مكسورًا' END END AS text FROM s)
     SELECT 'V' || lpad(CAST(i + 1 AS VARCHAR), 7, '0') AS response_id, 'C' || lpad(CAST(1 + (i * 7919) % ${C} AS VARCHAR), 7, '0') AS cust_id,
       CASE sentiment WHEN 'positive' THEN 4 + CAST(floor(rnd(i, 111) * 2) AS INTEGER) WHEN 'neutral' THEN 3 ELSE 1 + CAST(floor(rnd(i, 111) * 2) AS INTEGER) END AS rating,
-      CASE lang WHEN 0 THEN 'en' WHEN 1 THEN 'fr' ELSE 'es' END AS language,
+      ([${SURVEY_LANGUAGES.map((l) => `'${l}'`).join(",")}])[1 + lang] AS language,
       CASE WHEN i % 50 = 3 THEN CASE (i // 50) % 3 WHEN 0 THEN '<p><b>' || text || '</b></p>' WHEN 1 THEN text || ' 😀' ELSE replace(text, 'é', 'Ã©') END ELSE text END AS comment, sentiment AS true_sentiment
     FROM t`);
+
+  // ── dim_customer_scd: Slowly Changing Dimension type 2. 8% of the customers (2 in every 25) have an earlier row with another segment, valid until the day before the current row starts ──────────
+  await q(engine, `CREATE OR REPLACE TABLE dim_customer_scd AS
+    WITH h AS (SELECT cust_id, CAST(substr(cust_id, 2) AS BIGINT) - 1 AS i FROM dim_customer),
+    hist AS (SELECT * FROM h WHERE i % 25 IN (3, 14)),
+    since AS (SELECT c.cust_id, c.signup_date AS first_day, c.signup_date + 30 + CAST(h.i % 300 AS INTEGER) AS changed_on FROM dim_customer c JOIN hist h ON h.cust_id = c.cust_id)
+    SELECT c.cust_id, c.name, CASE c.segment WHEN 'Consumer' THEN 'Home Office' WHEN 'Corporate' THEN 'Consumer' ELSE 'Corporate' END AS segment, c.region, c.country, c.city,
+      s.first_day AS valid_from, s.changed_on - 1 AS valid_to, FALSE AS is_current
+    FROM dim_customer c JOIN since s ON s.cust_id = c.cust_id
+    UNION ALL
+    SELECT c.cust_id, c.name, c.segment, c.region, c.country, c.city, coalesce(s.changed_on, c.signup_date) AS valid_from, CAST(NULL AS DATE) AS valid_to, TRUE AS is_current
+    FROM dim_customer c LEFT JOIN since s ON s.cust_id = c.cust_id
+    ORDER BY cust_id, valid_from`);
+
+  // ── fact_inventory_snapshot: the stock on hand of 100 (store, product) pairs on each of 2,190 days ──────────────────────────────────────────────────
+  await q(engine, `CREATE OR REPLACE TABLE fact_inventory_snapshot AS
+    SELECT DATE '2019-01-01' + CAST(d AS INTEGER) AS snapshot_date, 'S' || lpad(CAST(1 + (p * 5) % 500 AS VARCHAR), 3, '0') AS store_id, 'P' || lpad(CAST(1 + (p * 37) % ${P} AS VARCHAR), 6, '0') AS prod_id,
+      20 + CAST((d * 7 + p * 13 + CAST(floor(rnd(d * 100 + p, 120) * 15) AS INTEGER)) % 60 AS INTEGER) AS on_hand
+    FROM range(${INVENTORY_DAYS}) a(d) CROSS JOIN range(${INVENTORY_PAIRS}) b(p)`);
+
+  // ── dim_employee: a ragged parent–child tree at most seven deep (the first seven people are a chain, the others report to anyone above the seventh level) ─────────────────────────────
+  const people = c.employees;
+  const parent: (number | null)[] = [null];
+  const depth: number[] = [1];
+  const roll = (i: number): number => { let a = (i * 2654435761 + FULL_SEED) | 0; a = Math.imul(a ^ (a >>> 15), 2246822507); a = Math.imul(a ^ (a >>> 13), 3266489909); return ((a ^ (a >>> 16)) >>> 0) / 4294967296; };
+  for (let i = 1; i < people; i++) {
+    if (i < 7) parent.push(i - 1);
+    else {
+      const open = depth.map((d, j) => (d < 7 ? j : -1)).filter((j) => j >= 0);
+      parent.push(open[Math.floor(roll(i) * open.length)]);
+    }
+    depth.push(depth[parent[i]!] + 1);
+  }
+  const titles = ["CEO", "Vice president", "Director", "Senior manager", "Manager", "Team lead", "Associate"];
+  await q(engine, `CREATE OR REPLACE TABLE dim_employee AS SELECT * FROM (VALUES ${parent.map((p, i) => `(${i + 1}, 'Employee ${i + 1}', ${p === null ? "NULL" : p + 1}, '${titles[depth[i] - 1]}', '${["East", "West", "Asia", "Europe"][i % 4]}')`).join(", ")}) t(emp_id, name, manager_id, title, region)`);
+
+  // ── dim_geo: one postcode for every 125 orders, with the town it belongs to and where it is ───────────────────────────────────────────────────────────
+  await q(engine, `CREATE OR REPLACE TABLE dim_geo AS
+    SELECT lpad(CAST((i * 7919) % 99999 AS VARCHAR), 5, '0') AS postcode, 'City' || CAST(i % 120 AS VARCHAR) AS city, 'State' || CAST(i % 50 AS VARCHAR) AS state,
+      CASE i % 4 WHEN 0 THEN 'USA' WHEN 1 THEN 'USA' WHEN 2 THEN 'Japan' ELSE 'France' END AS country,
+      round(25 + 25 * rnd(i, 130), 4) AS lat, round(-120 + 100 * rnd(i, 131), 4) AS lon
+    FROM range(${c.postcodes}) r(i)`);
+
+  // ── support_tickets: a text and the category it is labelled with (the target of a text classifier) ─────────────────────────────────────────────────────
+  await q(engine, `CREATE OR REPLACE TABLE support_tickets AS
+    WITH s AS (SELECT i, i % 5 AS k, i % 7 AS v FROM range(${c.tickets}) r(i))
+    SELECT 'T' || lpad(CAST(i + 1 AS VARCHAR), 7, '0') AS ticket_id, 'C' || lpad(CAST(1 + (i * 7919) % ${C} AS VARCHAR), 7, '0') AS cust_id,
+      TIMESTAMP '2019-01-01 08:00:00' + INTERVAL (CAST(floor(rnd(i, 140) * 189216000) AS BIGINT)) SECOND AS created_at,
+      ['Billing','Delivery','Product quality','Account','Returns'][1 + k] AS category,
+      CASE k
+        WHEN 0 THEN ['I was charged twice for the same invoice', 'My invoice shows the wrong amount', 'Please refund the extra payment on my card', 'The discount was not applied to my bill', 'I need a copy of last month''s invoice', 'The payment failed but my card was charged', 'Why is there a surcharge on my bill'][1 + v]
+        WHEN 1 THEN ['My parcel has not arrived yet', 'The delivery was three days late', 'The courier left the package at the wrong address', 'Tracking shows delivered but I have nothing', 'Can I change the delivery date', 'The box arrived damaged by the carrier', 'No one answered the door and the parcel went back'][1 + v]
+        WHEN 2 THEN ['The chair arrived with a broken leg', 'The lamp stopped working after one week', 'The screen has a dead pixel', 'The desk wobbles and the screws are missing', 'The laptop battery drains in an hour', 'The mouse double clicks by itself', 'The notebook pages are printed upside down'][1 + v]
+        WHEN 3 THEN ['I cannot log in to my account', 'Please change the email address on my account', 'I forgot my password and the reset mail never comes', 'Delete my account and my data', 'My loyalty points are missing', 'How do I update my phone number', 'The app logs me out every few minutes'][1 + v]
+        ELSE ['I want to return the laptop I bought', 'How long do I have to send the chair back', 'Print me a return label please', 'The return was received but not refunded', 'Can I exchange the lamp for another colour', 'The shop refused my return without a reason', 'Where do I drop off the parcel for the return'][1 + v] END AS text
+    FROM s`);
 
   const returns = Number((await q(engine, "SELECT count(*) FROM fact_returns")).rows[0][0]);
   return { ...c, returns };

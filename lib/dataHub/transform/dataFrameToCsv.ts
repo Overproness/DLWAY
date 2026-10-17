@@ -11,11 +11,20 @@ function escapeCsvCell(value: unknown): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+// A date-time is held as milliseconds; written as that number it would be read back as a plain number (or nothing), so it is written as the date it is.
+function cellText(type: string, value: unknown): unknown {
+  if (type === "datetime" && typeof value === "number" && Number.isFinite(value)) {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? value : d.toISOString();
+  }
+  return value;
+}
+
 export function dataFrameToCsv(df: DataFrame): string {
   const header = df.columns.map((c) => escapeCsvCell(c.name)).join(",");
   const lines = [header];
   for (let i = 0; i < df.rowCount; i++) {
-    lines.push(df.columns.map((c) => escapeCsvCell(c.values[i])).join(","));
+    lines.push(df.columns.map((c) => escapeCsvCell(cellText(c.type, c.values[i]))).join(","));
   }
   return lines.join("\n") + "\n";
 }

@@ -1,15 +1,19 @@
 "use client";
 import { useMemo } from "react";
 import { Label } from "../../../../ui/label";
+import { Input } from "../../../../ui/input";
+import { Button } from "../../../../ui/button";
 import { RadioGroup, RadioGroupItem } from "../../../../ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../../ui/select";
 import { ColumnTypeIcon } from "../../ColumnTypeIcon";
 import { analyseCast, typeLabel, type CastAnalysis } from "../../../../../lib/ml/preprocessing/castAnalysis";
 import { castSpecsOf } from "../../../../../lib/ml/preprocessing/castSpecs";
+import { castRulesOf, columnsOfRule, type CastRule } from "../../../../../lib/ml/preprocessing/castRules";
+import { COLUMN_KINDS, COLUMN_KIND_LABELS, type ColumnKind } from "../../../../../lib/ml/preprocessing/columnChoice";
 import type { ColumnCastSpec, CastTargetType, CastOnFailure } from "../../../../../lib/ml/preprocessing/transforms/structural/castType";
 import type { NodeFormProps } from "./types";
 
-const CAST_TARGETS: CastTargetType[] = ["float64", "int64", "string", "boolean", "datetime"];
+const CAST_TARGETS: CastTargetType[] = ["float64", "int64", "string", "boolean", "datetime", "date", "time", "duration", "currency", "percentage", "datetimezone", "binary"];
 const NO_CHANGE = "__no_change__";
 const ON_FAILURE: { value: CastOnFailure; label: string; hint: string }[] = [
   { value: "null", label: "Leave the cell empty", hint: "the value is dropped" },
@@ -35,7 +39,8 @@ export function TypeCastNodeForm({ draftParams, onChange, inputDfs }: NodeFormPr
   if (!df) return <p className="text-xs text-muted-foreground">Connect this node&apos;s input first.</p>;
 
   const active = Object.keys(columns);
-  const onFailure: CastOnFailure = columns[active[0]]?.onFailure ?? "null";
+  const rules = castRulesOf(draftParams.rules);
+  const onFailure: CastOnFailure = columns[active[0]]?.onFailure ?? rules[0]?.onFailure ?? "null";
   const setColumns = (next: Record<string, ColumnCastSpec>) => onChange({ ...draftParams, columns: next });
   const change = (name: string, value: string) => {
     const next = { ...columns };
@@ -43,7 +48,9 @@ export function TypeCastNodeForm({ draftParams, onChange, inputDfs }: NodeFormPr
     else next[name] = { targetType: value as CastTargetType, onFailure };
     setColumns(next);
   };
-  const setFailure = (value: CastOnFailure) => setColumns(Object.fromEntries(Object.entries(columns).map(([name, spec]) => [name, { ...spec, onFailure: value }])));
+  const setFailure = (value: CastOnFailure) => onChange({ ...draftParams, columns: Object.fromEntries(Object.entries(columns).map(([name, spec]) => [name, { ...spec, onFailure: value }])), rules: rules.map((rule) => ({ ...rule, onFailure: value })) });
+  const setRules = (next: CastRule[]) => onChange({ ...draftParams, rules: next });
+  const editRule = (index: number, patch: Partial<CastRule>) => setRules(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
   const totalFailing = Object.values(analyses).reduce((sum, a) => sum + a.failCount, 0);
 
   return (
@@ -115,7 +122,55 @@ export function TypeCastNodeForm({ draftParams, onChange, inputDfs }: NodeFormPr
         </div>
       </div>
 
-      {active.length === 0 ? (
+      <div className="flex flex-col gap-1.5 rounded-md border px-2.5 py-2">
+        <Label className="text-xs font-medium">Or change columns by a rule</Label>
+        <p className="text-[11px] leading-snug text-muted-foreground">A rule is worked out when the step runs, so a column that arrives later is changed too. A column picked in the list above is changed as the list says.</p>
+        {rules.map((rule, index) => {
+          const matching = columnsOfRule(df, rule);
+          return (
+            <div key={index} className="flex flex-col gap-1">
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_auto] items-center gap-1.5">
+                <Select value={rule.by} onValueChange={(v) => editRule(index, { by: v as CastRule["by"] })}>
+                  <SelectTrigger className="h-7 text-xs" aria-label="How the rule picks columns"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="pattern" className="text-xs">Name matches</SelectItem>
+                    <SelectItem value="type" className="text-xs">Kind is</SelectItem>
+                  </SelectContent>
+                </Select>
+                {rule.by === "pattern" ? (
+                  <Input className="h-7 text-xs" value={rule.pattern ?? ""} placeholder="*_date" aria-label="Name pattern" onChange={(e) => editRule(index, { pattern: e.target.value })} />
+                ) : (
+                  <Select value={(rule.types?.[0] as ColumnKind | undefined) ?? "text"} onValueChange={(v) => editRule(index, { types: [v] })}>
+                    <SelectTrigger className="h-7 text-xs" aria-label="Kind of column"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {COLUMN_KINDS.map((kind) => (
+                        <SelectItem key={kind} value={kind} className="text-xs">{COLUMN_KIND_LABELS[kind]}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                <Select value={rule.targetType} onValueChange={(v) => editRule(index, { targetType: v as CastTargetType })}>
+                  <SelectTrigger className="h-7 text-xs" aria-label="Change to"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {CAST_TARGETS.map((t) => (
+                      <SelectItem key={t} value={t} className="text-xs">{typeLabel(t)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setRules(rules.filter((_, i) => i !== index))} aria-label="Remove this rule">×</Button>
+              </div>
+              <span className="pl-1 text-[11px] text-muted-foreground">{matching.length === 0 ? "No column matches yet." : `Changes ${matching.length} column${matching.length === 1 ? "" : "s"}: ${matching.slice(0, 4).join(", ")}${matching.length > 4 ? ", …" : ""}`}</span>
+            </div>
+          );
+        })}
+        <div>
+          <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => setRules([...rules, { by: "pattern", pattern: "", targetType: "float64", onFailure }])}>
+            + Add a rule
+          </Button>
+        </div>
+      </div>
+
+      {active.length === 0 && rules.length === 0 ? (
         <p className="text-xs text-muted-foreground">Pick a new type for each column you want to change. Columns left on (no change) stay as they are.</p>
       ) : (
         <div className="flex flex-col gap-1.5">

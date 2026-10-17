@@ -41,6 +41,9 @@ const CONTENT_TYPES: Record<string, string> = {
   css: "text/css",
   py: "text/x-python",
   txt: "text/plain",
+  svg: "image/svg+xml",
+  webmanifest: "application/manifest+json",
+  mjs: "text/javascript",
 };
 
 export function contentTypeOf(path: string): string {

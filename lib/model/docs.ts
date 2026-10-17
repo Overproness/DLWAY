@@ -32,6 +32,22 @@ export function modelDocumentation(def: ModelDefinition): string {
     out.push("");
   }
 
+  const grouped = def.groups ?? [];
+  const binned = def.bins ?? [];
+  if (grouped.length || binned.length) {
+    out.push("### Groups and bins", "");
+    for (const g of grouped) out.push(`- **${g.table}[${g.name}]** groups ${g.table}[${g.column}]: ${g.groups.map((x) => `${x.name} (${x.members.join(", ")})`).join("; ")}${g.other === null ? "" : `; the rest is ${g.other ?? "Other"}`}`);
+    for (const b of binned) out.push(`- **${b.table}[${b.name}]** cuts ${b.table}[${b.column}] into bins of ${b.size}${b.start ? ` from ${b.start}` : ""}`);
+    out.push("");
+  }
+
+  const explores = def.explores ?? [];
+  if (explores.length) {
+    out.push("## Explores", "");
+    for (const e of explores) out.push(`- **${e.name}**${e.description ? `: ${e.description}` : ""} — ${e.base}${e.joins.map((j) => `, ${j.table}${j.relationship ? ` (by ${j.relationship})` : ""}`).join("")}`);
+    out.push("");
+  }
+
   out.push("## Relationships", "", "| From (many) | To (one) | Cardinality | Filter direction | Active |", "|---|---|---|---|---|");
   for (const r of def.relationships) out.push(`| ${r.many.table}[${r.many.column}] | ${r.one.table}[${r.one.column}] | ${r.cardinality ?? "many-to-one"} | ${r.crossFilter ?? "single"} | ${r.active === false ? "no" : "yes"} |`);
   out.push("");

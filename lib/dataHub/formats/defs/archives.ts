@@ -43,6 +43,22 @@ export const tarFormat: FormatDescriptor = {
   capabilities: { preview: false, fullParse: true, streaming: false },
 };
 
+export const sevenZipFormat: FormatDescriptor = {
+  id: "sevenzip",
+  label: "7-Zip Archive",
+  category: "archive",
+  datasetKind: "tabular",
+  extensions: [".7z"],
+  mimeTypes: ["application/x-7z-compressed"],
+  magic: [{ offset: 0, bytes: [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c] }],
+  sizeStrategy: "blob-reference",
+  parserLocation: "worker",
+  workerCategory: "archive",
+  capabilities: { preview: false, fullParse: true, streaming: false },
+  securityNotes: "Read in the browser (LZMA, LZMA2, Deflate, Copy and the x86 filter). An archive that is encrypted or uses BZip2 or PPMd is refused with a message; extract it with 7-Zip and add the files.",
+};
+
 registerFormat(gzipFormat);
+registerFormat(sevenZipFormat);
 registerFormat(zipFormat);
 registerFormat(tarFormat);

@@ -58,7 +58,7 @@ export function toBoolean(v: unknown): boolean {
   return word === null ? true : word;
 }
 
-export type ColumnAggregate = "sum" | "avg" | "count" | "distinct" | "min" | "max" | "median" | "countYes" | "percentYes" | "countNo";
+export type ColumnAggregate = "sum" | "avg" | "count" | "distinct" | "min" | "max" | "median" | "product" | "countNumbers" | "stdev" | "stdevp" | "var" | "varp" | "countYes" | "percentYes" | "countNo";
 
 /** One number from some cells of a column. Empty cells never count as 0: they are left out of every function, and Count counts the cells that
  *  have a value (of any kind: text, a date, a true/false). A group with nothing to work on gives 0. */
@@ -86,9 +86,28 @@ export function aggregateCells(cells: readonly unknown[], agg: ColumnAggregate):
     for (const cell of cells) if (!isBlank(cell)) seen.add(String(cell));
     return seen.size;
   }
+  // Count Numbers: the cells that are numbers, or written as one (a true/false word or text is not).
+  if (agg === "countNumbers") {
+    let n = 0;
+    for (const cell of cells) if (toPlainNumber(cell) !== null) n++;
+    return n;
+  }
   const values = numbersIn(cells);
   if (values.length === 0) return 0;
   switch (agg) {
+    case "product":
+      return values.reduce((p, v) => p * v, 1);
+    case "stdev":
+    case "stdevp":
+    case "var":
+    case "varp": {
+      // The sample (n − 1) and the whole population (n); a sample of one has no spread to estimate, so it gives 0 like a group with nothing in it.
+      const sample = agg === "stdev" || agg === "var";
+      if (sample && values.length < 2) return 0;
+      const mean = values.reduce((s, v) => s + v, 0) / values.length;
+      const variance = values.reduce((s, v) => s + (v - mean) * (v - mean), 0) / (sample ? values.length - 1 : values.length);
+      return agg === "stdev" || agg === "stdevp" ? Math.sqrt(variance) : variance;
+    }
     case "avg":
       return values.reduce((s, v) => s + v, 0) / values.length;
     case "min":

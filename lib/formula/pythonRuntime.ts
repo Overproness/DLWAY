@@ -141,6 +141,14 @@ def _f_to_text(v):
     return str(v)
 
 
+_F_NEAR = 8 * 2.220446049250313e-16  # eight units of the last place: 0.1 + 0.2 equals 0.3, as in Excel
+
+
+def _f_near(x, y):
+    """Two numbers that differ only in the last bits of a double."""
+    return x == y or abs(x - y) <= _F_NEAR * max(abs(x), abs(y))
+
+
 def _f_equals1(a, b):
     if _f_blank(a) or _f_blank(b):
         return _f_blank(a) and _f_blank(b)
@@ -152,7 +160,7 @@ def _f_equals1(a, b):
     x = _f_plain_number(a)
     y = _f_plain_number(b)
     if x is not None and y is not None:
-        return x == y
+        return _f_near(x, y)
     return _f_to_text(a) == _f_to_text(b)
 
 
@@ -163,7 +171,7 @@ def _f_compare1(a, b):
     x = _f_plain_number(a)
     y = _f_plain_number(b)
     if x is not None and y is not None:
-        return -1 if x < y else 1 if x > y else 0
+        return 0 if _f_near(x, y) else (-1 if x < y else 1)
     left = _f_to_text(a)
     right = _f_to_text(b)
     return -1 if left < right else 1 if left > right else 0
@@ -287,12 +295,17 @@ def _f_not(a):
     return ~t if isinstance(t, pd.Series) else (not t)
 
 
+def _f_nearly(x, y):
+    """Element-wise _f_near for floats; false where either is empty."""
+    return abs(x - y) <= _F_NEAR * np.maximum(abs(x), abs(y))
+
+
 def _f_equal(a, b):
     if _f_plain_numeric(a) and _f_plain_numeric(b):
         x = _f_floats(a)
         y = _f_floats(b)
         both_empty = pd.isna(x) & pd.isna(y) if isinstance(x, pd.Series) or isinstance(y, pd.Series) else (x != x and y != y)
-        return (x == y) | both_empty
+        return (x == y) | _f_nearly(x, y) | both_empty
     return _f_each(_f_equals1, a, b, kind="bool")
 
 
@@ -301,7 +314,8 @@ def _f_order(op, a, b):
     if _f_plain_numeric(a) and _f_plain_numeric(b):
         x = _f_floats(a)
         y = _f_floats(b)
-        return {"<": x < y, "<=": x <= y, ">": x > y, ">=": x >= y}[op]
+        near = _f_nearly(x, y)
+        return {"<": (x < y) & ~near, "<=": (x < y) | near, ">": (x > y) & ~near, ">=": (x > y) | near}[op]
 
     def one(p, q):
         c = _f_compare1(p, q)

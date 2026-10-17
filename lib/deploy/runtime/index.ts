@@ -4,20 +4,22 @@
 //   const result = await model.predict({ age: 42, plan: "pro" });
 //   // → { churn: { kind: "binary", label: "yes", confidence: 0.83, scores: { no: 0.17, yes: 0.83 }, … } }
 //
-// or, for the ready-made page: `DLWAY.mountApp(document.getElementById("app"))`.
+// or, for the ready-made page: `DLWAY.mountApp(document.getElementById("app"))`. The same source is also built as an ES module
+// (`dlway-runtime.mjs`) for a project that imports it.
 
 import { decodeOutput } from "./decode";
 import { bytesFromBase64, fetchSource, memorySource, type FileSource } from "./files";
+import { measureBackends, type BackendMeasurement } from "./measure";
 import { loadModel, readManifest, type LoadedModel } from "./model";
-import { mountApp } from "./shell";
+import type { Ort, OrtOptions } from "./onnx";
+import { mountApp, type AppHandle, type MountOptions } from "./shell";
 import type { Tf } from "./prep";
 
-export { decodeOutput, bytesFromBase64, fetchSource, memorySource, loadModel, readManifest, mountApp };
-export type { LoadedModel, FileSource };
+export { decodeOutput, bytesFromBase64, fetchSource, memorySource, loadModel, readManifest, mountApp, measureBackends };
+export type { LoadedModel, FileSource, AppHandle, MountOptions, BackendMeasurement };
 
-/** Loads the bundle served at `base`, with the page's own TF.js unless one is given. */
-export function load(base = "./", options: { tf?: Tf; onProgress?: (message: string) => void } = {}): Promise<LoadedModel> {
-  const tf = options.tf ?? (globalThis as { tf?: Tf }).tf;
-  if (!tf) throw new Error("TensorFlow.js is not loaded on this page. Add its script tag before the DLWAY runtime's.");
-  return loadModel({ tf, source: fetchSource(base), onProgress: options.onProgress });
+/** Loads the bundle served at `base`, on the library its manifest names (TF.js or ONNX Runtime): the page's own unless one is given. */
+export function load(base = "./", options: { tf?: Tf; ort?: Ort; onnx?: OrtOptions; onProgress?: (message: string, fraction?: number) => void } = {}): Promise<LoadedModel> {
+  const globals = globalThis as { tf?: Tf; ort?: Ort };
+  return loadModel({ tf: options.tf ?? globals.tf, ort: options.ort ?? globals.ort, onnx: options.onnx, source: fetchSource(base), onProgress: options.onProgress });
 }

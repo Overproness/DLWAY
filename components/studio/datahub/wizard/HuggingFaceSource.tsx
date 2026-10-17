@@ -21,6 +21,8 @@ import {
   type HfParquetListing,
 } from "@/lib/huggingface/hubClient";
 import { clearHfToken, getHfToken, isHfTokenRemembered, setHfToken } from "@/lib/huggingface/token";
+import { hfSignInAvailable, signInWithHuggingFace } from "@/lib/huggingface/oauth";
+import { useHfConnection } from "@/lib/huggingface/useHfConnection";
 import type { HfImportJobInput } from "@/lib/huggingface/importJob";
 import { Callout, CenterMessage, FieldLabel, HubButton, LoadingMessage, SectionLabel, Segmented, Spacer, Tag, hubInputClass, hubSelectClass } from "../ui/hub";
 import { formatBytes, formatCompact, formatShortDate } from "../ui/format";
@@ -39,6 +41,8 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
   const [remember, setRemember] = useState(true);
   const [tokenBusy, setTokenBusy] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
+  const connection = useHfConnection();
+  const signedIn = connection?.state === "signed-in";
 
   const [refInput, setRefInput] = useState("");
   const [query, setQuery] = useState("");
@@ -76,6 +80,32 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
   }, []);
 
   useEffect(() => onUserChange?.(user), [user, onUserChange]);
+
+  // A sign-in finished in the popup (or ended, or was made in another tab): the screen follows it.
+  useEffect(() => {
+    if (!connection) return;
+    let cancelled = false;
+    void getHfToken().then((stored) => {
+      if (cancelled) return;
+      setToken(stored);
+      if (!stored) setUser(null);
+      else if (connection.state === "signed-in" && connection.account?.name) setUser(connection.account.name);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connection]);
+
+  const signIn = async () => {
+    setTokenBusy(true);
+    setTokenError(null);
+    try {
+      const outcome = await signInWithHuggingFace();
+      if (outcome.kind === "failed") setTokenError(outcome.error);
+    } finally {
+      setTokenBusy(false);
+    }
+  };
 
   const saveToken = async () => {
     setTokenBusy(true);
@@ -187,7 +217,7 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
           <span className={cn("h-1.5 w-1.5 rounded-full", user ? "bg-hub-success" : "bg-muted-foreground/50")} />
           {user ? (
             <>
-              token for <span className="font-semibold text-foreground/90">@{user}</span>
+              {signedIn ? "signed in as" : "token for"} <span className="font-semibold text-foreground/90">@{user}</span>
             </>
           ) : (
             "no token · public datasets only"
@@ -197,7 +227,15 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
 
       {(tokenOpen || (needsToken && !token)) && (
         <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card/55 p-4">
-          <span className="text-[13px] font-semibold">{needsToken && !token ? `${data?.repo} needs a Hugging Face token` : "Hugging Face token"}</span>
+          <span className="text-[13px] font-semibold">{needsToken && !token ? `${data?.repo} needs a Hugging Face sign-in or token` : "Hugging Face sign-in or token"}</span>
+          {hfSignInAvailable() && !signedIn && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <HubButton variant="gradient" busy={tokenBusy} disabled={tokenBusy} onClick={() => void signIn()} className="px-4">
+                Sign in with Hugging Face
+              </HubButton>
+              <span className="text-xs text-muted-foreground">Lasts a few hours. Or paste a token below, which lasts until you remove it.</span>
+            </div>
+          )}
           <span className="text-xs leading-relaxed text-muted-foreground">
             Create a read token at huggingface.co → Settings → Access Tokens. It stays in this browser and is sent only to huggingface.co, never to the DLWAY server.
           </span>
@@ -226,7 +264,7 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
             <Spacer />
             {token && (
               <HubButton variant="text" size="xs" className="text-muted-foreground" onClick={() => void forgetToken()}>
-                Remove token
+                {signedIn ? "Sign out" : "Remove token"}
               </HubButton>
             )}
           </div>

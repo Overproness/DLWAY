@@ -1,5 +1,6 @@
-// A model that is a head on a pretrained encoder, everywhere it can turn up: Deployment reads its input through the encoder; the
-// places that cannot run one say so and why; the page it exports runs the encoder first.
+// A model that is a head on a pretrained encoder, everywhere it can turn up: the places that cannot run one say so and why, the registry
+// records its encoder, and the package step checks it with a vector of the encoder's size. (Reading an input through the encoder is the
+// runtime's, and is tested with it in __tests__/deploy/encoded.test.ts.)
 
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
@@ -7,12 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installLocalStorageShim, uninstallLocalStorageShim } from "../../helpers/localStorageShim";
 import { installOpfsShim, uninstallOpfsShim } from "../../helpers/opfsShim";
 import { tf } from "../../helpers/tfNodeWorker";
-import { clearEncoderCaches, poolTokens, setEncoderRuntimeFactory, type EncoderRuntime, type RuntimeFactory } from "../../../lib/ml/encoders";
-import { encodeForHead, runInference, type DeployedModelKind } from "../../../lib/ml/inferencePipeline";
-import { validateDeployment } from "../../../lib/ml/deploymentValidation";
 import { resolveModelHead } from "../../../lib/ml/modelHeads";
 import { serializeModelArtifact, type ModelArtifactFile, type ModelEncoderRef } from "../../../lib/ml/modelArtifact";
-import { buildTrainedStandaloneHtml } from "../../../lib/ml/standaloneExport";
 import { planFineTune } from "../../../lib/fineTune/plan";
 import type { ModelRegistryEntry } from "../../../lib/ml/modelRegistry";
 
@@ -26,73 +23,6 @@ async function headArtifact(encoder: ModelEncoderRef = ENCODER): Promise<{ artif
   const artifact = await serializeModelArtifact(model, { modelName: "review-head", kind: "model", modality: { input: encoder.kind, output: "classification" }, classNames: ["good", "bad"], encoder });
   return { artifact, model };
 }
-
-/** Embeds a text as [1, 0, 0] when it says "love" and [0, 1, 0] when it says "hate", and keeps what it was asked. */
-function fakeRuntime(log: unknown[][] = [], dimension = 3): RuntimeFactory {
-  return async () => {
-    const runtime: EncoderRuntime = {
-      async run(inputs) {
-        log.push(inputs);
-        const data = inputs.flatMap((input) => {
-          const text = String(input);
-          const v = [/love/.test(text) ? 1 : 0, /hate/.test(text) ? 1 : 0, 0];
-          return Array.from({ length: dimension }, (_, i) => v[i] ?? 0);
-        });
-        return { data, dims: [inputs.length, dimension] };
-      },
-      probe: async () => "probe",
-    };
-    return runtime;
-  };
-}
-
-afterEach(() => setEncoderRuntimeFactory(null));
-
-describe("Deployment, a head on an encoder", () => {
-  it("reads the input through the encoder, one input at a time, and answers with the head's classes", async () => {
-    const calls: unknown[][] = [];
-    setEncoderRuntimeFactory(fakeRuntime(calls));
-    const { artifact, model } = await headArtifact();
-    const deployed: DeployedModelKind = { kind: "dlway-tfjs", artifact, model };
-
-    const result = await runInference(deployed, { type: "text", text: "I love this" });
-    expect(calls.slice(1)).toEqual([["I love this"]]); // call 0 is the probe
-    expect(result.display).toMatchObject({ kind: "classification" });
-    const labelOf = (answer: Awaited<ReturnType<typeof runInference>>) => (answer.display as { classification: { label: string }[] }).classification[0].label;
-    expect(labelOf(result)).toBe("good");
-    expect(labelOf(await runInference(deployed, { type: "text", text: "I hate this" }))).toBe("bad");
-  });
-
-  it("says what the model reads when it is given the wrong kind of input", async () => {
-    setEncoderRuntimeFactory(fakeRuntime());
-    const { artifact, model } = await headArtifact();
-    await expect(runInference({ kind: "dlway-tfjs", artifact, model }, { type: "image", file: new File(["x"], "a.png") })).rejects.toThrow("reads text through test/fake-encoder; it was given image input");
-    const imageRef: ModelEncoderRef = { ...ENCODER, kind: "image", pooling: "cls" };
-    await expect(encodeForHead(imageRef, { type: "text", text: "hi" })).rejects.toThrow("reads a picture through");
-  });
-
-  it("refuses an encoder whose vectors have changed size since the model was trained", async () => {
-    setEncoderRuntimeFactory(fakeRuntime([], 5));
-    await expect(encodeForHead(ENCODER, { type: "text", text: "hi" })).rejects.toThrow("now answers with 5 numbers, and this model was trained on 3");
-  });
-
-  it("is validated as a pair: the encoder is run, and a failure to load it fails the check", async () => {
-    const calls: unknown[][] = [];
-    setEncoderRuntimeFactory(fakeRuntime(calls));
-    const { artifact, model } = await headArtifact();
-    const ok = await validateDeployment({ kind: "dlway-tfjs", artifact, model });
-    expect(ok.ok).toBe(true);
-    expect(calls.slice(1)).toEqual([["test"]]);
-
-    clearEncoderCaches();
-    setEncoderRuntimeFactory(async () => {
-      throw new Error("Failed to fetch");
-    });
-    const failed = await validateDeployment({ kind: "dlway-tfjs", artifact, model });
-    expect(failed).toMatchObject({ ok: false });
-    expect(failed.message).toContain("Failed to fetch");
-  });
-});
 
 describe("the places that cannot run an encoder model say so", () => {
   it("Evaluate, Batch predict and Explain refuse it, naming the encoder and pointing to Deployment", async () => {
@@ -142,45 +72,6 @@ describe("the registry records the encoder", () => {
     expect(plain!.asset.metadata.encoder).toBeUndefined();
     expect(browserModels.listBrowserModels("proj-1").find((m) => m.name === "plain")!.encoder).toBeUndefined();
     projectStore.setActiveProjectId(null);
-  });
-});
-
-describe("the standalone page", () => {
-  it("runs the encoder first, and says so, for a model that names one", async () => {
-    const { artifact } = await headArtifact();
-    const html = buildTrainedStandaloneHtml(artifact);
-    expect(html).toContain('import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0")');
-    expect(html).toContain("if (ENCODER) return await embedInput();");
-    expect(html).toContain("(read by test/fake-encoder, then classified here)");
-    expect(html).toContain("The first run also downloads the encoder");
-    expect(() => new Function(html.split("<script>")[1].split("</script>")[0].replace(/^const ARTIFACT[^\n]*\n/, ""))).not.toThrow();
-  });
-
-  it("leaves a page for a model with no encoder as it was", async () => {
-    const { artifact } = await headArtifact();
-    const html = buildTrainedStandaloneHtml({ ...artifact, encoder: undefined });
-    expect(html).not.toContain("transformers");
-    expect(html).not.toContain("embedInput");
-  });
-
-  it("pools tokens the way the library does: the page's copy and lib/ml/encoders.ts agree", async () => {
-    const { artifact } = await headArtifact();
-    const lines = buildTrainedStandaloneHtml(artifact).split("\n");
-    const start = lines.findIndex((line) => line.startsWith("function poolTokens("));
-    const end = lines.findIndex((line, i) => i > start && line === "}");
-    const page = new Function(`${lines.slice(start, end + 1).join("\n")}\nreturn poolTokens;`)() as (data: ArrayLike<number>, dims: number[], pooling: string, normalize: boolean) => Float32Array;
-
-    // Three inputs of four tokens of three numbers, then the same as already-pooled vectors.
-    const tokens = Array.from({ length: 3 * 4 * 3 }, (_, i) => Math.sin(i * 1.7) * 5);
-    for (const [data, dims] of [[tokens, [3, 4, 3]], [tokens.slice(0, 9), [3, 3]]] as const) {
-      for (const pooling of ["cls", "mean"] as const) {
-        for (const normalize of [false, true]) {
-          const expected = poolTokens(data, dims, pooling, normalize).data;
-          const got = page(data, [...dims], pooling, normalize);
-          expect(Array.from(got)).toEqual(Array.from(expected));
-        }
-      }
-    }
   });
 });
 

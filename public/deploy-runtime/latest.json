@@ -1,11 +1,61 @@
 {
-  "version": "5a018ec9b887",
-  "sourceHash": "5a018ec9b8871f32bd3f2e9250166ed91dc1d822114da04e800acd08e201bc47",
+  "version": "42475c8cdda7",
+  "sourceHash": "42475c8cdda771526dda2e84da33861d8da3900e111485e1ae075ba5bd6d67d9",
   "files": [
     {
       "path": "dlway-runtime.js",
-      "size": 15032,
-      "hash": "sha256-32f115dd6abd92a43743939b795c714374265b529ee325709d7e5a44ba457495"
+      "size": 55344,
+      "hash": "sha256-851cc941271cb6456ab6b9afc094eb2e05d771215033698a1ebd12f9ac89ad26"
+    },
+    {
+      "path": "dlway-runtime.mjs",
+      "size": 54850,
+      "hash": "sha256-3ffff75596c76f1d1587a3f8956ed5f6381b881e7b870678e78ab0c1dd149d1a"
+    },
+    {
+      "path": "dlway-widget.js",
+      "size": 1815,
+      "hash": "sha256-cbc6c361aa71fed9b24e5877ad5c1253821ea3789d7845e7cc0f48a224a20d96"
     }
-  ]
+  ],
+  "hub": {
+    "files": [
+      {
+        "path": "dlway-hub.js",
+        "size": 60191,
+        "hash": "sha256-2678b7bbd2976eeb3ea3667f646edfd1055aeafcf49f7fc62221c5d4080b5914"
+      },
+      {
+        "path": "dlway-hub-worker.js",
+        "size": 9554,
+        "hash": "sha256-4d79987ab65d034e381c300732aef7c834aae4c33bff414aa6debdc593bdd4a4"
+      }
+    ]
+  },
+  "python": {
+    "version": "d50b9289d252",
+    "sourceHash": "d50b9289d25284e6f7edc81119bbc510167e7165e71bc5cb18e91952fea40960",
+    "files": [
+      {
+        "path": "dlway_app.py",
+        "size": 11692,
+        "hash": "sha256-3651f5da384a56409b20a3234cb8995b6f06d8c7c0956ae8381496fe191d99b2"
+      },
+      {
+        "path": "dlway_prep.py",
+        "size": 9592,
+        "hash": "sha256-42ccf02cfdf08f2df452e44c72e920c889635706285b599bc65c563de9fe3208"
+      },
+      {
+        "path": "dlway_runtime.py",
+        "size": 28245,
+        "hash": "sha256-03e201ad1755b37e58cdefe5552aee6fa3379c7d2f01147d4855ba0b636653db"
+      },
+      {
+        "path": "selftest.py",
+        "size": 2369,
+        "hash": "sha256-b593611b76b59568d65cf232caf9991dac91ad7a27f0ada54d4022d2e2c6fda0"
+      }
+    ]
+  }
 }

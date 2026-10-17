@@ -8,14 +8,18 @@ import type { BuiltBundle } from "../bundle/build";
 import { asMemoryFiles } from "../bundle/files";
 import { zeroShape } from "../bundle/tests";
 import { memorySource } from "../runtime/files";
-import { loadModel, type LoadedModel } from "../runtime/model";
+import { loadModel } from "../runtime/model";
+import type { LoadedModel } from "../runtime/loaded";
 import type { Tf } from "../runtime/prep";
 import type { Finding, SignatureOutput } from "../signature/types";
+import { scoreHeldOut, type HeldOutInput } from "../heldOut/score";
+import { checkPrep } from "../prep/check";
+import type { PrepSource } from "../prep/lower";
 
 export type CheckStatus = "passed" | "failed" | "warning" | "skipped";
 
 export interface CheckResult {
-  id: "signature" | "loads" | "outputs" | "tests";
+  id: "signature" | "loads" | "outputs" | "tests" | "prep" | "model" | "runs" | "precision" | "access" | "licence" | "size" | "files" | "weights" | "onnx" | "heldOut";
   label: string;
   status: CheckStatus;
   message: string;
@@ -69,7 +73,7 @@ export function judgeOutputRow(output: SignatureOutput, row: number[]): { ok: bo
 
 const result = (id: CheckResult["id"], label: string, status: CheckStatus, message: string, blocking = true): CheckResult => ({ id, label, status, message, blocking });
 
-function summarize(results: CheckResult[]): string {
+export function summarize(results: CheckResult[]): string {
   const stopped = results.find((r) => r.blocking && r.status === "failed");
   if (stopped) return `${stopped.label}: ${stopped.message}`;
   const passed = results.filter((r) => r.status === "passed").length;
@@ -77,15 +81,26 @@ function summarize(results: CheckResult[]): string {
   return `${passed} check${passed === 1 ? "" : "s"} passed${skipped ? `, ${skipped} skipped` : ""}.`;
 }
 
+export { result as checkResult };
+
 export interface CheckInput {
   bundle: BuiltBundle;
-  tf: Tf;
+  /** TensorFlow.js, for a bundle whose model runs on it. */
+  tf?: Tf;
+  /** Loads the bundle's model somewhere else (a model that runs on ONNX Runtime Web is loaded in a sandboxed frame), when it is not to be loaded here. */
+  load?: (bundle: BuiltBundle) => Promise<LoadedModel>;
   /** What `resolveSignature` found: blocking findings fail the first check, warnings are shown. */
   findings: Finding[];
+  /** The fitted preprocessing, when visitors enter raw values: the program is compared with it. It lives in the Studio, so the bundle's own copies of this check cannot make the comparison. */
+  prep?: PrepSource;
+  /** Rows the model was not trained on, and the score recorded for them, to hold the bundle's own score to. Absent: the check is left out; a string: it is skipped, for this reason. */
+  heldOut?: HeldOutInput | string;
+  /** Checks made elsewhere that belong in the report: the one that holds an ONNX export to TensorFlow.js's numbers runs in a sandboxed frame, not here. */
+  extra?: CheckResult[];
 }
 
 /** Runs every check on a built bundle. Never throws: a check that cannot run is a failed check, with the reason. */
-export async function runChecks({ bundle, tf, findings }: CheckInput): Promise<CheckReport> {
+export async function runChecks({ bundle, tf, load, findings, prep, heldOut, extra = [] }: CheckInput): Promise<CheckReport> {
   const results: CheckResult[] = [];
 
   // 1. The signature: nothing the model takes or gives is unknown.
@@ -98,7 +113,7 @@ export async function runChecks({ bundle, tf, findings }: CheckInput): Promise<C
   // 2. It loads, in the runtime that ships, from the bundle's own files.
   let model: LoadedModel | null = null;
   try {
-    model = await loadModel({ tf, source: memorySource(asMemoryFiles(bundle.files)) });
+    model = load ? await load(bundle) : await loadModel({ tf, source: memorySource(asMemoryFiles(bundle.files)) });
     results.push(result("loads", "Loads in the runtime", "passed", `Loaded ${model.parameterCount.toLocaleString()} parameters from the bundle's files.`));
   } catch (error) {
     results.push(result("loads", "Loads in the runtime", "failed", `The bundle's model did not load: ${error instanceof Error ? error.message : String(error)}`));
@@ -133,11 +148,30 @@ export async function runChecks({ bundle, tf, findings }: CheckInput): Promise<C
     } else {
       results.push(result("tests", "Reproduces the Studio's answers", "passed", `All ${report.total} sample inputs gave the answers the Studio got.`));
     }
+
+    // 4b. The bundle, given rows it was not trained on, scores about what the Evaluate step recorded for the model. Never blocks: a warning says the preparation may differ.
+    if (heldOut !== undefined) {
+      const label = "Scores like its evaluation";
+      if (typeof heldOut === "string") results.push(result("heldOut", label, "skipped", heldOut, false));
+      else {
+        const scored = await scoreHeldOut(model, heldOut);
+        results.push(result("heldOut", label, scored.status === "passed" ? "passed" : scored.status === "warning" ? "warning" : "skipped", scored.message, false));
+      }
+    }
   } catch (error) {
     results.push(result("outputs", "Answers in the right form", "failed", `The check could not run the model: ${error instanceof Error ? error.message : String(error)}`));
   } finally {
     model.dispose();
   }
+
+  // 5. The preparation: what a visitor enters is made into the model's numbers by the program, and by the real preprocessing, and the two agree.
+  const input = bundle.manifest.signature.input;
+  if (prep && input.kind === "tabular" && input.prep) {
+    const compared = await checkPrep(prep, input.prep, input.fields);
+    results.push(result("prep", "Raw values give the preprocessing's numbers", compared.status, compared.message, compared.status === "failed"));
+  }
+
+  results.push(...extra);
 
   return { results, ok: !results.some((r) => r.blocking && r.status === "failed"), summary: summarize(results) };
 }

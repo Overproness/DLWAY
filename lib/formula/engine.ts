@@ -12,8 +12,14 @@ import { COLUMN_ALIASES, COLUMN_FUNCTIONS, criterionMatcher, type ColumnArg } fr
 import { DISTRIBUTION_ALIASES, DISTRIBUTION_FUNCTIONS } from "./library/distributions";
 import { FINANCIAL_FUNCTIONS } from "./library/financial";
 import { MATH_FUNCTIONS } from "./library/math";
+import { ENGINEERING_FUNCTIONS } from "./library/engineering";
+import { BOND_FUNCTIONS } from "./library/bonds";
+import { SPATIAL_FUNCTIONS } from "./library/spatial";
+import { MISC_FUNCTIONS } from "./library/misc";
 import { TEXT_EXTRA_FUNCTIONS } from "./library/text";
 import { correlationMatrix } from "./correlation";
+import { ols } from "../stats/regression";
+import { normalCdf, normalInv } from "../stats/special";
 import { roundDigits } from "./rounding";
 import { parseBooleanLike } from "@/lib/ml/preprocessing/booleanWords";
 /** The part of a calculated field the engine reads (the dashboard's CalculatedField satisfies it). */
@@ -25,7 +31,7 @@ export interface CalculatedField {
   datasetId: string;
 }
 
-type TokenType = "num" | "str" | "field" | "ident" | "op" | "lparen" | "rparen" | "comma" | "dot" | "eof";
+type TokenType = "num" | "str" | "field" | "ident" | "op" | "lparen" | "rparen" | "comma" | "dot" | "lbrace" | "rbrace" | "colon" | "eof";
 interface Token {
   type: TokenType;
   value: string;
@@ -126,6 +132,12 @@ function tokenize(src: string): Token[] {
       i++;
       continue;
     }
+    // { FIXED [region] : SUM([sales]) } — a level of detail
+    if (c === "{" || c === "}" || c === ":") {
+      tokens.push({ type: c === "{" ? "lbrace" : c === "}" ? "rbrace" : "colon", value: c });
+      i++;
+      continue;
+    }
     // A dot before a name qualifies a column with its table: orders.amount (the way the data model writes it).
     if (c === "." && /[A-Za-z_]/.test(src[i + 1] ?? "")) {
       tokens.push({ type: "dot", value: c });
@@ -159,7 +171,9 @@ export type ExprNode =
   | { t: "if"; branches: { cond: ExprNode; then: ExprNode }[]; else: ExprNode | null }
   | { t: "call"; name: string; args: ExprNode[]; /** Which RAND() or RANDBETWEEN() of the formula this is, so two of them give different numbers. */ slot?: number }
   /** A summary or a row function worked out per group: AVG([price]) OVER ([region]). */
-  | { t: "over"; call: Extract<ExprNode, { t: "call" }>; by: string[] };
+  | { t: "over"; call: Extract<ExprNode, { t: "call" }>; by: string[] }
+  /** A level of detail, as Tableau writes it: { FIXED [region] : SUM([sales]) }, { INCLUDE [city] : SUM([sales]) }, { EXCLUDE [region] : SUM([sales]) } and { SUM([sales]) } for the whole table. */
+  | { t: "lod"; kind: "fixed" | "include" | "exclude" | "table"; dims: string[]; body: ExprNode };
 
 /** Replaces the names a LET gave with what they stand for, so `LET(x, [a] + 1, x * x)` is read as `([a] + 1) * ([a] + 1)`. The values are expressions, not worked-out numbers, so a name can
  *  stand for a column's worth of values and be summarised: LET(s, [sales], c, [cost], SUM(s - c)). A later name may use an earlier one. */
@@ -177,6 +191,8 @@ function substitute(node: ExprNode, bound: ReadonlyMap<string, ExprNode>): ExprN
       return { ...node, args: node.args.map((arg) => substitute(arg, bound)) };
     case "over":
       return { ...node, call: substitute(node.call, bound) as Extract<ExprNode, { t: "call" }> };
+    case "lod":
+      return { ...node, body: substitute(node.body, bound) };
     default:
       return node;
   }
@@ -193,10 +209,17 @@ function expandLet(args: ExprNode[]): ExprNode {
   return substitute(args[args.length - 1], bound);
 }
 
+/** A function the formula defines for itself: DEFINE TAX(price, rate) = price * rate; its body, read once, is put in place of every call. */
+export interface UserFunction {
+  name: string;
+  params: string[];
+  body: ExprNode;
+}
+
 class Parser {
   private randomSlots = 0;
   private pos = 0;
-  constructor(private tokens: Token[]) {}
+  constructor(private tokens: Token[], private functions: ReadonlyMap<string, UserFunction> = new Map(), private shadowed: ReadonlySet<string> = new Set()) {}
   private peek() {
     return this.tokens[this.pos];
   }
@@ -352,6 +375,30 @@ class Parser {
     return { t: "over", call, by };
   }
 
+  /** `{ FIXED [a], [b] : body }`, `{ INCLUDE [a] : body }`, `{ EXCLUDE [a] : body }` and `{ body }` (the whole table). The opening brace is read. */
+  private parseLod(): ExprNode {
+    let kind: "fixed" | "include" | "exclude" | "table" = "table";
+    const dims: string[] = [];
+    const first = this.peek();
+    if (first.type === "ident" && ["fixed", "include", "exclude"].includes(first.value.toLowerCase()) && this.tokens[this.pos + 1]?.type !== "lparen") {
+      this.next();
+      kind = first.value.toLowerCase() as "fixed" | "include" | "exclude";
+      while (this.peek().type !== "colon") {
+        const part = this.next();
+        if (part.type === "eof" || part.type === "rbrace" || (part.type === "ident" && this.peek().type === "lparen")) throw new Error(`${kind.toUpperCase()} names its columns and then a colon, like { ${kind.toUpperCase()} [region] : SUM([sales]) }`);
+        if (part.type === "field" || part.type === "ident") dims.push(part.value);
+        else if (part.type !== "comma") throw new Error(`${kind.toUpperCase()} takes columns, like { ${kind.toUpperCase()} [region] : SUM([sales]) }`);
+      }
+      this.next();
+      if (dims.length === 0 && kind !== "fixed") throw new Error(`${kind.toUpperCase()} needs at least one column, like { ${kind.toUpperCase()} [city] : SUM([sales]) }`);
+      if (dims.length === 0) kind = "table";
+    }
+    const body = this.parseExpr();
+    if (this.peek().type !== "rbrace") throw new Error('Expected "}" to close the level of detail');
+    this.next();
+    return { t: "lod", kind, dims, body };
+  }
+
   private parsePrimary(): ExprNode {
     const t = this.peek();
     if (t.type === "num") {
@@ -372,6 +419,10 @@ class Parser {
       if (this.peek().type !== "rparen") throw new Error('Expected ")"');
       this.next();
       return node;
+    }
+    if (t.type === "lbrace") {
+      this.next();
+      return this.parseLod();
     }
     if (t.type === "ident") {
       const lower = t.value.toLowerCase();
@@ -401,6 +452,11 @@ class Parser {
         this.next();
         const name = canonicalFunctionName(t.value);
         if (name === "LET") return expandLet(args);
+        const own = this.functions.get(t.value.toUpperCase());
+        if (own) {
+          if (args.length !== own.params.length) throw new Error(`${own.name} takes ${own.params.length} value${own.params.length === 1 ? "" : "s"}: ${own.name}(${own.params.join(", ")}). It was given ${args.length}.`);
+          return substitute(own.body, new Map(own.params.map((p, i) => [p, args[i]])));
+        }
         const call: Extract<ExprNode, { t: "call" }> = { t: "call", name, args, ...(RANDOM_FUNCTIONS.has(name) ? { slot: this.randomSlots++ } : {}) };
         return this.parseOver(call);
       }
@@ -410,6 +466,9 @@ class Parser {
         this.next();
         return { t: "field", name: this.next().value };
       }
+      // A name the formula defined without a parameter list (DEFINE VAT = 0.2;) stands for what it was given, unless a parameter of the definition being read has the same name.
+      const named = this.functions.get(t.value.toUpperCase());
+      if (named && named.params.length === 0 && !this.shadowed.has(t.value.toUpperCase())) return named.body;
       // Bare identifier used as an unbracketed field reference (convenience).
       return { t: "field", name: t.value };
     }
@@ -417,10 +476,71 @@ class Parser {
   }
 }
 
+/** Splits the DEFINE statements off the front of a formula: `DEFINE TAX(price, rate) = price * rate; TAX([sales], 0.2)`. A definition ends at the first ; outside brackets and quotes. */
+export function splitDefinitions(src: string): { definitions: { name: string; params: string[]; body: string }[]; rest: string } {
+  const definitions: { name: string; params: string[]; body: string }[] = [];
+  let rest = src;
+  const head = /^\s*DEFINE\s+([A-Za-z_][A-Za-z0-9_.]*)\s*(?:\(([^)]*)\))?\s*=(?!=)\s*/i;
+  for (;;) {
+    const m = head.exec(rest);
+    if (!m) break;
+    let depth = 0;
+    let quote = "";
+    let end = -1;
+    for (let i = m[0].length; i < rest.length; i++) {
+      const ch = rest[i];
+      if (quote) {
+        if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "(" || ch === "[") depth++;
+      else if (ch === ")" || ch === "]") depth--;
+      else if (ch === ";" && depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    if (end < 0) throw new Error(`The definition of ${m[1]} needs a ; at its end, before the formula that uses it.`);
+    let params = (m[2] ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+    let body = rest.slice(m[0].length, end).trim();
+    // The Excel way of naming a function: DEFINE TAX = LAMBDA(price, rate, price * rate);
+    const lambda = /^LAMBDA\s*\(([\s\S]*)\)$/i.exec(body);
+    if (lambda && m[2] === undefined) {
+      const parts: string[] = [];
+      let level = 0;
+      let current = "";
+      for (const ch of lambda[1]) {
+        if (ch === "(" || ch === "[") level++;
+        if (ch === ")" || ch === "]") level--;
+        if (ch === "," && level === 0) (parts.push(current), (current = ""));
+        else current += ch;
+      }
+      parts.push(current);
+      params = parts.slice(0, -1).map((p) => p.trim());
+      body = parts[parts.length - 1].trim();
+    }
+    if (body === "") throw new Error(`The definition of ${m[1]} has nothing after the =.`);
+    if (new Set(params).size !== params.length) throw new Error(`${m[1]} names a value twice.`);
+    definitions.push({ name: m[1], params, body });
+    rest = rest.slice(end + 1);
+  }
+  return { definitions, rest };
+}
+
 export function parseExpression(src: string): ExprNode {
   // A leading = is accepted, as people type it from habit in a spreadsheet: "=SUM([price])". (A leading == is not one.)
   // A formula not written yet is the empty one.
-  return new Parser(tokenize(String(src ?? "").replace(/^\s*=(?!=)/, ""))).parse();
+  const text = String(src ?? "").replace(/^\s*=(?!=)/, "");
+  if (!/^\s*DEFINE\s/i.test(text)) return new Parser(tokenize(text)).parse();
+  const { definitions, rest } = splitDefinitions(text);
+  // A definition may use the ones above it.
+  const functions = new Map<string, UserFunction>();
+  for (const d of definitions) {
+    const body = new Parser(tokenize(d.body), functions, new Set(d.params.map((p) => p.toUpperCase()))).parse();
+    functions.set(d.name.toUpperCase(), { name: d.name, params: d.params, body });
+  }
+  return new Parser(tokenize(rest), functions).parse();
 }
 
 type Row = Record<string, unknown>;
@@ -515,12 +635,16 @@ function arithmetic(a: unknown, b: unknown, f: (x: number, y: number) => number 
   return result === null || !Number.isFinite(result) ? null : result;
 }
 
+/** Two numbers that differ only in the last bits of a double (0.1 + 0.2 and 0.3) are equal, as Excel reads them: they are compared as if rounded to 15 significant digits. Eight units of the last place, relative to the larger number. */
+export const NEAR_RELATIVE = 8 * Number.EPSILON;
+export const numbersEqual = (x: number, y: number): boolean => x === y || Math.abs(x - y) <= NEAR_RELATIVE * Math.max(Math.abs(x), Math.abs(y));
+
 /** -1, 0 or 1; null when either side is empty, since an empty cell is neither greater nor smaller. Numbers compare as numbers, anything else as text. */
 function compare(a: unknown, b: unknown): number | null {
   if (isBlank(a) || isBlank(b)) return null;
   const x = toPlainNumber(a);
   const y = toPlainNumber(b);
-  if (x !== null && y !== null) return x < y ? -1 : x > y ? 1 : 0;
+  if (x !== null && y !== null) return numbersEqual(x, y) ? 0 : x < y ? -1 : 1;
   const left = String(a);
   const right = String(b);
   return left < right ? -1 : left > right ? 1 : 0;
@@ -536,7 +660,7 @@ function equals(a: unknown, b: unknown): boolean {
   }
   const x = toPlainNumber(a);
   const y = toPlainNumber(b);
-  if (x !== null && y !== null) return x === y;
+  if (x !== null && y !== null) return numbersEqual(x, y);
   return String(a) === String(b);
 }
 
@@ -672,6 +796,10 @@ const FUNCTIONS: Record<string, (args: unknown[]) => unknown> = {
   ...EXTRA_DATE_FUNCTIONS,
   ...TEXT_EXTRA_FUNCTIONS,
   ...MATH_FUNCTIONS,
+  ...ENGINEERING_FUNCTIONS,
+  ...BOND_FUNCTIONS,
+  ...SPATIAL_FUNCTIONS,
+  ...MISC_FUNCTIONS,
   ...FINANCIAL_FUNCTIONS,
   ...DISTRIBUTION_FUNCTIONS,
 
@@ -701,7 +829,9 @@ export function linkRowToOriginal(copy: object, original: object): void {
 }
 
 /** Functions that compare a row with the other rows of its table, in the order the rows are in. */
-const ACROSS_ROWS = new Set(["ROWNUMBER", "RANK", "PERCENTRANK", "NTILE", "RUNNINGTOTAL", "PERCENTOFTOTAL", "MOVINGAVERAGE", "PREVIOUS", "NEXT", "ZSCORE"]);
+const ACROSS_ROWS = new Set(["ROWNUMBER", "RANK", "PERCENTRANK", "NTILE", "RUNNINGTOTAL", "PERCENTOFTOTAL", "MOVINGAVERAGE", "PREVIOUS", "NEXT", "ZSCORE", "WINDOW_SUM", "WINDOW_AVG", "WINDOW_MIN", "WINDOW_MAX", "WINDOW_COUNT", "RANK_DENSE", "RANK_MODIFIED", "RANK_UNIQUE", "MODEL_QUANTILE", "MODEL_PERCENTILE"]);
+/** The table calculations (Tableau's WINDOW_*, RANK_DENSE …) that only the engine runs: the SQL and Python views of a formula decline them and the formula is worked out the JavaScript way. */
+export const ENGINE_ONLY_ACROSS: ReadonlySet<string> = new Set(["WINDOW_SUM", "WINDOW_AVG", "WINDOW_MIN", "WINDOW_MAX", "WINDOW_COUNT", "RANK_DENSE", "RANK_MODIFIED", "RANK_UNIQUE", "MODEL_QUANTILE", "MODEL_PERCENTILE"]);
 /** Random numbers that are repeatable: the same row gives the same number every time, so a result can be checked and a preview matches what is saved. */
 const RANDOM_FUNCTIONS = new Set(["RAND", "RANDBETWEEN"]);
 /** Summaries that are not numbers or counts of a column. */
@@ -752,7 +882,46 @@ function sortedNumbers(ctx: AggregateContext, field: string): number[] {
   return ctx.memo(`sorted\u0000${field}`, () => columnNumbers(ctx, field).filter((x): x is number => x !== null).sort((a, b) => a - b));
 }
 
-export const ACROSS_ARITY: Record<string, [number, number]> = { ROWNUMBER: [0, 0], RANK: [1, 2], PERCENTRANK: [1, 1], NTILE: [2, 2], RUNNINGTOTAL: [1, 1], PERCENTOFTOTAL: [1, 1], MOVINGAVERAGE: [2, 2], PREVIOUS: [1, 2], NEXT: [1, 2], ZSCORE: [1, 1] };
+export const ACROSS_ARITY: Record<string, [number, number]> = { ROWNUMBER: [0, 0], RANK: [1, 2], PERCENTRANK: [1, 1], NTILE: [2, 2], RUNNINGTOTAL: [1, 1], PERCENTOFTOTAL: [1, 1], MOVINGAVERAGE: [2, 2], PREVIOUS: [1, 2], NEXT: [1, 2], ZSCORE: [1, 1], WINDOW_SUM: [1, 3], WINDOW_AVG: [1, 3], WINDOW_MIN: [1, 3], WINDOW_MAX: [1, 3], WINDOW_COUNT: [1, 3], RANK_DENSE: [1, 2], RANK_MODIFIED: [1, 2], RANK_UNIQUE: [1, 2], MODEL_QUANTILE: [3, 20], MODEL_PERCENTILE: [2, 20] };
+
+/** MODEL_QUANTILE(quantile, target, predictor, …) and MODEL_PERCENTILE(target, predictor, …): a straight-line model of the target from the predictors is fitted on every row that has them all, and the
+ *  answer is read from the normal distribution of its errors around each row's prediction: the value that quantile of them fall below (QUANTILE), or the share of them that fall below the row's own target (PERCENTILE).
+ *  Tableau's own models are Gaussian processes; this is the same idea, with a line. */
+function modelAcross(name: "MODEL_QUANTILE" | "MODEL_PERCENTILE", node: Extract<ExprNode, { t: "call" }>, row: Row, ctx: AggregateContext, position: number): unknown {
+  const first = name === "MODEL_QUANTILE" ? 1 : 0;
+  const q = name === "MODEL_QUANTILE" ? toNumber(evalNode(node.args[0], row, ctx)) : null;
+  if (name === "MODEL_QUANTILE" && (q === null || !(q > 0 && q < 1))) return null;
+  const fields = node.args.slice(first);
+  if (fields.some((f) => f.t !== "field")) throw new Error(`${name} takes columns: ${name === "MODEL_QUANTILE" ? "MODEL_QUANTILE(0.9, [target], [predictor])" : "MODEL_PERCENTILE([target], [predictor])"}.`);
+  const names = fields.map((f) => (f as Extract<ExprNode, { t: "field" }>).name);
+  const target = names[0];
+  const predictors = names.slice(1);
+  const fit = ctx.memo(`model\u0000${names.join("\u0001")}`, () => {
+    const x: number[][] = [];
+    const y: number[] = [];
+    ctx.rows.forEach((r) => {
+      const values = names.map((n) => toNumber(r[n]));
+      if (values.every((v): v is number => v !== null)) {
+        y.push(values[0] as number);
+        x.push(values.slice(1) as number[]);
+      }
+    });
+    try {
+      const result = ols(x, y);
+      return { coefficients: result.coefficients, sigma: result.standardError };
+    } catch {
+      return null;
+    }
+  });
+  if (!fit || !(fit.sigma > 0)) return null;
+  const inputs = predictors.map((n) => toNumber(row[n]));
+  if (inputs.some((v) => v === null)) return null;
+  const predicted = fit.coefficients[0] + inputs.reduce<number>((s, v, i) => s + (v as number) * fit.coefficients[i + 1], 0);
+  if (name === "MODEL_QUANTILE") return predicted + normalInv(q as number) * fit.sigma;
+  const own = toNumber(row[target]);
+  void position;
+  return own === null ? null : normalCdf((own - predicted) / fit.sigma);
+}
 
 function acrossRows(name: string, node: Extract<ExprNode, { t: "call" }>, row: Row, ctx?: AggregateContext): unknown {
   if (!ctx) throw new Error(`${name}() compares a row with the others of its table, which isn't available here`);
@@ -761,6 +930,7 @@ function acrossRows(name: string, node: Extract<ExprNode, { t: "call" }>, row: R
   const position = ctx.positionOf(row);
   if (position < 0) return null;
   if (name === "ROWNUMBER") return position + 1;
+  if (name === "MODEL_QUANTILE" || name === "MODEL_PERCENTILE") return modelAcross(name, node, row, ctx, position);
   const column = node.args[0];
   if (column.t !== "field") throw new Error(`${name} takes a column, like ${name}([Column])`);
   const field = column.name;
@@ -783,6 +953,43 @@ function acrossRows(name: string, node: Extract<ExprNode, { t: "call" }>, row: R
       if (own === null) return null;
       const sorted = sortedNumbers(ctx, field);
       return sorted.length <= 1 ? 0 : lowerBound(sorted, own) / (sorted.length - 1);
+    }
+    // Tableau's ranks: dense (1, 2, 2, 3), modified (ties take the last place of their run: 1, 3, 3, 4) and unique (ties in table order: 1, 2, 3, 4). Largest first unless told otherwise.
+    case "RANK_DENSE":
+    case "RANK_MODIFIED":
+    case "RANK_UNIQUE": {
+      if (own === null) return null;
+      const descending = node.args[1] === undefined ? true : toBoolean(evalNode(node.args[1], row, ctx));
+      const sorted = sortedNumbers(ctx, field);
+      if (name === "RANK_DENSE") {
+        const distinct = ctx.memo(`distinct\u0000${field}`, () => [...new Set(sorted)]);
+        const at = lowerBound(distinct, own);
+        return descending ? distinct.length - at : at + 1;
+      }
+      if (name === "RANK_MODIFIED") return descending ? sorted.length - lowerBound(sorted, own) : upperBound(sorted, own);
+      // unique: the place among the equal ones is the position among the rows that hold the value
+      const before = ctx.memo(`ties\u0000${field}`, () => {
+        const seen = new Map<number, number>();
+        return numbers.map((n) => (n === null ? 0 : (seen.set(n, (seen.get(n) ?? 0) + 1), (seen.get(n) ?? 1) - 1)));
+      });
+      return (descending ? sorted.length - upperBound(sorted, own) : lowerBound(sorted, own)) + before[position] + 1;
+    }
+    // WINDOW_SUM(column, [from], [to]): the rows from `from` before or after this one to `to` (negative is before; -2, 0 is this row and the two before it); with neither, every row.
+    case "WINDOW_SUM":
+    case "WINDOW_AVG":
+    case "WINDOW_MIN":
+    case "WINDOW_MAX":
+    case "WINDOW_COUNT": {
+      const from = node.args[1] === undefined ? 0 : position + whole(node.args[1], 0);
+      const to = node.args[2] === undefined ? numbers.length - 1 : position + whole(node.args[2], 0);
+      if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+      const inside: number[] = [];
+      for (let i = Math.max(0, Math.min(from, to)); i <= Math.min(numbers.length - 1, Math.max(from, to)); i++) if (numbers[i] !== null) inside.push(numbers[i] as number);
+      if (name === "WINDOW_COUNT") return inside.length;
+      if (inside.length === 0) return null;
+      if (name === "WINDOW_SUM") return inside.reduce((a, b) => a + b, 0);
+      if (name === "WINDOW_AVG") return inside.reduce((a, b) => a + b, 0) / inside.length;
+      return name === "WINDOW_MIN" ? Math.min(...inside) : Math.max(...inside);
     }
     case "NTILE": {
       const tiles = whole(node.args[1], 1);
@@ -869,10 +1076,71 @@ function evalOver(node: Extract<ExprNode, { t: "over" }>, row: Row, ctx?: Aggreg
   const key = node.by.map((field) => keyOf(row[field])).join("\u0001");
   let derived = groups.contexts.get(key);
   if (!derived) {
-    derived = aggregateContextFor(groups.rows.get(key) ?? [], ctx.measureMap, ctx.allRows);
+    derived = aggregateContextFor(groups.rows.get(key) ?? [], ctx.measureMap, ctx.allRows, ctx.view);
     groups.contexts.set(key, derived);
   }
   return evalCall(node.call, row, derived);
+}
+
+/** The rows of a level of detail grouped by its columns, kept per context. */
+function lodGroups(node: Extract<ExprNode, { t: "lod" }>, rows: () => Row[], ctx: AggregateContext, scope: string): Map<string, Row[]> {
+  return ctx.memo(`lod\u0000${nodeId(node)}\u0000${scope}`, () => {
+    const groups = new Map<string, Row[]>();
+    for (const candidate of rows()) {
+      const key = node.dims.map((d) => keyOf(candidate[d])).join("\u0001");
+      const bucket = groups.get(key);
+      if (bucket) bucket.push(candidate);
+      else groups.set(key, [candidate]);
+    }
+    return groups;
+  });
+}
+
+const lodNote = (kind: string): string => `{${kind.toUpperCase()} …} needs a summary around it, like AVG({${kind.toUpperCase()} [city] : SUM([sales])}), and works in a measure on a chart`;
+
+/** A level of detail on its own: the whole table's value, or for each row the value of the rows that share its columns (FIXED). INCLUDE and EXCLUDE need the chart they are drawn in. */
+function evalLod(node: Extract<ExprNode, { t: "lod" }>, row: Row, ctx?: AggregateContext): unknown {
+  if (!ctx) throw new Error("A level of detail works over the rows of a table, which isn't available here");
+  const every = (): Row[] => (ctx.allRows ? ctx.allRows() : ctx.rows);
+  if (node.kind === "table") return ctx.memo(`lodtable\u0000${nodeId(node)}`, () => evalNode(node.body, {}, aggregateContextFor(every(), ctx.measureMap, ctx.allRows, ctx.view)));
+  if (node.kind === "fixed") {
+    if (ctx.positionOf(row) < 0) throw new Error("{FIXED …} gives a value for each row; in a measure put a summary around it, like AVG({FIXED [region] : SUM([sales])})");
+    const groups = lodGroups(node, every, ctx, "fixed");
+    const key = node.dims.map((d) => keyOf(row[d])).join("\u0001");
+    const inner = ctx.memo(`lodinner\u0000${nodeId(node)}\u0000${key}`, () => evalNode(node.body, {}, aggregateContextFor(groups.get(key) ?? [], ctx.measureMap, ctx.allRows, ctx.view)));
+    return inner;
+  }
+  throw new Error(lodNote(node.kind));
+}
+
+/** The values a level of detail gives to the summary around it, one for each group it stands for. */
+function lodValues(node: Extract<ExprNode, { t: "lod" }>, row: Row, ctx: AggregateContext): unknown[] {
+  const every = (): Row[] => (ctx.allRows ? ctx.allRows() : ctx.rows);
+  const innerOf = (rows: Row[]): unknown => evalNode(node.body, {}, aggregateContextFor(rows, ctx.measureMap, ctx.allRows, ctx.view));
+  if (node.kind === "table") {
+    const v = evalLod(node, row, ctx);
+    return ctx.rows.map(() => v);
+  }
+  if (node.kind === "fixed") {
+    // for each row of a column: the value of its group; in a measure: the groups the bar's rows belong to, over all the rows of the table
+    if (ctx.positionOf(row) >= 0 || (Object.keys(row).length > 0 && ctx.rows.includes(row))) return ctx.rows.map((r) => evalLod(node, r, ctx));
+    const groups = lodGroups(node, every, ctx, "fixed");
+    const wanted = new Set(ctx.rows.map((r) => node.dims.map((d) => keyOf(r[d])).join("\u0001")));
+    return [...groups.entries()].filter(([key]) => wanted.has(key)).map(([, rows]) => innerOf(rows));
+  }
+  if (node.kind === "include") {
+    // the bar's rows, split further by the columns named
+    const groups = lodGroups(node, () => ctx.rows, ctx, "include");
+    return [...groups.values()].map((rows) => innerOf(rows));
+  }
+  // exclude: the value for the rows that share the chart's other columns with this bar, whatever they have in the columns named
+  if (!ctx.view) throw new Error(lodNote("exclude"));
+  const remaining = ctx.view.dims.filter((d) => !node.dims.includes(d));
+  const first = ctx.rows[0];
+  if (!first) return [];
+  const same = ctx.view.rows().filter((candidate) => remaining.every((d) => keyOf(candidate[d]) === keyOf(first[d])));
+  const value = innerOf(same);
+  return ctx.rows.map(() => value);
 }
 
 /** The rows each CALCULATE in a formula works on, per context (see CALCULATE below). */
@@ -934,10 +1202,17 @@ const LAZY: Record<string, (node: Extract<ExprNode, { t: "call" }>, row: Row, ct
           rows = keep.filter((candidate) => toBoolean(evalNode(filter, candidate, ctx)));
         }
       }
-      derived = aggregateContextFor(rows, ctx.measureMap, ctx.allRows);
+      derived = aggregateContextFor(rows, ctx.measureMap, ctx.allRows, ctx.view);
       variants.set(rowKey, derived);
     }
     return evalNode(node.args[0], row, derived);
+  },
+  // PREVIOUS_VALUE(first): this formula's own result for the row before; the first row, and a row after one that failed, give `first`.
+  PREVIOUS_VALUE: (node, row, ctx) => {
+    if (node.args.length !== 1) throw new Error("PREVIOUS_VALUE takes the value for the first row, like PREVIOUS_VALUE(0) + [sales]");
+    if (!ctx?.recurrence) throw new Error("PREVIOUS_VALUE gives this formula's result for the row before, so it works down a column and not inside a summary");
+    const id = nodeId(node);
+    return ctx.recurrence.has(id) ? ctx.recurrence.get(id) : evalNode(node.args[0], row, ctx);
   },
   ALL: () => {
     throw new Error("ALL() is a filter for CALCULATE, like CALCULATE(COUNT([id]), ALL())");
@@ -1011,6 +1286,51 @@ export interface AggregateContext {
   positionOf(row: Row): number;
   /** Work something out once for these rows and keep it, for the functions that look at a whole column for every row. */
   memo<T>(key: string, build: () => T): T;
+  /** The chart the rows are a bar of: the columns it is split by and every row it draws, for { EXCLUDE … } to take its level of detail from. */
+  view?: { dims: readonly string[]; rows: () => Row[] };
+  /** What PREVIOUS_VALUE reads: the result of the formula for the row before, for each PREVIOUS_VALUE in it. Set only by a loop that works a formula out down a column, row by row. */
+  recurrence?: Map<number, unknown>;
+}
+
+/** The PREVIOUS_VALUE calls in a formula. */
+const recurrenceCalls = new WeakMap<ExprNode, Extract<ExprNode, { t: "call" }>[]>();
+function previousValueCalls(ast: ExprNode): Extract<ExprNode, { t: "call" }>[] {
+  let found = recurrenceCalls.get(ast);
+  if (found) return found;
+  found = [];
+  const walk = (n: ExprNode): void => {
+    switch (n.t) {
+      case "call":
+        if (n.name === "PREVIOUS_VALUE") found!.push(n);
+        n.args.forEach(walk);
+        return;
+      case "unary":
+        return walk(n.a);
+      case "bin":
+        walk(n.a);
+        return walk(n.b);
+      case "if":
+        for (const b of n.branches) (walk(b.cond), walk(b.then));
+        return n.else ? walk(n.else) : undefined;
+      case "over":
+        return walk(n.call);
+      case "lod":
+        return walk(n.body);
+      default:
+    }
+  };
+  walk(ast);
+  recurrenceCalls.set(ast, found);
+  return found;
+}
+
+/** Whether a formula reads its own earlier result (PREVIOUS_VALUE), so a loop over the rows has to hand each result on. */
+export const readsOwnResult = (ast: ExprNode): boolean => previousValueCalls(ast).length > 0;
+
+/** A loop that works a formula out row by row calls this after each row: the result is what PREVIOUS_VALUE gives on the next one. */
+export function rememberResult(ast: ExprNode, value: unknown, ctx: AggregateContext): void {
+  if (!ctx.recurrence) return;
+  for (const call of previousValueCalls(ast)) ctx.recurrence.set(nodeId(call), value);
 }
 
 /** Whether `name` is something a formula can call. */
@@ -1093,7 +1413,7 @@ function summariseCells(fn: AggregateName, cells: readonly unknown[], arg?: numb
 
 /** Whole-column functions over `rows`, each worked out once per (function, column). `measures` are saved measures a formula may name, like
  *  [Total Customers]; each is worked out on these same rows. */
-export function aggregateContextFor(rows: Row[], measures?: ReadonlyMap<string, ExprNode>, allRows?: () => Row[]): AggregateContext {
+export function aggregateContextFor(rows: Row[], measures?: ReadonlyMap<string, ExprNode>, allRows?: () => Row[], view?: AggregateContext["view"]): AggregateContext {
   const cache = new Map<string, number | null>();
   const measureValues = new Map<string, unknown>();
   const resolving: string[] = [];
@@ -1102,6 +1422,7 @@ export function aggregateContextFor(rows: Row[], measures?: ReadonlyMap<string, 
   const context: AggregateContext = {
     rows,
     allRows,
+    view,
     measureMap: measures,
     positionOf(row) {
       if (!positions) {
@@ -1186,6 +1507,8 @@ export function readsColumns(node: ExprNode): boolean {
     case "call":
       return node.args.some(readsColumns);
     case "over":
+      return true;
+    case "lod":
       return true;
     default:
       return false;
@@ -1335,6 +1658,13 @@ function evalCall(node: Extract<ExprNode, { t: "call" }>, row: Row, ctx?: Aggreg
     return aggregateContextFor(matching).aggregate(conditional.summary, (node.args[0] as { name: string }).name);
   }
 
+  // AVG({INCLUDE [city] : SUM([sales])}): the level of detail gives one value for each group, and the summary around it works on those values
+  if (AGGREGATE_NAMES.has(name) && node.args.length >= 1 && node.args[0].t === "lod") {
+    if (!ctx) throw new Error(`${name}() summarises a level of detail, which needs the rows of a table`);
+    const fraction = name === "PERCENTILE" ? (toNumber(evalNode(node.args[1], row, ctx)) ?? undefined) : undefined;
+    return summariseCells(name as AggregateName, lodValues(node.args[0], row, ctx), fraction);
+  }
+
   const wholeColumn = AGGREGATE_NAMES.has(name) && (name !== "MIN" && name !== "MAX" ? true : node.args.length === 1 && node.args[0].t === "field");
   if (wholeColumn && node.args.length >= 1 && node.args[0].t !== "field" && readsColumns(node.args[0]) && (name !== "PERCENTILE" ? node.args.length === 1 : node.args.length === 2)) {
     // SUM([sales] - [cost]): an expression worked out for every row, then summarised (DAX's SUMX)
@@ -1449,6 +1779,8 @@ export function evalNode(node: ExprNode, row: Row, ctx?: AggregateContext): unkn
       return evalCall(node, row, ctx);
     case "over":
       return evalOver(node, row, ctx);
+    case "lod":
+      return evalLod(node, row, ctx);
   }
 }
 
@@ -1461,7 +1793,7 @@ export function evaluateCalculatedField(expr: string, row: Row): unknown {
 // table on a card, one tenure bin on a column chart. A formula that reads the current row's own cells is a calculated column instead.
 
 const isSummaryCall = (node: Extract<ExprNode, { t: "call" }>): boolean =>
-  node.name === "COUNTROWS" || OTHER_SUMMARIES.has(node.name) || node.name in CONDITIONAL || node.name in COLUMN_FUNCTIONS || node.name in ITERATORS || (AGGREGATE_NAMES.has(node.name) && (node.name !== "MIN" && node.name !== "MAX" ? true : node.args.length === 1 && node.args[0].t === "field"));
+  node.name === "COUNTROWS" || OTHER_SUMMARIES.has(node.name) || node.name in CONDITIONAL || node.name in COLUMN_FUNCTIONS || node.name in ITERATORS || (AGGREGATE_NAMES.has(node.name) && (node.name !== "MIN" && node.name !== "MAX" ? true : node.args.length === 1 && (node.args[0].t === "field" || node.args[0].t === "lod")));
 
 /** Whether a formula is a measure: it summarises columns (or names other measures) and reads no cell of the current row outside a summary.
  *  `measureNames` are the measures it may refer to by name. */
@@ -1508,6 +1840,11 @@ export function isMeasureExpression(ast: ExprNode, measureNames: ReadonlySet<str
         }
         node.args.forEach(visit);
         return;
+      case "lod":
+        // the whole table's value is a summary; FIXED, INCLUDE and EXCLUDE give a value for each row of a column unless a summary is put around them
+        if (node.kind === "table") summarises = true;
+        else readsRow = true;
+        return;
       default:
     }
   };
@@ -1524,7 +1861,10 @@ export interface CompiledMeasures {
 
 /** The measures among some calculated fields: those that summarise columns. A measure may refer to another by name, so this settles them
  *  in rounds until no more can be added. */
-export function compileMeasures(fields: readonly Pick<CalculatedField, "id" | "name" | "expression" | "resultType">[]): CompiledMeasures {
+/** Values a formula can name as if they were columns that never change: a dashboard's parameters (a what-if rate, a threshold). */
+export type FormulaConstants = Readonly<Record<string, number | string>>;
+
+export function compileMeasures(fields: readonly Pick<CalculatedField, "id" | "name" | "expression" | "resultType">[], constants: FormulaConstants = {}): CompiledMeasures {
   const parsed: { id: string; name: string; ast: ExprNode }[] = [];
   for (const field of fields) {
     if (field.resultType !== "measure") continue;
@@ -1534,7 +1874,8 @@ export function compileMeasures(fields: readonly Pick<CalculatedField, "id" | "n
       // A formula that does not parse is not a measure; the calculated column path reports it.
     }
   }
-  const names = new Set<string>();
+  // a constant is named like a measure: a formula that reads one outside a summary is still a measure
+  const names = new Set<string>(Object.keys(constants));
   const accepted = new Set<string>();
   let changed = true;
   while (changed) {
@@ -1547,6 +1888,7 @@ export function compileMeasures(fields: readonly Pick<CalculatedField, "id" | "n
     }
   }
   const result: CompiledMeasures = { byId: new Map(), byName: new Map() };
+  for (const [name, value] of Object.entries(constants)) result.byName.set(name, typeof value === "number" ? { t: "num", v: value } : { t: "str", v: value });
   for (const item of parsed) {
     if (!accepted.has(item.id)) continue;
     result.byId.set(item.id, { name: item.name, ast: item.ast });
@@ -1556,9 +1898,9 @@ export function compileMeasures(fields: readonly Pick<CalculatedField, "id" | "n
 }
 
 /** The number a measure gives on `rows`, or null when it cannot be worked out (nothing to summarise, a divisor of 0, a reference loop). */
-export function evaluateMeasure(ast: ExprNode, rows: Row[], measures?: ReadonlyMap<string, ExprNode>, allRows?: () => Row[]): number | null {
+export function evaluateMeasure(ast: ExprNode, rows: Row[], measures?: ReadonlyMap<string, ExprNode>, allRows?: () => Row[], view?: AggregateContext["view"]): number | null {
   try {
-    const value = evalNode(ast, {}, aggregateContextFor(rows, measures, allRows));
+    const value = evalNode(ast, {}, aggregateContextFor(rows, measures, allRows, view));
     return typeof value === "boolean" ? (value ? 1 : 0) : toNumber(value);
   } catch {
     return null;
@@ -1603,6 +1945,7 @@ export function expressionFieldNames(src: string): string[] {
     const n = node as { t?: string; name?: string; by?: string[] };
     if (n.t === "field" && typeof n.name === "string") names.add(n.name);
     if (n.t === "over" && Array.isArray(n.by)) n.by.forEach((field) => names.add(field));
+    if (n.t === "lod" && Array.isArray((n as { dims?: string[] }).dims)) (n as { dims: string[] }).dims.forEach((field) => names.add(field));
     Object.values(node).forEach(walk);
   };
   try {
@@ -1627,6 +1970,7 @@ export function calculatedFieldColumnId(calcId: string): string {
 export function augmentRecordsWithCalculatedFields(
   records: Record<string, unknown>[],
   calcFields: CalculatedField[],
+  constants: FormulaConstants = {},
 ): Record<string, unknown>[] {
   if (calcFields.length === 0) return records;
   const compiled = calcFields.map((cf) => {
@@ -1636,10 +1980,15 @@ export function augmentRecordsWithCalculatedFields(
       return { cf, ast: null as ExprNode | null };
     }
   });
-  const aggregates = aggregateContextFor(records, compileMeasures(calcFields).byName, () => records);
+  const aggregates = aggregateContextFor(records, compileMeasures(calcFields, constants).byName, () => records);
+  // a formula that reads its own result for the row before is worked out down the rows in order, each result handed on to the next
+  if (compiled.some((c) => c.ast && readsOwnResult(c.ast))) aggregates.recurrence = new Map();
+  const constantEntries = Object.entries(constants);
   return records.map((row) => {
     const merged: Record<string, unknown> = { ...row };
     linkRowToOriginal(merged, row);
+    // a parameter reads like a column that is the same on every row (a column of the same name wins)
+    for (const [name, value] of constantEntries) if (!(name in merged)) merged[name] = value;
     for (const { cf, ast } of compiled) {
       let value: unknown = null;
       if (ast) {
@@ -1648,6 +1997,7 @@ export function augmentRecordsWithCalculatedFields(
         } catch {
           value = null;
         }
+        rememberResult(ast, value, aggregates);
       }
       merged[calculatedFieldColumnId(cf.id)] = value;
       merged[cf.name] = value;

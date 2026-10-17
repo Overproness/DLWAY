@@ -5,6 +5,7 @@ import type { CellValue, Column, ColumnType, DataFrame, Transform, TransformResu
 import { registerTransform } from "../../registry";
 import { toNumber } from "../../../../formula/values";
 import { msToText, toMs } from "../../../../formula/textDate";
+import { BLANK_TABLE_EXAMPLE, RANDOM_TABLE_EXAMPLE, blankTable, generateFromText, parseBlankSchema, parseRandomSpec } from "../../../../dataHub/generate/tableGenerator";
 
 type Params = Record<string, unknown>;
 type State = Record<string, never>;
@@ -99,6 +100,55 @@ stateless({
       values.push(msToText(ms));
     }
     return { df: { rowCount: values.length, columns: [{ name, type: "string", values }] }, diagnostics: [`${values.length} dates`] };
+  },
+});
+
+stateless({
+  id: "generate-random-data",
+  name: "Random Data",
+  description: "Replace the table with random data drawn from the distributions you name (normal, uniform, integer, lognormal, exponential, poisson, bernoulli, choice, date, text), one column to a line. The same seed gives the same table, so a test set can be made again.",
+  paramsSchema: {
+    properties: {
+      columns: { type: "code", label: "Columns, one to a line: name: distribution(arguments) [round N] [missing P%]", default: RANDOM_TABLE_EXAMPLE, placeholder: RANDOM_TABLE_EXAMPLE },
+      rows: { type: "number", label: "Rows", default: 100, minimum: 0 },
+      seed: { type: "number", label: "Seed (the same seed gives the same table)", default: 1 },
+    },
+  },
+  validateParams: (p) => {
+    try {
+      parseRandomSpec(text(p.columns, RANDOM_TABLE_EXAMPLE));
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    return num(p.rows, 100) > MAX_ROWS ? `That is more than ${MAX_ROWS.toLocaleString()} rows.` : null;
+  },
+  transform(_df, p) {
+    const df = generateFromText(text(p.columns, RANDOM_TABLE_EXAMPLE), num(p.rows, 100), num(p.seed, 1));
+    return { df, diagnostics: [`${df.rowCount} random rows of ${df.columns.length} columns`] };
+  },
+});
+
+stateless({
+  id: "create-table",
+  name: "Blank Table",
+  description: "Replace the table with an empty one that has the columns and types you choose, one to a line (name: text, whole number, number, true/false or date), ready for rows to be added, pasted or appended.",
+  paramsSchema: {
+    properties: {
+      columns: { type: "code", label: "Columns, one to a line: name: type", default: BLANK_TABLE_EXAMPLE, placeholder: BLANK_TABLE_EXAMPLE },
+      rows: { type: "number", label: "Blank rows to start with", default: 0, minimum: 0 },
+    },
+  },
+  validateParams: (p) => {
+    try {
+      parseBlankSchema(text(p.columns, BLANK_TABLE_EXAMPLE));
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    return null;
+  },
+  transform(_df, p) {
+    const df = blankTable(parseBlankSchema(text(p.columns, BLANK_TABLE_EXAMPLE)), num(p.rows, 0));
+    return { df, diagnostics: [`${df.columns.length} columns, ${df.rowCount} rows`] };
   },
 });
 

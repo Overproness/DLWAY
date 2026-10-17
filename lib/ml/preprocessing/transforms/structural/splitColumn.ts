@@ -1,7 +1,16 @@
 import type { Transform, DataFrame, TransformResult, Column, CellValue } from "../../types";
 import { registerTransform } from "../../registry";
 
-type SplitMode = "delimiter" | "regex" | "fixedPositions" | "everyN";
+type SplitMode = "delimiter" | "regex" | "fixedPositions" | "everyN" | "boundary";
+
+/** Where a boundary split cuts: between a lower-case letter or digit and a capital (camelCase → camel, Case), after an acronym (HTMLParser → HTML, Parser), and/or between a digit and a letter (Pro14 → Pro, 14). */
+const CASE_CUT = "(?<=[\\p{Ll}\\p{Nd}])(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll})";
+const DIGIT_CUT = "(?<=\\p{Nd})(?=\\p{L})|(?<=\\p{L})(?=\\p{Nd})";
+export type BoundaryKind = "case" | "digit-letter" | "both";
+export function boundaryPattern(kind: BoundaryKind | undefined): RegExp {
+  const parts = kind === "case" ? [CASE_CUT] : kind === "digit-letter" ? [DIGIT_CUT] : [CASE_CUT, DIGIT_CUT];
+  return new RegExp(parts.join("|"), "u");
+}
 
 interface Params {
   column: string;
@@ -14,6 +23,8 @@ interface Params {
   /** The pieces go into new columns (the default), or each becomes a row of its own, the other cells repeating, in the first result column. */
   into?: "columns" | "rows";
   regex?: string;
+  /** For mode boundary: cut where the case changes, where digits meet letters, or both. */
+  boundary?: BoundaryKind;
   /** Cut points for fixedPositions, e.g. [3, 7] slices into [0,3), [3,7), [7,end). The form lets a person type them as "3, 7". */
   positions?: number[] | string;
   resultColumnNames: string[];
@@ -50,6 +61,7 @@ function splitValue(value: string, params: Params): string[] {
     for (let i = 0; i < value.length; i += size) parts.push(value.slice(i, i + size));
     return parts.length === 0 ? [""] : parts;
   }
+  if (params.mode === "boundary") return value.split(boundaryPattern(params.boundary));
   if (params.mode === "regex") {
     try {
       const match = new RegExp(params.regex ?? "").exec(value);
@@ -79,12 +91,13 @@ const splitColumn: Transform<Params, State> = {
       mode: {
         type: "select",
         label: "Split by",
-        enum: ["delimiter", "everyN", "fixedPositions", "regex"],
+        enum: ["delimiter", "everyN", "fixedPositions", "regex", "boundary"],
         options: [
           { value: "delimiter", label: "A delimiter", hint: "A comma, a space or another character between the pieces" },
           { value: "everyN", label: "Every so many characters", hint: "Pieces of 3 characters each, say" },
           { value: "regex", label: "A pattern (regex)", hint: "Each group in brackets becomes a column" },
           { value: "fixedPositions", label: "Character positions", hint: "Cut after the 3rd and 7th character" },
+          { value: "boundary", label: "A change of case or of digits and letters", hint: "Pro14 becomes Pro and 14; camelCase becomes camel and Case" },
         ],
         default: "delimiter",
       },
@@ -100,6 +113,18 @@ const splitColumn: Transform<Params, State> = {
         ],
         default: "each",
         visibleWhen: { field: "mode", in: ["delimiter"] },
+      },
+      boundary: {
+        type: "select",
+        label: "Cut where",
+        enum: ["both", "case", "digit-letter"],
+        options: [
+          { value: "both", label: "The case changes, or digits meet letters" },
+          { value: "case", label: "A small letter meets a capital", hint: "camelCase → camel, Case" },
+          { value: "digit-letter", label: "A digit meets a letter", hint: "Pro14 → Pro, 14" },
+        ],
+        default: "both",
+        visibleWhen: { field: "mode", in: ["boundary"] },
       },
       size: { type: "number", label: "Characters in each piece", default: 3, visibleWhen: { field: "mode", in: ["everyN"] } },
       regex: { type: "string", label: "Regex (use capture groups)", default: "", visibleWhen: { field: "mode", in: ["regex"] } },

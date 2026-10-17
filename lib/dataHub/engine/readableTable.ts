@@ -29,7 +29,7 @@ export async function parseNonNativeTable(file: Blob, formatId: string): Promise
   const format = getFormat(formatId);
   if (!format || format.duckdbReader || !format.capabilities.fullParse || format.parserLocation !== "worker") return null;
   if (file.size > PARSED_TABLE_MAX_BYTES) throw new Error("This format requires parsing in memory. Convert files larger than 16 MB to Parquet before profiling or transforming.");
-  const result = ["xlsx", "arrow", "avro", "sqlite", "parquet", "pdf", "docx", "hdf5", "netcdf", "npy", "npz", "safetensors", "onnx", "ply", "obj", "stl", "gltf", "glb"].includes(formatId)
+  const result = ["xlsx", "arrow", "avro", "sqlite", "parquet", "pdf", "docx", "hdf5", "netcdf", "spss", "npy", "npz", "safetensors", "onnx", "ply", "obj", "stl", "gltf", "glb"].includes(formatId)
     ? await (await import("../workers/binaryDispatch")).dispatchBinaryParse(formatId, await file.arrayBuffer(), { rowLimit: PARSED_TABLE_MAX_ROWS + 1 })
     : (await import("../workers/tabularDispatch")).dispatchTabularParse(formatId, await file.text());
   if (result.truncated || result.rows.length > PARSED_TABLE_MAX_ROWS) throw new Error("This format supports up to 200,000 rows in memory. Convert it to Parquet to use the complete table.");

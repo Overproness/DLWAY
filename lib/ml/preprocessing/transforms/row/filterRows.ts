@@ -2,12 +2,15 @@ import type { Transform, DataFrame, TransformResult, CellValue, FilterCondition 
 import { dfFilterRows } from "../../types";
 import { registerTransform } from "../../registry";
 import { dayInPrefixes, dayOfCell, dayOfIso } from "./filterDates";
+import { evalLogic, parseFilterLogic } from "./filterLogic";
 
 interface Params {
   conditions: FilterCondition[];
   logic: "AND" | "OR";
   /** Keep the rows that match (the default), or remove them. */
   action?: "keep" | "remove";
+  /** How the conditions combine when all or any is not enough: `(1 AND 2) OR 3`, the numbers being the conditions in the order listed. Empty: use the setting above. */
+  logicExpression?: string;
 }
 type State = object;
 
@@ -181,6 +184,7 @@ const filterRows: Transform<Params, State> = {
         ],
         default: "AND",
       },
+      logicExpression: { type: "string", label: "Or combine them like this (1 AND (2 OR 3), NOT 4)", default: "", advanced: true, description: "The numbers are the conditions in the order listed. Empty uses the choice above." },
       action: {
         type: "select",
         label: "Rows that match",
@@ -198,6 +202,10 @@ const filterRows: Transform<Params, State> = {
   validateParams(params: Params): string | null {
     if (!params.conditions?.length) return "Add at least one condition.";
     if (params.conditions.some((c) => !c.column)) return "Every condition needs a column.";
+    if ((params.logicExpression ?? "").trim() !== "") {
+      const parsed = parseFilterLogic(params.logicExpression!, params.conditions.length);
+      if (!parsed.ok) return parsed.error;
+    }
     return null;
   },
 
@@ -214,10 +222,12 @@ const filterRows: Transform<Params, State> = {
       const column = colByName.get(cond.column);
       return resolveCondition(cond, column?.values ?? [], column?.type === "datetime");
     });
+    const logic = (params.logicExpression ?? "").trim() !== "" ? parseFilterLogic(params.logicExpression!, conditions.length) : null;
+    if (logic && !logic.ok) return { df, diagnostics: [logic.error], assertionPassed: false };
     const mask: boolean[] = [];
     for (let i = 0; i < df.rowCount; i++) {
       const results = conditions.map((cond, k) => tests[k](colByName.get(cond.column)?.values[i] ?? null));
-      const matched = params.logic === "OR" ? results.some(Boolean) : results.every(Boolean);
+      const matched = logic?.ok ? evalLogic(logic.tree, results) : params.logic === "OR" ? results.some(Boolean) : results.every(Boolean);
       mask.push(params.action === "remove" ? !matched : matched);
     }
     const out = dfFilterRows(df, mask);

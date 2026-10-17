@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { hubSelectClass } from "@/components/studio/datahub/ui/hub";
-import { newConstraintId, type Constraint } from "@/lib/dataHub/schema/constraints";
+import { newConstraintId, type Constraint, type Severity } from "@/lib/dataHub/schema/constraints";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import type { ValidateDatasetAdapterConfig } from "@/lib/pipelines/adapters/validateDatasetAdapter";
 
@@ -33,7 +33,8 @@ export function ValidateDataForm({
   const setRule = (index: number, next: Constraint) => update({ ...config, extraConstraints: config.extraConstraints.map((c, i) => (i === index ? next : c)) });
   const changeKind = (index: number, kind: Constraint["kind"]) => {
     const rule = config.extraConstraints[index];
-    setRule(index, kind === "range" ? { id: rule.id, kind, column: rule.column, min: 0 } : { id: rule.id, kind, column: rule.column });
+    const base = { id: rule.id, column: rule.column, severity: rule.severity };
+    setRule(index, kind === "range" ? { ...base, kind, min: 0 } : kind === "in-list" ? { ...base, kind, values: [] } : kind === "length" ? { ...base, kind, max: 50 } : { ...base, kind });
   };
 
   return (
@@ -80,12 +81,38 @@ export function ValidateDataForm({
                 <option value="range">Value range</option>
                 <option value="unique">Unique</option>
                 <option value="not-null">Not empty</option>
+                <option value="in-list">One of a list</option>
+                <option value="length">Text length</option>
               </select>
               <Input aria-label={`Rule column ${index + 1}`} value={rule.column} onChange={(e) => setRule(index, { ...rule, column: e.target.value })} placeholder="column" className="h-8 min-w-0 flex-1 text-xs" />
               <button type="button" onClick={() => update({ ...config, extraConstraints: config.extraConstraints.filter((_, i) => i !== index) })} className="rounded px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-destructive" aria-label={`Remove rule ${index + 1}`}>
                 Remove
               </button>
             </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              if broken
+              <select aria-label={`Rule severity ${index + 1}`} className={`${hubSelectClass} w-40`} value={rule.severity ?? "error"} onChange={(e) => setRule(index, { ...rule, severity: e.target.value as Severity })}>
+                <option value="error">is an error: stop the run</option>
+                <option value="warn">is a warning: go on, with a note</option>
+                <option value="info">is information: only raise a flag</option>
+              </select>
+            </div>
+            {rule.kind === "in-list" && (
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                allowed
+                <Input aria-label={`Allowed values ${index + 1}`} value={rule.values.join(", ")} onChange={(e) => setRule(index, { ...rule, values: e.target.value.split(",").map((v) => v.trim()).filter(Boolean) })} placeholder="East, West, North" className="h-7 min-w-0 flex-1 text-xs" />
+                <label className="flex items-center gap-1"><input type="checkbox" checked={rule.ignoreCase ?? false} onChange={(e) => setRule(index, { ...rule, ignoreCase: e.target.checked })} /> any case</label>
+              </div>
+            )}
+            {rule.kind === "length" && (
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                between
+                <Input aria-label={`Length minimum ${index + 1}`} type="number" min={0} value={rule.min ?? ""} onChange={(e) => setRule(index, { ...rule, min: optionalNumber(e.target.value) })} placeholder="no min" className="h-7 w-20 text-xs" />
+                and
+                <Input aria-label={`Length maximum ${index + 1}`} type="number" min={0} value={rule.max ?? ""} onChange={(e) => setRule(index, { ...rule, max: optionalNumber(e.target.value) })} placeholder="no max" className="h-7 w-20 text-xs" />
+                characters
+              </div>
+            )}
             {rule.kind === "range" && (
               <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 between
@@ -117,6 +144,30 @@ export function ValidateDataForm({
             </Label>
           </div>
         </RadioGroup>
+      </div>
+
+      <div className="space-y-2">
+        <FieldLabel>What happens to the rows and the results</FieldLabel>
+        <label className="flex items-start gap-2 text-xs">
+          <input type="checkbox" className="mt-0.5" aria-label="Put the rows that break a rule aside" checked={!!config.quarantine} onChange={(e) => update({ ...config, quarantine: e.target.checked ? {} : undefined })} />
+          <span>
+            Put the rows that break a rule aside
+            <span className="block text-[10px] text-muted-foreground">They go to a dataset of their own, with the rules each broke, and only the rest go on. A rule about the table as a whole (a column missing, too few rows) still stops the run.</span>
+          </span>
+        </label>
+        {config.quarantine && (
+          <label className="ml-6 flex items-center gap-2 text-xs">
+            <input type="checkbox" aria-label="Rules that only warn put rows aside too" checked={config.quarantine.includeWarnings === true} onChange={(e) => update({ ...config, quarantine: { includeWarnings: e.target.checked || undefined } })} />
+            Rows that break a rule that only warns go aside too
+          </label>
+        )}
+        <label className="flex items-start gap-2 text-xs">
+          <input type="checkbox" className="mt-0.5" aria-label="Keep the result of every rule of every run" checked={config.history === true} onChange={(e) => update({ ...config, history: e.target.checked || undefined })} />
+          <span>
+            Keep the result of every rule of every run in a table
+            <span className="block text-[10px] text-muted-foreground">One row for each rule of each run — passed or failed, how many rows broke it — so the quality can be followed over time. A run that fails is in it too.</span>
+          </span>
+        </label>
       </div>
     </>
   );

@@ -1682,7 +1682,7 @@ export const TOOL_EMITTERS: Record<string, ToolEmitter> = {
   },
   "find-replace": (step) => {
     const p = step.params as Record<string, unknown>;
-    if (text(p.find) === "") return null;
+    if (text(p.find) === "" || p.wildcards || p.everyColumn) return null;
     return call([`df = _dh_find_replace(df, ${pyList(names(p.columns))}, ${py(text(p.find))}, ${py(text(p.replaceWith))}, ${pyBool(!!p.matchCase)}, ${pyBool(!!p.wholeCell)})`], ["values"]);
   },
   "rank-column": (step) => {
@@ -1792,6 +1792,7 @@ const SECOND_BATCH: Record<string, ToolEmitter> = {
     const resultNames = names(p.resultColumnNames);
     if (column === "" || resultNames.length === 0) return null;
     const mode = text(p.mode, "delimiter");
+    if (mode === "boundary") return null; // a split at a change of case or of digits and letters has no pandas view yet
     let pattern = "None";
     if (mode === "regex") {
       if (text(p.regex) === "") return null;
@@ -1835,6 +1836,7 @@ const SECOND_BATCH: Record<string, ToolEmitter> = {
   melt: (step) => {
     const p = step.params as Record<string, unknown>;
     if (names(p.valueColumns).length === 0 && names(p.idColumns).length === 0) return null;
+    if (text(p.valueSets).trim() !== "") return null; // unpivoting in pairs has no pandas view yet
     const varName = text(p.varName, "variable").trim() || "variable";
     const valueName = text(p.valueName, "value").trim() || "value";
     return call([`df = _dh_melt(df, ${pyList(names(p.idColumns))}, ${pyList(names(p.valueColumns))}, ${py(varName)}, ${py(valueName)})`], ["structure"]);
@@ -1842,6 +1844,8 @@ const SECOND_BATCH: Record<string, ToolEmitter> = {
   pivot: (step) => {
     const p = step.params as Record<string, unknown>;
     if (text(p.indexColumn) === "" || text(p.pivotColumn) === "" || text(p.valueColumn) === "") return null;
+    // More value columns, totals, a fill value and a column for empty headers have no pandas view yet.
+    if (names(p.extraValueColumns).length > 0 || (p.grandTotals && p.grandTotals !== "none") || text(p.fillValue).trim() !== "" || p.includeBlank === true) return null;
     return call([`df = _dh_pivot(df, ${py(text(p.indexColumn))}, ${py(text(p.pivotColumn))}, ${py(text(p.valueColumn))}, ${py(text(p.aggFn, "first"))})`], ["structure"]);
   },
   "assert-not-null": (step) => {
@@ -1881,6 +1885,7 @@ const WHEN: Record<string, ToolEmitter> = {
   bin: (step) => {
     const p = step.params as Record<string, unknown>;
     const method = text(p.method, "size");
+    if (method === "supervised") return null;
     if (method === "size" ? !(numberOf(p.binSize, 0) > 0) : !(numberOf(p.bins, 0) >= 2)) return null;
     const start = p.start === null || p.start === undefined || p.start === "" ? "None" : pyNum(Number(p.start));
     const labels = Array.isArray(p.labels) ? p.labels.map((l) => text(l)) : [];

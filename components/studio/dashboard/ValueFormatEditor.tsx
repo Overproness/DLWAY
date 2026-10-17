@@ -163,6 +163,11 @@ export function ValueFormatEditor({ value, onChange }: ValueFormatEditorProps) {
             </label>
           </div>
 
+          <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+            <input type="checkbox" checked={!!value.locale} onChange={(e) => set({ locale: e.target.checked ? "auto" : undefined })} />
+            Follow each viewer&apos;s locale (separators)
+          </label>
+
           <div className="break-words rounded border border-studio-border px-2 py-1 text-[10px] text-muted-foreground" aria-live="polite">
             Example: <span className="font-medium text-foreground">{example(value)}</span>
           </div>

@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "next dev",
-    "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs && node scripts/postinstall-tesseract.mjs",
+    "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs && node scripts/postinstall-tesseract.mjs && node scripts/postinstall-tfjs.mjs",
     "prebuild": "npm run check:bundle-discipline && npm run check:deploy-runtime",
     "build": "next build",
     "start": "next start",
@@ -24,6 +24,7 @@
     "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
     "@google-cloud/bigquery": "^8.3.1",
     "@hookform/resolvers": "^5.4.0",
+    "@huggingface/hub": "^2.17.8",
     "@huggingface/transformers": "^4.2.0",
     "@isomorphic-git/lightning-fs": "^4.6.2",
     "@monaco-editor/react": "^4.7.0",
@@ -165,6 +166,8 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.5",
     "fake-indexeddb": "^6.2.5",
+    "onnxruntime-node": "1.24.3",
+    "onnxruntime-web": "1.26.0-dev.20260416-b7804b056c",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^4.1.11"

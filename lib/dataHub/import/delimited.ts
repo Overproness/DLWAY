@@ -13,6 +13,8 @@ export interface DelimitedImportOptions {
   encoding?: string;
   /** One or more characters ("," ";" "\t" "|" "||"), or "auto" to find it from the first lines. */
   delimiter?: string;
+  /** Split every line on this regular expression instead of a fixed delimiter (runs of spaces in a report, " - ", ",\s*", "[;|]"). Quotes are ordinary characters then, and a line is a record. */
+  delimiterPattern?: string;
   /** The quote character; null reads quotes as ordinary characters. Default ". */
   quote?: string | null;
   /** How a quote is written inside a quoted field: doubled ("" — the CSV way), after a backslash, or either. Default doubled. */
@@ -146,6 +148,51 @@ interface RawRecord {
 }
 
 /** Splits text into records of fields. A record can span lines when a quoted field holds a line break. */
+/** A regular expression a line is cut at, checked once: an invalid one is named, and a pattern that matches nothing at all (an empty one) is refused. */
+export function splitterOf(pattern: string): RegExp {
+  let re: RegExp;
+  try {
+    re = new RegExp(pattern, "g");
+  } catch (err) {
+    throw new Error(`“${pattern}” is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (re.test("")) throw new Error(`“${pattern}” matches the empty text, so it cannot split a line. Use something that matches the separator itself, such as \\s{2,} or ,\\s*.`);
+  return re;
+}
+
+/** A line cut at every match of the pattern (the matches themselves are not kept, whatever groups they have). */
+export function splitLineOnPattern(line: string, re: RegExp): string[] {
+  const fields: string[] = [];
+  let from = 0;
+  re.lastIndex = 0;
+  for (let m = re.exec(line); m; m = re.exec(line)) {
+    if (m[0] === "") {
+      re.lastIndex++;
+      continue;
+    }
+    fields.push(line.slice(from, m.index));
+    from = m.index + m[0].length;
+  }
+  fields.push(line.slice(from));
+  return fields;
+}
+
+/** Records for a file split on a pattern: one record to a line, blank lines left out. */
+export function splitRecordsOnPattern(text: string, re: RegExp, comment?: string): { records: RawRecord[]; comments: number } {
+  const records: RawRecord[] = [];
+  let comments = 0;
+  text.split("\n").forEach((raw, i) => {
+    const line = raw.replace(/\r$/, "");
+    if (line.trim() === "") return;
+    if (comment && line.startsWith(comment)) {
+      comments++;
+      return;
+    }
+    records.push({ fields: splitLineOnPattern(line, re), line: i + 1 });
+  });
+  return { records, comments };
+}
+
 export function tokenizeRecords(text: string, delimiter: string, quote: string | null, escape: "double" | "backslash" | "both", comment?: string): { records: RawRecord[]; comments: number } {
   const records: RawRecord[] = [];
   let comments = 0;
@@ -306,8 +353,9 @@ export function importDelimited(source: Uint8Array | string, options: DelimitedI
     }
   }
 
-  const delimiter = !options.delimiter || options.delimiter === "auto" ? sniffDelimiter(text, quote) : options.delimiter;
-  const { records: all, comments } = tokenizeRecords(text, delimiter, quote, options.escape ?? "double", options.comment);
+  const pattern = options.delimiterPattern !== undefined && options.delimiterPattern !== "" ? splitterOf(options.delimiterPattern) : null;
+  const delimiter = pattern ? `/${options.delimiterPattern}/` : !options.delimiter || options.delimiter === "auto" ? sniffDelimiter(text, quote) : options.delimiter;
+  const { records: all, comments } = pattern ? splitRecordsOnPattern(text, pattern, options.comment) : tokenizeRecords(text, delimiter, quote, options.escape ?? "double", options.comment);
   let records = all;
 
   // A footer.

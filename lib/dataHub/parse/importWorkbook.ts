@@ -6,6 +6,7 @@ import * as XLSX from "xlsx";
 import { strFromU8, unzipSync } from "fflate";
 import { XMLParser } from "fast-xml-parser";
 import type { CellValue, Column, ColumnType, DataFrame } from "../../ml/preprocessing/types";
+import { readSheetFormats } from "./cellFormats";
 
 export type SheetVisibility = "visible" | "hidden" | "veryHidden";
 
@@ -92,7 +93,12 @@ export interface ReadSheetOptions {
   /** Read formulas as text ("=B2*C2") instead of the values Excel kept. */
   formulas?: boolean;
   /** Add the notes and links of cells as columns ("qty (comment)", "name (link)"). */
-  extras?: { comments?: boolean; hyperlinks?: boolean };
+  extras?: {
+    comments?: boolean;
+    hyperlinks?: boolean;
+    /** Add what the cells look like as columns: the fill colour ("qty (fill)"), the font colour ("qty (font colour)") and "qty (bold)". A column is added only when some cell in it differs from the default. */
+    formats?: boolean;
+  };
   /** Find the table in a sheet with titles above it and notes below it. */
   interpret?: boolean;
 }
@@ -261,7 +267,8 @@ export function readSheet(buffer: ArrayBuffer | Uint8Array, options: ReadSheetOp
 
   // Notes and links, as columns.
   const extraCols: Column[] = [];
-  if (options.extras && (options.extras.comments || options.extras.hyperlinks) && headerSpec !== "none") {
+  if (options.extras && (options.extras.comments || options.extras.hyperlinks || options.extras.formats) && headerSpec !== "none") {
+    const formats = options.extras.formats ? readSheetFormats(bytes, target.sheet) : null;
     const firstDataRow = range.s.r + (Array.isArray(headerSpec) ? Math.max(...headerSpec) : typeof headerSpec === "number" ? headerSpec : 1);
     headers.forEach((h, ci) => {
       const comments: CellValue[] = [];
@@ -273,6 +280,20 @@ export function readSheet(buffer: ArrayBuffer | Uint8Array, options: ReadSheetOp
       }
       if (comments.some((v) => v !== null)) extraCols.push({ name: `${h} (comment)`, type: "string", values: comments });
       if (links.some((v) => v !== null)) extraCols.push({ name: `${h} (link)`, type: "string", values: links });
+      if (formats?.any) {
+        const fills: CellValue[] = [];
+        const fonts: CellValue[] = [];
+        const bold: CellValue[] = [];
+        for (let k = 0; k < body.length; k++) {
+          const look = formats.at(firstDataRow + k, range.s.c + ci);
+          fills.push(look?.fill ?? null);
+          fonts.push(look?.fontColor ?? null);
+          bold.push(look?.bold ? true : null);
+        }
+        if (fills.some((v) => v !== null)) extraCols.push({ name: `${h} (fill)`, type: "string", values: fills });
+        if (fonts.some((v) => v !== null)) extraCols.push({ name: `${h} (font colour)`, type: "string", values: fonts });
+        if (bold.some((v) => v !== null)) extraCols.push({ name: `${h} (bold)`, type: "boolean", values: bold });
+      }
     });
   }
 

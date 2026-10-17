@@ -166,6 +166,33 @@ export const TABLE_FUNCS: Record<string, Fn> = {
     while (take < idx.length && cmp(idx[take - 1], idx[take]) === 0) take++;
     return t.pick(idx.slice(0, take));
   },
+  // SAMPLE(n, table, orderBy, [order], …): n rows spread evenly through the table once it is ordered (ascending unless said otherwise), the first and the last among them.
+  SAMPLE: (it, a, env) => {
+    const n = Math.floor(it.num(a[0], env) ?? 0);
+    const t = it.tbl(a[1], env);
+    const orders: { expr: Node; desc: boolean }[] = [];
+    for (let i = 2; i < a.length; i += 2) {
+      const dir = a[i + 1];
+      const desc = !!dir && dir.t !== "empty" && ((dir.t === "ident" && dir.name.toUpperCase() === "DESC") || (dir.t === "num" && dir.v === 0));
+      orders.push({ expr: a[i], desc });
+    }
+    if (orders.length === 0) throw new DaxError("SAMPLE needs a column or an expression to order the table by: SAMPLE(5, Table, Table[Column]).");
+    const keys: Cell[][] = [];
+    it.forRows(t, env, (e) => {
+      keys.push(orders.map((o) => it.scalar(o.expr, e)));
+    });
+    const idx = Array.from({ length: t.n }, (_, r) => r);
+    idx.sort((p, q) => {
+      for (let k = 0; k < orders.length; k++) {
+        const c = compareCells(keys[p][k], keys[q][k]);
+        if (c) return orders[k].desc ? -c : c;
+      }
+      return p - q;
+    });
+    if (n <= 0) return t.pick([]);
+    if (n >= idx.length) return t.pick(idx);
+    return t.pick(Array.from({ length: n }, (_, i) => idx[n === 1 ? 0 : Math.round((i * (idx.length - 1)) / (n - 1))]));
+  },
   UNION: (it, a, env) => {
     const tables = a.map((n) => it.tbl(n, env));
     const first = tables[0];

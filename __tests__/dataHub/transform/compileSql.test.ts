@@ -219,8 +219,18 @@ describe("compileSteps", () => {
       expect(result.sql).toBe(
         'WITH _numbered AS (SELECT *, row_number() OVER () AS _rn FROM (SELECT * FROM src)) ' +
           'SELECT * EXCLUDE (_rn) FROM _numbered ' +
-          'QUALIFY row_number() OVER (PARTITION BY "a", "b" ORDER BY _rn ASC) = 1',
+          'QUALIFY row_number() OVER (PARTITION BY "a", "b" ORDER BY _rn ASC) = 1 ORDER BY _rn',
       );
+    });
+
+    it("keeps the row with the largest or smallest value of a column, an empty value never winning, and the table's order", () => {
+      const largest = compileSteps([step("deduplicate-rows", { columns: ["id"], keepBy: "largest", orderColumn: "updated" })], "src").sql;
+      expect(largest).toContain('ORDER BY "updated" DESC NULLS LAST, _rn ASC) = 1 ORDER BY _rn');
+      const smallest = compileSteps([step("deduplicate-rows", { columns: ["id"], keepBy: "smallest", orderColumn: ["updated"] })], "src").sql;
+      expect(smallest).toContain('ORDER BY "updated" ASC NULLS LAST, _rn ASC) = 1');
+      // Counting the filled cells needs the table's columns, which the folder does not have: that runs in JavaScript.
+      expect(compileSteps([step("deduplicate-rows", { columns: ["id"], keepBy: "most-filled" })], "src").sql).toBeNull();
+      expect(compileSteps([step("deduplicate-rows", { columns: ["id"], keepBy: "largest" })], "src").sql).toBeNull();
     });
 
     it("keepFirst:false orders by _rn DESC instead", () => {

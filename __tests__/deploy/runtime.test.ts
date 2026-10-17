@@ -7,10 +7,8 @@ import { join } from "node:path";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import * as tf from "@tensorflow/tfjs";
-import { classificationScores } from "@/lib/ml/decodeOutputs";
 import { poolTokens as studioPoolTokens } from "@/lib/ml/encoders";
 import { decodeClassification } from "@/lib/ml/predictions";
-import { tokenizeText } from "@/lib/ml/preprocessing/textPreprocess";
 import { TRANSFORMERS_URL } from "@/lib/deploy/pins";
 import { decodeOutput, softmax } from "@/lib/deploy/runtime/decode";
 import { ENCODER_LIBRARY_URL, fieldNumber, outOfRange, poolTokens, tabularRow, tokenize } from "@/lib/deploy/runtime/prep";
@@ -29,11 +27,9 @@ const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 describe("decoding", () => {
   const classes: SignatureOutput = { kind: "classes", name: "p", labels: ["a", "b", "c"], form: "softmax", topK: 5 };
 
-  it("reads a softmax row as the Studio's playground does", () => {
-    const row = [0.1, 0.7, 0.2];
-    const result = decodeOutput(classes, row);
-    const studio = classificationScores(row, ["a", "b", "c"]);
-    expect(result.kind === "classes" && result.top.map((t) => [t.label, t.score])).toEqual(studio.map((s) => [s.label, s.score]));
+  it("reads a softmax row as classes, most likely first", () => {
+    const result = decodeOutput(classes, [0.1, 0.7, 0.2]);
+    expect(result.kind === "classes" && result.top.map((t) => [t.label, t.score])).toEqual([["b", 0.7], ["c", 0.2], ["a", 0.1]]);
     expect(result.kind === "classes" && result.label).toBe("b");
   });
 
@@ -75,10 +71,21 @@ describe("decoding", () => {
 });
 
 describe("tokenising", () => {
-  it.each(["hello world", "The quick brown fox, 42 times!", "", "ünïcödé wörds only", "a ".repeat(200)])("gives the ids the Studio's tokenizer gives for %j", (text) => {
-    for (const [length, vocab] of [[16, 10000], [64, 500], [4, 2]] as const) {
-      expect(tokenize(text, length, vocab)).toEqual(tokenizeText(text, length, { scheme: "hashing-v1", vocabSize: vocab }));
-    }
+  // The hashing-v1 scheme is fixed: a model trained on its ids is deployed years later, so these ids may never change. Each is a word's hash,
+  // times 31 for every letter, folded into the vocabulary (id 0 is padding).
+  it.each([
+    ["hello world", 6, 10000, [2240, 136, 0, 0, 0, 0]],
+    ["The quick brown fox, 42 times!", 8, 500, [32, 329, 103, 287, 166, 158, 0, 0]],
+    ["", 3, 2, [0, 0, 0]],
+    ["ünïcödé wörds only", 4, 10000, [111, 100, 101, 120]],
+    ["a a a a", 3, 10, [8, 8, 8]],
+  ])("gives the ids it always has for %j", (text, length, vocab, ids) => {
+    expect(tokenize(text, length, vocab)).toEqual(ids);
+  });
+
+  it("cuts a long text to the length and pads a short one with zeros", () => {
+    expect(tokenize("a ".repeat(200), 16, 10000)).toHaveLength(16);
+    expect(tokenize("a", 3, 10000).slice(1)).toEqual([0, 0]);
   });
 });
 
@@ -161,8 +168,12 @@ describe("the committed build of the runtime", () => {
     const latest = JSON.parse(await readFile(join(runtimeDir, "latest.json"), "utf8"));
     expect(latest.sourceHash).toBe(await runtimeSourceHash());
     expect(latest.version).toBe(latest.sourceHash.slice(0, 12));
-    const script = await readFile(join(runtimeDir, latest.version, "dlway-runtime.js"));
-    expect(latest.files).toEqual([{ path: "dlway-runtime.js", size: script.length, hash: "sha256-" + createHash("sha256").update(script).digest("hex") }]);
+    // The script every page loads, the same code as a module, and the widget: each listed with the hash of the file as it is on disk.
+    expect(latest.files.map((f: { path: string }) => f.path)).toEqual(["dlway-runtime.js", "dlway-runtime.mjs", "dlway-widget.js"]);
+    for (const file of latest.files as { path: string; size: number; hash: string }[]) {
+      const bytes = await readFile(join(runtimeDir, latest.version, file.path));
+      expect(file).toEqual({ path: file.path, size: bytes.length, hash: "sha256-" + createHash("sha256").update(bytes).digest("hex") });
+    }
   });
 
   it("can sit inside a page's script element, and puts DLWAY on the page when a browser runs it as a script", async () => {
@@ -171,7 +182,7 @@ describe("the committed build of the runtime", () => {
     expect(script.toLowerCase()).not.toContain("</script");
     const dom = new JSDOM(`<!DOCTYPE html><body><script>${script}</script></body>`, { runScripts: "dangerously" });
     const api = (dom.window as unknown as { DLWAY: Record<string, unknown> }).DLWAY;
-    expect(Object.keys(api).sort()).toEqual(["bytesFromBase64", "decodeOutput", "fetchSource", "load", "loadModel", "memorySource", "mountApp", "readManifest"]);
+    expect(Object.keys(api).sort()).toEqual(["bytesFromBase64", "decodeOutput", "fetchSource", "load", "loadModel", "measureBackends", "memorySource", "mountApp", "readManifest"]);
     expect(api.load).toBeTypeOf("function");
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getTransform } from "@/lib/ml/preprocessing/registry";
 import { inferSchema } from "@/lib/ml/preprocessing/schemaInference";
 import type { DataFrame, PipelineStep, RecipeParameter } from "@/lib/ml/preprocessing/types";
@@ -9,6 +9,7 @@ import { ParamsForm } from "@/components/studio/PrepFlowPanel/ParamsForm";
 import { TRANSFORM_WINDOW_FORMS } from "@/components/studio/PrepFlowPanel/canvas/nodeForms/registry";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { loadDatasetSource } from "@/lib/dataHub/transform/loadDatasetSource";
+import { listSavedRecipes } from "@/lib/dataHub/transform/usedRecipes";
 import { getSecondaryDatasetId, SECOND_TABLE_PREVIEW_ROWS } from "@/lib/dataHub/transform/useTransformSession";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { FieldLabel, Panel, hubSelectClass } from "../ui/hub";
@@ -96,7 +97,8 @@ export function StepInspector({
     if (!previewDf) return undefined;
     return Array.from({ length: Math.min(3, previewDf.rowCount) }, (_, i) => Object.fromEntries(previewDf.columns.map((c) => [c.name, c.values[i] ?? null])));
   }, [previewDf]);
-  const value = useMemo<SchemaContextValue>(() => ({ inputSchema: schema, inputSchemaRight: rightSchema, previewRows }), [schema, rightSchema, previewRows]);
+  const savedRecipes = useCallback(() => (projectId ? listSavedRecipes(projectId) : Promise.resolve([])), [projectId]);
+  const value = useMemo<SchemaContextValue>(() => ({ inputSchema: schema, inputSchemaRight: rightSchema, previewRows, savedRecipes }), [schema, rightSchema, previewRows, savedRecipes]);
 
   if (!step) {
     return <Panel className="px-3.5 py-3 text-xs text-muted-foreground">Select a step on the right to edit it, or add one from the ribbon above.</Panel>;

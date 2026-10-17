@@ -21,6 +21,7 @@ import { AggregationsField } from "./fields/AggregationsField";
 import { NumberListField } from "./fields/NumberListField";
 import { ColumnPairsField } from "./fields/ColumnPairsField";
 import { OrderedColumnsField } from "./fields/OrderedColumnsField";
+import { RecipeField } from "./fields/RecipeField";
 import { LARGE_DATASET_THRESHOLD } from "../../../lib/ml/preprocessing/constants";
 import { fieldControl, shownChoices } from "../../../lib/ml/preprocessing/formFields";
 
@@ -268,15 +269,17 @@ export function ParamsForm({ step, transform, onParamsChange, parameters, parame
             ) : control === "formula" ? (
               <FormulaInput value={String(value ?? "")} onChange={(v) => setParam(key, v)} />
             ) : control === "code" ? (
-              <CodeEditorField value={String(value ?? "")} onChange={(v) => setParam(key, v)} />
+              <CodeEditorField value={String(value ?? "")} onChange={(v) => setParam(key, v)} placeholder={schema.placeholder} />
             ) : control === "aggregations" ? (
-              <AggregationsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} />
+              <AggregationsField value={(value as never) ?? []} onChange={(v) => setParam(key, v)} source={schema.columnSource} />
             ) : control === "number-list" ? (
               <NumberListField value={Array.isArray(value) ? (value as number[]) : undefined} onChange={(v) => setParam(key, v)} />
             ) : control === "column-pairs" ? (
               <ColumnPairsField value={value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, string>) : undefined} onChange={(v) => setParam(key, v)} choices={schema.options} valueLabel={schema.label} />
             ) : control === "ordered-columns" ? (
               <OrderedColumnsField value={Array.isArray(value) ? (value as string[]) : undefined} onChange={(v) => setParam(key, v)} />
+            ) : control === "recipe" ? (
+              <RecipeField value={value && typeof value === "object" ? (value as never) : null} onChange={(v) => setParam(key, v)} />
             ) : control === "suggested-text" ? (
               <SuggestedTextField value={String(value ?? "")} onChange={(v) => setParam(key, v)} suggestions={schema.suggestions ?? []} />
             ) : (

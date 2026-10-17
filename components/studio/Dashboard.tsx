@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from "react";
-import { Download, Copy, X, Plus,Pencil,Link2 } from "lucide-react";
+import { Download, Copy, X, Plus,Pencil,Link2, Eye, Layers, Check, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -29,7 +29,7 @@ import {
 import { buttonVariants } from "@/components/ui/button";
 import { toPng } from "html-to-image";
 import { FieldList } from "./dashboard/FieldList";
-import { ROWS_FIELD, ROWS_FIELD_ID } from "./dashboard/aggFns";
+import { ROWS_FIELD, ROWS_FIELD_ID, defaultAggFor } from "./dashboard/aggFns";
 import { booleanCategoryOrder, booleanWordsOf, isBooleanLikeColumn } from "@/lib/ml/preprocessing/booleanWords";
 import { Shelf } from "./dashboard/Shelf";
 import { MarksPanel } from "./dashboard/MarksPanel";
@@ -49,17 +49,19 @@ import type {
   DashboardFilters,
   DashboardPage,
   FilterCondition,
+  FilterScope,
   CrossFilterState,
   DrillthroughContext,
   DashboardBookmark,
   DashboardStory,
   CalculatedField,
   AggFn,
+  FieldGrouping,
   ShelfRole,
   DashboardParameter,
 } from "./dashboard/types";
-import { DEFAULT_MARKS, createDashboardPage, createFilterId, createShelfState, createCalculatedFieldId, SINGLE_FIELD_SHELVES, createParameterId, createStoryId } from "./dashboard/types";
-import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId, compileMeasures } from "./dashboard/calculatedFields";
+import { DEFAULT_MARKS, applyParameterTemplate, createDashboardPage, createFilterId, createShelfState, createCalculatedFieldId, SINGLE_FIELD_SHELVES, createParameterId, createStoryId } from "./dashboard/types";
+import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId, compileMeasures, evaluateMeasure, parseExpression } from "./dashboard/calculatedFields";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { createMeasureId, defaultFormatFor, isDatasetMeasureFieldId, measureIdOf, measuresAsFields } from "@/lib/formula/datasetMeasures";
 import { checkField, createFieldId, fieldIdOf, fieldsAsCalculated, isDatasetFieldId } from "@/lib/formula/datasetFields";
@@ -73,14 +75,88 @@ import {
 } from "./dashboard/aggregateCursor";
 import { aggregateDatabaseDataset } from "@/components/studio/dashboard/aggregate";
 import { useAccountStore } from "@/lib/account-store";
-import { getDistinctValues, slicerRecords } from "./dashboard/filterEngine";
-import { applyBookmarkToPages, bookmarkOfPage, drillthroughCondition, drillthroughTargets, nextCrossFilter, storyStep, withoutDrillthrough } from "./dashboard/interactions";
-import { computeWidgetChartData as computeChartData, effectiveConditionsFor as effectiveConditionsForWidget } from "./dashboard/chartData";
+import { applyRowFilters, getDistinctValues, slicerRecords } from "./dashboard/filterEngine";
+import type { CalculatedItem } from "./dashboard/calculatedItems";
+import { insertAfter, pagesPerValue, valuesToSplitBy } from "./dashboard/pagesPerValue";
+import { RecommendedPivotsPanel } from "./dashboard/RecommendedPivotsPanel";
+import { InspectPanel } from "./dashboard/InspectPanel";
+import { CommentsPanel } from "./collab/CommentsPanel";
+import { GovernancePopover } from "./governance/GovernancePopover";
+import { AssetWarningsBanner } from "./governance/AssetWarningsBanner";
+import { ViewAsSelect } from "./governance/ViewAsSelect";
+import { StagesPanel } from "./dashboard/StagesPanel";
+import { useViewAs } from "./governance/useViewAs";
+import { maskRecords, rolesOf, seesFull } from "@/lib/governance/masking";
+import { OTHERS_ROLE } from "@/lib/governance/viewAs";
+import { appZip, buildApp, type AppAudience } from "@/lib/export/appBundle";
+import { pinTile, resolvePinnedTiles, unpinTile } from "./dashboard/pinnedTiles";
+import { fieldsInUse } from "./dashboard/usedFields";
+import { batchAggregations, sliceBatchResult, type AggregationRequest } from "./dashboard/queryBatching";
+import { cachedResult, createResultCache, resultKey } from "./dashboard/resultCache";
+import { AppPackager } from "./dashboard/AppPackager";
+import { mayWriteBack } from "./dashboard/writeback";
+import { scorecard as scorecardOf, type Goal } from "./dashboard/goals";
+import { checkIn as checkInOnGoal, loadGoals, saveGoal } from "./dashboard/goalStore";
+import type { ScorecardHost } from "./dashboard/ScorecardTable";
+import { saveWriteback } from "./dashboard/writebackSave";
+import type { WritebackHost } from "./dashboard/WritebackTable";
+import { dashboardPdf, rgbFromRgba, type DashboardPageImage } from "@/lib/export/dashboardPdf";
+import { writePptx } from "@/lib/export/pptx";
+import { crosstabWorkbook, summarizedExport, underlyingExport, visualCsv, visualWorkbook } from "@/lib/export/visualData";
+import { loadComments, commentsAsText } from "@/lib/collab/comments";
+import { personName, recordActivity } from "@/lib/governance/activity";
+import { mergeDashboards, type Resolution } from "@/lib/governance/merge";
+import { getProfile } from "@/lib/account-store";
+import { inspectDashboard, type InspectionIssue } from "./dashboard/inspect";
+import { pivotWidget, recommendPivots, type PivotSuggestion } from "./dashboard/recommendedPivots";
+import { syncSlicerSelections } from "./dashboard/slicerModel";
+import { nextSlide, applyBookmarkToPages, applyBookmarkToParameters, applyParameterActions, isWebAddress, bookmarkOfPage, chartFromPivot, clearSelection, crossFilterEffect, crossFilterValues, drillthroughConditions, linkPivotCharts, unlinkPivotChart, drillthroughTargets, nextCrossFilter, selectionSummary, storyStep, withoutDrillthrough } from "./dashboard/interactions";
+import { SelectionsBar } from "./dashboard/SelectionsBar";
+import { applyPersonalization, applyQueryParameters, applyViewerState, captureViewerState, filtersFromQuery, isViewRemembered, loadViewerState, queryFromView, saveViewerState, setViewRemembered, type ViewerState } from "./dashboard/viewerState";
+import { applyLabel, basisOf, heldView, pendingChanges } from "./dashboard/holdChanges";
+import { ChartArea } from "./dashboard/ChartArea";
+import { withAiSplit } from "./dashboard/aiSplit";
+import { PerformancePanel } from "./dashboard/PerformancePanel";
+import { AutoRefreshBar } from "./dashboard/AutoRefreshBar";
+import { planAdHocCalculation } from "./dashboard/adHocCalc";
+import { effectivePrivacyOf } from "@/lib/governance/assets";
+import { signatureOfRows } from "./dashboard/autoRefresh";
+import { useAutoRefresh } from "./dashboard/useAutoRefresh";
+import { type WorkflowStatus } from "./dashboard/WorkflowButton";
+import { changedControls, runWorkflow } from "@/lib/pipelines/dataApp";
+import { AskPanel } from "./dashboard/qa/AskPanel";
+import type { QaHost } from "./dashboard/qa/QaBox";
+import type { QaOutcome } from "./dashboard/qa/session";
+import { askRecords } from "./dashboard/qa/session";
+import { schemaFromRecords } from "./dashboard/qa/schema";
+import { suggestFieldSynonyms, suggestQuestions } from "./dashboard/qa/suggest";
+import { parseTermDefinition, withTerm } from "./dashboard/qa/terms";
+import { queryToVisual } from "./dashboard/qa/widget";
+import { pageFromDescription } from "./dashboard/qa/page";
+import type { QaSchema, QaTerm } from "./dashboard/qa/types";
+import { explainValue } from "@/lib/assist/insights";
+import { aiOffReason } from "@/lib/ai/switches";
+import { VersionsPanel } from "./dashboard/VersionsPanel";
+import { addVersion, canRedo, canUndo, designOf, emptyHistory, recordEdit, redoEdit, removeVersion, snapshotsToMerge, undoEdit, type DashboardVersion, type DesignHistory, type VersionSnapshot } from "./dashboard/history";
+import { measureLayout, measureTimed, timelineOf, withRenderTimes, type PerfEntry, type PerfEvent } from "./dashboard/perfRecorder";
+import { widgetSql } from "./dashboard/widgetQuery";
+import { isObjectType } from "./dashboard/ObjectWidgets";
+import { WidgetSettings } from "./dashboard/WidgetSettings";
+import { fillMeasureTokens } from "./dashboard/titleText";
+import { ArrangePanel } from "./dashboard/ArrangePanel";
+import { TemplatesPanel } from "./dashboard/TemplatesPanel";
+import { DASHBOARD_TEMPLATES, buildFromTemplate } from "./dashboard/templates";
+import { SelectionPane } from "./dashboard/SelectionPane";
+import { PHONE_WIDTH, alignWidgets, distributeWidgets, flipBooleanParameter, groupMembers, groupWidgets, tileLayout, ungroupWidgets, wrapInContainer, zOrder, moveWidget, phoneLayout, reflowContainers, resolvePageSize, scaleToPage, settleInContainers, shownWidgets, snapToGrid } from "./dashboard/layout";
+import { formatOfSwitchedMeasure, refreshListParameters } from "./dashboard/parameters";
+import { InteractionsPanel } from "./dashboard/InteractionsPanel";
+import { computeWidgetChartData as computeChartData, effectiveConditionsFor as effectiveConditionsForWidget, parameterConstants, resolveWidgetShelvesForParams, tooltipChartData } from "./dashboard/chartData";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { computeResultsForDataset } from "@/lib/pipelines/report/chartResults";
-import { FiltersShelf } from "./dashboard/FiltersShelf";
+import { FiltersShelf, conditionSummary } from "./dashboard/FiltersShelf";
 import { BookmarksPanel } from "./dashboard/BookmarksPanel";
 import { StoryPanel } from "./dashboard/StoryPanel";
-import { loadDashboardDocument, createDashboardSaver, publishDashboardDraft, clearDashboardDraft, DASHBOARD_EXTERNAL, type DashboardDocument } from "@/lib/dashboard-store";
+import { loadDashboardDocument, createDashboardSaver, publishDashboardDraft, clearDashboardDraft, DASHBOARD_ASSET_ID, DASHBOARD_EXTERNAL, type DashboardDocument } from "@/lib/dashboard-store";
 import { getActiveProjectId } from '@/lib/project-store';
 import { PipelineRefreshBanner } from "@/components/studio/dashboard/PipelineRefreshBanner";
 import { D4Notice } from "@/components/studio/dashboard/D4Notice";
@@ -238,6 +314,9 @@ interface DashboardViewProps {
   dataRegistry: DataRegistry;
 }
 
+/** The numbers of the visuals already worked out, kept while the page is open (see dashboard/resultCache.ts). */
+const sharedChartResults = createResultCache<ReturnType<typeof computeChartData>>(300);
+
 export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState('');
   // ── Persistence — restore a previously-saved dashboard for this project, if
@@ -270,22 +349,42 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const [renameTarget, setRenameTarget] = useState<DashboardPage | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [drillthroughTarget, setDrillthroughTarget] = useState<DashboardPage | null>(null);
+  const [splitTarget, setSplitTarget] = useState<DashboardPage | null>(null);
+  const [splitValue, setSplitValue] = useState("");
   const [drillthroughValue, setDrillthroughValue] = useState("");
   const [deletePageTarget, setDeletePageTarget] = useState<DashboardPage | null>(null);
   // Right rail tab — Format (MarksPanel) vs Filters (FiltersShelf), its own
   // dedicated pane instead of a cramped row squeezed under the shelves.
   const [rightPanelTab, setRightPanelTab] = useState<"format" | "filters">("format");
+  // Reading view: what a viewer sees — a locked filter cannot be changed and a hidden one is not listed.
+  const [readingView, setReadingView] = useState(false);
   const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
-  const widgets = activePage.widgets;
+  // a chart made from a pivot table follows that pivot's fields
+  // (a viewer who switched a visual to another chart type sees that one; see viewerState.ts)
+  const [viewerChartTypes, setViewerChartTypes] = useState<Record<string, string>>({});
+  const pivoted = useMemo(
+    () => linkPivotCharts(applyPersonalization(resolvePinnedTiles(activePage.widgets, pages, (source, page) => effectiveConditionsForWidget(source, { page, globalFilters: [], widgets: page.widgets, datasetCache: {} })), viewerChartTypes)),
+    [activePage.widgets, pages, viewerChartTypes],
+  );
   const filters = activePage.filters;
 
   // ── Page canvas: fixed page size, zoom and minimap ───────────────────────────
-  const canvasSize = useMemo(() => withCanvasSize(activePage).canvas, [activePage]);
+  const fixedCanvas = useMemo(() => withCanvasSize(activePage).canvas, [activePage]);
   const [zoomMode, setZoomMode] = useState<ZoomMode>("fit");
   const [showMinimap, setShowMinimap] = useState(false);
   const [viewport, setViewport] = useState<ViewportMetrics>({ scrollLeft: 0, scrollTop: 0, clientWidth: 0, clientHeight: 0, originLeft: CANVAS_PADDING, originTop: CANVAS_PADDING });
   const viewportRef = useRef<HTMLDivElement>(null);
   const pageBoxRef = useRef<HTMLDivElement>(null);
+  // The phone layout shows the visuals marked for the phone, one under another; a page that follows the window is drawn at the size of the window (or of the range), with its visuals scaled with it.
+  const [phoneView, setPhoneView] = useState(false);
+  const phone = useMemo(() => phoneLayout(pivoted), [pivoted]);
+  const followed = useMemo(
+    () => (viewport.clientWidth > 0 ? resolvePageSize(activePage, fixedCanvas, { width: viewport.clientWidth - 2 * CANVAS_PADDING, height: viewport.clientHeight - 2 * CANVAS_PADDING }) : fixedCanvas),
+    [activePage, fixedCanvas, viewport.clientWidth, viewport.clientHeight],
+  );
+  const canvasSize = phoneView ? { width: PHONE_WIDTH, height: phone.height } : followed;
+  const pageScale = useMemo(() => ({ sx: canvasSize.width / fixedCanvas.width, sy: canvasSize.height / fixedCanvas.height }), [canvasSize, fixedCanvas]);
+  const widgets = useMemo(() => (phoneView ? phone.widgets : scaleToPage(pivoted, fixedCanvas, canvasSize)), [phoneView, phone, pivoted, fixedCanvas, canvasSize]);
   const zoom = zoomMode === "fit" ? fitZoom({ width: viewport.clientWidth, height: viewport.clientHeight }, canvasSize) : clampZoom(zoomMode);
   const zoomRef = useRef(zoom);
   // Where to keep the page steady after a zoom: the page point that was under (clientX, clientY).
@@ -387,11 +486,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   const changeCanvasSize = useCallback(
     (requested: CanvasSize) => {
       const size = clampCanvasSize(requested);
-      const { widgets: fitted, moved } = fitWidgetsToCanvas(widgets, size);
+      const { widgets: fitted, moved } = fitWidgetsToCanvas(activePage.widgets, size);
       setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, canvas: size, widgets: fitted } : p)));
       if (moved > 0) toast.info(`${moved} chart${moved === 1 ? " was" : "s were"} moved to fit the smaller page`);
     },
-    [widgets, activePageId],
+    [activePage.widgets, activePageId],
   );
 
   const navigateMinimap = useCallback((pageX: number, pageY: number) => {
@@ -457,6 +556,27 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [activePage.filterConditions, activePageId, setFilterConditionsForPage],
   );
 
+  // A filter changes where it applies: it moves between the page's list and the dashboard's, and takes what the new scope needs.
+  const moveFilterCondition = useCallback(
+    (id: string, scope: FilterScope, patch: Partial<FilterCondition> = {}) => {
+      const found = activePage.filterConditions.find((c) => c.id === id) ?? globalFilters.find((c) => c.id === id);
+      if (!found) return;
+      const moved: FilterCondition = {
+        ...found,
+        ...patch,
+        scope,
+        widgetId: scope === "visual" ? (found.widgetId ?? selectedId ?? undefined) : undefined,
+        widgetIds: scope === "visuals" ? (found.widgetIds?.length ? found.widgetIds : selectedId ? [selectedId] : []) : undefined,
+        datasetId: scope === "dataset" ? (found.datasetId ?? widgets.find((w) => w.id === selectedId)?.datasetId ?? undefined) : undefined,
+      };
+      setFilterConditionsForPage(activePageId, (prev) => prev.filter((c) => c.id !== id));
+      setGlobalFilters((prev) => prev.filter((c) => c.id !== id));
+      if (scope === "all_pages" || scope === "dataset") setGlobalFilters((prev) => [...prev, moved]);
+      else setFilterConditionsForPage(activePageId, (prev) => [...prev, moved]);
+    },
+    [activePage.filterConditions, globalFilters, selectedId, widgets, activePageId, setFilterConditionsForPage],
+  );
+
   const removeFilterCondition = useCallback(
     (id: string) => {
       setFilterConditionsForPage(activePageId, (prev) => prev.filter((c) => c.id !== id));
@@ -483,6 +603,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   // ── Stories (ordered bookmark sequences with captions — see types.ts) ──────
   const [stories, setStories] = useState<DashboardStory[]>([]);
+  const [dashboardVersions, setDashboardVersions] = useState<DashboardVersion[]>([]);
+  // what the question box has been taught (words, other names for fields), kept with the dashboard
+  const [qaTerms, setQaTerms] = useState<QaTerm[]>([]);
+  const [qaSynonyms, setQaSynonyms] = useState<Record<string, string[]>>({});
   const addStory = useCallback((name: string) => {
     setStories((prev) => [...prev, { id: createStoryId(), name, pointBookmarkIds: [] }]);
   }, []);
@@ -510,11 +634,24 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // field ids/names) — a number-range parameter binds to bin size instead, see MarksPanel.
   const listParameters = useMemo(() => parameters.filter((p) => p.kind === "list"), [parameters]);
 
+  // A performance recording: the query time of each visual (measured when it starts) and the render time each frame reports while it is on.
+  const [perfOn, setPerfOn] = useState(false);
+  const [perfEntries, setPerfEntries] = useState<PerfEntry[]>([]);
+  const [perfRenders, setPerfRenders] = useState<Record<string, number>>({});
+  // When each frame reported, and the queries and layout of the recording on its clock (dashboard/perfRecorder.ts)
+  const perfRenderAt = useRef<Record<string, number>>({});
+  const [perfOrigin, setPerfOrigin] = useState(0);
+  const [perfEvents, setPerfEvents] = useState<PerfEvent[]>([]);
+
+  // The small window of a visual shown while a mark of another is pointed at (the tooltip page of the source visual), where the pointer is in the source.
+  const [tooltipPeek, setTooltipPeek] = useState<{ sourceId: string; field: string; value: string; x: number; y: number } | null>(null);
+
   // Floating "Drill through to…" menu, positioned next to the widget that was
   // right-clicked (see the message listener below).
   const [drillthroughMenu, setDrillthroughMenu] = useState<{
     field: string;
     value: string | number;
+    widgetId: string | null;
     x: number;
     y: number;
   } | null>(null);
@@ -527,12 +664,29 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const msg = event.data;
       if (!msg || msg.source !== "dlway-chart") return;
       if (msg.type === "url-action") {
-        if (typeof msg.url === "string" && msg.url) window.open(msg.url, "_blank", "noopener,noreferrer");
+        // only a web address is opened: a chart's code cannot send the page anywhere else
+        if (isWebAddress(msg.url)) window.open(msg.url, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (msg.type === "rendered") {
+        if (msg.widgetId && Number.isFinite(Number(msg.ms))) {
+          perfRenderAt.current[String(msg.widgetId)] = performance.now();
+          setPerfRenders((prev) => ({ ...prev, [String(msg.widgetId)]: Number(msg.ms) }));
+        }
+        return;
+      }
+      if (msg.type === "mark-hover-end") {
+        setTooltipPeek(null);
+        return;
+      }
+      if (msg.type === "mark-hover" && msg.widgetId && msg.field) {
+        setTooltipPeek({ sourceId: String(msg.widgetId), field: String(msg.field), value: String(msg.value ?? ""), x: Number(msg.x) || 0, y: Number(msg.y) || 0 });
         return;
       }
       if (!msg.field) return;
       if (msg.type === "cross-filter") {
-        setCrossFilter(activePageId, nextCrossFilter(activePage.crossFilter, { field: msg.field, value: msg.value, widgetId: msg.widgetId }));
+        setParameters((prev) => applyParameterActions(prev, { field: msg.field, value: msg.value, widgetId: msg.widgetId }));
+        setCrossFilter(activePageId, nextCrossFilter(activePage.crossFilter, { field: msg.field, value: msg.value, widgetId: msg.widgetId, multi: !!msg.multi }, activePage.clearBehavior));
         setDrillthroughMenu(null);
       } else if (msg.type === "drillthrough") {
         const sourceWidget = widgets.find((w) => w.id === msg.widgetId);
@@ -540,31 +694,45 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         setDrillthroughMenu({
           field: msg.field,
           value: msg.value,
+          widgetId: msg.widgetId ?? null,
           x: Math.max(0, sourceWidget.x + sourceWidget.width - 220),
           y: sourceWidget.y + 8,
         });
       } else if (msg.type === "drilldown") {
         if (!msg.widgetId) return;
+        // a row opened under another drills with the names of its ancestors, then its own
+        const path = Array.isArray(msg.path) && msg.path.length > 0 ? msg.path.map(String) : [String(msg.value)];
         setWidgets((prev) =>
-          prev.map((w) => (w.id === msg.widgetId ? { ...w, drillPath: [...(w.drillPath ?? []), String(msg.value)] } : w)),
+          prev.map((w) => (w.id === msg.widgetId ? { ...w, drillPath: [...(w.drillPath ?? []), ...path], expandedRows: undefined } : w)),
         );
+      } else if (msg.type === "expand-row") {
+        if (!msg.widgetId) return;
+        // the matrix sends the keys of the rows that are open once the arrow is pressed
+        let open: unknown;
+        try { open = JSON.parse(String(msg.value)); } catch { return; }
+        if (!Array.isArray(open)) return;
+        const keys = open.map(String);
+        setWidgets((prev) => prev.map((w) => (w.id === msg.widgetId ? { ...w, expandedRows: keys.length > 0 ? keys : undefined } : w)));
       }
     }
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [activePage.crossFilter, activePageId, setCrossFilter, widgets, setWidgets]);
+  }, [activePage.crossFilter, activePage.clearBehavior, activePageId, setCrossFilter, widgets, setWidgets]);
 
   const navigateDrillthrough = useCallback(
     (targetPageId: string) => {
       if (!drillthroughMenu) return;
       const { field, value } = drillthroughMenu;
-      setDrillthroughContext({ field, value, returnPageId: activePageId });
-      setFilterConditionsForPage(targetPageId, (prev) => [...prev, drillthroughCondition(createFilterId(), field, value)]);
+      const target = pages.find((p) => p.id === targetPageId);
+      // the clicked value, and — on a page that keeps filters — what was filtered and selected on this one
+      const added = drillthroughConditions(activePage, target ?? {}, field, value, createFilterId);
+      setDrillthroughContext({ field, value, returnPageId: activePageId, addedConditionIds: added.map((c) => c.id) });
+      setFilterConditionsForPage(targetPageId, (prev) => [...prev, ...added]);
       setActivePageId(targetPageId);
       setSelectedId(null);
       setDrillthroughMenu(null);
     },
-    [drillthroughMenu, activePageId, setFilterConditionsForPage],
+    [drillthroughMenu, activePageId, activePage, pages, setFilterConditionsForPage],
   );
 
   const goBackFromDrillthrough = useCallback(() => {
@@ -575,29 +743,48 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     setDrillthroughContext(null);
   }, [drillthroughContext, activePageId, setFilterConditionsForPage]);
 
-  const handleSlicerSelectionChange = useCallback(
-    (widgetId: string, values: (string | number)[]) => {
-      setWidgets((prev) => prev.map((w) => (w.id === widgetId ? { ...w, sliceSelection: values } : w)));
+  // A slicer changed: it takes the change, and every slicer in its sync group (any page) takes it too.
+  const handleSlicerPatch = useCallback(
+    (widgetId: string, patch: Partial<DashboardWidget>) => {
+      setPages((prev) => {
+        const next = prev.map((p) => (p.id === activePageId ? { ...p, widgets: p.widgets.map((w) => (w.id === widgetId ? { ...w, ...patch } : w)) } : p));
+        const source = next.find((p) => p.id === activePageId)?.widgets.find((w) => w.id === widgetId);
+        return source ? syncSlicerSelections(next, source) : next;
+      });
     },
-    [setWidgets],
+    [activePageId],
+  );
+  const handleSlicerSelectionChange = useCallback(
+    (widgetId: string, values: (string | number)[]) => handleSlicerPatch(widgetId, { sliceSelection: values }),
+    [handleSlicerPatch],
   );
 
+  // The viewer's own bookmarks, and the chart types they switched visuals to, belong to this browser (see viewerState.ts), not to the dashboard.
+  const [personalBookmarks, setPersonalBookmarks] = useState<DashboardBookmark[]>([]);
+  // Whether the filters this viewer sets are kept (in this browser) and put back when the dashboard is opened again.
+  const [rememberView, setRememberView] = useState(false);
+  const allBookmarks = useMemo(() => [...bookmarks, ...personalBookmarks], [bookmarks, personalBookmarks]);
+
   const captureBookmark = useCallback(
-    (name: string) => {
-      const bookmark = bookmarkOfPage(createFilterId(), name, { id: activePageId, widgets, filterConditions: activePage.filterConditions, crossFilter: activePage.crossFilter }, selectedId);
-      setBookmarks((prev) => [...prev, bookmark]);
+    (name: string, options: { group?: string; personal?: boolean } = {}) => {
+      // taken from the page as it is, hidden visuals and all (the derived list leaves out the ones a condition hides, which a bookmark must not forget)
+      const bookmark = bookmarkOfPage(createFilterId(), name, { id: activePageId, widgets: activePage.widgets, filterConditions: activePage.filterConditions, crossFilter: activePage.crossFilter }, selectedId, { parameters, ...options });
+      if (options.personal) setPersonalBookmarks((prev) => [...prev, bookmark]);
+      else setBookmarks((prev) => [...prev, bookmark]);
     },
-    [widgets, activePageId, activePage.filterConditions, activePage.crossFilter, selectedId],
+    [activePage.widgets, activePageId, activePage.filterConditions, activePage.crossFilter, selectedId, parameters],
   );
 
   const applyBookmark = useCallback((b: DashboardBookmark) => {
     setPages((prev) => applyBookmarkToPages(prev, b));
+    setParameters((prev) => applyBookmarkToParameters(prev, b));
     setActivePageId(b.pageId);
     setSelectedId(b.selectedWidgetId);
   }, []);
 
   const deleteBookmark = useCallback((id: string) => {
     setBookmarks((prev) => prev.filter((b) => b.id !== id));
+    setPersonalBookmarks((prev) => prev.filter((b) => b.id !== id));
   }, []);
 
   const updateBookmarkCaption = useCallback((bookmarkId: string, caption: string) => {
@@ -617,6 +804,19 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   );
 
   const playStory = useCallback((storyId: string) => goToStoryStep(storyId, 0), [goToStoryStep]);
+
+  // A slide show plays a story's steps one after another and stops at the end (or goes round).
+  const [slideshow, setSlideshow] = useState<{ storyId: string; seconds: number; loop: boolean } | null>(null);
+  useEffect(() => {
+    if (!slideshow) return;
+    const story = stories.find((s) => s.id === slideshow.storyId);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the story was taken away: the show ends
+    if (!story) { setSlideshow(null); return; }
+    const current = activeStory?.storyId === story.id ? activeStory.stepIndex : 0;
+    const next = nextSlide(story, current, slideshow.loop);
+    const timer = setTimeout(() => { if (next === null) setSlideshow(null); else goToStoryStep(story.id, next); }, slideshow.seconds * 1000);
+    return () => clearTimeout(timer);
+  }, [slideshow, activeStory, stories, goToStoryStep]);
 
   const addPage = useCallback(() => {
     const page = createDashboardPage(`Dashboard ${pages.length + 1}`);
@@ -696,10 +896,12 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     const out: Record<string, ReturnType<typeof defaultFormatFor>> = {};
     for (const w of widgets) {
       const dataset = w.datasetId ? datasets[w.datasetId] : undefined;
-      out[w.id] = defaultFormatFor([...w.shelves.rows, ...w.shelves.columns], dataset, dataset ? versions[dataset.currentVersionId]?.columnFormats : undefined);
+      // a list that swaps the measure gives the format of the item picked (Sales as currency, Margin as a percentage); else the swapped-in measure's own
+      const swapped = resolveWidgetShelvesForParams(w, parameters);
+      out[w.id] = formatOfSwitchedMeasure(w, parameters) ?? defaultFormatFor([...swapped.shelves.rows, ...swapped.shelves.columns], dataset, dataset ? versions[dataset.currentVersionId]?.columnFormats : undefined);
     }
     return out;
-  }, [widgets, datasets, versions]);
+  }, [widgets, datasets, versions, parameters]);
 
   const addCalculatedField = useCallback(
     (datasetId: string, name: string, expression: string, resultType: "measure" | "dimension") => {
@@ -737,12 +939,24 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     /* eslint-disable react-hooks/set-state-in-effect -- restoring client-only
        persisted state post-mount (see the comment above); not something the
        component could compute during its own render without breaking SSR. */
-    setPages(doc.pages);
+    // the viewer's own state goes back on top of the dashboard: their filters (when they asked for that), their bookmarks and the chart types they chose
+    const viewerProject = getActiveProjectId();
+    const remembered = viewerProject ? isViewRemembered(viewerProject) : false;
+    const viewer = viewerProject ? loadViewerState(viewerProject) : null;
+    const restored = applyViewerState(doc.pages, doc.globalFilters ?? [], doc.parameters ?? [], remembered ? viewer : null);
+    setRememberView(remembered);
+    setPersonalBookmarks(viewer?.bookmarks ?? []);
+    setViewerChartTypes(viewer?.chartTypes ?? {});
+    setPages(restored.pages);
     setActivePageId(doc.activePageId && doc.pages.some((p) => p.id === doc.activePageId) ? doc.activePageId : doc.pages[0].id);
-    setGlobalFilters(doc.globalFilters ?? []);
+    setGlobalFilters(restored.globalFilters);
     setBookmarks(doc.bookmarks ?? []);
     setStories(doc.stories ?? []);
-    setParameters(doc.parameters ?? []);
+    setDashboardVersions(doc.versions ?? []);
+    setQaTerms(doc.qaTerms ?? []);
+    setQaSynonyms(doc.qaSynonyms ?? {});
+    designSeen.current = null; // what was loaded is where the history starts, not an edit
+    setParameters(restored.parameters);
     setFieldTypeOverrides(doc.fieldTypeOverrides ?? {});
     setCalculatedFields(doc.calculatedFields ?? []);
     setAcknowledgedNotices(doc.acknowledgedNotices ?? []);
@@ -756,13 +970,134 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       if (detail.projectId !== projectId) return;
       const doc = detail.document;
       setPages(doc.pages.map(withCanvasSize)); setActivePageId(doc.activePageId);
-      setGlobalFilters(doc.globalFilters); setBookmarks(doc.bookmarks); setStories(doc.stories ?? []);
+      setGlobalFilters(doc.globalFilters); setBookmarks(doc.bookmarks); setStories(doc.stories ?? []); setDashboardVersions(doc.versions ?? []);
+      designSeen.current = null;
       setParameters(doc.parameters); setCalculatedFields(doc.calculatedFields); setFieldTypeOverrides(doc.fieldTypeOverrides);
       if (doc.acknowledgedNotices) setAcknowledgedNotices(doc.acknowledgedNotices);
     };
     window.addEventListener(DASHBOARD_EXTERNAL, handle);
     return () => { window.removeEventListener(DASHBOARD_EXTERNAL, handle); clearDashboardDraft(projectId); };
   }, []);
+  // The viewer's state is written to this browser as it changes (after a pause, so a slider is not written at every step).
+  const viewerLoadedRef = useRef(false);
+  useEffect(() => {
+    const project = getActiveProjectId();
+    if (!project) return;
+    // the first pass runs before the dashboard has been loaded: it must not overwrite what is kept with a blank page
+    if (!viewerLoadedRef.current) { viewerLoadedRef.current = true; return; }
+    const timer = setTimeout(() => {
+      setViewRemembered(project, rememberView);
+      const state = rememberView
+        ? captureViewerState(pages, globalFilters, parameters, { chartTypes: viewerChartTypes, bookmarks: personalBookmarks })
+        : { ...captureViewerState([], [], [], { chartTypes: viewerChartTypes, bookmarks: personalBookmarks }) };
+      saveViewerState(project, state);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [pages, globalFilters, parameters, rememberView, viewerChartTypes, personalBookmarks]);
+
+  const copyViewLink = useCallback(() => {
+    const query = queryFromView([...globalFilters, ...activePage.filterConditions.filter((c) => c.scope === "page")], parameters);
+    const link = `${window.location.origin}${window.location.pathname}${query ? `?${query}` : ""}`;
+    void navigator.clipboard?.writeText(link).then(() => toast.success("Link copied"), () => toast.error("The link could not be copied"));
+  }, [globalFilters, activePage.filterConditions, parameters]);
+
+  // Undo and redo of what is built on the canvas (dashboard/history.ts): the design of the pages is watched, and each edit leaves the pages as they were as a step to go back to.
+  const [history, setHistory] = useState<DesignHistory>(emptyHistory);
+  const designSeen = useRef<{ key: string; pages: DashboardPage[]; at: number | null } | null>(null);
+  useEffect(() => {
+    const key = designOf(pages);
+    const seen = designSeen.current;
+    if (!seen) {
+      // eslint-disable-next-line react-hooks/immutability -- a note kept between renders
+      designSeen.current = { key, pages, at: null };
+      return;
+    }
+    if (key === seen.key) {
+      designSeen.current = { ...seen, pages }; // only what a viewer sets by looking changed: not an edit
+      return;
+    }
+    const now = Date.now();
+    setHistory((h) => recordEdit(h, seen.pages, seen.at, now));
+    designSeen.current = { key, pages, at: now };
+  }, [pages]);
+  const undo = useCallback(() => {
+    const step = undoEdit(history, pages);
+    if (!step) return;
+    // eslint-disable-next-line react-hooks/immutability -- a note kept between renders
+    designSeen.current = null;
+    setHistory(step.history);
+    setPages(step.pages);
+    setActivePageId((id) => (step.pages.some((p) => p.id === id) ? id : step.pages[0].id));
+  }, [history, pages]);
+  const redo = useCallback(() => {
+    const step = redoEdit(history, pages);
+    if (!step) return;
+    // eslint-disable-next-line react-hooks/immutability -- a note kept between renders
+    designSeen.current = null;
+    setHistory(step.history);
+    setPages(step.pages);
+    setActivePageId((id) => (step.pages.some((p) => p.id === id) ? id : step.pages[0].id));
+  }, [history, pages]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if (key === "y" || (key === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
+  // named versions: the dashboard as it is now, kept under a name; going back to one keeps the dashboard as it was just before
+  const snapshotNow = useCallback((): VersionSnapshot => ({ pages, activePageId, globalFilters, bookmarks, stories, parameters }), [pages, activePageId, globalFilters, bookmarks, stories, parameters]);
+  const saveVersion = useCallback((name: string) => setDashboardVersions((prev) => addVersion(prev, { id: createFilterId(), name, at: Date.now(), snapshot: snapshotNow() })), [snapshotNow]);
+  const restoreVersion = useCallback(
+    (id: string) => {
+      const version = dashboardVersions.find((v) => v.id === id);
+      if (!version) return;
+      const s = version.snapshot;
+      setDashboardVersions((prev) => addVersion(prev, { id: createFilterId(), name: `Before restoring “${version.name}”`, at: Date.now(), auto: true, snapshot: snapshotNow() }));
+      // eslint-disable-next-line react-hooks/immutability -- a note kept between renders
+      designSeen.current = null;
+      setHistory((h) => ({ past: [...h.past, pages].slice(-100), future: [] }));
+      setPages(s.pages);
+      setActivePageId(s.pages.some((p) => p.id === s.activePageId) ? s.activePageId : s.pages[0].id);
+      setGlobalFilters(s.globalFilters);
+      setBookmarks(s.bookmarks);
+      setStories(s.stories);
+      setParameters(s.parameters);
+    },
+    [dashboardVersions, snapshotNow, pages],
+  );
+
+  // branches: a version that remembers where it started, so it can be merged back: the changes made on either side are kept, and the ones both made differently are asked about
+  const startBranch = useCallback((name: string) => { const snap = snapshotNow(); setDashboardVersions((prev) => addVersion(prev, { id: createFilterId(), name: `Branch: ${name}`, at: Date.now(), snapshot: snap, base: snap, branch: name })); }, [snapshotNow]);
+  const updateBranch = useCallback((id: string) => setDashboardVersions((prev) => prev.map((v) => (v.id === id ? { ...v, snapshot: snapshotNow(), at: Date.now() } : v))), [snapshotNow]);
+  const mergeBranch = useCallback(
+    (id: string, resolutions: Record<string, Resolution>) => {
+      const version = dashboardVersions.find((v) => v.id === id);
+      if (!version?.base) return null;
+      const [base, ours, theirs] = snapshotsToMerge(version.base, snapshotNow(), version.snapshot);
+      const result = mergeDashboards(base, ours, theirs, resolutions);
+      if (result.conflicts.length > 0) return result;
+      const s = result.merged;
+      setDashboardVersions((prev) => addVersion(prev, { id: createFilterId(), name: `Before merging “${version.branch}”`, at: Date.now(), auto: true, snapshot: snapshotNow() }));
+      // eslint-disable-next-line react-hooks/immutability -- a note kept between renders
+      designSeen.current = null;
+      setHistory((h) => ({ past: [...h.past, pages].slice(-100), future: [] }));
+      setPages(s.pages);
+      setGlobalFilters(s.globalFilters);
+      setBookmarks(s.bookmarks);
+      setStories(s.stories);
+      setParameters(s.parameters);
+      setActivePageId((current) => (s.pages.some((p) => p.id === current) ? current : s.pages[0].id));
+      return result;
+    },
+    [dashboardVersions, snapshotNow, pages],
+  );
+
   const skipNextAutosaveRef = useRef(true);
   const saverRef = useRef(createDashboardSaver());
   useEffect(() => {
@@ -781,6 +1116,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         globalFilters,
         bookmarks,
         stories,
+        versions: dashboardVersions,
+        qaTerms,
+        qaSynonyms,
         parameters,
         calculatedFields: ownCalculatedFields,
         fieldTypeOverrides,
@@ -788,7 +1126,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       };
     publishDashboardDraft(projectId, document);
     saverRef.current.schedule(document, projectId);
-  }, [pages, activePageId, globalFilters, bookmarks, stories, parameters, ownCalculatedFields, fieldTypeOverrides, acknowledgedNotices]);
+  }, [pages, activePageId, globalFilters, bookmarks, stories, dashboardVersions, qaTerms, qaSynonyms, parameters, ownCalculatedFields, fieldTypeOverrides, acknowledgedNotices]);
   // Switching project (or leaving the Studio) removes the dashboard before an edit made just now has been
   // saved. Write it then, to the project it was made in, instead of dropping it.
   useEffect(() => {
@@ -797,9 +1135,20 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   }, []);
 
   // ── Multi-dataset cache ──────────────────────────────────────────────────────
-  const [datasetCache, setDatasetCache] = useState<
+  const [rawDatasetCache, setDatasetCache] = useState<
     Record<string, SharedDataset>
   >({});
+  // Looking as a role: the columns a masking rule hides from it are masked in every number and list the dashboard draws, while the data itself is whole.
+  const viewAs = useViewAs(Object.keys(rawDatasetCache));
+  const datasetCache = useMemo(() => {
+    if (!viewAs.hasMasks) return rawDatasetCache;
+    const out: Record<string, SharedDataset> = { ...rawDatasetCache };
+    for (const [id, rules] of Object.entries(viewAs.rules)) {
+      const table = rawDatasetCache[id];
+      if (table) out[id] = { ...table, records: maskRecords(table.records as Record<string, unknown>[], rules, viewAs.role) } as SharedDataset;
+    }
+    return out;
+  }, [rawDatasetCache, viewAs.hasMasks, viewAs.rules, viewAs.role]);
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [errorIds, setErrorIds] = useState<Record<string, string>>({});
   // The order a dataset keeps for the values of a column or field (Low, Medium, High), for the first field on each chart's category axis.
@@ -842,7 +1191,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       return !!loaded && !!current && loaded !== current && !loadingIds.has(id);
     });
     if (staleIds.length > 0) {
-      for (const id of staleIds) delete loadedVersionRef.current[id];
+      for (const id of staleIds) {
+        delete loadedVersionRef.current[id];
+        sharedChartResults.invalidate(id); // the data was refreshed: what was worked out from it goes
+      }
       const staleWidgets = new Set(widgets.filter((w) => w.datasetId && staleIds.includes(w.datasetId)).map((w) => w.id));
       setDatasetCache((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !staleIds.includes(id))));
       setErrorIds((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !staleIds.includes(id))));
@@ -877,6 +1229,62 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     });
   }, [widgets, sources, datasetCache, loadingIds, errorIds]);
 
+  // ── Automatic refresh ─────────────────────────────────────────────────────
+  // Datasets read through a cursor (a database, a large file) can change without this browser being told; a check reads them again and compares a fingerprint of the rows. Datasets that live in the library
+  // already follow their newest version (above), so they have nothing to check.
+  const latestForRefresh = useRef({ widgets, sources });
+  useEffect(() => {
+    latestForRefresh.current = { widgets, sources };
+  });
+  const autoRefresh = useAutoRefresh<SharedDataset>({
+    projectId: getActiveProjectId() ?? null,
+    probe: async () => {
+      const { widgets: ws, sources: ss } = latestForRefresh.current;
+      const ids = [...new Set(ws.map((w) => w.datasetId).filter((id): id is string => !!id))];
+      const out: { id: string; signature: string; data: SharedDataset }[] = [];
+      for (const id of ids) {
+        const source = ss.find((s) => s.id === id);
+        if (!source || source.access !== "cursor") continue;
+        const data = await cursorToShared(source);
+        out.push({ id, signature: signatureOfRows(data.headers, data.rows), data });
+      }
+      return out;
+    },
+    apply: (changed) => {
+      const ids = new Set(changed.map((c) => c.id));
+      for (const { id } of changed) sharedChartResults.invalidate(id);
+      setDatasetCache((prev) => ({ ...prev, ...Object.fromEntries(changed.map((c) => [c.id, c.data])) }));
+      const touched = new Set(latestForRefresh.current.widgets.filter((w) => w.datasetId && ids.has(w.datasetId)).map((w) => w.id));
+      setAggregateCache((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !touched.has(key.split(":")[0]))));
+    },
+  });
+  const seedRefresh = autoRefresh.seed;
+  useEffect(() => {
+    const known: Record<string, string> = {};
+    for (const [id, ds] of Object.entries(datasetCache)) if (sources.find((s) => s.id === id)?.access === "cursor") known[id] = signatureOfRows(ds.headers, ds.rows);
+    seedRefresh(known);
+  }, [datasetCache, sources, seedRefresh]);
+
+  // A list parameter taken from a field follows the data: its values are refreshed when the dataset is loaded or changes.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the values follow the data once it is loaded
+    setParameters((prev) => refreshListParameters(prev, (id) => datasetCache[id]?.records as Record<string, unknown>[] | undefined));
+  }, [datasetCache]);
+
+  // A link can carry filters and parameter values (?Region=East&param.Discount=0.1): they are applied once, when the data is loaded and the fields are known.
+  const linkAppliedRef = useRef(false);
+  useEffect(() => {
+    if (linkAppliedRef.current || typeof window === "undefined" || !window.location.search) return;
+    const headers = [...new Set(Object.values(datasetCache).flatMap((d) => d.headers))];
+    if (headers.length === 0) return;
+    linkAppliedRef.current = true;
+    const { conditions, parameters: named } = filtersFromQuery(window.location.search, headers, createFilterId);
+    /* eslint-disable react-hooks/set-state-in-effect -- the link is applied once, when the data is there */
+    if (conditions.length > 0) setGlobalFilters((prev) => [...prev, ...conditions]);
+    if (Object.keys(named).length > 0) setParameters((prev) => applyQueryParameters(prev, named));
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [datasetCache]);
+
   // Database API wrapper (same as DataHub)
   const getValidToken = useAccountStore((state) => state.getValidToken);
   const databaseApi = useCallback(
@@ -901,6 +1309,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   // Aggregate cursor or database sources when shelves are configured
   useEffect(() => {
+    // Visuals that group the same table by the same field are asked for together (dashboard/queryBatching.ts): one question with every measure, each visual cut its own columns from the answer.
+    const wanted: (AggregationRequest & { isDb: boolean })[] = [];
     widgets.forEach((widget) => {
       const source = sources.find(
         (s) => s.id === widget.datasetId,
@@ -934,45 +1344,36 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
       if (aggregateCache[cacheKey] || aggregating.has(cacheKey)) return;
 
-      setAggregating((prev) => new Set(prev).add(cacheKey));
-
-      const runAggregation = isDbSource
-        ? aggregateDatabaseDataset(
-            source.connectionId!,
-            source.tableRef!,
-            groupByField,
-            measureFields,
-            databaseApi,
-          )
-        : isCursorSource
-          ? aggregateCursorDataset(
-              source as CursorDataSource, // safe because we checked isCursorSource
-              groupByField,
-              measureFields,
-              undefined,
-              undefined,
-            )
-          : Promise.reject(new Error("Unexpected source type for aggregation"));
-
+      wanted.push({ key: cacheKey, sourceId: source.id, groupBy: groupByField, measures: measureFields, isDb: !!isDbSource });
+    });
+    for (const batch of batchAggregations(wanted)) {
+      const source = sources.find((s) => s.id === batch.sourceId);
+      if (!source) continue;
+      const isDb = wanted.find((w) => w.sourceId === batch.sourceId)?.isDb ?? false;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- noted as the batch is sent
+      setAggregating((prev) => new Set([...prev, ...batch.keys]));
+      const runAggregation = isDb
+        ? aggregateDatabaseDataset(source.connectionId!, source.tableRef!, batch.groupBy, batch.measures, databaseApi)
+        : aggregateCursorDataset(source as CursorDataSource, batch.groupBy, batch.measures, undefined, undefined);
       runAggregation
         .then((result) =>
-          setAggregateCache((prev) => ({ ...prev, [cacheKey]: result })),
+          setAggregateCache((prev) => ({
+            ...prev,
+            ...Object.fromEntries(batch.keys.map((key) => [key, sliceBatchResult(result, wanted.find((w) => w.key === key)!.measures)])),
+          })),
         )
         .catch((err) => {
-          console.error("[Dashboard] aggregation failed:", cacheKey, err);
-          setErrorIds((prev) => ({
-            ...prev,
-            [cacheKey]: err instanceof Error ? err.message : String(err),
-          }));
+          console.error("[Dashboard] aggregation failed:", batch.keys, err);
+          setErrorIds((prev) => ({ ...prev, ...Object.fromEntries(batch.keys.map((key) => [key, err instanceof Error ? err.message : String(err)])) }));
         })
         .finally(() =>
           setAggregating((prev) => {
             const n = new Set(prev);
-            n.delete(cacheKey);
+            for (const key of batch.keys) n.delete(key);
             return n;
           }),
         );
-    });
+    }
   }, [widgets, sources, aggregateCache, aggregating, databaseApi, calculatedFields]);
 
   // ── Selected widget & its dataset ───────────────────────────────────────────
@@ -986,11 +1387,13 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // any other numeric-but-categorical column still lands as a measure by
   // default — users can flip either way via fieldTypeOverrides (FieldList's
   // convert button).
-  const { activeDimensions, activeMeasures } = useMemo(() => {
-    if (!selectedDataset || !selectedWidget?.datasetId)
-      return { activeDimensions: [] as Field[], activeMeasures: [] as Field[] };
-    const datasetId = selectedWidget.datasetId;
-    const dims: Field[] = [];
+  // The dimensions and measures a dataset offers: each column is a measure when it holds numbers (unless told otherwise) and a dimension when not, with the calculated fields of the dataset.
+  const fieldsFor = useCallback(
+    (datasetId: string | null): { activeDimensions: Field[]; activeMeasures: Field[] } => {
+      const dataset = datasetId ? datasetCache[datasetId] : null;
+      if (!dataset || !datasetId) return { activeDimensions: [] as Field[], activeMeasures: [] as Field[] };
+      const selectedDataset = dataset;
+      const dims: Field[] = [];
     const meas: Field[] = [];
     selectedDataset.headers.forEach((h) => {
       const override = fieldTypeOverrides[`${datasetId}:${h}`];
@@ -1013,7 +1416,183 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     });
     // "Number of rows" is always offered as a value, first, as in Power BI's "Count of <table>".
     return { activeDimensions: dims, activeMeasures: [ROWS_FIELD, ...meas] };
-  }, [selectedDataset, selectedWidget?.datasetId, fieldTypeOverrides, calculatedFields]);
+    },
+    [datasetCache, fieldTypeOverrides, calculatedFields],
+  );
+  const { activeDimensions, activeMeasures } = useMemo(() => fieldsFor(selectedWidget?.datasetId ?? null), [fieldsFor, selectedWidget?.datasetId]);
+
+  // ── Asking the data in words (dashboard/qa): the schema of a dataset's fields, the box that reads a question against it, and what it does with an answer.
+  const qaCache = useMemo(() => new Map<string, { schema: QaSchema; records: Record<string, unknown>[] }>(), [datasetCache, fieldsFor, qaTerms, qaSynonyms, sources]); // eslint-disable-line react-hooks/exhaustive-deps -- a new cache whenever what the schema is made of changes
+  const qaSchemaFor = useCallback(
+    (datasetId: string | null) => {
+      if (!datasetId) return null;
+      const hit = qaCache.get(datasetId);
+      if (hit) return hit;
+      const dataset = datasetCache[datasetId];
+      if (!dataset) return null;
+      const { activeDimensions: dims, activeMeasures: meas } = fieldsFor(datasetId);
+      const fields = [...dims, ...meas].filter((f) => !f.calc && f.id !== ROWS_FIELD_ID).map((f) => ({ id: f.id, name: f.name, type: f.type, agg: f.agg }));
+      const name = sources.find((s) => s.id === datasetId)?.name ?? "data";
+      const schema = schemaFromRecords(dataset.records as Record<string, unknown>[], fields, { datasetId, tableName: name.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "data", synonyms: qaSynonyms, terms: qaTerms });
+      const entry = { schema, records: dataset.records as Record<string, unknown>[] };
+      // eslint-disable-next-line react-hooks/immutability -- the cache is a map that is filled as schemas are made
+      qaCache.set(datasetId, entry);
+      return entry;
+    },
+    [qaCache, datasetCache, fieldsFor, sources, qaSynonyms, qaTerms],
+  );
+  const addQaVisual = useCallback(
+    (outcome: QaOutcome, schema: QaSchema, datasetId: string) => {
+      if (!outcome.query) return;
+      const bottom = Math.max(0, ...activePage.widgets.map((w) => w.y + w.height));
+      const visual = queryToVisual(outcome.query, schema, { datasetId, makeId: () => crypto.randomUUID(), at: { x: 20, y: bottom + 16 } });
+      setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, widgets: [...p.widgets, ...visual.widgets], filterConditions: [...p.filterConditions, ...visual.conditions] } : p)));
+      toast.success("Added to the page");
+    },
+    [activePage.widgets, activePageId],
+  );
+  const buildQaPage = useCallback((description: string, schema: QaSchema, datasetId: string) => {
+    const built = pageFromDescription(description, schema, { datasetId, makeId: () => crypto.randomUUID(), now: new Date() });
+    if (!built) {
+      toast.error("There is no number in this data to build a page on");
+      return;
+    }
+    setPages((prev) => [...prev, built.page]);
+    setActivePageId(built.page.id);
+    toast.success(`Built the page “${built.page.name}”`);
+  }, []);
+  const qaHostFor = useCallback(
+    (datasetId: string | null): QaHost => {
+      const off = aiOffReason("assist", getActiveProjectId());
+      const entry = qaSchemaFor(datasetId);
+      if (!entry || !datasetId) return { ask: () => null, suggestions: [], disabledReason: off ?? "Load a dataset to ask it questions." };
+      const { schema, records } = entry;
+      return {
+        ask: (q) => askRecords(q, schema, records, { now: new Date() }),
+        suggestions: suggestQuestions(schema),
+        disabledReason: off,
+        onAddVisual: (outcome) => addQaVisual(outcome, schema, datasetId),
+        onBuildPage: (description) => buildQaPage(description, schema, datasetId),
+        onTeach: (phrase, meaning) => {
+          const result = parseTermDefinition(phrase, meaning, schema);
+          if (!result.ok) return result.reason;
+          setQaTerms((prev) => withTerm(prev, result.term));
+          return null;
+        },
+        synonymOffers: suggestFieldSynonyms(schema),
+        onAddSynonym: (id, synonym) => setQaSynonyms((prev) => ({ ...prev, [id]: [...new Set([...(prev[id] ?? []), synonym])] })),
+        fieldNames: Object.fromEntries(schema.fields.map((f) => [f.id, f.name])),
+      };
+    },
+    [qaSchemaFor, addQaVisual, buildQaPage],
+  );
+  // A write-back table: the rows of its dataset with the editable columns as boxes; Save writes a new version of the dataset.
+  const writebackHostFor = useCallback(
+    (widget: DashboardWidget): WritebackHost | null => {
+      const datasetId = widget.datasetId;
+      const projectId = getActiveProjectId();
+      const table = datasetId ? datasetCache[datasetId] : undefined;
+      const source = sources.find((s) => s.id === datasetId);
+      if (!datasetId || !table || !projectId || !source?.versionId) return null;
+      const m = widget.marks;
+      const keys = m.writebackKeys ?? [];
+      const config = { keyColumns: keys, editableColumns: m.writebackColumns ?? [], allowNewRows: m.writebackNewRows, editors: m.writebackEditors };
+      const person = personName();
+      const roles = viewAs.role ? [viewAs.role] : [];
+      const hidden = new Set((viewAs.rules[datasetId] ?? []).filter((r) => !seesFull(r, viewAs.role)).map((r) => r.column));
+      let disabledReason: string | undefined;
+      if (!mayWriteBack(config, person, roles)) disabledReason = "You are not on the list of people who can save changes here.";
+      else if (keys.some((k) => hidden.has(k))) disabledReason = "A key column is hidden from this role, so the rows can't be told apart.";
+      return {
+        columns: table.headers.map((name) => ({ name, key: keys.includes(name), editable: config.editableColumns.includes(name) && !keys.includes(name) && !hidden.has(name) })),
+        rows: table.records as WritebackHost["rows"],
+        allowNewRows: !!m.writebackNewRows,
+        disabledReason,
+        save: async (edits, newRows) => {
+          const result = await saveWriteback({ projectId, datasetId, baseVersionId: source.versionId!, config, edits, newRows, person, roles, datasetName: source.name });
+          if (result.ok) toast.success(result.message);
+          else toast.error(result.message);
+          return { ok: result.ok, message: result.message };
+        },
+      };
+    },
+    [datasetCache, sources, viewAs.role, viewAs.rules],
+  );
+  // The fields of the selected visual's dataset that nothing in the dashboard uses
+  const unusedFieldIds = useMemo(() => {
+    const datasetId = selectedWidget?.datasetId;
+    if (!datasetId) return undefined;
+    const used = fieldsInUse(pages, globalFilters, calculatedFields, parameters).get(datasetId) ?? new Set<string>();
+    return new Set([...activeDimensions, ...activeMeasures].filter((f) => !f.calc && f.id !== ROWS_FIELD_ID && !used.has(f.id)).map((f) => f.id));
+  }, [pages, globalFilters, calculatedFields, parameters, selectedWidget?.datasetId, activeDimensions, activeMeasures]);
+  // A scorecard: the goals of the project with their values, from check-ins or from the data
+  const [goals, setGoals] = useState<Goal[]>([]);
+  useEffect(() => {
+    const projectId = getActiveProjectId();
+    if (projectId) void loadGoals(projectId).then(setGoals);
+  }, []);
+  const scorecardHostFor = useCallback(
+    (widget: DashboardWidget): ScorecardHost | null => {
+      const projectId = getActiveProjectId();
+      if (!projectId) return null;
+      const table = widget.datasetId ? datasetCache[widget.datasetId] : undefined;
+      const reload = async () => setGoals(await loadGoals(projectId));
+      return {
+        rows: scorecardOf(goals, { now: Date.now(), records: (id) => datasetCache[id]?.records as Record<string, unknown>[] | undefined }),
+        fields: table?.headers ?? [],
+        datasetId: widget.datasetId ?? undefined,
+        checkIn: async (goalId, input) => {
+          const result = await checkInOnGoal(projectId, goalId, input);
+          if (result.ok) await reload();
+          return { ok: result.ok, message: result.ok ? "Checked in." : result.message };
+        },
+        addGoal: async (draft) => {
+          const result = await saveGoal(projectId, draft);
+          if (result.ok) await reload();
+          return { ok: result.ok, message: result.ok ? `Added “${result.goal.name}”.` : result.message };
+        },
+      };
+    },
+    [goals, datasetCache],
+  );
+  // "Why is this high?": the drivers of the value of a mark, for the visual's first number (a menu command on a mark)
+  const [explanation, setExplanation] = useState<string | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the explanation belongs to the menu it was asked in
+    if (!drillthroughMenu) setExplanation(null);
+  }, [drillthroughMenu]);
+  const explainMark = useCallback(
+    (widgetId: string | null, field: string, value: string | number) => {
+      const off = aiOffReason("assist", getActiveProjectId());
+      if (off) return setExplanation(off);
+      const widget = widgets.find((w) => w.id === widgetId);
+      const measure = widget?.shelves.rows.find((f) => f.type === "measure" && f.id !== ROWS_FIELD_ID);
+      const entry = qaSchemaFor(widget?.datasetId ?? null);
+      if (!widget || !measure || !entry) return setExplanation("There is no number in this visual to explain.");
+      const fields = entry.schema.fields.map((f) => ({ id: f.id, name: f.name, kind: f.kind, grain: f.grain }));
+      const out = explainValue(entry.records, fields, { measure: measure.id, field, value: String(value) });
+      setExplanation(out ? out.text : "Nothing in the data to explain that with.");
+    },
+    [widgets, qaSchemaFor],
+  );
+
+  // A new page built from a template, with the dimensions and numbers of the dataset in use.
+  const addPageFromTemplate = useCallback(
+    (templateId: string) => {
+      const datasetId = dataRegistry.activeId;
+      const { activeDimensions: dims, activeMeasures: meas } = fieldsFor(datasetId);
+      const template = DASHBOARD_TEMPLATES.find((t) => t.id === templateId);
+      if (!template) return;
+      const page = createDashboardPage(template.label);
+      const size = page.canvas ?? fixedCanvas;
+      page.widgets = buildFromTemplate(templateId, dims, meas, size, { id: datasetId, name: sources.find((s) => s.id === datasetId)?.name ?? "Dashboard" }, () => crypto.randomUUID());
+      setPages((prev) => [...prev, page]);
+      setActivePageId(page.id);
+      setSelectedId(null);
+    },
+    [dataRegistry.activeId, fieldsFor, fixedCanvas, sources],
+  );
+
 
   // Selected dataset's records with calculated-field columns injected — used
   // by the Filters well's value pickers and the calc-field editor's live
@@ -1072,6 +1651,82 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       setSelectedId(newWidget.id);
     },
     [dataRegistry.activeId, setWidgets, canvasSize.width, canvasSize.height],
+  );
+
+  // A chart made from a pivot table: the same fields, placed beside it, following it as its fields change.
+  // A button that flips a true/false parameter: what depends on it (a container's condition) shows or hides.
+  const toggleParameter = useCallback((parameterId: string) => {
+    setParameters((prev) => prev.map((p) => (p.id === parameterId ? flipBooleanParameter(p) : p)));
+  }, []);
+
+  // The automatic refresh bar counts "checked 3 minutes ago" from a clock that ticks, not from the moment of each draw.
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // A button that runs a workflow: the controls of the dashboard give the pipeline's parameters, a file the viewer picked goes in as a dataset, and the dashboard's data is brought in again once the run has finished
+  // (lib/pipelines/dataApp.ts). A button set to run when a control changes runs again after a short pause, so dragging a slider does not start a run for every value it passes.
+  const [workflowStatus, setWorkflowStatus] = useState<Record<string, WorkflowStatus>>({});
+  const workflowFiles = useRef<Record<string, Record<string, File | undefined>>>({});
+  const controlsNow = useRef(parameters);
+  const refreshNowRef = useRef(autoRefresh.refreshNow);
+  useEffect(() => {
+    controlsNow.current = parameters;
+    refreshNowRef.current = autoRefresh.refreshNow;
+  });
+  const runWorkflowButton = useCallback(async (widget: DashboardWidget, files: Record<string, File | undefined> = {}, because?: string) => {
+    const binding = widget.marks.buttonWorkflow;
+    const projectId = getActiveProjectId();
+    if (!binding || !projectId) return;
+    workflowFiles.current[widget.id] = files;
+    const say = (state: WorkflowStatus["state"], text: string) => setWorkflowStatus((s) => ({ ...s, [widget.id]: { state, text } }));
+    say("running", "Starting…");
+    const outcome = await runWorkflow({ projectId, binding, controls: controlsNow.current, files, because, onStatus: (text) => say("running", text) });
+    if (outcome.ok) {
+      say("done", outcome.message);
+      if (binding.refreshAfter !== false) refreshNowRef.current();
+    } else say("failed", outcome.problems[0]);
+  }, []);
+  const lastControls = useRef(parameters);
+  useEffect(() => {
+    const before = lastControls.current;
+    lastControls.current = parameters;
+    if (before === parameters) return;
+    const timers = widgets.flatMap((w) => {
+      const binding = w.marks.buttonWorkflow;
+      if (w.chartType !== "button" || w.marks.buttonAction !== "workflow" || !binding?.runWhenChanged || changedControls(binding, before, parameters).length === 0) return [];
+      const files = workflowFiles.current[w.id] ?? {};
+      if ((binding.uploads ?? []).some((u) => !files[u.parameter])) return [];
+      return [setTimeout(() => void runWorkflowButton(w, files, "a control changed"), 600)];
+    });
+    return () => timers.forEach(clearTimeout);
+  }, [parameters, widgets, runWorkflowButton]);
+
+  const createPivotChart = useCallback(
+    (matrixId: string) => {
+      setWidgets((prev) => {
+        const matrix = prev.find((w) => w.id === matrixId && w.chartType === "matrix");
+        return matrix ? [...prev, chartFromPivot(matrix, crypto.randomUUID())] : prev;
+      });
+    },
+    [setWidgets],
+  );
+  const unlinkPivot = useCallback((chartId: string) => setWidgets((prev) => unlinkPivotChart(prev, chartId)), [setWidgets]);
+  // The shared dashboard: tiles pinned from the other pages, which follow their sources
+  const pinToShared = useCallback(
+    (widgetId: string) => {
+      const result = pinTile(pages, { pageId: activePageId, widgetId }, { tile: crypto.randomUUID(), page: crypto.randomUUID() });
+      if (!result.ok) { toast.error(result.message); return; }
+      setPages(result.pages);
+      toast.success(result.message);
+    },
+    [pages, activePageId],
+  );
+  const unpinSharedTile = useCallback(
+    (tileId: string) => setPages((prev) => prev.map((p) => (p.id === activePageId ? unpinTile(p, pivoted, tileId, () => crypto.randomUUID()) : p))),
+    [activePageId, pivoted],
   );
 
   const removeWidget = useCallback(
@@ -1147,6 +1802,21 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [selectedId, updateWidget],
   );
 
+  // A calculation typed on a shelf becomes a calculated field of the visual's dataset and goes into the well at once (dashboard/adHocCalc.ts).
+  const handleShelfCalculation = (shelf: ShelfRole, text: string): string | null => {
+    const datasetId = selectedWidget?.datasetId;
+    if (!datasetId) return "Pick a dataset for this visual first.";
+    const { activeDimensions: dims, activeMeasures: meas } = fieldsFor(datasetId);
+    const slot = getShelfSlots(selectedWidget?.chartType).find((s) => s.role === shelf);
+    const plan = planAdHocCalculation(text, { datasetId, sampleRows: (datasetCache[datasetId]?.records ?? []).slice(0, 50) as Record<string, unknown>[], existing: ownCalculatedFields, fieldNames: [...dims, ...meas].map((f) => f.name), acceptType: slot?.acceptType });
+    if (!plan.ok) return plan.error;
+    if (plan.created) setCalculatedFields((prev) => [...prev, plan.created!]);
+    // a category on a value shelf is counted, as for any field dropped there
+    const field = slot?.acceptType === "measure" && plan.field.type === "dimension" ? { ...plan.field, type: "measure" as const, agg: defaultAggFor(plan.field) } : plan.field;
+    handleShelfDrop(shelf, field);
+    return null;
+  };
+
   const handleShelfRemove = useCallback(
     (shelf: ShelfRole, fieldId: string) => {
       if (!selectedId) return;
@@ -1181,6 +1851,96 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       });
     },
     [selectedId, updateWidget],
+  );
+
+  // Show report filter pages: a copy of the page for each value of a field, each filtered to its value.
+  const splitPageByValue = useCallback((id: string, field: string) => {
+    const src = pages.find((p) => p.id === id);
+    if (!src) return;
+    const datasetIds = [...new Set(src.widgets.map((w) => w.datasetId).filter(Boolean))] as string[];
+    const records = datasetIds.flatMap((d) => (datasetCache[d]?.records ?? []) as Record<string, unknown>[]);
+    const { values, total } = valuesToSplitBy(records, field);
+    if (values.length === 0) {
+      toast.error(`No values of ${field} to split the dashboard by`);
+      return;
+    }
+    const added = pagesPerValue(src, field, values);
+    setPages((prev) => insertAfter(prev, id, added));
+    setActivePageId(added[0].id);
+    setSelectedId(null);
+    toast.success(`Made ${added.length} dashboards, one for each ${field}${total > values.length ? ` (the first ${values.length} of ${total})` : ""}`);
+  }, [pages, datasetCache]);
+
+  // Recommended pivots: a few over the data in use, each added to the page as a matrix with its fields in place.
+  const suggestPivots = useCallback((): PivotSuggestion[] => {
+    const datasetId = dataRegistry.activeId;
+    const dataset = datasetId ? datasetCache[datasetId] : null;
+    if (!datasetId || !dataset) return [];
+    const { activeDimensions: dims, activeMeasures: meas } = fieldsFor(datasetId);
+    const fields = [...dims, ...meas].filter((f) => !f.calc && f.id !== ROWS_FIELD_ID).map((f) => ({ id: f.id, name: f.name, type: f.type, agg: f.agg }));
+    return recommendPivots(dataset.records as Record<string, unknown>[], fields);
+  }, [dataRegistry.activeId, datasetCache, fieldsFor]);
+  const addRecommendedPivot = useCallback(
+    (s: PivotSuggestion) => {
+      const datasetId = dataRegistry.activeId;
+      if (!datasetId) return;
+      const { activeDimensions: dims, activeMeasures: meas } = fieldsFor(datasetId);
+      const fields = [...dims, ...meas].map((f) => ({ id: f.id, name: f.name, type: f.type, agg: f.agg }));
+      const bottom = Math.max(0, ...activePage.widgets.map((w) => w.y + w.height));
+      const widget = pivotWidget(s, fields, { id: crypto.randomUUID(), datasetId, x: 20, y: bottom + 16 });
+      setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, widgets: [...p.widgets, widget] } : p)));
+      setSelectedId(widget.id);
+      toast.success("Added the pivot to the page");
+    },
+    [dataRegistry.activeId, fieldsFor, activePage.widgets, activePageId],
+  );
+
+  // Inspect document: what the dashboard holds that its author may not see, and what makes it hard to use without sight.
+  const inspectThisDashboard = useCallback(
+    () =>
+      inspectDashboard({
+        pages,
+        globalFilters,
+        bookmarks,
+        parameters,
+        calculatedFields,
+        datasets: sources.filter((s) => s.access === "inline" || s.access === "cursor").map((s) => ({ id: s.id, name: s.name, headers: datasetCache[s.id]?.headers ?? s.headers })),
+      }),
+    [pages, globalFilters, bookmarks, parameters, calculatedFields, sources, datasetCache],
+  );
+  const goToIssue = useCallback((issue: InspectionIssue) => {
+    if (issue.pageId) setActivePageId(issue.pageId);
+    setSelectedId(issue.widgetId ?? null);
+  }, []);
+
+  // Groups a dimension's values (dates by a part, numbers into bins, items by hand); undefined puts the field's own values back.
+  const handleShelfGroupingChange = useCallback(
+    (fieldId: string, grouping: FieldGrouping | undefined) => {
+      if (!selectedId) return;
+      updateWidget(selectedId, (w) => {
+        const apply = (fields: Field[]) => fields.map((f) => (f.id === fieldId ? { ...f, grouping } : f));
+        return { ...w, shelves: { ...w.shelves, columns: apply(w.shelves.columns), color: apply(w.shelves.color) } };
+      });
+    },
+    [selectedId, updateWidget],
+  );
+  const handleShelfItemsChange = useCallback(
+    (fieldId: string, calculatedItems: CalculatedItem[] | undefined) => {
+      if (!selectedId) return;
+      updateWidget(selectedId, (w) => {
+        const apply = (fields: Field[]) => fields.map((f) => (f.id === fieldId ? { ...f, calculatedItems } : f));
+        return { ...w, shelves: { ...w.shelves, columns: apply(w.shelves.columns), color: apply(w.shelves.color) } };
+      });
+    },
+    [selectedId, updateWidget],
+  );
+  // The values a field holds in the selected visual's table, commonest first: the items a group is picked from.
+  const shelfValuesOf = useCallback(
+    (fieldId: string): (string | number)[] => {
+      const records = selectedWidget?.datasetId ? datasetCache[selectedWidget.datasetId]?.records : undefined;
+      return records ? getDistinctValues(records as Record<string, unknown>[], fieldId, 200) : [];
+    },
+    [selectedWidget, datasetCache],
   );
 
   // Sets how a value field's numbers are written. Scans every shelf, as the two handlers around it do.
@@ -1256,30 +2016,113 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     [selectedId, updateWidget],
   );
 
+  // Dropped on the page: the place is the page's own (a page that follows the window is scaled, so it is scaled back), on the grid when there is one; a group and the visuals of a
+  // container go with it, and a visual dropped on a container joins it (or leaves the one it was in).
   const updateWidgetPosition = useCallback(
     (id: string, pos: { x: number; y: number }) => {
-      updateWidget(id, (w) => ({ ...w, x: pos.x, y: pos.y }));
+      if (phoneView) return;
+      setWidgets((prev) => {
+        const w = prev.find((x) => x.id === id);
+        if (!w) return prev;
+        const own = { x: Math.round(pos.x / pageScale.sx), y: Math.round(pos.y / pageScale.sy) };
+        const snapped = activePage.snapGrid ? snapToGrid({ ...own, width: w.width, height: w.height }, activePage.snapGrid) : own;
+        return settleInContainers(moveWidget(prev, id, { x: snapped.x, y: snapped.y }), id);
+      });
     },
-    [updateWidget],
+    [setWidgets, phoneView, pageScale, activePage.snapGrid],
   );
 
   const updateWidgetSize = useCallback(
     (id: string, size: { width: number; height: number }) => {
-      updateWidget(id, (w) => ({
-        ...w,
-        width: size.width,
-        height: size.height,
-      }));
+      if (phoneView) return;
+      setWidgets((prev) => {
+        const w = prev.find((x) => x.id === id);
+        if (!w) return prev;
+        const own = { x: w.x, y: w.y, width: Math.round(size.width / pageScale.sx), height: Math.round(size.height / pageScale.sy) };
+        const snapped = activePage.snapGrid ? snapToGrid(own, activePage.snapGrid) : own;
+        return reflowContainers(prev.map((x) => (x.id === id ? { ...x, width: snapped.width, height: snapped.height } : x)));
+      });
     },
-    [updateWidget],
+    [setWidgets, phoneView, pageScale, activePage.snapGrid],
   );
+
+  // Query reduction: a page set to hold changes draws from the state at the last Apply, while the filter pane, the slicers and the parameters show what is picked now (dashboard/holdChanges.ts).
+  const holdChanges = activePage.applyMode === "manual";
+  const [basis, setBasis] = useState<{ pageId: string; state: ViewerState } | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the state to hold changes against is taken when holding starts or the page changes
+    if (holdChanges && (!basis || basis.pageId !== activePageId)) setBasis({ pageId: activePageId, state: basisOf(activePage, globalFilters, parameters) });
+    else if (!holdChanges && basis) setBasis(null);
+  }, [holdChanges, basis, activePageId, activePage, globalFilters, parameters]);
+  const held = useMemo(
+    () => (holdChanges && basis && basis.pageId === activePageId ? heldView(widgets, activePage, globalFilters, parameters, basis.state) : null),
+    [holdChanges, basis, activePageId, widgets, activePage, globalFilters, parameters],
+  );
+  const pending = useMemo(() => (held && basis ? pendingChanges(activePage, globalFilters, parameters, basis.state) : null), [held, basis, activePage, globalFilters, parameters]);
+  const dataWidgets = held?.widgets ?? widgets;
+  const dataPageFilters = held?.filterConditions ?? activePage.filterConditions;
+  const dataGlobalFilters = held?.globalFilters ?? globalFilters;
+  const dataParameters = held?.parameters ?? parameters;
+  const applyHeld = useCallback(() => setBasis({ pageId: activePageId, state: basisOf(activePage, globalFilters, parameters) }), [activePageId, activePage, globalFilters, parameters]);
+  const discardHeld = useCallback(() => {
+    if (!basis) return;
+    const back = applyViewerState([activePage], globalFilters, parameters, basis.state);
+    setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...back.pages[0], crossFilter: p.crossFilter } : p)));
+    setGlobalFilters(back.globalFilters);
+    setParameters(back.parameters);
+  }, [basis, activePage, activePageId, globalFilters, parameters]);
 
   // Every condition that should apply to a widget's data lives in dashboard/chartData.ts (effectiveConditionsFor); this binds it to the page on screen.
   const effectiveConditionsFor = useCallback(
     (widget: DashboardWidget): FilterCondition[] =>
-      effectiveConditionsForWidget(widget, { page: { filterConditions: activePage.filterConditions, crossFilter: activePage.crossFilter }, globalFilters, widgets, datasetCache }),
-    [activePage.filterConditions, activePage.crossFilter, globalFilters, widgets, datasetCache],
+      effectiveConditionsForWidget(widget, { page: { filterConditions: dataPageFilters, crossFilter: activePage.crossFilter, interactionMode: activePage.interactionMode }, globalFilters: dataGlobalFilters, widgets: dataWidgets, datasetCache }),
+    [dataPageFilters, activePage.crossFilter, activePage.interactionMode, dataGlobalFilters, dataWidgets, datasetCache],
   );
+
+  // A number worked out from the data, for a visual that shows only while it passes a comparison (visibleWhen): over the rows the page's filters leave.
+  const measureValue = useCallback(
+    (formula: string, datasetId: string | null): number | null => {
+      const table = datasetId ? datasetCache[datasetId] : null;
+      if (!table || !datasetId) return null;
+      const probe = { id: "__visibility__", datasetId, chartType: "card", shelves: createShelfState(), marks: DEFAULT_MARKS, x: 0, y: 0, width: 1, height: 1 } as DashboardWidget;
+      const constants = parameterConstants(dataParameters);
+      const calcs = calculatedFields.filter((cf) => cf.datasetId === datasetId);
+      const all = augmentRecordsWithCalculatedFields(table.records as Record<string, unknown>[], calcs, constants);
+      try {
+        return evaluateMeasure(parseExpression(formula), applyRowFilters(all, effectiveConditionsFor(probe)), compileMeasures(calcs, constants).byName, () => all);
+      } catch {
+        return null;
+      }
+    },
+    [datasetCache, dataParameters, calculatedFields, effectiveConditionsFor],
+  );
+  // what is drawn: the visuals that are not hidden and whose condition holds (a container that is not drawn takes its visuals with it)
+  // (a decomposition tree set to split by itself has its fields put in the order that explains most — dashboard/aiSplit.ts)
+  const visibleWidgets = useMemo(
+    () =>
+      shownWidgets(widgets, dataParameters, measureValue).map((w) =>
+        w.chartType === "decomposition-tree" && w.marks.aiSplit && w.datasetId && datasetCache[w.datasetId]
+          ? withAiSplit(w, applyRowFilters(datasetCache[w.datasetId].records as Record<string, unknown>[], effectiveConditionsFor(w)))
+          : w,
+      ),
+    [widgets, dataParameters, measureValue, datasetCache, effectiveConditionsFor],
+  );
+  // several visuals can be picked at once (shift-click); picking one in a group picks the group
+  const [extraSelected, setExtraSelected] = useState<string[]>([]);
+  const selectWidget = useCallback(
+    (id: string, additive = false) => {
+      const together = groupMembers(widgets, id);
+      if (additive && selectedId) {
+        setExtraSelected((prev) => (prev.includes(id) ? prev.filter((x) => !together.includes(x)) : [...new Set([...prev, ...together])]));
+        return;
+      }
+      setSelectedId(id);
+      setExtraSelected(together.filter((x) => x !== id));
+    },
+    [widgets, selectedId],
+  );
+  const pickedIds = useMemo(() => (selectedId ? [selectedId, ...extraSelected.filter((x) => x !== selectedId)] : []), [selectedId, extraSelected]);
+  const [showPane, setShowPane] = useState(false);
 
   // ── The D4 notice: which visuals may show other numbers since empty cells, text in arithmetic and a division by 0 changed meaning. Worked out once the data of every dataset the
   // dashboard draws is loaded; a dashboard with nothing affected is marked as told without saying anything.
@@ -1298,8 +2141,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // ── Chart data per widget ────────────────────────────────────────────────────
   // The computation itself is in dashboard/chartData.ts; this binds it to the data and settings on screen.
   const computeWidgetChartData = useCallback(
-    (rawWidget: DashboardWidget) => computeChartData(rawWidget, { parameters, sources, datasetCache, aggregateCache, calculatedFields, conditionsFor: effectiveConditionsFor }),
-    [datasetCache, aggregateCache, sources, effectiveConditionsFor, calculatedFields, parameters],
+    (rawWidget: DashboardWidget) => computeChartData(rawWidget, { parameters: dataParameters, sources, datasetCache, aggregateCache, calculatedFields, conditionsFor: effectiveConditionsFor }),
+    [datasetCache, aggregateCache, sources, effectiveConditionsFor, calculatedFields, dataParameters],
   );
 
   // The tables behind every chart that reads one dataset, as the dashboard computes them now — what the refresh banner sets a pipeline's stored results against.
@@ -1347,7 +2190,10 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         conditions: effectiveConditionsFor(widget),
         // Included so a parameter-bound shelf field (Field.paramId) actually invalidates the
         // cache when the parameter's current value changes, not just when shelves themselves do.
-        paramValues: parameters.map((p) => p.currentValue),
+        paramValues: dataParameters.map((p) => [p.currentValue, p.members]),
+        // settings that change what the numbers are (empty categories, gaps) or the titles that quote them
+        marksKey: [widget.marks.showEmptyCategories, widget.marks.missingValues, widget.marks.title, widget.marks.xAxisTitle, widget.marks.yAxisTitle],
+        expandedRows: widget.expandedRows,
         drillPath: widget.drillPath,
       });
       const cached = chartDataMemo.get(widget.id);
@@ -1360,11 +2206,71 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       ) {
         return cached.result;
       }
-      const result = computeWidgetChartData(widget);
+      // not worked out again when the same visual over the same version of the data with the same filters was worked out before (even before this page was opened again)
+      const key = resultKey(widget, { conditions: effectiveConditionsFor(widget), parameters: dataParameters.map((p) => [p.currentValue, p.members]), calculatedFields, version: widget.datasetId ? sources.find((s) => s.id === widget.datasetId)?.versionId : null });
+      const result = cachedResult(sharedChartResults, key, widget.datasetId, () => computeWidgetChartData(widget));
       chartDataMemo.set(widget.id, { fp, datasetCache, aggregateCache, calculatedFields, result });
       return result;
     },
-    [chartDataMemo, computeWidgetChartData, effectiveConditionsFor, datasetCache, aggregateCache, calculatedFields, parameters],
+    [chartDataMemo, computeWidgetChartData, effectiveConditionsFor, datasetCache, aggregateCache, calculatedFields, dataParameters, sources],
+  );
+
+  const startPerf = useCallback(() => {
+    setPerfRenders({});
+    perfRenderAt.current = {};
+    const origin = performance.now();
+    const measured = visibleWidgets.filter((w) => w.chartType !== "slicer" && w.chartType !== "button" && !isObjectType(w.chartType));
+    const layout = measureLayout(() => reflowContainers(visibleWidgets), origin);
+    const timed = measureTimed(measured, computeWidgetChartData, origin, (w) => widgetSql(w, sources.find((s) => s.id === w.datasetId)?.name ?? "data", effectiveConditionsFor(w)));
+    setPerfOrigin(origin);
+    setPerfEvents([layout, ...timed.events]);
+    setPerfEntries(timed.entries);
+    setPerfOn(true);
+  }, [visibleWidgets, computeWidgetChartData, sources, effectiveConditionsFor]);
+  const perfShown = useMemo(() => withRenderTimes(perfEntries, perfRenders), [perfEntries, perfRenders]);
+  const perfTimeline = useMemo(
+    // eslint-disable-next-line react-hooks/refs -- the moments the visuals were drawn at were noted as they drew
+    () => timelineOf(perfEvents, Object.fromEntries(Object.entries(perfRenders).map(([id, ms]) => [id, { ms, at: perfRenderAt.current[id] ?? perfOrigin + ms }])), perfOrigin, Object.fromEntries(perfEntries.map((e) => [e.widgetId, e.label]))),
+    [perfEvents, perfRenders, perfOrigin, perfEntries],
+  );
+
+  // A download button: the data of the visual it names, as a CSV file.
+  const downloadWidgetData = useCallback(
+    (button: DashboardWidget) => {
+      const target = widgets.find((w) => w.id === button.marks.downloadTarget);
+      if (!target) return;
+      const { chartData, measureKeys } = getWidgetChartData(target);
+      const title = target.marks.title || target.chartType;
+      const filters = effectiveConditionsFor(target).map((c) => `${c.field} ${conditionSummary(c)}`);
+      const labels = Object.fromEntries([...target.shelves.rows, ...target.shelves.columns].filter((f) => f.type === "measure").map((f) => [f.id, f.name]));
+      const kind = button.marks.downloadKind ?? "summarized";
+      const format = button.marks.downloadFormat ?? "csv";
+      let blob: Blob;
+      let extension = format === "csv" ? "csv" : "xlsx";
+      if (format === "crosstab") {
+        blob = new Blob([crosstabWorkbook(chartData as never, measureKeys, { title, labels, filters, totals: target.marks.showTotals !== false, rowHeader: target.shelves.columns.find((f) => f.type === "dimension")?.name })] as BlobPart[], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      } else {
+        const data = kind === "underlying"
+          ? underlyingExport(applyRowFilters((target.datasetId ? datasetCache[target.datasetId]?.records : undefined) as Record<string, unknown>[] ?? [], effectiveConditionsFor(target)), [...target.shelves.columns, ...target.shelves.rows, ...target.shelves.color].filter((f) => !f.calc && f.id !== ROWS_FIELD_ID).map((f) => f.id), { filters })
+          : summarizedExport(chartData as never, measureKeys, { labels, filters, categoryName: target.shelves.columns.find((f) => f.type === "dimension")?.name });
+        if (format === "csv") {
+          // a CSV has no place for a note, so a cut is said in a window and the file holds only rows
+          blob = new Blob([visualCsv(data)], { type: "text/csv;charset=utf-8" });
+          if (data.truncated) toast.warning(data.notes[0]);
+        } else {
+          blob = new Blob([visualWorkbook(data, { title, author: getProfile().name || undefined, exportedAt: new Date() })] as BlobPart[], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          extension = "xlsx";
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${title.replace(/[^\w.-]+/g, "_")}.${extension}`;
+      link.click();
+      URL.revokeObjectURL(url);
+      void recordActivity(getActiveProjectId(), { kind: "export", action: `Saved the ${kind === "underlying" ? "underlying" : "summarized"} data of ${title} as ${extension}`, target: target.id });
+    },
+    [widgets, getWidgetChartData, effectiveConditionsFor, datasetCache],
   );
 
   // `widget.shelves.tooltip.map(f => f.id)` below would otherwise allocate a
@@ -1384,11 +2290,11 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   }, [tooltipFieldsCache]);
 
   // ── Export ──────────────────────────────────────────────────────────────────
-  const exportCanvas = async () => {
+  // The page on the screen as a picture (a PNG data address): the page itself at its real size, whatever the zoom on screen is.
+  const capturePagePng = async (): Promise<string> => {
     const node = document.getElementById(CANVAS_ID);
-    if (!node || exporting) return;
-    setExporting(true); setExportError('');
-    try {
+    if (!node) throw new Error('The page is not on the screen.');
+    {
       // skipFonts avoids html-to-image scanning every stylesheet in the
       // document to embed web fonts — including cross-origin ones it has no
       // CORS access to (Google Fonts, the Monaco editor CDN CSS, VSCode's
@@ -1408,23 +2314,174 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       const captures = captureResults.filter((c): c is ChartCapture => c !== null);
       if (captures.length !== iframes.length) throw new Error('A chart did not respond. Wait for the charts to render and try exporting again.');
       // The export is the page itself at its real size, whatever the zoom on screen is.
-      const width = canvasSize.width, height = canvasSize.height;
+      const width = Math.round(canvasRect.width / zoom), height = Math.round(canvasRect.height / zoom);
       const baseDataUrl = await toPng(node, { backgroundColor, skipFonts: true, width, height, style: { overflow: 'visible', width: width + 'px', height: height + 'px', transform: 'none' } });
 
       const base = await loadImageElement(baseDataUrl);
       // toPng renders at devicePixelRatio by default, so its output pixel
       // size doesn't match the CSS-pixel rects captures were measured in.
       const scale = base.width / (width || base.width);
-      const finalDataUrl = captures.length ? await compositeChartCaptures(base, captures, scale) : baseDataUrl;
+      return captures.length ? await compositeChartCaptures(base, captures, scale) : baseDataUrl;
+    }
+  };
 
+  const exportCanvas = async () => {
+    if (exporting) return;
+    setExporting(true); setExportError('');
+    try {
       const link = document.createElement("a");
       link.download = "dashboard.png";
-      link.href = finalDataUrl;
+      link.href = await capturePagePng();
       link.click();
+      void recordActivity(getActiveProjectId(), { kind: "export", action: "Exported dashboard.png", target: activePage.name });
     } catch (error) {
       console.error("Export failed:", error);
       setExportError(error instanceof Error ? error.message : 'PNG export failed.');
     } finally { setExporting(false); }
+  };
+
+  // The open page, or every page that is not hidden, as pictures: each one is opened, drawn and photographed in turn, and the page that was open is put back by the caller.
+  const photographPages = async (scope: "current" | "all", opened: string): Promise<{ page: DashboardPage; png: string | null }[]> => {
+    const out: { page: DashboardPage; png: string | null }[] = [];
+    for (const page of pages) {
+      const wanted = !page.hidden && (scope === "all" || page.id === opened);
+      if (!wanted) { out.push({ page, png: null }); continue; }
+      if (page.id !== activePageId) {
+        setActivePageId(page.id);
+        setSelectedId(null);
+        await new Promise((resolve) => setTimeout(resolve, 900)); // the page is drawn and its charts have rendered
+      }
+      out.push({ page, png: await capturePagePng() });
+    }
+    return out;
+  };
+
+  // Package the dashboard as an app: for each audience a folder with just its pages, photographed as the role it is shown as. The role looking at the dashboard is put back afterwards.
+  const exportApp = async (audiences: AppAudience[]) => {
+    if (exporting) return;
+    // The privacy firewall: an app is pictures of the dashboard that anyone given the file can open, a place of Organizational level, so what is Private does not go into it.
+    const firewallProject = getActiveProjectId();
+    if (firewallProject) {
+      const privateOnes = [...new Set(pages.flatMap((p) => p.widgets.map((w) => w.datasetId)).filter((id): id is string => !!id))].filter((id) => effectivePrivacyOf(firewallProject, id) === "private");
+      if (privateOnes.length > 0) {
+        setExportError(`${privateOnes.map((id) => datasets[id]?.name ?? id).join(", ")} ${privateOnes.length === 1 ? "is" : "are"} Private data, and an app can be opened by anyone it is given to. Lower the privacy level of the dataset to Organizational (in its Governance settings) if the app may be shared.`);
+        return;
+      }
+    }
+    setExporting(true); setExportError('');
+    const opened = activePageId;
+    const projectId = getActiveProjectId();
+    const looking = viewAs.role;
+    try {
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      const roles = [...new Set(audiences.map((a) => a.role ?? null))];
+      const shots = new Map<string | null, Map<string, Uint8Array>>();
+      let current = activePageId;
+      for (const role of roles) {
+        const ids = new Set(audiences.filter((a) => (a.role ?? null) === role).flatMap((a) => a.pageIds));
+        viewAs.choose(role);
+        await wait(900); // the page is drawn again as that role
+        const mine = new Map<string, Uint8Array>();
+        for (const page of pages) {
+          if (page.hidden || !ids.has(page.id)) continue;
+          if (page.id !== current) {
+            setActivePageId(page.id);
+            setSelectedId(null);
+            current = page.id;
+            await wait(900);
+          }
+          mine.set(page.id, Uint8Array.from(atob((await capturePagePng()).split(",")[1]), (c) => c.charCodeAt(0)));
+        }
+        shots.set(role, mine);
+      }
+      const bundle = buildApp(
+        { name: "Dashboard", audiences },
+        (audience) => pages.map((page) => ({
+          id: page.id, name: page.name, hidden: page.hidden, png: shots.get(audience.role ?? null)?.get(page.id),
+          alt: `The dashboard page ${page.name}${page.widgets.length > 0 ? `: ${page.widgets.map((w) => w.altText || w.marks.title).filter(Boolean).join(", ")}` : ""}`,
+        })),
+      );
+      const url = URL.createObjectURL(new Blob([appZip(bundle) as BlobPart], { type: "application/zip" }));
+      const link = document.createElement("a");
+      link.download = "dashboard-app.zip";
+      link.href = url;
+      link.click();
+      URL.revokeObjectURL(url);
+      if (bundle.problems.length > 0) toast.message(`Left out of the app: ${bundle.problems.join(" ")}`);
+      void recordActivity(projectId, { kind: "export", action: `Packaged the dashboard as an app (${Object.keys(bundle.folders).length} audience${Object.keys(bundle.folders).length === 1 ? "" : "s"})`, target: "Dashboard" });
+    } catch (error) {
+      console.error("App export failed:", error);
+      setExportError(error instanceof Error ? error.message : 'The app could not be packaged.');
+    } finally {
+      viewAs.choose(looking);
+      setActivePageId(opened);
+      setExporting(false);
+    }
+  };
+
+  // Export to PowerPoint: a slide for each page, as a picture, with the page's name as its title and description.
+  const exportPptx = async (scope: "current" | "all") => {
+    if (exporting) return;
+    setExporting(true); setExportError('');
+    const opened = activePageId;
+    try {
+      const shots = await photographPages(scope, opened);
+      const slides = shots.filter((s) => s.png).map((s) => ({ title: s.page.name, image: { png: Uint8Array.from(atob(s.png!.split(",")[1]), (c) => c.charCodeAt(0)), alt: `The dashboard page ${s.page.name}` } }));
+      const bytes = writePptx(slides, { title: "Dashboard", creator: getProfile().name || undefined });
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }));
+      const link = document.createElement("a");
+      link.download = "dashboard.pptx";
+      link.href = url;
+      link.click();
+      URL.revokeObjectURL(url);
+      void recordActivity(getActiveProjectId(), { kind: "export", action: `Exported dashboard.pptx (${slides.length} slide${slides.length === 1 ? "" : "s"})`, target: "Dashboard" });
+    } catch (error) {
+      console.error("PowerPoint export failed:", error);
+      setExportError(error instanceof Error ? error.message : 'PowerPoint export failed.');
+    } finally {
+      setActivePageId(opened);
+      setExporting(false);
+    }
+  };
+
+  // Export to PDF: the open page, or every page that is not hidden.
+  const exportPdf = async (scope: "current" | "all") => {
+    if (exporting) return;
+    setExporting(true); setExportError('');
+    const opened = activePageId;
+    try {
+      const shots: DashboardPageImage[] = [];
+      for (const { page, png } of await photographPages(scope, opened)) {
+        if (!png) { shots.push({ id: page.id, name: page.name, hidden: page.hidden, image: { width: 1, height: 1, rgb: new Uint8Array(3) } }); continue; }
+        const img = await loadImageElement(png);
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width; canvas.height = img.height;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error('This browser cannot draw the page to a picture.');
+        context.drawImage(img, 0, 0);
+        shots.push({ id: page.id, name: page.name, hidden: page.hidden, image: rgbFromRgba(context.getImageData(0, 0, img.width, img.height).data, img.width, img.height) });
+      }
+      const profile = getProfile();
+      const projectComments = loadComments();
+      const result = dashboardPdf(shots, {
+        title: "Dashboard", author: profile.name || undefined, scope, currentPageId: opened,
+        appendix: projectComments.threads.length > 0 ? { heading: "Comments", lines: commentsAsText(projectComments, (t) => (t.kind === "page" ? `page ${pages.find((p) => p.id === t.page)?.name ?? t.page}` : t.kind === "visual" ? `visual on ${pages.find((p) => p.id === t.page)?.name ?? t.page}` : t.kind === "dataset" ? `dataset ${t.dataset}` : `${t.dataset} / ${t.column}`)).split("\n") } : undefined,
+      });
+      const url = URL.createObjectURL(new Blob([result.bytes as BlobPart], { type: "application/pdf" }));
+      const link = document.createElement("a");
+      link.download = "dashboard.pdf";
+      link.href = url;
+      link.click();
+      URL.revokeObjectURL(url);
+      void recordActivity(getActiveProjectId(), { kind: "export", action: `Exported dashboard.pdf (${result.pages} page${result.pages === 1 ? "" : "s"})`, target: "Dashboard" });
+      if (result.left.some((l) => l.why === "hidden")) toast.message(`Left out of the PDF: ${result.left.filter((l) => l.why === "hidden").map((l) => l.name).join(", ")} (hidden)`);
+    } catch (error) {
+      console.error("PDF export failed:", error);
+      setExportError(error instanceof Error ? error.message : 'PDF export failed.');
+    } finally {
+      setActivePageId(opened);
+      setExporting(false);
+    }
   };
 
   const isSelected = !!selectedWidget;
@@ -1448,6 +2505,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
             dimensions={activeDimensions}
             measures={activeMeasures}
             onDragStart={() => {}}
+            unusedIds={unusedFieldIds}
             onToggleType={handleToggleFieldType}
             calculatedFields={calculatedFields.filter((cf) => cf.datasetId === selectedWidget?.datasetId)}
             sampleRows={selectedDatasetAugmented?.records.slice(0, 50) ?? []}
@@ -1489,7 +2547,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       {/* Center: Shelves + Canvas */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
+        <AutoRefreshBar settings={autoRefresh.settings} state={autoRefresh.state} onChange={autoRefresh.setSettings} onRefreshNow={autoRefresh.refreshNow} now={clock} />
         <PipelineRefreshBanner liveResults={liveChartResults} />
+        <AssetWarningsBanner assetIds={[...new Set(widgets.map((w) => w.datasetId).filter((d): d is string => !!d))]} />
         {d4Pending && d4Findings && d4Findings.length > 0 && (
           <D4Notice
             findings={d4Findings}
@@ -1620,14 +2680,23 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                   onRemove={(id) => handleShelfRemove(slot.role, id)}
                   onChangeAgg={handleShelfAggChange}
                   onChangeFormat={handleShelfFormatChange}
+                  onChangeGrouping={handleShelfGroupingChange}
+                  onChangeItems={handleShelfItemsChange}
+                  valuesOf={shelfValuesOf}
                   acceptType={slot.acceptType}
                   parameters={listParameters}
                   onChangeParam={handleShelfParamChange}
+                  onAddCalculation={(expression) => handleShelfCalculation(slot.role, expression)}
                 />
               </div>
             ))}
           </div>
         </div>
+
+        <SelectionsBar
+          items={selectionSummary(activePage, (c) => `${c.field}: ${conditionSummary(c)}`)}
+          onClear={(item) => setPages((prev) => prev.map((p) => (p.id === activePageId ? clearSelection(p, item) : p)))}
+        />
 
         {/* Canvas: a fixed-size page inside a scrolling, zoomable viewport */}
         <div className="relative flex-1 min-h-0" style={{ minHeight: 400 }}>
@@ -1661,8 +2730,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               </div>
             </div>
           )}
-          {widgets.map((widget) => {
-            const { chartData, measureKeys, hasConfig, notice, matrix } =
+          {visibleWidgets.map((widget) => {
+            const { chartData, measureKeys, hasConfig, notice, matrix, quotedText } =
               getWidgetChartData(widget);
             const widgetDataset = widget.datasetId
               ? datasetCache[widget.datasetId]
@@ -1701,9 +2770,25 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               <CanvasWidget
                 key={widget.id}
                 widget={widget}
-                selected={widget.id === selectedId}
-                onSelect={setSelectedId}
+                selected={widget.id === selectedId || extraSelected.includes(widget.id)}
+                onSelect={selectWidget}
+                onToggleParameter={toggleParameter}
+                onRunWorkflow={runWorkflowButton}
+                workflowStatus={workflowStatus[widget.id]}
+                readingView={readingView}
+                onPersonalize={(id, type) => setViewerChartTypes((prev) => { const original = widgets.find((x) => x.id === id)?.personalizedFrom ?? widgets.find((x) => x.id === id)?.chartType; const next = { ...prev }; if (type === original) delete next[id]; else next[id] = type; return next; })}
+                onDownload={downloadWidgetData}
+                reportRender={perfOn}
+                qaHost={qaHostFor}
+                writebackHost={writebackHostFor}
+                scorecardHost={scorecardHostFor}
+                objectText={widget.chartType === "textbox" ? applyParameterTemplate(fillMeasureTokens(widget.marks.text, (f) => { const v = measureValue(f, widget.datasetId); return v; }), parameters) : undefined}
                 onRemove={removeWidget}
+                onChartFromPivot={createPivotChart}
+                onUnlinkPivot={unlinkPivot}
+                onPinTile={activePage.shared ? undefined : pinToShared}
+                onUnpinTile={unpinSharedTile}
+                onOpenSource={(pageId) => { setActivePageId(pageId); setSelectedId(null); }}
                 onResizeStop={updateWidgetSize}
                 onDragStop={updateWidgetPosition}
                 chartData={chartData}
@@ -1717,15 +2802,23 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 isAggregating={isAggregating}
                 groupByField={groupByField}
                 onSlicerSelectionChange={handleSlicerSelectionChange}
+                onSlicerPatch={handleSlicerPatch}
+                quotedText={quotedText}
+                actionTrigger={activePage.actionTrigger}
+                highlight={(() => {
+                  const cf = activePage.crossFilter;
+                  return cf && !cf.empty && groupByField === cf.field && crossFilterEffect(widget, cf, activePage.interactionMode) === "highlight" ? { field: cf.field, values: crossFilterValues(cf) } : undefined;
+                })()}
+                slicerAvailable={widget.chartType === "slicer" && widget.marks.slicerStates && widgetDataset ? applyRowFilters(widgetDataset.records, effectiveConditionsFor(widget)) : undefined}
                 colorField={widget.shelves.color[0]?.id}
                 sizeField={widget.shelves.size[0]?.id}
                 shapeField={widget.shelves.shape[0]?.id}
                 detailField={widget.shelves.detail[0]?.id}
                 tooltipFields={getTooltipFields(widget)}
                 playAxisField={widget.shelves.playAxis[0]?.id}
-                bookmarks={bookmarks}
+                bookmarks={allBookmarks}
                 onApplyBookmark={applyBookmark}
-                parameters={parameters}
+                parameters={dataParameters}
                 onDrillUp={handleDrillUp}
                 zoom={zoom}
                 defaultValueFormat={defaultFormats[widget.id]}
@@ -1733,6 +2826,36 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
               />
             );
           })}
+
+          {/* Tooltip page — another visual, narrowed to the mark pointed at, in a small window beside the pointer */}
+          {tooltipPeek && (() => {
+            const source = widgets.find((w) => w.id === tooltipPeek.sourceId);
+            const target = source?.tooltipWidgetId ? pivoted.find((w) => w.id === source.tooltipWidgetId) : undefined;
+            if (!source || !target) return null;
+            const narrowed = tooltipChartData(target, { field: tooltipPeek.field, value: tooltipPeek.value }, { parameters: dataParameters, sources, datasetCache, aggregateCache, calculatedFields, conditionsFor: effectiveConditionsFor });
+            const records = target.datasetId ? (datasetCache[target.datasetId]?.records as Record<string, unknown>[] | undefined) : undefined;
+            const tipWidth = 280, tipHeight = 190;
+            const left = Math.max(0, Math.min(canvasSize.width - tipWidth, source.x + tooltipPeek.x + 14));
+            const top = Math.max(0, Math.min(canvasSize.height - tipHeight, source.y + tooltipPeek.y + 14));
+            return (
+              <div className="absolute z-40 pointer-events-none overflow-hidden rounded border border-studio-border bg-studio-panel shadow-xl" style={{ left, top, width: tipWidth, height: tipHeight }} data-testid="tooltip-page">
+                <div className="px-2 py-1 text-[10px] font-semibold border-b border-studio-border truncate">{tooltipPeek.value}</div>
+                <ChartArea
+                  data={narrowed.chartData}
+                  measureKeys={narrowed.measureKeys}
+                  chartType={target.chartType}
+                  marks={target.marks}
+                  hasConfig={narrowed.hasConfig}
+                  notice={narrowed.notice}
+                  rawRecords={records ? applyRowFilters(records, [{ id: "__tooltip__", field: tooltipPeek.field, fieldType: "dimension", op: "in", values: [tooltipPeek.value], scope: "visual" }]) : undefined}
+                  customPalette={target.customPalette}
+                  width={tipWidth}
+                  height={tipHeight - 24}
+                  parameters={dataParameters}
+                />
+              </div>
+            );
+          })()}
 
           {/* Drill-through menu — appears after right-clicking a mark */}
           {drillthroughMenu && (() => {
@@ -1746,6 +2869,30 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-studio-border">
                   Drill through on &quot;{String(drillthroughMenu.value)}&quot;
                 </div>
+                {drillthroughMenu.widgetId && (
+                  <button
+                    className="w-full text-left px-2.5 py-1.5 hover:bg-primary/10 hover:text-primary transition-colors border-b border-studio-border"
+                    onClick={() => {
+                      setCrossFilter(activePageId, nextCrossFilter(activePage.crossFilter, { field: drillthroughMenu.field, value: drillthroughMenu.value, widgetId: drillthroughMenu.widgetId as string }, activePage.clearBehavior));
+                      setDrillthroughMenu(null);
+                    }}
+                  >
+                    Use as filter for the other visuals
+                  </button>
+                )}
+                {drillthroughMenu.widgetId && (
+                  <button
+                    className="w-full text-left px-2.5 py-1.5 hover:bg-primary/10 hover:text-primary transition-colors border-b border-studio-border"
+                    onClick={() => explainMark(drillthroughMenu.widgetId, drillthroughMenu.field, drillthroughMenu.value)}
+                  >
+                    Why is this high or low?
+                  </button>
+                )}
+                {explanation && (
+                  <div className="px-2.5 py-2 text-[11px] border-b border-studio-border" role="status" data-explain="mark">
+                    {explanation}
+                  </div>
+                )}
                 {targets.length === 0 ? (
                   <div className="px-2.5 py-2 text-[11px] text-muted-foreground">
                     No drill-through page for <b>{drillthroughMenu.field}</b>. Right-click a dashboard tab below to set one as a target.
@@ -1856,6 +3003,28 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 title="Duplicate dashboard"
               >
                 <Copy className="h-3 w-3" />
+              </button>
+              <button
+                className={`transition-opacity ${page.hidden ? "opacity-80" : "opacity-0 group-hover:opacity-60 hover:!opacity-100"}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPages((prev) => prev.map((p) => (p.id === page.id ? { ...p, hidden: p.hidden ? undefined : true } : p)));
+                }}
+                title={page.hidden ? "Hidden from PDF exports; click to include it" : "Leave this dashboard out of PDF exports"}
+                aria-pressed={!!page.hidden}
+              >
+                <Eye className={`h-3 w-3 ${page.hidden ? "line-through" : ""}`} />
+              </button>
+              <button
+                className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSplitValue("");
+                  setSplitTarget(page);
+                }}
+                title="Make a dashboard for each value of a field"
+              >
+                <Layers className="h-3 w-3" />
               </button>
               {pages.length > 1 && (
                 <button
@@ -1969,6 +3138,38 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         </DialogContent>
       </Dialog>
 
+      {/* A dashboard for each value of a field (Excel's Show Report Filter Pages) */}
+      <Dialog open={!!splitTarget} onOpenChange={(open) => !open && setSplitTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>A dashboard for each value, from &quot;{splitTarget?.name}&quot;</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground">
+            Pick a field. Each value gets its own copy of the dashboard, filtered to that value and with the filter locked, to hand each region, customer or product its own page.
+          </p>
+          <Input value={splitValue} onChange={(e) => setSplitValue(e.target.value)} list="split-fields" placeholder="e.g. region" aria-label="Field to split by" autoFocus />
+          <datalist id="split-fields">
+            {[...new Set(Object.values(datasetCache).flatMap((d) => d.headers))].map((h) => (
+              <option key={h} value={h} />
+            ))}
+          </datalist>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setSplitTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={splitValue.trim() === ""}
+              onClick={() => {
+                if (splitTarget) splitPageByValue(splitTarget.id, splitValue.trim());
+                setSplitTarget(null);
+              }}
+            >
+              Make dashboards
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Delete dashboard confirmation */}
       <AlertDialog
         open={!!deletePageTarget}
@@ -2008,7 +3209,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           <div className="shrink-0 flex border-b border-studio-border">
             {(["format", "filters"] as const).map((tab) => {
               const filterCount =
-                activePage.filterConditions.filter((c) => c.scope === "visual" && c.widgetId === selectedId).length +
+                activePage.filterConditions.filter((c) => (c.scope === "visual" && c.widgetId === selectedId) || (c.scope === "visuals" && !!selectedId && (c.widgetIds ?? []).includes(selectedId))).length +
                 activePage.filterConditions.filter((c) => c.scope === "page").length +
                 globalFilters.length;
               return (
@@ -2054,18 +3255,33 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 customBackground={selectedWidget?.customBackground}
                 onCustomBackgroundChange={updateCustomBackground}
                 parameters={parameters}
+                extra={
+                  selectedWidget ? (
+                    <WidgetSettings
+                      widget={selectedWidget}
+                      parameters={parameters}
+                      others={visibleWidgets.filter((w) => w.id !== selectedWidget.id && w.chartType !== "slicer" && w.chartType !== "button" && !isObjectType(w.chartType)).map((w, i) => ({ id: w.id, label: `${w.marks.title?.trim() || w.chartType} (${i + 1})` }))}
+                      onChange={(patch) => updateWidget(selectedWidget.id, (w) => ({ ...w, ...patch }))}
+                    />
+                  ) : null
+                }
               />
             ) : (
               <FiltersShelf
-                visualConditions={activePage.filterConditions.filter((c) => c.scope === "visual" && c.widgetId === selectedId)}
+                visualConditions={activePage.filterConditions.filter((c) => (c.scope === "visual" && c.widgetId === selectedId) || (c.scope === "visuals" && !!selectedId && (c.widgetIds ?? []).includes(selectedId)))}
                 pageConditions={activePage.filterConditions.filter((c) => c.scope === "page")}
-                allPagesConditions={globalFilters}
+                allPagesConditions={globalFilters.filter((c) => c.scope !== "dataset")}
+                datasetConditions={globalFilters.filter((c) => c.scope === "dataset" && !!selectedWidget && c.datasetId === selectedWidget.datasetId)}
+                selectedDatasetId={selectedWidget?.datasetId ?? null}
+                visuals={widgets.filter((w) => w.chartType !== "slicer" && w.chartType !== "button").map((w, i) => ({ id: w.id, label: `${w.marks.title?.trim() || w.chartType} (${i + 1})` }))}
+                readingView={readingView}
+                onMove={moveFilterCondition}
                 selectedWidgetId={selectedId}
                 records={selectedDatasetAugmented?.records ?? []}
                 measureFields={activeMeasures}
                 parameters={parameters}
                 onAdd={(scope, condition) =>
-                  scope === "all_pages"
+                  scope === "all_pages" || scope === "dataset"
                     ? setGlobalFilters((prev) => [...prev, { ...condition, id: createFilterId(), scope }])
                     : addFilterCondition({ ...condition, scope })
                 }
@@ -2083,14 +3299,101 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         className="fixed bottom-12 z-50 flex items-center gap-2 transition-[right] duration-200 ease-in-out"
         style={{ right: isSelected ? "17.5rem" : "1.5rem" }}
       >
+        <Button
+          size="sm"
+          variant={readingView ? "default" : "outline"}
+          className="gap-1.5 shadow-lg bg-studio-panel"
+          aria-pressed={readingView}
+          title="Reading view: what a viewer sees. A locked filter cannot be changed and a hidden one is not listed."
+          onClick={() => setReadingView((v) => !v)}
+        >
+          <Eye className="h-4 w-4" /> Reading view
+        </Button>
+        <Button
+          size="sm"
+          variant={rememberView ? "default" : "outline"}
+          className="gap-1.5 shadow-lg bg-studio-panel"
+          aria-pressed={rememberView}
+          title="Keep the filters, picks and parameters you set in this browser and put them back when you open the dashboard again"
+          onClick={() => setRememberView((v) => !v)}
+        >
+          <Link2 className="h-4 w-4" /> Remember my view
+        </Button>
+        {pending && (
+          <>
+            <Button size="sm" variant={pending.total > 0 ? "default" : "outline"} className="gap-1.5 shadow-lg" disabled={pending.total === 0} title="This page holds filter, slicer and parameter changes: the visuals change when you apply them" onClick={applyHeld}>
+              <Check className="h-4 w-4" /> {applyLabel(pending)}
+            </Button>
+            <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" disabled={pending.total === 0} title="Put the filters, slicers and parameters back as they were at the last Apply" onClick={discardHeld}>
+              <Undo2 className="h-4 w-4" /> Discard
+            </Button>
+          </>
+        )}
+        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="Copy a link that carries the filters and parameters now" onClick={copyViewLink}>
+          <Copy className="h-4 w-4" /> Copy link
+        </Button>
+        <TemplatesPanel ready={!!dataRegistry.activeId && !!datasetCache[dataRegistry.activeId]} datasetName={sources.find((s) => s.id === dataRegistry.activeId)?.name} onUse={addPageFromTemplate} />
+        <ArrangePanel
+          page={activePage}
+          picked={pickedIds.length}
+          grouped={!!selectedWidget?.groupId}
+          onPhone={!!selectedWidget?.onPhone}
+          phoneView={phoneView}
+          onAlign={(how) => setWidgets((prev) => reflowContainers(alignWidgets(prev, pickedIds, how, fixedCanvas)))}
+          onDistribute={(axis) => setWidgets((prev) => reflowContainers(distributeWidgets(prev, pickedIds, axis)))}
+          onTile={() => setWidgets((prev) => tileLayout(prev, fixedCanvas))}
+          onZOrder={(how) => setWidgets((prev) => pickedIds.reduce((acc, id) => zOrder(acc, id, how), prev))}
+          onGroup={() => setWidgets((prev) => groupWidgets(prev, pickedIds, crypto.randomUUID()))}
+          onUngroup={() => setWidgets((prev) => ungroupWidgets(prev, selectedWidget?.groupId ?? ""))}
+          onContainer={(direction) => setWidgets((prev) => wrapInContainer(prev, pickedIds, crypto.randomUUID(), direction, { marks: DEFAULT_MARKS, datasetId: selectedWidget?.datasetId ?? null }))}
+          onSnapGrid={(grid) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, snapGrid: grid } : p)))}
+          onPageSize={(pageSize) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, pageSize } : p)))}
+          onPhoneView={setPhoneView}
+          onTogglePhone={() => setWidgets((prev) => prev.map((w) => (pickedIds.includes(w.id) ? { ...w, onPhone: !selectedWidget?.onPhone } : w)))}
+        />
+        <Popover open={showPane} onOpenChange={setShowPane}>
+          <PopoverTrigger asChild>
+            <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
+              <Layers className="h-4 w-4" /> Layers
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-auto p-3" align="end">
+            <SelectionPane
+              widgets={activePage.widgets}
+              selectedId={selectedId}
+              onSelect={selectWidget}
+              onToggleHidden={(id) => setWidgets((prev) => prev.map((w) => (w.id === id ? { ...w, hidden: !w.hidden } : w)))}
+              onReorder={(id, how) => setWidgets((prev) => zOrder(prev, id, how))}
+            />
+          </PopoverContent>
+        </Popover>
+        <VersionsPanel versions={dashboardVersions} canUndo={canUndo(history)} canRedo={canRedo(history)} onUndo={undo} onRedo={redo} onSave={saveVersion} onRestore={restoreVersion} onDelete={(id) => setDashboardVersions((prev) => removeVersion(prev, id))} onStartBranch={startBranch} onUpdateBranch={updateBranch} onMerge={mergeBranch} />
+        <AskPanel host={qaHostFor(dataRegistry.activeId)} />
+        <RecommendedPivotsPanel suggest={suggestPivots} onAdd={addRecommendedPivot} />
+        <InspectPanel inspect={inspectThisDashboard} onGo={goToIssue} />
+        <StagesPanel current={() => ({ pages, globalFilters, bookmarks, stories, parameters })} />
+        <ViewAsSelect assetIds={Object.keys(rawDatasetCache)} />
+        <GovernancePopover assetId={DASHBOARD_ASSET_ID} name="Dashboard" />
+        <CommentsPanel pageId={activePage.id} pageName={activePage.name} widget={selectedWidget ? { id: selectedWidget.id, label: selectedWidget.marks.title?.trim() || selectedWidget.chartType } : null} />
+        <PerformancePanel recording={perfOn} entries={perfShown} timeline={perfTimeline} onStart={startPerf} onStop={() => setPerfOn(false)} />
+        <InteractionsPanel
+          page={activePage}
+          selected={selectedWidget ?? null}
+          others={widgets.filter((w) => w.chartType !== "slicer" && w.chartType !== "button").map((w, i) => ({ id: w.id, label: `${w.marks.title?.trim() || w.chartType} (${i + 1})` }))}
+          onPageChange={(patch) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, ...patch } : p)))}
+          onInteractionsChange={(id, interactions) => setWidgets((prev) => prev.map((w) => (w.id === id ? { ...w, interactions: Object.keys(interactions).length ? interactions : undefined } : w)))}
+        />
         <ParametersPanel
           parameters={parameters}
+          fieldSources={sources.filter((s) => s.access === "inline").map((s) => ({ datasetId: s.id, name: s.name, fields: s.headers }))}
+          recordsOf={(id) => datasetCache[id]?.records as Record<string, unknown>[] | undefined}
+          visuals={widgets.filter((w) => w.chartType !== "slicer" && w.chartType !== "button").map((w, i) => ({ id: w.id, label: `${w.marks.title?.trim() || w.chartType} (${i + 1})` }))}
           onCreate={addParameter}
           onUpdate={updateParameter}
           onDelete={removeParameter}
         />
         <BookmarksPanel
-          bookmarks={bookmarks}
+          bookmarks={allBookmarks}
           onApply={applyBookmark}
           onCapture={captureBookmark}
           onDelete={deleteBookmark}
@@ -2106,6 +3409,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           }}
           onUpdateBookmarkCaption={updateBookmarkCaption}
           onPlay={playStory}
+          onSlideshow={(storyId, seconds, loop) => { goToStoryStep(storyId, 0); setSlideshow({ storyId, seconds, loop }); }}
+          onStopSlideshow={() => setSlideshow(null)}
+          slideshowing={!!slideshow}
         />
         {widgets.length > 0 && (
           <Button
@@ -2116,6 +3422,22 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           >
             <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export PNG'}
           </Button>
+        )}
+        {widgets.length > 0 && (
+          <div className="flex gap-1">
+            <Button onClick={() => void exportPdf("current")} disabled={exporting} size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="This page as a PDF">
+              <Download className="h-4 w-4" /> PDF
+            </Button>
+            {pages.length > 1 && (
+              <Button onClick={() => void exportPdf("all")} disabled={exporting} size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="Every page that is not hidden, as one PDF">
+                All pages
+              </Button>
+            )}
+            <Button onClick={() => void exportPptx(pages.length > 1 ? "all" : "current")} disabled={exporting} size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="A slide for each page that is not hidden, as a picture">
+              PPT
+            </Button>
+            <AppPackager pages={pages.map((p) => ({ id: p.id, name: p.name, hidden: p.hidden }))} roles={[...new Set([...Object.values(viewAs.rules).flatMap(rolesOf), OTHERS_ROLE])]} busy={exporting} onBuild={(audiences) => void exportApp(audiences)} />
+          </div>
         )}
         {exportError && <p role="alert" className="max-w-xs text-xs text-destructive">{exportError}</p>}
       </div>

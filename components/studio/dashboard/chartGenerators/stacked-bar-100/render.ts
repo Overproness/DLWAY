@@ -37,6 +37,7 @@ export function buildStackedBar100Code(data: ChartDataRow[], cfg: StackedBar100C
     yAxisMax: cfg.yAxisMax,
     displayUnit: cfg.displayUnit,
     numberFormat: cfg.numberFormat,
+    axisLabelMode: cfg.axisLabelMode,
   });
 
   return `

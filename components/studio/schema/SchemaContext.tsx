@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useMemo } from "react";
 import type { DatasetSchema } from "../../../lib/ml/preprocessing/columnSchema";
+import type { RecipeRef } from "../../../lib/ml/preprocessing/subRecipe";
 
 /**
  * Decouples the shared params-form stack (ParamsForm + fields/*) from PrepFlow's
@@ -20,6 +21,8 @@ export interface SchemaContextValue {
    * doesn't supply one, so behavior is unchanged for callers that don't override it.
    */
   confirmExpensive?(message: string): Promise<boolean>;
+  /** The recipes saved in the project, for the steps that run one (Run a saved recipe, Apply steps to each group). */
+  savedRecipes?: () => Promise<RecipeRef[]>;
 }
 
 const EMPTY_SCHEMA_CONTEXT: SchemaContextValue = { inputSchema: null, inputSchemaRight: null };

@@ -87,9 +87,13 @@ export interface ParamsFieldSchema {
     // A column and what it is to be given, one row each — Record<column, value> (the types to force). The value is picked from `options` when there are some.
     | "columnPairs"
     // Every column in the order wanted, as a list to drag — string[] (reorder_columns).
-    | "orderedColumns";
+    | "orderedColumns"
+    // A saved recipe kept inside the step (its steps, its parameters and the values given to them) — RecipeRef (apply-per-group, use-recipe).
+    | "recipe";
   label: string;
   description?: string;
+  /** For a "code" box: the example shown while it is empty (the box's own, for Python, when left out). */
+  placeholder?: string;
   default?: unknown;
   enum?: (string | number)[];   // for "select" / "multiselect"
   minimum?: number;             // for "number"
@@ -99,6 +103,8 @@ export interface ParamsFieldSchema {
   columnRole?: "input" | "target" | "output" | "passthrough";
   /** Restricts schema-aware column pickers and validation to compatible types. */
   acceptedColumnTypes?: ColumnType[];
+  /** Which table the columns are taken from in a step that reads two: the second ("right"), or the one so far (the default). */
+  columnSource?: "right";
   minColumns?: number;
   maxColumns?: number;
   /** Allows transforms that create or rename columns to accept non-existing names. */
@@ -245,6 +251,8 @@ export interface PipelineStep {
   enabled: boolean;
   /** User-supplied display name override. */
   label?: string;
+  /** When the step was added or its settings last changed (milliseconds since 1970), for the list of changes. */
+  changedAt?: number;
   columnBinding?: StepColumnBinding;
   validationErrors?: StepValidationIssue[];
 }
@@ -539,6 +547,8 @@ export interface ColumnRename {
 export interface SortKey {
   column: string;
   direction: "asc" | "desc";
+  /** A list that says what comes first: Jan, Feb, Mar… or High, Medium, Low. A value that is not in it comes after the ones that are, in the usual order. Compared without regard to case or spaces round it. */
+  order?: string[];
 }
 
 // ── Group-by aggregation spec (shared by aggregate_group_by and its ParamsForm field) ─────────
@@ -548,7 +558,9 @@ export type AggregationFunction =
   | "median" | "std_dev" | "first" | "last"
   // Added to match what a pivot table, Power Query's Group By and KNIME's GroupBy offer.
   | "count_all" | "count_null" | "mode" | "var" | "var_pop" | "std_dev_pop" | "product" | "range" | "percentile"
-  | "skewness" | "kurtosis" | "geo_mean" | "harmonic_mean" | "concat" | "concat_distinct";
+  | "skewness" | "kurtosis" | "geo_mean" | "harmonic_mean" | "concat" | "concat_distinct"
+  // The values of a group kept together as a list, written as JSON text ([1,2,3] or ["a","b"]); Parse JSON / XML turns one back into rows.
+  | "list" | "list_distinct";
 
 export interface Aggregation {
   column: string;

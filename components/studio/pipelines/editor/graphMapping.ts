@@ -6,6 +6,7 @@
 
 import type { Edge, Node } from "@xyflow/react";
 import type { PipelineEdge, PipelineNode } from "@/lib/pipelines/types";
+import { extrasOf } from "@/lib/pipelines/nodeExtras";
 
 export interface OperationNodeData extends Record<string, unknown> {
   operationId: string;
@@ -18,6 +19,11 @@ export interface OperationNodeData extends Record<string, unknown> {
   timeoutMs?: number;
   /** How many times the step is tried when it fails to start (only steps that support retries). */
   retryPolicy?: PipelineNode["retryPolicy"];
+  /** Steps this one waits for though no data passes between them; what happens when it fails; a breakpoint; a note on the canvas. */
+  runAfter?: PipelineNode["runAfter"];
+  onFailure?: PipelineNode["onFailure"];
+  breakpoint?: PipelineNode["breakpoint"];
+  comment?: PipelineNode["comment"];
 }
 
 const COLUMN_WIDTH = 260;
@@ -75,7 +81,7 @@ export function toFlowGraph(
       id: node.id,
       type: "operation",
       position: layout?.[node.id] ?? { x: depth * COLUMN_WIDTH, y: row * ROW_HEIGHT },
-      data: { operationId: node.operationId, operationVersion: node.operationVersion, config: node.config, binding: node.binding, parameterBindings: node.parameterBindings, timeoutMs: node.timeoutMs, retryPolicy: node.retryPolicy },
+      data: { operationId: node.operationId, operationVersion: node.operationVersion, config: node.config, binding: node.binding, parameterBindings: node.parameterBindings, timeoutMs: node.timeoutMs, retryPolicy: node.retryPolicy, ...extrasOf(node) },
     };
   });
   const flowEdges: Edge[] = edges.map((e, i) => ({
@@ -101,6 +107,7 @@ export function toPipelineGraph(nodes: Node<OperationNodeData>[], edges: Edge[])
     ...(n.data.parameterBindings && Object.keys(n.data.parameterBindings).length > 0 ? { parameterBindings: n.data.parameterBindings } : {}),
     ...(n.data.timeoutMs !== undefined ? { timeoutMs: n.data.timeoutMs } : {}),
     ...(n.data.retryPolicy !== undefined ? { retryPolicy: n.data.retryPolicy } : {}),
+    ...extrasOf(n.data),
     config: n.data.config,
     // Port names come from the adapter's own registered inputPorts/outputPorts (looked up by
     // operationId) at validate/run time, not duplicated here.

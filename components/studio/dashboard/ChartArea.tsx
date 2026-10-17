@@ -9,6 +9,8 @@ import { getColorMode } from "./colorModes";
 import { resolvePalette, resolveSequentialColors } from "./chartGenerators/shared/palettes";
 import { simulateColorVision } from "./chartGenerators/shared/colorVision";
 import { applyValueFormat, legacyValueFormat, resolveValueFormat } from "./chartGenerators/shared/valueFormat";
+import { withParameterValues } from "./chartGenerators/shared/referenceLines";
+import { detectSeriesAnomalies } from "@/lib/assist/insights";
 import { applyParameterTemplate, type DashboardParameter } from "./types";
 import { Loader2 } from "lucide-react"; // add this import
 import { useTheme } from "@/hooks/use-theme";
@@ -42,12 +44,24 @@ interface ChartAreaProps {
   parameters?: DashboardParameter[];
   /** Treemap/matrix drill-down — see VisualChartConfig.drillDownEnabled. */
   drillDownEnabled?: boolean;
+  /** Matrix with a hierarchy: the field of each level from the one shown down. */
+  levelFields?: string[];
   /** Scatter Play Axis field (see VisualChartConfig.playAxisKey). */
   playAxisField?: string | null;
   /** The number format to use when the chart itself sets none: the measure's own, else its column's on the dataset (lib/formula/datasetMeasures.ts). */
   defaultValueFormat?: ColumnFormatSpec | null;
   /** The order the dataset keeps for the values of the category field. A chart with no sort of its own draws them in it. */
   valueOrder?: string[];
+  /** The titles with the numbers they quote filled in ({=SUM([sales])}): these are drawn in place of the typed ones. */
+  quotedText?: { title?: string; xAxisTitle?: string; yAxisTitle?: string };
+  /** What triggers a pick on this page. */
+  actionTrigger?: "click" | "hover" | "menu";
+  /** Marks picked in another visual that this one only highlights. */
+  highlight?: { field: string; values: (string | number)[] };
+  /** Another visual drawn in a small window when a mark is pointed at. */
+  tooltipWidgetId?: string;
+  /** The frame tells the page when the chart is drawn (a performance recording). */
+  reportRender?: boolean;
 }
 
 // This document's CSP carries a per-request nonce (proxy.ts) that Next stamps onto its own
@@ -255,9 +269,15 @@ export function ChartArea({
   tooltipFields,
   parameters = [],
   drillDownEnabled = false,
+  levelFields,
   playAxisField,
   defaultValueFormat,
   valueOrder,
+  actionTrigger,
+  highlight,
+  tooltipWidgetId,
+  reportRender,
+  quotedText,
 }: ChartAreaProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
@@ -295,10 +315,11 @@ export function ChartArea({
       palette: resolvedPalette,
       rawGroupByField: groupByField ?? null,
       drillDownEnabled,
-      title: applyParameterTemplate(marks.title, parameters),
+      levelFields,
+      title: applyParameterTemplate(quotedText?.title ?? marks.title, parameters),
       fontSize: marks.fontSize,
-      xAxisTitle: applyParameterTemplate(marks.xAxisTitle, parameters),
-      yAxisTitle: applyParameterTemplate(marks.yAxisTitle, parameters),
+      xAxisTitle: applyParameterTemplate(quotedText?.xAxisTitle ?? marks.xAxisTitle, parameters),
+      yAxisTitle: applyParameterTemplate(quotedText?.yAxisTitle ?? marks.yAxisTitle, parameters),
       showLegend: marks.showLegend,
       // A sort chosen on the chart wins; with none, a field that has an order saved on the dataset is drawn in it.
       sortOrder: !marks.sortOrder || marks.sortOrder === "none" ? (valueOrder && valueOrder.length > 0 ? "custom" : marks.sortOrder) : marks.sortOrder,
@@ -319,17 +340,50 @@ export function ChartArea({
       numberFormat: marks.numberFormat,
       measureLabels,
       showTotals: marks.showTotals,
+      matrixLayout: marks.matrixLayout,
+      repeatLabels: marks.repeatLabels,
+      blankRows: marks.blankRows,
+      subtotals: marks.subtotals,
+      matrixStyle: marks.matrixStyle,
+      bandedRows: marks.bandedRows,
+      bandedColumns: marks.bandedColumns,
       correlationMatrix: matrix?.kind === "correlation",
-      referenceMarks: marks.referenceMarks,
+      referenceMarks: withParameterValues(marks.referenceMarks, parameters),
       annotations: marks.annotations,
       zoomEnabled: marks.zoomEnabled,
       trendLine: marks.trendLine,
       trendLineModel: marks.trendLineModel,
+      trendLineForward: marks.trendLineForward,
+      trendLineBackward: marks.trendLineBackward,
+      trendLineIntercept: marks.trendLineIntercept,
+      trendLineEquation: marks.trendLineEquation,
+      trendLineR2: marks.trendLineR2,
+      trendPerSeries: marks.trendPerSeries,
       movingAverageWindow: marks.movingAverageWindow,
       forecastPeriods: marks.forecastPeriods,
       forecastModel: marks.forecastModel,
       forecastConfidence: marks.forecastConfidence,
       conditionalFormat: marks.conditionalFormat,
+      sparklines: marks.sparklines,
+      mapLayers: marks.mapLayers,
+      customGeoJson: marks.customGeoJson,
+      shapeNameKey: marks.shapeNameKey,
+      mapBackground: marks.mapBackground,
+      errorBars: marks.errorBars,
+      missingValues: marks.missingValues,
+      xAxisMode: marks.xAxisMode,
+      axisLabelMode: marks.axisLabelMode,
+      showNullBadge: marks.showNullBadge,
+      markBorder: marks.markBorder,
+      markHalo: marks.markHalo,
+      autoHideLabels: marks.autoHideLabels,
+      animate: marks.animate,
+      actionTrigger,
+      highlight,
+      tooltipWidgetId,
+      reportRender,
+      cellRules: marks.cellRules,
+      anomalies: marks.showAnomalies && chartType === "line" && measureKeys[0] ? detectSeriesAnomalies((data as ChartDataRow[]).map((r) => ({ name: String(r.name), value: Number.isFinite(Number(r[measureKeys[0]])) ? Number(r[measureKeys[0]]) : null }))) : undefined,
       urlAction: marks.urlAction,
       clusterK: marks.clusterK,
       showClusterCentroids: marks.showClusterCentroids,
@@ -386,6 +440,12 @@ export function ChartArea({
     matrix,
     defaultValueFormat,
     valueOrder,
+    actionTrigger,
+    highlight,
+    tooltipWidgetId,
+    reportRender,
+    levelFields,
+    quotedText,
   ]);
 
   // Note: width/height props still used as a cache-bust key so iframe rerenders when widget resizes

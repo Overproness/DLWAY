@@ -4,10 +4,14 @@ import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, loadMini } from "./harness/engine";
 import { runOnFrame, step, pipelineOf } from "./harness/recipe";
 import { enrichedOrders, type Enriched } from "./harness/enriched";
-import { audited, gap, near, ok } from "./harness/parity";
+import { audited, near, ok } from "./harness/parity";
 import { sorted, table, values } from "./harness/golden";
 import { churnFrame, ML_POSITIVE_RATE } from "./fixtures/mlData";
 import { PipelineRunner } from "../../lib/ml/preprocessing/pipeline";
+import { getTransform } from "../../lib/ml/preprocessing/registry";
+import { seededRandom } from "../../lib/stats/optimize";
+import { normalInv } from "../../lib/stats/special";
+import { rocAuc } from "../../lib/ml/scoreMetrics";
 import type { EngineHandle } from "../../lib/dataHub/engine/types";
 import type { DataFrame } from "../../lib/ml/preprocessing/types";
 
@@ -102,7 +106,45 @@ describe("P10 Stage A — feature engineering", () => {
     expect(new Set(col(woe, "region")).size).toBe(4);
     expect(col(woe, "region").every((v) => typeof v === "number")).toBe(true);
   });
-  gap("P10.S004b", "Out-of-fold (cross-validated) target encoding", "target encoding learns from the train rows and applies the same values to them; a row is not encoded from folds that exclude it, so the train rows see their own label through the category mean (smoothing limits it)");
+  ok("P10.S004b", "Out-of-fold target encoding: a row's own target never reaches its own feature (flip it and its value does not move), an id column does not leak the label, and rows outside the train fold get the full encoding", async () => {
+    // An id that is different on every row: the plain encoding of it IS the label; the out-of-fold one knows nothing of it.
+    const ids = frame(txt("id", Array.from({ length: 1000 }, (_, i) => `id${i}`)), num("y", Array.from({ length: 1000 }, (_, i) => (i % 3 === 0 ? 1 : 0))));
+    const correlation = (a: number[], b: number[]): number => {
+      const [ma, mb] = [avg(a), avg(b)];
+      return a.reduce((s, v, i) => s + (v - ma) * (b[i] - mb), 0) / Math.sqrt(a.reduce((s, v) => s + (v - ma) ** 2, 0) * b.reduce((s, v) => s + (v - mb) ** 2, 0));
+    };
+    const plain = nums((await runOnFrame(ids, [step("target-encode", { columns: ["id"], smoothingK: 0, _targetColumn: "y" })])).df, "id");
+    const folded = nums((await runOnFrame(ids, [step("target-encode", { columns: ["id"], smoothingK: 0, folds: 5, seed: 7, _targetColumn: "y" })])).df, "id");
+    near(correlation(plain, nums(ids, "y")), 1, 1e-9);
+    expect(Math.abs(correlation(folded, nums(ids, "y")))).toBeLessThan(0.08);
+    // The defining property: change a row's own target and its own value stays put, while the plain encoding moves.
+    const bucket = Array.from({ length: 600 }, (_, i) => `b${i % 6}`);
+    const base = frame(txt("bucket", bucket), num("y", Array.from({ length: 600 }, (_, i) => ((i * 7) % 5 < (i % 6 < 3 ? 3 : 1) ? 1 : 0))));
+    const flipped = frame(txt("bucket", bucket), num("y", nums(base, "y").map((v, i) => (i === 10 ? 1 - v : v))));
+    const encode = async (df: DataFrame, folds: number) => nums((await runOnFrame(df, [step("target-encode", { columns: ["bucket"], smoothingK: 5, folds, seed: 3, _targetColumn: "y" })])).df, "bucket");
+    const [a, b] = [await encode(base, 5), await encode(flipped, 5)];
+    expect(a[10]).toBe(b[10]);
+    expect(a.some((v, i) => i !== 10 && v !== b[i])).toBe(true);
+    const [pa, pb] = [await encode(base, 0), await encode(flipped, 0)];
+    expect(pa[10]).not.toBe(pb[10]);
+    // Reproducible for a seed; another seed deals other folds.
+    expect(await encode(base, 5)).toEqual(a);
+    const other = nums((await runOnFrame(base, [step("target-encode", { columns: ["bucket"], smoothingK: 5, folds: 5, seed: 4, _targetColumn: "y" })])).df, "bucket");
+    expect(other).not.toEqual(a);
+    // Close to the full encoding on average (each row sees 4/5 of the rows), and always between 0 and 1.
+    expect(Math.abs(avg(a) - avg(pa))).toBeLessThan(0.01);
+    expect(a.every((v) => v >= 0 && v <= 1)).toBe(true);
+    // With a split, the train rows are encoded from the other folds and the test rows from all the train rows.
+    const split = await withSplit(frame(...churn.columns.filter((c) => ["region", "churned"].includes(c.name))));
+    const trainRows = rowsWhere(split, "train");
+    const testRows = rowsWhere(split, "test");
+    const out = (await runOnFrame(split, [step("target-encode", { columns: ["region"], smoothingK: 10, folds: 5, _targetColumn: "churned" })]));
+    const encoded = nums(out.df, "region");
+    const full = nums((await runOnFrame(split, [step("target-encode", { columns: ["region"], smoothingK: 10, _targetColumn: "churned" })])).df, "region");
+    for (const i of testRows.slice(0, 40)) near(encoded[i], full[i], 1e-12);
+    expect(trainRows.some((i) => Math.abs(encoded[i] - full[i]) > 1e-6)).toBe(true);
+    expect(out.log.join(" ")).toMatch(/training rows are encoded from the other 4 of 5 folds/);
+  });
 
   ok("P10.S005", "Scaling fitted on the train rows only: the train rows come out with mean 0 and standard deviation 1, the test rows do not — and are exactly what the train statistics give", async () => {
     const split = await withSplit(churn);
@@ -135,7 +177,48 @@ describe("P10 Stage A — feature engineering", () => {
     expect(depthCounts.reduce((a, b) => a + b, 0)).toBe(3000);
     expect(Math.max(...depthCounts) - Math.min(...depthCounts)).toBeLessThanOrEqual(40);
   });
-  gap("P10.S006b", "Supervised binning (MDL, CAIM, chi-merge): cut points chosen against the target", "the Bin step makes equal-width, equal-count and fixed-size bins; no step picks the cut points from the target");
+  ok("P10.S006b", "Supervised binning (MDLP, ChiMerge, CAIM): cut points chosen against the target land on the class boundaries at 30 and 70", async () => {
+    const rand = seededRandom(5);
+    const x = Array.from({ length: 600 }, () => rand() * 100);
+    const noisy = (v: number): string => {
+      const own = v < 30 ? "low" : v < 70 ? "mid" : "high";
+      return rand() < 0.04 ? ["low", "mid", "high"][Math.floor(rand() * 3)] : own;
+    };
+    const data = frame(num("x", x), txt("grade", x.map(noisy)));
+    const cutsOf = async (supervisedMethod: string, maxBins = 6): Promise<number[]> => {
+      const out = (await runOnFrame(data, [step("bin", { method: "supervised", targetColumn: "grade", supervisedMethod, maxBins, returnType: "integer", outputMode: "new" })])).df;
+      const bins = nums(out, "x (bins)");
+      // Each cut is between the largest x of one bin and the smallest of the next.
+      const edges: number[] = [];
+      for (let b = 0; b < Math.max(...bins); b++) edges.push((Math.max(...x.filter((_, i) => bins[i] === b)) + Math.min(...x.filter((_, i) => bins[i] === b + 1))) / 2);
+      return edges;
+    };
+    for (const method of ["mdlp", "chimerge", "caim"]) {
+      const cuts = await cutsOf(method);
+      expect(cuts.length, method).toBeGreaterThanOrEqual(2);
+      expect(cuts.some((c) => Math.abs(c - 30) < 4), `${method} cut near 30: ${cuts}`).toBe(true);
+      expect(cuts.some((c) => Math.abs(c - 70) < 4), `${method} cut near 70: ${cuts}`).toBe(true);
+    }
+    // The most bins is a cap: two bins keep the stronger boundary.
+    expect((await cutsOf("mdlp", 2))).toHaveLength(1);
+    // The bins are purer than equal-width bins of the same count.
+    const purer = async (params: Record<string, unknown>): Promise<number> => {
+      const bins = nums((await runOnFrame(data, [step("bin", { returnType: "integer", outputMode: "new", ...params })])).df, "x (bins)");
+      const labels = col(data, "grade") as string[];
+      let right = 0;
+      for (const b of new Set(bins)) {
+        const members = labels.filter((_, i) => bins[i] === b);
+        right += Math.max(...["low", "mid", "high"].map((g) => members.filter((m) => m === g).length));
+      }
+      return right / labels.length;
+    };
+    expect(await purer({ method: "supervised", targetColumn: "grade", supervisedMethod: "mdlp", maxBins: 3 })).toBeGreaterThan(await purer({ method: "equiwidth", bins: 3 }) + 0.05);
+    // A target with no pattern gives one bin, and a step without a target says so.
+    const noise = frame(num("x", x), txt("grade", x.map(() => (rand() < 0.5 ? "a" : "b"))));
+    const flat = nums((await runOnFrame(noise, [step("bin", { method: "supervised", targetColumn: "grade", supervisedMethod: "mdlp", returnType: "integer", outputMode: "new" })])).df, "x (bins)");
+    expect(Math.max(...flat)).toBeLessThanOrEqual(1);
+    expect(getTransform("bin")!.validateParams?.({ method: "supervised" } as never)).toMatch(/target column/);
+  });
 
   ok("P10.S007", "Interaction and polynomial features: recency × frequency, squares, and interactions only", async () => {
     const poly = (await runOnFrame(churn, [step("polynomial-features", { columns: ["recency_days", "frequency"], degree: 2 })])).df;
@@ -209,7 +292,39 @@ describe("P10 Stage A — feature engineering", () => {
     const selected = await runOnFrame(split, [step("select-features", { method: "anova", target: "churned", columns: ["recency_days", "tenure_days"], keepTop: 1 })]);
     expect(selected.log.join(" ")).toMatch(/Fitted on the 2,?100 train rows/);
   });
-  gap("P10.S010b", "Wrapper selection: recursive feature elimination, forward and backward elimination", "the filters score each column on its own; no step searches subsets with a model inside");
+  ok("P10.S010b", "Wrapper selection with a model inside: recursive elimination, forward selection and backward elimination keep the columns the label was made from", async () => {
+    const cols = ["tenure_days", "recency_days", "frequency", "monetary", "avg_order_value", "return_rate", "complaints"];
+    const kept = async (params: Record<string, unknown>): Promise<string[]> => {
+      const out = (await runOnFrame(churn, [step("select-features", { target: "churned", columns: cols, ...params })])).df;
+      return cols.filter((c) => out.columns.some((o) => o.name === c));
+    };
+    // The label was made from recency, frequency, complaints and the return rate (and noise): tenure and the basket columns are not causes.
+    const rfe = await kept({ method: "rfe", keepTop: 4 });
+    expect(rfe).toHaveLength(4);
+    expect(rfe).toEqual(expect.arrayContaining(["recency_days", "complaints", "frequency"]));
+    expect(rfe).not.toContain("tenure_days");
+    // Forward and backward search by AIC, which lets in a column that is only a little better than noise, so two noise columns are added to see that they do not get in together.
+    const noiseRand = seededRandom(31);
+    const withNoise = frame(...churn.columns, num("noise_a", churn.columns[0].values.map(() => noiseRand())), num("noise_b", churn.columns[0].values.map(() => noiseRand())));
+    for (const method of ["forward", "backward"]) {
+      const out = (await runOnFrame(withNoise, [step("select-features", { target: "churned", columns: [...cols, "noise_a", "noise_b"], method })])).df;
+      const chosen = [...cols, "noise_a", "noise_b"].filter((c) => out.columns.some((o) => o.name === c));
+      expect(chosen, method).toEqual(expect.arrayContaining(["recency_days", "complaints", "frequency"]));
+      expect(chosen.filter((c) => c.startsWith("noise")).length, method).toBeLessThanOrEqual(1);
+      expect(chosen.length, method).toBeLessThan(cols.length + 2);
+    }
+    // The steps are told in the log, and the report keeps every column.
+    const report = await runOnFrame(churn, [step("select-features", { method: "forward", target: "churned", columns: cols, action: "report" })]);
+    expect(report.log.join(" ")).toMatch(/entered at step 1/);
+    expect(report.df.columns.length).toBe(churn.columns.length);
+    // A number target uses least squares: monetary is what avg_order_value × frequency makes it.
+    const regression = await runOnFrame(churn, [step("select-features", { method: "rfe", target: "monetary", columns: ["avg_order_value", "frequency", "tenure_days", "complaints"], keepTop: 2 })]);
+    expect(regression.log.join(" ")).toMatch(/least-squares regression/);
+    const left = ["avg_order_value", "frequency", "tenure_days", "complaints"].filter((c) => regression.df.columns.some((o) => o.name === c));
+    expect(left).toEqual(["avg_order_value", "frequency"]);
+    // A target with three classes cannot be fitted by one model here, and says so.
+    await expect(runOnFrame(churn, [step("select-features", { method: "forward", target: "segment", columns: cols })])).rejects.toThrow(/two classes/);
+  });
 
   ok("P10.S011", "PCA: components and explained variance match scikit-learn, and 95% of the variance picks the number of components", async () => {
     const cols = ["recency_days", "frequency", "monetary"];
@@ -230,7 +345,52 @@ describe("P10 Stage A — feature engineering", () => {
     const fitted = await PipelineRunner.fitTransform(pipelineOf([step("pca", { columns: cols, nComponents: 2 })]), split, { strict: true });
     expect(fitted.df.columns.filter((c) => c.name.startsWith("pca_"))).toHaveLength(2);
   });
-  gap("P10.S011b", "LDA, t-SNE, UMAP and MDS projections", "only PCA is a step; no supervised or non-linear projection");
+  ok("P10.S011b", "LDA, t-SNE, UMAP and MDS projections: each makes its columns, keeps the groups together, and is fitted on the train rows only", async () => {
+    const rand = seededRandom(3);
+    const z = (): number => normalInv(Math.min(Math.max(rand(), 1e-12), 1 - 1e-12));
+    const centres = [[0, 0, 0], [4, 4, 0], [0, 4, 4]];
+    const groupOf: string[] = [];
+    const rows: number[][] = [];
+    centres.forEach((c, g) => {
+      for (let i = 0; i < 50; i++) {
+        rows.push([...c.map((v) => v + z() * 0.8), z(), z(), z()]);
+        groupOf.push(["A", "B", "C"][g]);
+      }
+    });
+    const data = frame(...Array.from({ length: 6 }, (_, j) => num(`f${j}`, rows.map((r) => r[j]))), txt("group", groupOf));
+    const purity = (df: DataFrame, prefix: string): number => {
+      const a = nums(df, `${prefix}_1`);
+      const b = nums(df, `${prefix}_2`);
+      let same = 0;
+      for (let i = 0; i < a.length; i++) {
+        const nearest = a.map((_, j) => ({ j, d: j === i ? Infinity : (a[j] - a[i]) ** 2 + (b[j] - b[i]) ** 2 })).sort((p, q) => p.d - q.d).slice(0, 5);
+        same += nearest.filter((q) => groupOf[q.j] === groupOf[i]).length / 5;
+      }
+      return same / a.length;
+    };
+    for (const [method, floor] of [["lda", 0.97], ["umap", 0.95], ["tsne", 0.95], ["mds", 0.88]] as const) {
+      const out = (await runOnFrame(data, [step("project-rows", { method, target: "group", columns: ["f0", "f1", "f2", "f3", "f4", "f5"], components: 2, seed: 2, ...(method === "tsne" ? { perplexity: 20 } : {}) })])).df;
+      expect(out.columns.map((c) => c.name).slice(-2), method).toEqual([`${method}_1`, `${method}_2`]);
+      expect(out.columns.length, method).toBe(data.columns.length + 2);
+      expect(purity(out, method), method).toBeGreaterThan(floor);
+    }
+    // "Replace" swaps the columns projected for the new ones.
+    const replaced = (await runOnFrame(data, [step("project-rows", { method: "mds", columns: ["f0", "f1", "f2", "f3", "f4", "f5"], action: "replace" })])).df;
+    expect(replaced.columns.map((c) => c.name)).toEqual(["group", "mds_1", "mds_2"]);
+    // LDA with a split: fitted on the train rows only, and it separates the churn label (an AUC from the first axis).
+    const split = await withSplit(churn);
+    const fitted = await runOnFrame(split, [step("project-rows", { method: "lda", target: "churned", columns: ["tenure_days", "recency_days", "frequency", "monetary", "return_rate", "complaints"], components: 1 })]);
+    expect(fitted.log.join(" ")).toMatch(/Fitted on the 2,?100 train rows/);
+    const test = rowsWhere(fitted.df, "test");
+    const auc = rocAuc(test.map((i) => nums(fitted.df, "lda_1")[i]), test.map((i) => col(fitted.df, "churned")[i] === 1)) as number;
+    expect(Math.max(auc, 1 - auc)).toBeGreaterThan(0.8);
+    // A table larger than the method can fit is sampled, and says so.
+    const big = frame(...Array.from({ length: 3 }, (_, j) => num(`g${j}`, Array.from({ length: 1200 }, () => rand()))));
+    const sampled = await runOnFrame(big, [step("project-rows", { method: "tsne", perplexity: 10, columns: ["g0", "g1", "g2"] })]);
+    expect(sampled.log.join(" ")).toMatch(/sample of 1000 of 1200 rows/);
+    expect(sampled.df.rowCount).toBe(1200);
+    expect(getTransform("project-rows")!.validateParams?.({ method: "lda" })).toMatch(/target column/);
+  }, { timeout: 120_000 });
 
   ok("P10.S012", "Imbalance: SMOTE on the train rows brings the positive rate to 50% there, and leaves the test rows untouched; random under-sampling does the same by dropping", async () => {
     const small = (await runOnFrame(churn, [step("column-select", { action: "keep", columns: ["recency_days", "frequency", "complaints", "return_rate", "churned"] })])).df;
@@ -305,5 +465,3 @@ describe("P10 Stage B — partitioning & validation", () => {
   });
 });
 
-// A reference to keep the unused helper honest.
-void gap;

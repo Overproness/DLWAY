@@ -50,6 +50,8 @@ function walk(node: ExprNode, visit: (node: ExprNode) => void): void {
       return node.args.forEach((arg) => walk(arg, visit));
     case "over":
       return walk(node.call, visit);
+    case "lod":
+      return walk(node.body, visit);
     default:
   }
 }

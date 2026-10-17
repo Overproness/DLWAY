@@ -5,7 +5,7 @@
 import { castSpecsOf } from "../../ml/preprocessing/castSpecs";
 import { editsOf, type CellEdit } from "../../ml/preprocessing/transforms/structural/editCells";
 import type { CastTargetType } from "../../ml/preprocessing/transforms/structural/castType";
-import type { FilterCondition, PipelineStep, ValueMapping } from "../../ml/preprocessing/types";
+import type { CellValue, FilterCondition, PipelineStep, ValueMapping } from "../../ml/preprocessing/types";
 
 export type StepEdit = { kind: "add"; transformId: string; params: Record<string, unknown> } | { kind: "update"; stepId: string; params: Record<string, unknown> };
 /** A step that goes away (a Filter rows step left with no conditions). */
@@ -171,4 +171,43 @@ export function keepColumnsEdit(columns: readonly string[]): StepEdit {
 /** Keep or remove rows by where they are in the table the step sees: `first` is the row number beside the grid (the first row is 0), then `count` rows. */
 export function rowsByPositionEdit(action: "keep" | "remove", first: number, count: number): StepEdit {
   return { kind: "add", transformId: "keep-rows", params: { action, part: "range", start: first, count } };
+}
+
+/** F4: the last step done again, with the same settings, as a step of its own. Null when there is no step to repeat. */
+export function repeatLastStepEdit(steps: readonly PipelineStep[]): StepEdit | null {
+  const last = [...steps].reverse().find((s) => s.enabled);
+  return last ? { kind: "add", transformId: last.transformId, params: JSON.parse(JSON.stringify(last.params)) as Record<string, unknown> } : null;
+}
+
+/** Alt+=: the total of a column, as a column that holds it in every row (a calculated column with SUM). */
+export function autoSumEdit(column: string): StepEdit {
+  return { kind: "add", transformId: "derive-column", params: { outputName: `Total ${column}`, formulaExpression: `SUM([${column}])` } };
+}
+
+/** Rows typed or pasted below the table: added to the "Added rows" step if it was the last step, else a step of their own. */
+export function addRowsEdit(steps: readonly PipelineStep[], rows: readonly { values: Record<string, CellValue> }[]): StepEdit {
+  const last = lastStep(steps, "add-rows");
+  const merged = [...asList<{ values: Record<string, CellValue> }>(last?.params.rows), ...rows];
+  return last ? { kind: "update", stepId: last.id, params: { ...last.params, rows: merged } } : { kind: "add", transformId: "add-rows", params: { rows: merged } };
+}
+
+/** The columns in a given order (all of them): one Reorder step, extended by the next move. */
+export function reorderColumnsEdit(steps: readonly PipelineStep[], ordered: readonly string[]): StepEdit {
+  const last = lastStep(steps, "reorder-columns");
+  return last ? { kind: "update", stepId: last.id, params: { ...last.params, orderedColumns: [...ordered] } } : { kind: "add", transformId: "reorder-columns", params: { orderedColumns: [...ordered] } };
+}
+
+/** The columns sorted left to right by the values they hold in one row (numbers as numbers, the rest as text, empty cells last). A column that is not in the row's list keeps its place at the end. */
+export function columnsByRow(df: { columns: { name: string; values: readonly CellValue[] }[] }, row: number, direction: "asc" | "desc"): string[] {
+  const sign = direction === "asc" ? 1 : -1;
+  const rank = (v: CellValue | undefined): [number, number | string] => (v === null || v === undefined || v === "" ? [2, 0] : typeof v === "number" ? [0, v] : Number.isFinite(Number(v)) && String(v).trim() !== "" ? [0, Number(v)] : [1, String(v).toLowerCase()]);
+  return [...df.columns]
+    .map((c, i) => ({ name: c.name, key: rank(c.values[row]), i }))
+    .sort((a, b) => {
+      if (a.key[0] !== b.key[0]) return a.key[0] === 2 ? 1 : b.key[0] === 2 ? -1 : a.key[0] - b.key[0];
+      if (a.key[0] === 2) return a.i - b.i;
+      const cmp = typeof a.key[1] === "number" && typeof b.key[1] === "number" ? a.key[1] - b.key[1] : String(a.key[1]).localeCompare(String(b.key[1]));
+      return cmp * sign || a.i - b.i;
+    })
+    .map((c) => c.name);
 }

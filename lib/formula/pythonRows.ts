@@ -184,6 +184,19 @@ def _f_over(df, by, fn):
     return pd.Series(out, index=df.index, dtype=object)
 
 
+def _f_recurrence(df, step, first):
+    """A formula that reads its own result for the row before (PREVIOUS_VALUE): worked out down the rows in order. step(one, previous) is the formula on a one-row table with the result before it; the first row starts from first(one)."""
+    out = []
+    previous = None
+    for i in range(len(df)):
+        one = df.iloc[i:i + 1]
+        result = step(one, first(one) if i == 0 else previous)
+        value = result.iloc[0] if isinstance(result, pd.Series) else result
+        out.append(value)
+        previous = value
+    return pd.Series(out, index=df.index, dtype=object)
+
+
 def _f_sub(value, keep):
     """The part of a column that is in the rows being worked on; a single value stays as it is."""
     return value[keep] if isinstance(value, pd.Series) else value

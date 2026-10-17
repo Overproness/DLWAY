@@ -60,17 +60,32 @@ export function dayInPrefixes(day: number, prefixes: readonly string[]): boolean
 
 /** The first and last day (inclusive, as 2024-03-01 / 2024-03-31) of a named range, counted from `today` (a local calendar date). Becomes a fixed "between" when picked, so a
  *  recipe means the same thing every time it runs. */
-export type RelativeRange = "today" | "yesterday" | "last-7-days" | "last-30-days" | "this-month" | "last-month" | "this-year" | "last-year";
+export type RelativeRange =
+  | "today" | "yesterday" | "tomorrow" | "last-7-days" | "last-30-days"
+  | "this-week" | "last-week" | "next-week"
+  | "this-month" | "last-month" | "next-month"
+  | "this-quarter" | "last-quarter" | "next-quarter"
+  | "this-year" | "last-year" | "next-year" | "year-to-date";
 
 export const RELATIVE_RANGES: { id: RelativeRange; label: string }[] = [
   { id: "today", label: "Today" },
   { id: "yesterday", label: "Yesterday" },
+  { id: "tomorrow", label: "Tomorrow" },
   { id: "last-7-days", label: "Last 7 days" },
   { id: "last-30-days", label: "Last 30 days" },
+  { id: "this-week", label: "This week" },
+  { id: "last-week", label: "Last week" },
+  { id: "next-week", label: "Next week" },
   { id: "this-month", label: "This month" },
   { id: "last-month", label: "Last month" },
+  { id: "next-month", label: "Next month" },
+  { id: "this-quarter", label: "This quarter" },
+  { id: "last-quarter", label: "Last quarter" },
+  { id: "next-quarter", label: "Next quarter" },
   { id: "this-year", label: "This year" },
   { id: "last-year", label: "Last year" },
+  { id: "next-year", label: "Next year" },
+  { id: "year-to-date", label: "Year to date" },
 ];
 
 export function relativeRange(range: RelativeRange, today: { year: number; month: number; date: number }): { from: string; to: string } {
@@ -80,7 +95,26 @@ export function relativeRange(range: RelativeRange, today: { year: number; month
     return `${pad(moment.getUTCFullYear(), 4)}-${pad(moment.getUTCMonth() + 1, 2)}-${pad(moment.getUTCDate(), 2)}`;
   };
   const { year, month, date } = today;
+  // weeks run from Monday
+  const weekday = (new Date(Date.UTC(year, month - 1, date)).getUTCDay() + 6) % 7;
+  const week = (shift: number): { from: string; to: string } => ({ from: at(year, month, date - weekday + 7 * shift), to: at(year, month, date - weekday + 7 * shift + 6) });
+  const quarterStart = Math.floor((month - 1) / 3) * 3 + 1;
+  const quarter = (shift: number): { from: string; to: string } => ({ from: at(year, quarterStart + 3 * shift, 1), to: at(year, quarterStart + 3 * shift + 3, 0) });
   switch (range) {
+    case "tomorrow":
+      return { from: at(year, month, date + 1), to: at(year, month, date + 1) };
+    case "this-week": return week(0);
+    case "last-week": return week(-1);
+    case "next-week": return week(1);
+    case "this-quarter": return quarter(0);
+    case "last-quarter": return quarter(-1);
+    case "next-quarter": return quarter(1);
+    case "next-month":
+      return { from: at(year, month + 1, 1), to: at(year, month + 2, 0) };
+    case "next-year":
+      return { from: at(year + 1, 1, 1), to: at(year + 1, 12, 31) };
+    case "year-to-date":
+      return { from: at(year, 1, 1), to: at(year, month, date) };
     case "today":
       return { from: at(year, month, date), to: at(year, month, date) };
     case "yesterday":

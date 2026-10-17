@@ -13,12 +13,18 @@ export const AGG_LABELS: Record<AggFn, string> = {
   min: "MIN",
   max: "MAX",
   median: "MEDIAN",
+  product: "PRODUCT",
+  countNumbers: "COUNT NUM",
+  stdev: "STDEV",
+  stdevp: "STDEV.P",
+  var: "VAR",
+  varp: "VAR.P",
   countYes: "COUNT YES",
   percentYes: "% YES",
   countNo: "COUNT NO",
 };
 
-export const AGG_OPTIONS: AggFn[] = ["sum", "avg", "count", "distinct", "min", "max", "median"];
+export const AGG_OPTIONS: AggFn[] = ["sum", "avg", "count", "distinct", "min", "max", "median", "product", "countNumbers", "stdev", "stdevp", "var", "varp"];
 
 /** What a true/false field can be counted as: how many are Yes (the default), the share that are Yes, how many are No, and the two counts every field has. */
 export const BOOLEAN_AGG_OPTIONS: AggFn[] = ["countYes", "percentYes", "countNo", "count", "distinct"];
@@ -38,6 +44,12 @@ export const AGG_NAMES: Record<AggFn, string> = {
   min: "Minimum",
   max: "Maximum",
   median: "Median",
+  product: "Product",
+  countNumbers: "Count (numbers only)",
+  stdev: "Standard deviation (sample)",
+  stdevp: "Standard deviation (population)",
+  var: "Variance (sample)",
+  varp: "Variance (population)",
   countYes: "Count of Yes",
   percentYes: "% Yes",
   countNo: "Count of No",

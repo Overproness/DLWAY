@@ -11,6 +11,9 @@ import { runChecks } from "@/lib/deploy/checks/run";
 import type { StorageItem } from "@/lib/storage/types";
 import { builtBundle } from "./helpers";
 
+// These build bundles, and one of them compiles TypeScript: with the whole suite running at once they take longer than the default five seconds.
+vi.setConfig({ testTimeout: 60_000 });
+
 let lastEnv: { projectStore: { flushPendingProjectWrites(): Promise<void>; setActiveProjectId(id: string | null): void } } | null = null;
 
 async function freshEnv() {
@@ -73,7 +76,7 @@ describe("Deployment's bundles in the storage manager", () => {
     expect(buildItem.subtitle).toContain("Unpublished build");
     expect(publishedItem.subtitle).toContain("Current release");
     expect(publishedItem.subtitle).toContain("Hugging Face Space");
-    expect(publishedItem.subtitle).toContain("7 files");
+    expect(publishedItem.subtitle).toContain(`${published.files.length} files`);
     expect(buildItem.target).toEqual({ view: "deploy", assetId: f.depA.asset.id });
     expect(buildItem.actions).toEqual(["delete"]);
     // The deployment's record is claimed by its releases, not listed again as a plain asset.

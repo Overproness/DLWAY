@@ -26,7 +26,7 @@ describe("catalog", () => {
   });
 
   it("every example passes the formula check against a table with those columns", () => {
-    const cols = ["price", "sales", "score", "name", "country", "email", "city", "code", "phone", "first", "last", "notes", "sku", "file", "discount", "mobile", "home", "income", "change", "hours", "age", "area", "side", "rate", "profit", "cap", "quantity", "churn", "total", "tag", "state", "plan", "rating", "signup", "signup_text", "year", "month", "cancelled", "invoice", "ordered_at", "order", "a", "b", "birth", "cash", "comment", "cost", "created", "date", "end", "epoch", "expected", "express", "flag", "growth", "id", "lat", "m", "month_no", "n", "numerals", "observed", "order_date", "path", "price_text", "qty", "refund", "serial", "ship_date", "ship_mode", "speed", "standard", "start", "status", "text", "ts", "unit_price", "x", "y"];
+    const cols = ["lat", "lon", "region_shape", "owner", "price", "sales", "score", "name", "country", "email", "city", "code", "phone", "first", "last", "notes", "sku", "file", "discount", "mobile", "home", "income", "change", "hours", "age", "area", "side", "rate", "profit", "cap", "quantity", "churn", "total", "tag", "state", "plan", "rating", "signup", "signup_text", "year", "month", "cancelled", "invoice", "ordered_at", "order", "a", "b", "birth", "cash", "comment", "cost", "created", "date", "end", "epoch", "expected", "express", "flag", "growth", "id", "lat", "m", "month_no", "n", "numerals", "observed", "order_date", "path", "price_text", "qty", "refund", "serial", "ship_date", "ship_mode", "speed", "standard", "start", "status", "text", "ts", "unit_price", "x", "y"];
     for (const fn of FORMULA_FUNCTIONS) expect(validateFormula(fn.example, cols), fn.example).toEqual([]);
   });
 

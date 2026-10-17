@@ -19,6 +19,8 @@ export interface DuckDbProfileSource {
   /** FROM-clause table reference — a duckdbReader(...) expression or a real table name. */
   tableSql: string;
   columns: EngineColumn[];
+  /** Profile only the first this-many rows (a quick look), not the whole table. */
+  sampleRows?: number;
 }
 
 export interface JsProfileSource {
@@ -27,13 +29,17 @@ export interface JsProfileSource {
   rows: DataHubCell[][];
   /** Known types and complete rows: use full-table, SQL-compatible statistics. */
   columns?: EngineColumn[];
+  /** Profile only the first this-many rows (a quick look), not all of them. */
+  sampleRows?: number;
 }
 
 export type ProfileSource = DuckDbProfileSource | JsProfileSource;
 
 export async function profileDataset(source: ProfileSource): Promise<ColumnProfile[]> {
+  const limit = source.sampleRows && source.sampleRows > 0 ? Math.floor(source.sampleRows) : 0;
   if (source.kind === "duckdb") {
-    return profileTableSql(source.engine, source.tableSql, source.columns);
+    return profileTableSql(source.engine, limit ? `(SELECT * FROM ${source.tableSql} LIMIT ${limit})` : source.tableSql, source.columns);
   }
-  return source.columns ? profileTypedTable(source.headers, source.rows, source.columns) : profileTable(source.headers, source.rows);
+  const rows = limit ? source.rows.slice(0, limit) : source.rows;
+  return source.columns ? profileTypedTable(source.headers, rows, source.columns) : profileTable(source.headers, rows);
 }

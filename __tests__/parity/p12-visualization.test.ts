@@ -3,14 +3,23 @@
 // Charts that need d3 modules the project does not carry (hierarchy, geography, force layouts) are checked for the data behind them and listed as audited for the drawing.
 import { afterAll, beforeAll, describe, expect } from "vitest";
 import { openEngine, loadMini } from "./harness/engine";
+import { runOnFrame, step } from "./harness/recipe";
 import { enrichedOrders, type Enriched } from "./harness/enriched";
-import { audited, gap, near, ok } from "./harness/parity";
+import { audited, near, ok } from "./harness/parity";
 import { formatter, renderChart, marks, texts } from "./harness/chartRender";
 import { computeWidgetChartData, type WidgetChartContext } from "../../components/studio/dashboard/chartData";
 import { createShelfState, DEFAULT_MARKS, type AggFn, type DashboardWidget, type Field } from "../../components/studio/dashboard/types";
 import { ROWS_FIELD } from "../../components/studio/dashboard/aggFns";
 import { applySortOrder } from "../../components/studio/dashboard/chartGenerators/shared/dataOps";
 import { pearson } from "../../lib/stats/descriptive";
+import { edgesOf, layoutSankey } from "../../components/studio/dashboard/chartGenerators/extra/flow";
+import { gridOf } from "../../components/studio/dashboard/chartGenerators/extra/grid";
+import { ranksByRow } from "../../components/studio/dashboard/chartGenerators/extra/ranking";
+import { sunburstArcs } from "../../components/studio/dashboard/chartGenerators/extra/composition";
+import { getGenerator } from "../../components/studio/dashboard/chartGenerators";
+import { copyFormat, pasteFormat } from "../../components/studio/dashboard/formatPainter";
+import { chartFromPivot, linkPivotCharts, unlinkPivotChart } from "../../components/studio/dashboard/interactions";
+import { distinctMembers, groupExpression, setExpression } from "../../components/studio/dashboard/groups";
 import type { ChartDataRow } from "../../components/studio/dashboard/chartGenerators/types";
 import type { EngineHandle } from "../../lib/dataHub/engine/types";
 import type { DataFrame } from "../../lib/ml/preprocessing/types";
@@ -30,6 +39,32 @@ afterAll(async () => {
 
 function rowsOfFrame(df: DataFrame): Record<string, unknown>[] {
   return Array.from({ length: df.rowCount }, (_, i) => Object.fromEntries(df.columns.map((c) => [c.name, c.values[i]])));
+}
+
+/** The orders placed on a map: each order line at its store's city, and each store → customer-country route, with coordinates from the geocoding step and its built-in list. */
+async function storePlaces(): Promise<{ points: Record<string, unknown>[]; flows: Record<string, unknown>[] }> {
+  const none: DataFrame = { rowCount: 0, columns: [{ name: "name", type: "string", values: [] }, { name: "lat", type: "float64", values: [] }, { name: "lon", type: "float64", values: [] }] };
+  const geocode = async (df: DataFrame, params: Record<string, unknown>) => {
+    const s = step("geocode-places", params);
+    return rowsOfFrame((await runOnFrame(df, [s], { secondary: { [s.id]: [none] } })).df);
+  };
+  const stores = await geocode(enriched.stores, { cityColumn: "city", countryColumn: "country" });
+  const place = new Map(stores.map((s) => [String(s.store_id), { lon: Number(s.geo_lon), lat: Number(s.geo_lat), city: String(s.city) }]));
+  const countries = [...new Set(records.map((r) => String(r.country)))].filter((c) => c && c !== "null");
+  const countryTable: DataFrame = { rowCount: countries.length, columns: [{ name: "country", type: "string", values: countries }] };
+  const found = await geocode(countryTable, { cityColumn: "country" });
+  const centre = new Map(found.map((c) => [String(c.country), { lon: Number(c.geo_lon), lat: Number(c.geo_lat) }]));
+  const points = records.map((r) => ({ name: String(r.order_id), lon: place.get(String(r.store_id))!.lon, lat: place.get(String(r.store_id))!.lat, sales: Number(r.sales) }));
+  const byRoute = new Map<string, { name: string; lon: number; lat: number; lon2: number; lat2: number; sales: number }>();
+  for (const r of records) {
+    const from = place.get(String(r.store_id))!, to = centre.get(String(r.country));
+    if (!to || !Number.isFinite(to.lon)) continue;
+    const key = `${r.store_id}|${r.country}`;
+    const cur = byRoute.get(key) ?? { name: `${from.city} → ${r.country}`, lon: from.lon, lat: from.lat, lon2: to.lon, lat2: to.lat, sales: 0 };
+    cur.sales += Number(r.sales);
+    byRoute.set(key, cur);
+  }
+  return { points, flows: [...byRoute.values()] };
 }
 
 const dimension = (id: string): Field => ({ id, name: id, type: "dimension" }) as Field;
@@ -127,8 +162,54 @@ describe("P12 Stage A — authoring paradigm", () => {
       expect(r.body.querySelectorAll("#chart *").length, type).toBeGreaterThan(3);
     }
   });
-  gap("P12.S009", "A chart from a pivot table, with field buttons", "the matrix and the charts are separate visuals; a chart is not tied to a pivot's fields");
-  gap("P12.S010", "A chart from a selected cell range with auto-detected series", "the grid has no chart-from-selection; charts are built from fields");
+  ok("P12.S009", "A chart from a pivot table: Region (rows) × Month (columns) × Sales as a matrix gives a stacked column chart of the same fields, drawing the same numbers, and it follows the pivot when a field is added or removed", () => {
+    const pivot: DashboardWidget = { ...widget("column", { columns: [dimension("region")], rows: [measure("sales")], color: [dimension("month")] }), id: "pivot", chartType: "matrix" };
+    const chartWidget = chartFromPivot(pivot, "chart");
+    expect(chartWidget).toMatchObject({ id: "chart", chartType: "stacked-column", pivotSource: "pivot" });
+    expect(chartWidget.x).toBe(pivot.x + pivot.width + 16);
+    expect(chartWidget.marks).not.toHaveProperty("showTotals");
+    const pivotRows = computeWidgetChartData(pivot, context()).chartData as ChartDataRow[];
+    const chartRowsOfPivot = computeWidgetChartData(chartWidget, context()).chartData as ChartDataRow[];
+    expect(chartRowsOfPivot).toEqual(pivotRows);
+    const keys = Object.keys(pivotRows[0]).filter((k) => k !== "name");
+    const drawn = renderChart("stacked-column", chartRowsOfPivot, { measureKeys: keys });
+    expect(drawn.error).toBeUndefined();
+    expect(drawn.body.querySelectorAll("g.layer").length).toBe(keys.length);
+    // the pivot loses its column field: the chart follows it and becomes plain columns
+    const flatPivot = { ...pivot, shelves: { ...pivot.shelves, color: [] } };
+    const followed = linkPivotCharts([flatPivot, chartWidget]);
+    expect(followed[1]).toMatchObject({ chartType: "column", shelves: flatPivot.shelves });
+    // cut loose, it keeps the fields it has and stays put when the pivot changes again
+    const loose = unlinkPivotChart([flatPivot, chartWidget], "chart");
+    expect(loose[1].pivotSource).toBeUndefined();
+    expect(linkPivotCharts([{ ...pivot, shelves: { ...pivot.shelves, rows: [] } }, loose[1]])[1].shelves).toEqual(flatPivot.shelves);
+    // a chart whose pivot is gone keeps its last fields
+    expect(linkPivotCharts([chartWidget])[0]).toBe(chartWidget);
+    expect(chartFromPivot({ ...pivot, shelves: { ...pivot.shelves, color: [], rows: [measure("sales"), measure("profit")] } }, "c2").chartType).toBe("clustered-column");
+  });
+  ok("P12.S010", "A chart from a selected cell range with auto-detected series: selecting Region, Sales, Cost and Profit over the 12 order lines offers columns by region with three series (and a scatter of the first two numbers), a date beside a number offers a line over time, one column of numbers offers a histogram, text alone offers nothing — and the offered chart becomes a visual of the dashboard that draws the five regions", async () => {
+    const { quickAnalysis } = await import("../../components/studio/grid/special");
+    const { quickChartWidget } = await import("../../components/studio/grid/quickChart");
+    const pick = (names: string[]): DataFrame => ({ rowCount: enriched.df.rowCount, columns: names.map((n) => enriched.df.columns.find((c) => c.name === n)!) });
+    const last = enriched.df.rowCount - 1;
+    const block = quickAnalysis(pick(["region", "sales", "cost", "profit"]), { r0: 0, r1: last, c0: 0, c1: 3 });
+    expect(block.charts.map((c) => c.chartType)).toEqual(["column", "scatter"]);
+    expect(block.charts[0]).toMatchObject({ dimension: "region", measures: ["sales", "cost", "profit"] });
+    // the series are the columns that were selected
+    const two = quickAnalysis(pick(["region", "sales", "cost", "profit"]), { r0: 0, r1: last, c0: 0, c1: 2 });
+    expect(two.charts[0].measures).toEqual(["sales", "cost"]);
+    expect(quickAnalysis(pick(["order_date", "sales"]), { r0: 0, r1: last, c0: 0, c1: 1 }).charts[0].chartType).toBe("line");
+    expect(quickAnalysis(pick(["sales"]), { r0: 0, r1: last, c0: 0, c1: 0 }).charts.map((c) => c.chartType)).toEqual(["histogram"]);
+    expect(quickAnalysis(pick(["region"]), { r0: 0, r1: last, c0: 0, c1: 0 }).charts).toEqual([]);
+    // the chart offered, as a visual of the dashboard, draws the golden regions
+    const offered = quickChartWidget(block.charts[0], "d1", { x: 0, y: 0 }, () => "w");
+    expect(offered.shelves.columns.map((f) => f.id)).toEqual(["region"]);
+    const rows = computeWidgetChartData(offered, context()).chartData as ChartDataRow[];
+    expect(byName(rows, "sales")).toEqual(GOLD_REGION);
+    const drawn = renderChart("clustered-column", rows, { measureKeys: ["sales", "cost", "profit"] });
+    expect(drawn.error).toBeUndefined();
+    expect(marks(drawn, "rect.interactive-mark", ["height"])).toHaveLength(5 * 3);
+  }, { level: "L1" });
   audited("P12.S011", "Custom visuals written as D3 code (and a template library) next to the built-in ones", [{ file: "components/studio/d3-templates/index.ts" }, { file: "components/studio/dashboard/ChartArea.tsx", has: ["buildD3Iframe"] }], { level: "L1" });
 });
 
@@ -280,7 +361,20 @@ describe("P12 Stage B — chart catalog (on GlobalMart Mini)", () => {
     expect(renderChart("treemap", rows, { measureKeys: ["sales"] }).unsupported).toMatch(/hierarchy/);
   });
   audited("P12.S031b", "Treemap drawing (squarified layout) and drill-down", [{ file: "components/studio/dashboard/chartGenerators/treemap/render.ts", has: ["d3.treemap"] }]);
-  gap("P12.S032", "Sunburst", "there is no sunburst visual; a treemap and a decomposition tree show a hierarchy");
+  ok("P12.S032", "Sunburst: Region (inner ring) and Category (outer ring) by sales — East takes 3900/6315 of the circle and its Technology part 3480/6315", () => {
+    const rows = chartRows("sunburst", { columns: [dimension("region")], rows: [measure("sales")], color: [dimension("category")] });
+    const keys = Object.keys(rows[0]).filter((k) => k !== "name");
+    const chart = renderChart("sunburst", rows, { measureKeys: keys });
+    expect(chart.error).toBeUndefined();
+    expect(chart.body.querySelectorAll("path.level-1")).toHaveLength(5); // East, Asia, West, Europe and Unknown
+    const arcs = sunburstArcs(rows, keys);
+    expect(arcs.total).toBe(6315);
+    const east = arcs.arcs.find((a) => a.level === 1 && a.name === "East")!;
+    near((east.end - east.start) / (2 * Math.PI), 3900 / 6315, 1e-12);
+    const eastTech = arcs.arcs.find((a) => a.level === 2 && a.parent === "East" && a.name === "Technology")!;
+    near((eastTech.end - eastTech.start) / (2 * Math.PI), 3480 / 6315, 1e-12);
+    expect(chart.body.querySelector("text.sunburst-total")?.textContent).toBe("6.3K");
+  });
 
   ok("P12.S033", "Waterfall: Gross 6575 → −discounts 260 → Sales 6315 → −cost 4150 → Profit 2165 — the bars rise and fall by those steps and the total ends at 2165", () => {
     const gross = records.reduce((s, r) => s + Number(r.gross), 0);
@@ -359,10 +453,72 @@ describe("P12 Stage B — chart catalog (on GlobalMart Mini)", () => {
     const chart = renderChart("symbol-map", stores.map((s) => ({ name: String(s.city), sales: sales.get(String(s.store_id)) ?? 0, lat: 0, lon: 0 })) as ChartDataRow[], { measureKeys: ["sales"] });
     expect(chart.error).toBeUndefined();
   });
-  gap("P12.S039", "Density / heat map drawn on a map", "a density map exists in the generator list; it needs a map tile service and is not run here");
-  gap("P12.S040", "Shape map from custom polygons or a background image", "boundaries come from the bundled topologies; a custom polygon file is not drawn");
-  gap("P12.S041", "Flow / origin–destination map", "no visual draws lines between places");
-  gap("P12.S042", "Map layers (several mark layers on one map)", "one layer per map");
+  ok("P12.S039", "Density map: the twelve order lines placed at their store's city (found by the geocoding step) and weighted by sales — the heat is hottest over the United States, where New York and Seattle sell 4,685 of the 6,315", async () => {
+    const { points } = await storePlaces();
+    const chart = renderChart("density-map", points as unknown as ChartDataRow[], { measureKeys: ["lon", "lat"], sizeKey: "sales" });
+    expect(chart.error).toBeUndefined();
+    const cells = marks(chart, "rect.density-cell", ["x", "fill-opacity"]);
+    const hottest = cells.reduce((a, b) => (Number(b["fill-opacity"]) > Number(a["fill-opacity"]) ? b : a));
+    // read the longitude back from where the cell is: the axis runs over the points' range plus a tenth either side
+    const lons = points.map((p) => p.lon as number);
+    const lo = Math.min(...lons), hi = Math.max(...lons), pad = (hi - lo) * 0.1;
+    const lonOf = (x: number) => lo - pad + (x / (800 - 40 - 12)) * (hi - lo + 2 * pad);
+    const heat = lonOf(Number(hottest.x));
+    expect(heat).toBeGreaterThan(-130);
+    expect(heat).toBeLessThan(-60);
+    // with no weights every line counts the same, and Shanghai's lines pull some of the heat east
+    const flat = renderChart("density-map", points as unknown as ChartDataRow[], { measureKeys: ["lon", "lat"] });
+    expect(flat.body.querySelectorAll("rect.density-cell")).toHaveLength(35 * 35);
+  });
+  ok("P12.S040", "Shape map from your own polygons: five hand-drawn region shapes (GeoJSON) filled by sales — East is the darkest — over a background picture placed at the shapes' corners", () => {
+    const box = (x0: number, y0: number, x1: number, y1: number) => [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]];
+    const geojson = JSON.stringify({ type: "FeatureCollection", features: [
+      ["East", box(10, 0, 20, 10)], ["West", box(0, 0, 10, 10)], ["Asia", box(20, 0, 30, 10)], ["Europe", box(0, 10, 15, 20)], ["Unknown", box(15, 10, 30, 20)],
+    ].map(([name, coordinates]) => ({ type: "Feature", properties: { name }, geometry: { type: "Polygon", coordinates } })) });
+    const rows = chartRows("column", { columns: [dimension("region")], rows: [measure("sales")] });
+    const chart = renderChart("shape-map", rows, { measureKeys: ["sales"], customGeoJson: geojson, mapBackground: { url: "data:image/png;base64,AAAA", bounds: [0, 0, 30, 20] } });
+    expect(chart.error).toBeUndefined();
+    expect(chart.body.querySelectorAll("path.shape-matched")).toHaveLength(5);
+    const fills = Object.fromEntries([...chart.body.querySelectorAll("path.shape")].map((p, i) => [["East", "West", "Asia", "Europe", "Unknown"][i], p.getAttribute("fill")]));
+    expect(new Set(Object.values(fills)).size).toBe(5);
+    // the picture covers the polygons' whole area: its width is the width of the three boxes side by side
+    const image = chart.body.querySelector("image.map-background")!;
+    const xs = [...chart.body.querySelectorAll("path.shape")].flatMap((p) => [...p.getAttribute("d")!.matchAll(/([\d.]+),([\d.]+)/g)].map((m) => Number(m[1])));
+    expect(Number(image.getAttribute("x"))).toBeCloseTo(Math.min(...xs), 1);
+    expect(Number(image.getAttribute("x")) + Number(image.getAttribute("width"))).toBeCloseTo(Math.max(...xs), 1);
+    // East has the most sales, so its colour is the one at the top of the gradient and Unknown's (75) the one at the bottom
+    const top = renderChart("shape-map", [{ name: "East", sales: 100 }, { name: "West", sales: 1 }] as ChartDataRow[], { measureKeys: ["sales"], customGeoJson: geojson, palette: ["#000000", "#ffffff"] });
+    const [east, west] = [...top.body.querySelectorAll("path.shape")].map((p) => p.getAttribute("fill"));
+    expect(east).toBe("rgb(255, 255, 255)");
+    expect(west).toBe("rgb(0, 0, 0)");
+  });
+  ok("P12.S041", "Flow map: the sales from each store's city to each customer country (geocoded by the built-in list) as curves as wide as the sales — the widest is the biggest store–country pair", async () => {
+    const { flows } = await storePlaces();
+    expect(flows.length).toBeGreaterThan(3);
+    const chart = renderChart("flow-map", flows as unknown as ChartDataRow[], { measureKeys: ["lon", "lat", "lon2", "lat2"], sizeKey: "sales" });
+    expect(chart.error).toBeUndefined();
+    const widths = marks(chart, "path.flow", ["stroke-width"]).map((m) => num(m["stroke-width"]));
+    expect(widths).toHaveLength(flows.length);
+    const biggest = flows.map((f) => Number(f.sales)).indexOf(Math.max(...flows.map((f) => Number(f.sales))));
+    expect(widths.indexOf(Math.max(...widths))).toBe(biggest);
+    expect(Math.max(...widths)).toBeLessThanOrEqual(7);
+    // every place a route starts or ends is marked once
+    const places = new Set(flows.flatMap((f) => [`${f.lon},${f.lat}`, `${f.lon2},${f.lat2}`]));
+    expect(chart.body.querySelectorAll("circle.symbol")).toHaveLength(places.size);
+    // the one line with no customer country (75) has nowhere to go, so the routes carry 6,240 of the 6,315
+    near(flows.reduce((s, f) => s + Number(f.sales), 0), 6240, 1e-9);
+  });
+  ok("P12.S042", "Map layers: one map with the density of the routes' ends, the flows between places and the symbols at the places as three layers — each can be switched off", async () => {
+    const { flows } = await storePlaces();
+    const all = renderChart("layered-map", flows as unknown as ChartDataRow[], { measureKeys: ["lon", "lat", "lon2", "lat2"], sizeKey: "sales", mapLayers: ["density", "flows", "symbols"] });
+    expect(all.error).toBeUndefined();
+    for (const layer of ["layer-density", "layer-flows", "layer-symbols"]) expect(all.body.querySelectorAll(`g.${layer}`)).toHaveLength(1);
+    expect(all.body.querySelectorAll("path.flow")).toHaveLength(flows.length);
+    const some = renderChart("layered-map", flows as unknown as ChartDataRow[], { measureKeys: ["lon", "lat", "lon2", "lat2"], mapLayers: ["symbols"] });
+    expect(some.body.querySelectorAll("g.layer-flows")).toHaveLength(0);
+    expect(some.body.querySelectorAll("g.layer-density")).toHaveLength(0);
+    expect(some.body.querySelectorAll("g.layer-symbols")).toHaveLength(1);
+  });
 
   ok("P12.S043", "Gantt: each order from order date to ship date as a bar — O1005 (3 March to 8 March) is 5 days long", () => {
     const rows = records.filter((r) => r.ship_date).map((r) => ({ name: String(r.order_id), start: dayOf(r.order_date), end: dayOf(r.ship_date) }));
@@ -392,9 +548,53 @@ describe("P12 Stage B — chart catalog (on GlobalMart Mini)", () => {
     expect(chart.error).toBeUndefined();
     expect(marks(chart, "rect.bar", ["height"])).toHaveLength(rows.length);
   }, { level: "L1" });
-  gap("P12.S046", "Radar / spider chart", "no radar visual");
-  gap("P12.S047", "Stock / candlestick / OHLC", "no candlestick visual");
-  gap("P12.S048", "Surface / 3-D / contour", "no 3-D or contour visual");
+  ok("P12.S046", "Radar: Furniture, Office Supplies and Technology as spokes, Sales and Profit as two shapes — each dot lies as far from the centre as its value is large", () => {
+    const rows = chartRows("clustered-column", { columns: [dimension("category")], rows: [measure("sales"), measure("profit")] });
+    const chart = renderChart("radar", rows, { measureKeys: ["sales", "profit"] }, { width: 400, height: 400 });
+    expect(chart.error).toBeUndefined();
+    expect(chart.body.querySelectorAll("path.radar-area")).toHaveLength(2);
+    expect(texts(chart, "text.radar-label").sort()).toEqual(rows.map((r) => String(r.name)).sort());
+    const values = rows.map((r) => Number(r.sales));
+    const lo = Math.min(0, ...rows.flatMap((r) => [Number(r.sales), Number(r.profit)]));
+    // the centre is half way across, and below the legend row
+    const distance = marks(chart, "circle.radar-dot", ["cx", "cy"]).slice(0, rows.length).map((m) => Math.hypot(num(m.cx) - 200, num(m.cy) - (18 + (400 - 18) / 2)));
+    for (let i = 1; i < rows.length; i++) near(distance[i] / distance[0], (values[i] - lo) / (values[0] - lo), 1e-9);
+  });
+  ok("P12.S047", "Candlestick and OHLC: each month's orders as open (first), high, low and close (last) of the order value — the wick spans the range, the body the move, green up and red down", () => {
+    const sorted = [...records].sort((a, b) => dayOf(a.order_date) - dayOf(b.order_date));
+    const byMonth = new Map<string, number[]>();
+    for (const r of sorted) byMonth.set(String(r.month), [...(byMonth.get(String(r.month)) ?? []), Number(r.sales)]);
+    const ohlc = [...byMonth].map(([name, v]) => ({ name, open: v[0], high: Math.max(...v), low: Math.min(...v), close: v[v.length - 1] })) as ChartDataRow[];
+    const chart = renderChart("candlestick", ohlc, { measureKeys: ["open", "high", "low", "close"] });
+    expect(chart.error).toBeUndefined();
+    expect(marks(chart, "rect.candle", ["data-direction"]).map((m) => m["data-direction"])).toEqual(ohlc.map((r) => (Number(r.close) >= Number(r.open) ? "up" : "down")));
+    const wick = marks(chart, "line.wick", ["y1", "y2"]);
+    const body = marks(chart, "rect.candle", ["height"]);
+    // one pixel per unit everywhere: the wick is as tall as the range, and a body as tall as the move
+    const perUnit = ohlc.map((r, i) => (num(wick[i].y2) - num(wick[i].y1)) / (Number(r.high) - Number(r.low))).filter(Number.isFinite);
+    for (const k of perUnit) near(k, perUnit[0], 1e-9);
+    ohlc.forEach((r, i) => { const move = Math.abs(Number(r.close) - Number(r.open)) * perUnit[0]; if (move > 1) near(num(body[i].height), move, 1e-9); });
+    const ohlcChart = renderChart("ohlc", ohlc, { measureKeys: ["open", "high", "low", "close"] });
+    expect(ohlcChart.error).toBeUndefined();
+    expect(ohlcChart.body.querySelectorAll("line.tick-open")).toHaveLength(ohlc.length);
+    expect(ohlcChart.body.querySelectorAll("line.tick-close")).toHaveLength(ohlc.length);
+  });
+  ok("P12.S048", "Contour and surface: Quantity × Sales of the 12 orders drawn as lines of equal point density, and as a mesh of 23 × 23 faces whose height follows Profit", () => {
+    const points = records.map((r) => ({ name: String(r.order_id), qty: Number(r.qty), sales: Number(r.sales), profit: Number(r.profit) })) as ChartDataRow[];
+    const contour = renderChart("contour", points, { measureKeys: ["qty", "sales"] });
+    expect(contour.error).toBeUndefined();
+    expect(contour.body.querySelectorAll("path.contour-line").length).toBeGreaterThanOrEqual(4);
+    expect(contour.body.querySelectorAll("circle.contour-point")).toHaveLength(12);
+    const surface = renderChart("surface", points, { measureKeys: ["qty", "sales"], sizeKey: "profit" });
+    expect(surface.error).toBeUndefined();
+    expect(surface.body.querySelectorAll("path.surface-quad")).toHaveLength(23 * 23);
+    // a height between the points is an average of their profits, so it never leaves their range
+    const grid = gridOf(points.map((p) => ({ x: Number(p.qty), y: Number(p.sales), z: Number(p.profit) })), 24)!;
+    const profits = points.map((p) => Number(p.profit));
+    expect(grid.kind).toBe("value");
+    expect(grid.min).toBeGreaterThanOrEqual(Math.min(...profits) - 1e-6);
+    expect(grid.max).toBeLessThanOrEqual(Math.max(...profits) + 1e-6);
+  });
 
   ok("P12.S049", "Ribbon chart: the rank of each category by month, drawn as ribbons", () => {
     const rows = chartRows("stacked-column", { columns: [dimension("month")], rows: [measure("sales")], color: [dimension("category")] });
@@ -403,10 +603,80 @@ describe("P12 Stage B — chart catalog (on GlobalMart Mini)", () => {
     expect(chart.body.querySelectorAll("#chart *").length).toBeGreaterThan(3);
   });
   audited("P12.S050", "Decomposition tree and key influencers", [{ file: "components/studio/dashboard/chartGenerators/decomposition-tree/render.ts" }]);
-  gap("P12.S051", "Sankey / chord / alluvial", "no flow diagram visual (the data for one comes from the Event Paths step)");
-  gap("P12.S052", "Slope chart, dumbbell, lollipop", "not offered as chart types");
-  gap("P12.S053", "Bump chart", "ribbon charts show rank by period; no bump chart");
-  gap("P12.S054", "Sparklines in tables", "no in-cell mini charts in the table or matrix");
+  ok("P12.S051", "Sankey, chord and alluvial: Region → Category flows of sales — every node is as tall as its total, the widest band is East → Technology (3480), a chord has a ribbon per flow", () => {
+    const rows = chartRows("sankey", { columns: [dimension("region")], rows: [measure("sales")], color: [dimension("category")] });
+    const keys = Object.keys(rows[0]).filter((k) => k !== "name");
+    const edges = edgesOf(rows, keys);
+    expect(edges.reduce((s, e) => s + e.value, 0)).toBe(6315);
+    const chart = renderChart("sankey", rows, { measureKeys: keys }, { width: 700, height: 420 });
+    expect(chart.error).toBeUndefined();
+    const heights = marks(chart, "rect.sankey-node", ["height"]).map((m) => num(m.height)).sort((a, b) => a - b);
+    const totals = [...new Set(edges.flatMap((e) => [e.source, e.target]))].map((id) => edges.filter((e) => e.source === id || e.target === id).reduce((s, e) => s + e.value, 0) / (edges.some((e) => e.source === id) && edges.some((e) => e.target === id) ? 2 : 1)).sort((a, b) => a - b);
+    expect(heights).toHaveLength(totals.length);
+    heights.forEach((h, i) => near(h / totals[i], heights[0] / totals[0], 1e-9));
+    const widths = marks(chart, "path.sankey-link", ["stroke-width"]).map((m) => num(m["stroke-width"]));
+    expect(widths).toHaveLength(edges.length);
+    near(Math.max(...widths) / (heights[heights.length - 1] / totals[totals.length - 1]), 3480, 1e-6);
+    // a flow that goes on (a step that is also a source) makes a third column: Region → Ship mode → Status
+    const stages = new Map<string, number>();
+    for (const r of records) for (const [a, b] of [[r.region, r.ship_mode], [r.ship_mode, r.status]]) stages.set(`${a}|${b}`, (stages.get(`${a}|${b}`) ?? 0) + Number(r.sales));
+    const multi = layoutSankey([...stages].map(([k, value]) => ({ source: k.split("|")[0], target: k.split("|")[1], value })));
+    expect(multi.layers).toBe(3);
+    expect(multi.nodes.find((n) => n.id === "Standard")!.layer).toBe(1);
+    expect(multi.nodes.find((n) => n.id === "Delivered")!.layer).toBe(2);
+    const chord = renderChart("chord", rows, { measureKeys: keys });
+    expect(chord.error).toBeUndefined();
+    expect(chord.body.querySelectorAll("path.chord-ribbon")).toHaveLength(edges.length);
+    expect(chord.body.querySelectorAll("path.chord-arc")).toHaveLength(new Set(edges.flatMap((e) => [e.source, e.target])).size);
+  });
+  ok("P12.S052", "Slope, dumbbell and lollipop: Sales and Profit by region as lines between two columns, as bars between two dots, and as stems — the East dot sits highest, and a bigger gap is a longer bar", () => {
+    const rows = chartRows("clustered-column", { columns: [dimension("region")], rows: [measure("sales"), measure("profit")] });
+    const lollipop = renderChart("lollipop", rows, { measureKeys: ["sales"] });
+    expect(lollipop.error).toBeUndefined();
+    const heads = marks(lollipop, "circle.lollipop-head", ["cy"]).map((m) => num(m.cy));
+    const salesOf = rows.map((r) => Number(r.sales));
+    expect(heads.indexOf(Math.min(...heads))).toBe(salesOf.indexOf(Math.max(...salesOf)));
+    const dumbbell = renderChart("dumbbell", rows, { measureKeys: ["profit", "sales"] });
+    expect(dumbbell.error).toBeUndefined();
+    const bars = marks(dumbbell, "line.dumbbell-bar", ["x1", "x2"]).map((m) => Math.abs(num(m.x2) - num(m.x1)));
+    const gaps = rows.map((r) => Math.abs(Number(r.sales) - Number(r.profit)));
+    near(bars[gaps.indexOf(Math.max(...gaps))] / Math.max(...bars), 1, 1e-12);
+    bars.forEach((b, i) => near(b / bars[0], gaps[i] / gaps[0], 1e-9));
+    const slope = renderChart("slope", rows, { measureKeys: ["profit", "sales"] });
+    expect(slope.error).toBeUndefined();
+    expect(slope.body.querySelectorAll("path.slope-line")).toHaveLength(rows.length);
+    expect(texts(slope, "text.slope-header")).toEqual(["profit", "sales"]);
+  });
+  ok("P12.S053", "Bump chart: the rank of Furniture, Office Supplies and Technology by sales in each month — the rank drawn in each dot is the rank of that month's sales", () => {
+    const rows = chartRows("stacked-column", { columns: [dimension("month")], rows: [measure("sales")], color: [dimension("category")] });
+    const keys = Object.keys(rows[0]).filter((k) => k !== "name");
+    const expected = rows.map((r) => Object.fromEntries([...keys].sort((a, b) => Number(r[b]) - Number(r[a]) || keys.indexOf(a) - keys.indexOf(b)).map((k, i) => [k, i + 1])));
+    expect(ranksByRow(rows, keys)).toEqual(expected);
+    const chart = renderChart("bump", rows, { measureKeys: keys });
+    expect(chart.error).toBeUndefined();
+    expect(chart.body.querySelectorAll("path.bump-line")).toHaveLength(keys.length);
+    // the dots come series by series
+    expect(texts(chart, "text.bump-rank")).toEqual(keys.flatMap((k) => expected.map((e) => String(e[k]))));
+  });
+  ok("P12.S054", "Sparklines in a matrix and a table: Region × Month sales with a Trend column — each row's mini line rises and falls where its months do (East: 1200, 2480 … )", () => {
+    const rows = chartRows("matrix", { columns: [dimension("region")], rows: [measure("sales")], color: [dimension("month")] });
+    const keys = Object.keys(rows[0]).filter((k) => k !== "name").sort();
+    const chart = renderChart("matrix", rows, { measureKeys: keys, sparklines: "line" });
+    expect(chart.error).toBeUndefined();
+    expect(texts(chart, "th")).toContain("Trend");
+    const cells = chart.body.querySelectorAll("td.spark-cell");
+    expect(cells).toHaveLength(rows.length);
+    // the line of each row is drawn over that row's months: the highest point of the line sits over the month with the most sales
+    rows.forEach((r, i) => {
+      const values = keys.map((k) => Number(r[k]) || 0);
+      if (new Set(values).size < 2) return;
+      const d = cells[i].querySelector("path.spark-line")!.getAttribute("d")!;
+      const ys = [...d.matchAll(/[ML]([\d.]+),([\d.]+)/g)].map((m) => Number(m[2]));
+      expect(ys.indexOf(Math.min(...ys))).toBe(values.indexOf(Math.max(...values)));
+    });
+    const table = renderChart("table", rows, { measureKeys: keys, sparklines: "bars" });
+    expect(table.body.querySelectorAll("td.spark-cell svg.sparkline")).toHaveLength(rows.length);
+  });
 
   ok("P12.S055", "Small multiples: Sales by month for each of the five regions — five panels of the same chart", () => {
     const panels = ["East", "Asia", "West", "Europe", "Unknown"].map((region) => {
@@ -418,7 +688,19 @@ describe("P12 Stage B — chart catalog (on GlobalMart Mini)", () => {
     expect(panels).toHaveLength(5);
     expect(panels.every((p) => !p.error && p.body.querySelectorAll("circle.dot-series").length === 6)).toBe(true);
   }, { level: "L1" });
-  gap("P12.S056", "Calendar heat map", "no calendar visual");
+  ok("P12.S056", "Calendar heat map: Sales by order date — one cell for each order day, the day with the most sales the darkest, all of 2024's 366 days drawn", () => {
+    const rows = chartRows("column", { columns: [dimension("order_date")], rows: [measure("sales")] });
+    const chart = renderChart("calendar-heatmap", rows, { measureKeys: ["sales"] });
+    expect(chart.error).toBeUndefined();
+    expect(chart.body.querySelectorAll("rect.cal-has")).toHaveLength(rows.length);
+    expect(chart.body.querySelectorAll("rect.cal-cell")).toHaveLength(366);
+    const shade = marks(chart, "rect.cal-has", ["fill-opacity"]).map((m) => num(m["fill-opacity"]));
+    const best = rows.map((r) => Number(r.sales));
+    // cells come in date order; the rows come in the order the orders do
+    const dated = rows.map((r, i) => ({ day: Number(r.name), sales: best[i] })).sort((a, b) => a.day - b.day);
+    expect(shade.indexOf(Math.max(...shade))).toBe(dated.findIndex((d) => d.sales === Math.max(...best)));
+    expect(new Set(texts(chart, "text.cal-month")).size).toBe(12);
+  });
   audited("P12.S057", "Word cloud", [{ file: "components/studio/dashboard/chartGenerators/word-cloud/index.ts" }]);
 
   ok("P12.S058", "Violin / strip plot: the distribution of sales by region", () => {
@@ -427,8 +709,33 @@ describe("P12 Stage B — chart catalog (on GlobalMart Mini)", () => {
     expect(chart.error).toBeUndefined();
     expect(chart.body.querySelectorAll("path").length).toBeGreaterThanOrEqual(1);
   });
-  gap("P12.S059", "Population pyramid / butterfly", "no butterfly visual");
-  gap("P12.S060", "Marimekko / mosaic", "no mosaic visual");
+  ok("P12.S059", "Butterfly / population pyramid: Sales to the left and Profit to the right of each region on one scale — widths keep the ratio of the numbers", () => {
+    const rows = chartRows("clustered-column", { columns: [dimension("region")], rows: [measure("sales"), measure("profit")] });
+    const chart = renderChart("butterfly", rows, { measureKeys: ["sales", "profit"] });
+    expect(chart.error).toBeUndefined();
+    const left = marks(chart, "rect.butterfly-left", ["width"]).map((m) => num(m.width));
+    const right = marks(chart, "rect.butterfly-right", ["width"]).map((m) => num(m.width));
+    const k = left[0] / Math.abs(Number(rows[0].sales));
+    rows.forEach((r, i) => {
+      near(left[i], Math.abs(Number(r.sales)) * k, 1e-9);
+      near(right[i], Math.abs(Number(r.profit)) * k, 1e-9);
+    });
+  });
+  ok("P12.S060", "Marimekko: Region (column width) by Category (segment) — East's column is 3900/6315 of the width and its Technology segment 3480/3900 of its height", () => {
+    const rows = chartRows("stacked-column", { columns: [dimension("region")], rows: [measure("sales")], color: [dimension("category")] });
+    const keys = Object.keys(rows[0]).filter((k) => k !== "name");
+    const chart = renderChart("marimekko", rows, { measureKeys: keys }, { width: 700, height: 420 });
+    expect(chart.error).toBeUndefined();
+    const cells = marks(chart, "rect.mekko-cell", ["width", "height"]);
+    const sorted = [...rows].sort((a, b) => keys.reduce((s, k) => s + Number(b[k]), 0) - keys.reduce((s, k) => s + Number(a[k]), 0)).filter((r) => keys.reduce((s, k) => s + Number(r[k]), 0) > 0);
+    expect(cells).toHaveLength(sorted.length * keys.length);
+    const plotW = 700 - 44 - 12;
+    expect(sorted[0].name).toBe("East");
+    near(num(cells[0].width) + 2, (3900 / 6315) * plotW, 1e-9);
+    const techIndex = keys.indexOf("Technology");
+    const plotH = 420 - (22 * 0 + 20 + 8) - 44;
+    near(num(cells[techIndex].height) + 1, (3480 / 3900) * plotH, 1e-9);
+  });
   ok("P12.S061", "Control chart: a series with its mean and ±3σ limits (reference lines) — points outside the limits stand out", () => {
     const rows = monthSales();
     const chart = renderChart("line", rows, { measureKeys: ["sales"], referenceMarks: [{ id: "m", kind: "line", type: "average", label: "Mean {value}" }, { id: "u", kind: "line", type: "constant", value: 3000, label: "UCL" }] });
@@ -446,7 +753,18 @@ describe("P12 Stage B — chart catalog (on GlobalMart Mini)", () => {
     expect(table.body.textContent).toContain("3.9K");
   });
   audited("P12.S065", "Image, web content and text tiles on a dashboard", [{ file: "components/studio/dashboard/types.ts" }], { level: "L1" });
-  gap("P12.S066", "Scatter matrix and parallel coordinates", "no multi-dimension visual");
+  ok("P12.S066", "Scatter matrix and parallel coordinates: Quantity, Sales and Profit of the 12 orders — the matrix shows the correlation of each pair as the statistics library computes it, the parallel plot one line per order", () => {
+    const orders = records.map((r) => ({ name: String(r.order_id), qty: Number(r.qty), sales: Number(r.sales), profit: Number(r.profit) })) as ChartDataRow[];
+    const matrix = renderChart("scatter-matrix", orders, { measureKeys: ["qty", "sales", "profit"] });
+    expect(matrix.error).toBeUndefined();
+    expect(matrix.body.querySelectorAll("circle.matrix-dot")).toHaveLength(3 * 12);
+    const r = (a: keyof (typeof orders)[number], b: keyof (typeof orders)[number]) => pearson({ x: orders.map((o) => Number(o[a])), y: orders.map((o) => Number(o[b])) }).toFixed(2);
+    expect(texts(matrix, "text.matrix-r")).toEqual([`r = ${r("qty", "sales")}`, `r = ${r("qty", "profit")}`, `r = ${r("sales", "profit")}`]);
+    const parallel = renderChart("parallel-coordinates", orders, { measureKeys: ["qty", "sales", "profit"] });
+    expect(parallel.error).toBeUndefined();
+    expect(parallel.body.querySelectorAll("path.parallel-line")).toHaveLength(12);
+    expect(texts(parallel, "text.parallel-title")).toEqual(["qty", "sales", "profit"]);
+  });
   audited("P12.S067", "ROC, lift and confusion views for models", [{ file: "lib/ml/compareModelsPage.ts" }, { file: "components/studio/ml/explain/plots.tsx" }], { level: "L1" });
   audited("P12.S068", "Paginated table (pixel-perfect, repeating headers)", [{ file: "components/studio/dashboard/chartGenerators/table/render.ts" }], { level: "L1" });
   audited("P12.S069", "Slicer as a visual (list, dropdown, range)", [{ file: "components/studio/dashboard/SlicerWidget.tsx" }]);
@@ -495,8 +813,48 @@ describe("P12 Stage C — encodings and mark controls", () => {
     const hAuto = marks(auto, "rect.bar", ["height"])[0].height;
     expect(num(hFixed)).toBeLessThan(num(hAuto));
   });
-  gap("P12.S087", "Gaps in a line for missing values (gap, zero, connect)", "a line always connects the points that exist");
-  gap("P12.S090", "Error bars and confidence bands", "forecast bands exist (Stage E); error bars on arbitrary charts do not");
+  ok("P12.S087", "Missing values in a line: a category with no sales in a month is a gap in its line, or is joined over, or is drawn as zero — chosen on the chart", () => {
+    const withMissing = (policy: "zero" | "gap" | "connect") => computeWidgetChartData({ ...widget("line", { columns: [dimension("month")], rows: [measure("sales")], color: [dimension("category")] }), marks: { ...DEFAULT_MARKS, missingValues: policy } }, context()).chartData as ChartDataRow[];
+    const zero = withMissing("zero"), gap = withMissing("gap");
+    const keys = Object.keys(gap[0]).filter((k) => k !== "name");
+    // which month and category pairs have no row at all, worked out from the records
+    const present = new Set(records.map((r) => `${r.month}|${r.category}`));
+    const absent = zero.flatMap((r) => keys.filter((k) => !present.has(`${r.name}|${k}`)).map((k) => `${r.name}|${k}`));
+    expect(absent.length).toBeGreaterThan(0);
+    for (const cell of absent) {
+      const [month, category] = cell.split("|");
+      expect(zero.find((r) => r.name === month)![category]).toBe(0);
+      expect(gap.find((r) => r.name === month)![category]).toBeNull();
+    }
+    const dots = (policy: "zero" | "gap" | "connect") => renderChart("line", withMissing(policy), { measureKeys: keys, missingValues: policy }).body.querySelectorAll("circle.dot-series").length;
+    expect(dots("zero") - dots("gap")).toBe(absent.length);
+    expect(dots("connect")).toBe(dots("gap"));
+    const breaks = (policy: "zero" | "gap" | "connect") => marks(renderChart("line", withMissing(policy), { measureKeys: keys, missingValues: policy }), "path[stroke-linejoin]", ["d"]).map((m) => (String(m.d).match(/M/g) ?? []).length);
+    expect(breaks("gap").reduce((a, b) => a + b, 0)).toBeGreaterThan(breaks("connect").reduce((a, b) => a + b, 0));
+  });
+  ok("P12.S090", "Error bars and confidence bands: the average order value of each region with ±1 standard deviation of the order lines behind it — East (five lines) is 780 ± 898.97", () => {
+    const perRegion = new Map<string, number[]>();
+    for (const r of records) perRegion.set(String(r.region), [...(perRegion.get(String(r.region)) ?? []), Number(r.sales)]);
+    const mean = (v: number[]) => v.reduce((s, x) => s + x, 0) / v.length;
+    const sd = (v: number[]) => Math.sqrt(v.reduce((s, x) => s + (x - mean(v)) ** 2, 0) / (v.length - 1));
+    const east = perRegion.get("East")!;
+    near(mean(east), 780, 1e-9);
+    const rows = chartRows("column", { columns: [dimension("region")], rows: [measure("sales", "avg")] });
+    const chart = renderChart("column", rows, { measureKeys: ["sales"], rawGroupByField: "region", errorBars: { kind: "stdev" } }, { records });
+    expect(chart.error).toBeUndefined();
+    const bars = marks(chart, "rect.bar", ["height"]).map((m) => num(m.height));
+    const perUnit = bars[0] / Number(rows[0].sales);
+    const spans = marks(chart, "line.error-bar", ["y1", "y2"]);
+    // each bar is twice the standard deviation tall, and a region with one line has no spread to draw
+    const drawn = rows.map((r) => String(r.name)).filter((name) => (perRegion.get(name) ?? []).length > 1);
+    expect(spans).toHaveLength(drawn.length);
+    drawn.forEach((name, i) => near(Math.abs(num(spans[i].y2) - num(spans[i].y1)) / perUnit, 2 * sd(perRegion.get(name)!), 1e-6));
+    const eastIndex = drawn.indexOf("East");
+    near(Math.abs(num(spans[eastIndex].y2) - num(spans[eastIndex].y1)) / perUnit / 2, sd(east), 1e-6);
+    // a band round a line
+    const band = renderChart("line", rows, { measureKeys: ["sales"], rawGroupByField: "region", errorBars: { kind: "ci", confidence: 0.95, style: "band" } }, { records });
+    expect(band.body.querySelectorAll("path.error-band")).toHaveLength(1);
+  });
   ok("P12.S091", "Annotations: a mark pinned to one category's value with a callout label", () => {
     const rows = regionSales();
     const chart = renderChart("column", rows, { measureKeys: ["sales"], annotations: [{ id: "a1", categoryValue: "East", text: "Best region" }] });
@@ -504,7 +862,18 @@ describe("P12 Stage C — encodings and mark controls", () => {
     expect(chart.body.textContent).toContain("Best region");
   });
   audited("P12.S092", "Tooltips with the fields of a mark (a mini chart in a tooltip is not offered)", [{ file: "components/studio/dashboard/chartGenerators/shared/theme.ts" }, { file: "components/studio/dashboard/chartGenerators/column/render.ts", has: ["showTip"] }], { level: "L1" });
-  gap("P12.S093", "Animation (play axis)", "scatter can animate over a field (playAxisKey); no transition animation elsewhere");
+  ok("P12.S093", "Animation: a scatter plays over a field (Month) one frame at a time, with a play button and a scrubber, and any chart's marks can fade in one after another", () => {
+    const points = records.map((r) => ({ name: String(r.order_id), x: Number(r.qty), y: Number(r.sales), month: String(r.month) })) as unknown as ChartDataRow[];
+    const chart = renderChart("scatter", points, { measureKeys: ["x", "y"], playAxisKey: "month" });
+    expect(chart.error).toBeUndefined();
+    const months = [...new Set(records.map((r) => String(r.month)))].sort();
+    expect(chart.body.querySelector("#play-frame-label")?.textContent).toBe(months[0]);
+    expect(chart.body.querySelector<HTMLInputElement>("#play-scrub")?.max).toBe(String(months.length - 1));
+    expect(chart.body.querySelectorAll("circle.interactive-mark")).toHaveLength(records.filter((r) => String(r.month) === months[0]).length);
+    const code = getGenerator("column")!(chartRows("column", { columns: [dimension("region")], rows: [measure("sales")] }), [], { measureKeys: ["sales"], groupByKey: "name", animate: true });
+    expect(code).toContain(".transition().duration(700)");
+    expect(renderChart("column", chartRows("column", { columns: [dimension("region")], rows: [measure("sales")] }), { measureKeys: ["sales"], animate: true }).error).toBeUndefined();
+  });
 });
 
 describe("P12 Stage D — formatting, theming and number formats", () => {
@@ -539,9 +908,31 @@ describe("P12 Stage D — formatting, theming and number formats", () => {
     );
     expect(body.flat().filter((bg) => bg === "rgb(255, 0, 0)").length).toBeGreaterThan(0);
   });
-  gap("P12.S102b", "Conditional formatting on the plain Table visual", "the rule is offered for Matrix and Highlight table only");
+  ok("P12.S102b", "Conditional formatting on the plain Table: Region × Sales with a rule at 1,000 — East (3,900) and Asia (1,500) are one colour, West, Europe and Unknown the other", () => {
+    const rows = chartRows("table", { columns: [dimension("region")], rows: [measure("sales")] });
+    const chart = renderChart("table", rows, { measureKeys: ["sales"], conditionalFormat: { rule: "threshold", thresholds: [1000], colors: ["#b91c1c", "#15803d"] } });
+    expect(chart.error).toBeUndefined();
+    const fills = Object.fromEntries([...chart.body.querySelectorAll("tbody tr")].map((tr) => [tr.querySelector("td")!.textContent, (tr.querySelectorAll("td")[1] as HTMLElement).style.background]));
+    expect(fills.East).toBe(fills.Asia);
+    expect(fills.West).toBe(fills.Europe);
+    expect(fills.West).toBe(fills.Unknown);
+    expect(fills.East).not.toBe(fills.West);
+  });
   audited("P12.S104", "Fonts, borders, padding, background", [{ file: "components/studio/dashboard/MarksPanel.tsx" }], { level: "L1" });
-  gap("P12.S105", "Format painter (copy formatting from one visual to another)", "no copy-format command");
+  ok("P12.S105", "Format painter: copy how one visual looks (palette, fonts, labels, number format) and paste it onto another — the second keeps its own fields, title and reference lines", () => {
+    const source = { ...DEFAULT_MARKS, title: "Sales by region", fontSize: 14, showLabels: true, valueFormat: { kind: "currency" as const, currencySymbol: "€" }, markHalo: { radius: 5 }, referenceMarks: [{ id: "r", kind: "line" as const, type: "average" as const }] };
+    const target = { ...DEFAULT_MARKS, title: "Profit by month", showLabels: false, sortOrder: "desc" as const, trendLine: true };
+    const painted = copyFormat(source, ["#111111", "#222222"]);
+    expect(painted.marks).not.toHaveProperty("title");
+    expect(painted.marks).not.toHaveProperty("referenceMarks");
+    const result = pasteFormat(target, painted);
+    expect(result).toMatchObject({ title: "Profit by month", sortOrder: "desc", trendLine: true, fontSize: 14, showLabels: true, valueFormat: { kind: "currency", currencySymbol: "€" }, markHalo: { radius: 5 } });
+    expect(result.referenceMarks).toBeUndefined();
+    expect(painted.customPalette).toEqual(["#111111", "#222222"]);
+    // the copy is a copy: changing the source afterwards changes nothing in what was pasted
+    source.markHalo.radius = 9;
+    expect(result.markHalo?.radius).toBe(5);
+  });
   audited("P12.S107", "Accessibility: charts carry role and aria-label with a summary", [{ file: "components/studio/dashboard/chartGenerators/column/render.ts", has: ["aria-label"] }], { level: "L1" });
 });
 
@@ -570,7 +961,17 @@ describe("P12 Stage E — analytics overlays", () => {
     expect(texts(chart, "text.bar-label")).toContain("0");
     expect(marks(chart, "rect.bar", ["height"])).toHaveLength(6);
   });
-  gap("P12.S123", "A null indicator badge (\"1 null\") on a chart", "empty values are left out of an average or shown under \"Unknown\"; no badge counts them");
+  ok("P12.S123", "A null badge: Refund amount by region over the order lines says how many lines had no value — the same count as the records have", () => {
+    const empty = records.filter((r) => r.refund_amount === null || r.refund_amount === undefined || r.refund_amount === "").length;
+    expect(empty).toBeGreaterThan(0);
+    const rows = chartRows("column", { columns: [dimension("region")], rows: [measure("refund_amount")] });
+    const chart = renderChart("column", rows, { measureKeys: ["refund_amount"] }, { records });
+    expect(chart.body.querySelector(".null-badge")?.textContent).toBe(`${empty} null${empty === 1 ? "" : "s"}`);
+    expect(chart.body.querySelector(".null-badge")?.getAttribute("title")).toContain("left out");
+    expect(renderChart("column", rows, { measureKeys: ["refund_amount"], showNullBadge: false }, { records }).body.querySelector(".null-badge")).toBeNull();
+    // a column with every value has none
+    expect(renderChart("column", chartRows("column", { columns: [dimension("region")], rows: [measure("sales")] }), { measureKeys: ["sales"] }, { records }).body.querySelector(".null-badge")).toBeNull();
+  });
   ok("P12.S090b", "A trend line and a forecast over the first measure of a line chart", () => {
     const chart = renderChart("line", rows(), { measureKeys: ["sales"], trendLine: true, forecastPeriods: 2 });
     expect(chart.error).toBeUndefined();
@@ -598,7 +999,22 @@ describe("P12 Stage F — chart interaction primitives", () => {
   }, { level: "L1" });
   audited("P12.S144b", "Drill-through to the records (right click on a mark)", [{ file: "components/studio/dashboard/chartGenerators/column/render.ts", has: ["drillthrough"] }]);
   audited("P12.S145", "Zoom and pan on a chart", [{ file: "components/studio/dashboard/chartGenerators/types.ts", has: ["zoomEnabled"] }]);
-  gap("P12.S146", "Create a group or set from a selection", "no groups or sets");
+  ok("P12.S146", "Groups and sets from picked members: East and West grouped as Coast (4,540), the rest left as they are — or called Other (1,775); a set of East and Asia splits the sales In (5,400) and Out (915)", () => {
+    const members = distinctMembers(records, "region");
+    expect(members.map((m) => m.member)).toContain("East");
+    expect(members[0]).toMatchObject({ member: "East", count: 5 });
+    const calc = (id: string, expression: string) => ({ id, name: id, expression, resultType: "dimension" as const, datasetId: "d1" });
+    const sales = (id: string, expression: string): Record<string, number> => {
+      const field = { id: `__calc_${id}`, name: id, type: "dimension", calc: true } as Field;
+      const rows = computeWidgetChartData(widget("column", { columns: [field], rows: [measure("sales")] }), { ...context(), calculatedFields: [calc(id, expression)] }).chartData as ChartDataRow[];
+      return byName(rows, "sales");
+    };
+    expect(sales("g1", groupExpression("region", [{ name: "Coast", members: ["East", "West"] }]))).toEqual({ Coast: 4540, Asia: 1500, Europe: 200, Unknown: 75 });
+    expect(sales("g2", groupExpression("region", [{ name: "Coast", members: ["East", "West"] }], "Other"))).toEqual({ Coast: 4540, Other: 1775 });
+    expect(sales("g3", setExpression("region", ["East", "Asia"]))).toEqual({ In: 5400, Out: 915 });
+    expect(() => groupExpression("region", [])).toThrow();
+    expect(setExpression("note", [null, "a\"b"])).toBe('IF(OR(ISBLANK([note]),[note]="a""b"),"In","Out")');
+  });
   audited("P12.S147", "Focus mode / pop-out of a visual", [{ file: "components/studio/dashboard/CanvasWidget.tsx" }], { level: "L1" });
   audited("P12.S148", "Copy a visual as an image", [{ file: "components/studio/dashboard/ChartArea.tsx", has: ["dlway-capture"] }]);
   audited("P12.S149", "Export a visual's data (CSV) and its image (SVG)", [{ file: "components/studio/dashboard/chartGenerators/column/render.ts", has: ["export-csv"] }]);

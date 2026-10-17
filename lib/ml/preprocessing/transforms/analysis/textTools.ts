@@ -10,6 +10,7 @@ import { scoreSentiment } from "../../../../text/sentiment";
 import { chiSquareTerms, rake, topNgrams } from "../../../../text/keywords";
 import { fitLda, inferTopics, topWords, type TopicModel } from "../../../../text/topics";
 import { similarity } from "../../../../text/similarity";
+import { dictionaryTags, ENTITY_TYPES, findEntities, parseDictionary, tagWords } from "../../../../text/tagging";
 
 type Params = Record<string, unknown>;
 
@@ -274,6 +275,93 @@ stateless({
       ]),
       diagnostics: [`${dups} group${dups === 1 ? "" : "s"} of near-duplicates (similarity ≥ ${numberOr(p.threshold, 0.8)})`],
     };
+  },
+});
+
+// ---- Tag Text ----------------------------------------------------------------------------------------------------------------------------------------
+
+stateless({
+  id: "tag-text",
+  name: "Tag Text",
+  description: "Find the people, organisations, places, dates, amounts and addresses in a text, tag each word with its part of speech (English), or label the phrases of a list you give (a dictionary tagger). One column of tagged text, or one row for each thing found.",
+  paramsSchema: {
+    properties: {
+      column: textColumn,
+      operation: {
+        type: "select",
+        label: "Tag",
+        enum: ["entities", "pos", "dictionary"],
+        default: "entities",
+        options: [
+          { value: "entities", label: "Named entities", hint: "People, organisations, places, dates, times, money, percentages, e-mail and web addresses, phone numbers" },
+          { value: "pos", label: "Parts of speech (English)", hint: "noun, verb, adjective … for each word (the universal tags)" },
+          { value: "dictionary", label: "Phrases from a dictionary", hint: "Label every phrase of a list you write, such as a product list" },
+        ],
+      },
+      entityTypes: { type: "string", label: "Only these kinds (separated by commas; empty for all): PERSON, ORG, PLACE, DATE, TIME, MONEY, PERCENT, EMAIL, URL, PHONE", default: "", visibleWhen: { field: "operation", in: ["entities"] } },
+      dictionary: { type: "string", label: "The dictionary: one phrase a line, as 'phrase = LABEL'", default: "", visibleWhen: { field: "operation", in: ["dictionary"] } },
+      matchCase: { type: "boolean", label: "Match capital letters", default: false, visibleWhen: { field: "operation", in: ["dictionary"] } },
+      layout: {
+        type: "select",
+        label: "Result",
+        enum: ["columns", "rows"],
+        default: "columns",
+        options: [{ value: "columns", label: "A column of tagged text on each row", hint: "PERSON: Jane Wilson; PLACE: Paris, or word/TAG word/TAG" }, { value: "rows", label: "One row for each thing found", hint: "Row, text, kind and place in the text" }],
+      },
+      outputName: { type: "string", label: "Name of the new column", default: "", allowNewColumn: true },
+    },
+    required: ["column", "operation"],
+  },
+  validateParams: (p) => (!first(p.column) ? "Pick the column with the text." : text(p.operation) === "dictionary" && text(p.dictionary).trim() === "" ? "Write the dictionary: one phrase a line, such as widget = PRODUCT." : null),
+  transform(df, p) {
+    const col = find(df, first(p.column), "text");
+    const op = text(p.operation, "entities");
+    const rows = text(p.layout, "columns") === "rows";
+    const name = text(p.outputName) || (op === "pos" ? "tagged" : op === "dictionary" ? "labels" : "entities");
+    const kinds = text(p.entityTypes).split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+    for (const k of kinds) if (!ENTITY_TYPES.includes(k as (typeof ENTITY_TYPES)[number])) throw new Error(`"${k}" is not a kind of entity. The kinds are ${ENTITY_TYPES.join(", ")}.`);
+    const entries = op === "dictionary" ? parseDictionary(text(p.dictionary)) : [];
+    if (op === "dictionary" && entries.length === 0) throw new Error("Write the dictionary: one phrase a line, such as widget = PRODUCT.");
+    const found = (value: string): { type: string; text: string; start: number; end: number }[] => {
+      if (op === "entities") return findEntities(value, kinds);
+      if (op === "dictionary") return dictionaryTags(value, entries, { matchCase: p.matchCase === true });
+      return tagWords(value).map((t) => ({ type: t.tag, text: t.word, start: t.start, end: t.end }));
+    };
+    if (rows) {
+      const out = { row: [] as number[], text: [] as string[], kind: [] as string[], start: [] as number[], end: [] as number[] };
+      for (let i = 0; i < df.rowCount; i++) {
+        const value = cellText(col.values[i]);
+        if (value === null) continue;
+        for (const e of found(value)) {
+          out.row.push(i + 1);
+          out.text.push(e.text);
+          out.kind.push(e.type);
+          out.start.push(e.start);
+          out.end.push(e.end);
+        }
+      }
+      const label = op === "pos" ? "word" : op === "dictionary" ? "phrase" : "entity";
+      return {
+        df: { rowCount: out.row.length, columns: [{ name: "row", type: "int64", values: out.row }, { name: label, type: "string", values: out.text }, { name: op === "pos" ? "tag" : "kind", type: "string", values: out.kind }, { name: "start", type: "int64", values: out.start }, { name: "end", type: "int64", values: out.end }] },
+        diagnostics: [`${out.row.length.toLocaleString()} ${op === "pos" ? "words" : "things"} found in ${new Set(out.row).size.toLocaleString()} texts`],
+      };
+    }
+    const tagged: (string | null)[] = [];
+    const counts: (number | null)[] = [];
+    for (let i = 0; i < df.rowCount; i++) {
+      const value = cellText(col.values[i]);
+      if (value === null) {
+        tagged.push(null);
+        counts.push(null);
+        continue;
+      }
+      const list = found(value);
+      tagged.push(op === "pos" ? list.map((e) => `${e.text}/${e.type}`).join(" ") : list.map((e) => `${e.type}: ${e.text}`).join("; "));
+      counts.push(list.length);
+    }
+    const additions: Column[] = [{ name, type: "string", values: tagged }];
+    if (op !== "pos") additions.push({ name: `${name}_count`, type: "int64", values: counts });
+    return { df: put(df, additions), diagnostics: [`${counts.reduce<number>((s, c) => s + (c ?? 0), 0).toLocaleString()} ${op === "pos" ? "words tagged" : "things found"}`] };
   },
 });
 

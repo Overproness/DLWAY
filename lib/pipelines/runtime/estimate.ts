@@ -59,6 +59,7 @@ const HEAVY: Record<string, string> = {
   "ml.evaluateModel": "scores with TensorFlow.js, one step at a time",
   "ml.batchPredict": "scores every row with TensorFlow.js, one step at a time",
   "deploy.buildPackage": "smoke-checks the model in TensorFlow.js",
+  "deploy.publish": "builds the page and checks it with TensorFlow.js, then sends it to another service",
   "code.runScript": "runs your own code",
 };
 

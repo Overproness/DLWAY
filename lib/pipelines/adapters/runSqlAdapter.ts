@@ -15,6 +15,7 @@ import { countQueryRows, publishQueryAsVersion } from "../assets/publishQueryAsV
 import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
 import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
 import { DEFAULT_SQL_ROWS, MAX_SQL_ROWS, SQL_TABLES, sqlProblem } from "../data/sqlStep";
+import { sqlIsDeterministic } from "../data/determinism";
 import { runSqlAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
 
@@ -24,6 +25,8 @@ export interface RunSqlAdapterConfig {
   sql: string;
   /** The most rows the result may have; more fails the step. Defaults to 1,000,000. */
   maxRows?: number;
+  /** Publish a result with no rows instead of failing. */
+  allowEmpty?: boolean;
   /** Where the result goes; defaults to a dedicated dataset for this step. */
   output?: DatasetOutputPolicy;
 }
@@ -51,6 +54,11 @@ export const runSqlAdapter: OperationAdapter<RunSqlAdapterConfig> = {
     // A query may use random() or now(): the same inputs need not give the same table.
     deterministicCaching: false,
     fitApplyModes: false,
+  },
+  // A query that uses neither the clock nor random numbers gives the same table for the same datasets, so a run reuses the last result when the query and the connected datasets are as they were.
+  cacheResult: true,
+  async cacheIdentity({ config }) {
+    return sqlIsDeterministic(config.sql) && config.output?.mode !== "existing" ? { deterministic: true } : null;
   },
 
   async validate(config: RunSqlAdapterConfig): Promise<ValidateResult> {
@@ -103,7 +111,7 @@ export const runSqlAdapter: OperationAdapter<RunSqlAdapterConfig> = {
         return fail(`The query failed: ${detail}${/does not exist|not found|catalog/i.test(detail) ? `, the tables it can read are ${connected.join(", ")}${connected.length < SQL_TABLES.length ? " (connect a dataset to \"other\" or \"third\" to use more)" : ""}` : ""}`);
       }
       if (rowCount > maxRows) return fail(`The query returns ${rowCount.toLocaleString()} rows, more than the limit of ${maxRows.toLocaleString()}, so it was not published (a partial table would look complete). Narrow it, or raise the row limit (up to ${MAX_SQL_ROWS.toLocaleString()}).`);
-      if (rowCount === 0) return fail("The query returned no rows. Nothing was published, check its WHERE and JOIN conditions.");
+      if (rowCount === 0 && !config.allowEmpty) return fail("The query returned no rows. Nothing was published, check its WHERE and JOIN conditions.");
 
       let datasetId: string;
       try {
@@ -133,6 +141,7 @@ export const runSqlAdapter: OperationAdapter<RunSqlAdapterConfig> = {
         inputVersionIds,
         commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
         maxRows,
+        allowEmpty: config.allowEmpty,
       });
       if (!published.ok) return fail(published.reason === "empty" ? "The query returned no rows. Nothing was published, check its WHERE and JOIN conditions." : `The query returns more than ${maxRows.toLocaleString()} rows, so it was not published.`);
       const { version } = published;

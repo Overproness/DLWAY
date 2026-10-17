@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as tf from "@tensorflow/tfjs";
 import { serializeModelArtifact, type ModelArtifactFile, type ModelHeadInfo } from "@/lib/ml/modelArtifact";
-import { loadRuntimeFiles, type RuntimeFiles } from "@/lib/deploy/bundle/runtimeFiles";
+import { loadHubRuntimeFiles, loadRuntimeFiles, type RuntimeFiles } from "@/lib/deploy/bundle/runtimeFiles";
 import { buildBundle, type BuiltBundle } from "@/lib/deploy/bundle/build";
 import { resolveSignature } from "@/lib/deploy/signature/resolve";
 
@@ -59,8 +59,11 @@ export async function trainedArtifact(kind: Kind, name = `${kind}-model`): Promi
 }
 
 /** A bundle of a trained model, built the way the Studio builds one. */
-export async function builtBundle(kind: Kind): Promise<{ artifact: ModelArtifactFile; bundle: BuiltBundle }> {
+export async function builtBundle(kind: Kind, backend: "tfjs" | "onnx" = "tfjs"): Promise<{ artifact: ModelArtifactFile; bundle: BuiltBundle }> {
   const artifact = await trainedArtifact(kind);
   const { signature } = resolveSignature({ artifact });
-  return { artifact, bundle: await buildBundle({ artifact, signature, runtime: await runtimeFromDisk() }, tf) };
+  return { artifact, bundle: await buildBundle({ artifact, signature, runtime: await runtimeFromDisk(), backend }, tf) };
 }
+
+/** The Hugging Face page's runtime the repository ships, read from disk through the same function the Studio reads it with. */
+export const hubRuntimeFromDisk = (): Promise<RuntimeFiles> => loadHubRuntimeFiles(async (path) => new Uint8Array(await readFile(join(runtimeDir, path))));

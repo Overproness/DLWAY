@@ -54,6 +54,7 @@ import {
 import { AIAssistantQuickSettingsCard } from "./AIAssistantQuickSettingsCard";
 import { AgentModeCard } from "./AgentModeCard";
 import { CopilotProviderCard } from "./CopilotProviderCard";
+import { AiSwitchesCard } from "./AiSwitchesCard";
 import { CostControlsCard } from "./CostControlsCard";
 import { DataAnalysisCard } from "./DataAnalysisCard";
 import { EditorSettingsCard } from "./EditorSettingsCard";
@@ -356,7 +357,12 @@ export function SettingsView({
       case "git":
         return <SourceControlSettingsCard gitSettings={gitSettings} onUpdate={updateGitSetting} onSave={saveGitSettings} saved={savedSection === "git"} />;
       case "copilot":
-        return <CopilotProviderCard aiSettings={aiSettings} onUpdate={updateAISetting} onSave={saveAIProviderSettings} saved={savedSection === "ai"} />;
+        return (
+          <>
+            <CopilotProviderCard aiSettings={aiSettings} onUpdate={updateAISetting} onSave={saveAIProviderSettings} saved={savedSection === "ai"} />
+            <AiSwitchesCard />
+          </>
+        );
       case "agent":
         return (
           <>

@@ -2,7 +2,8 @@
 // sentiment that the step follows); the corpora are made from a seed in fixtures/mlData.ts, with the truth they were written with.
 import { beforeAll, describe, expect } from "vitest";
 import { runOnFrame, step, pipelineOf } from "./harness/recipe";
-import { audited, gap, near, ok } from "./harness/parity";
+import { audited, near, ok, outOfScope } from "./harness/parity";
+import { names, values } from "./harness/golden";
 import { reviews, SENTENCES_BY_LANGUAGE, tickets, topicCorpus } from "./fixtures/mlData";
 import reference from "./fixtures/textReference.json";
 import { porterStem } from "../../lib/text/porter";
@@ -87,7 +88,42 @@ describe("P11 Stage A — text mining & NLP", () => {
     expect(String(col(out, "t")[0])).toBe("run quickli through gener");
     expect(cleanTokens("Running dogs were controlling the generalizations", { stem: true })).toEqual(["run", "dog", "were", "control", "the", "gener"]);
   });
-  gap("P11.S005", "Part-of-speech tagging, named-entity recognition and a dictionary tagger", "no step tags words by their part of speech or finds the people, organisations and places in a text");
+  ok("P11.S005", "Part-of-speech tagging, named-entity recognition and a dictionary tagger: people, organisations, places, dates, times, money, percentages and addresses are found; every word gets a tag; the phrases of a list are labelled (rule-based, English)", async () => {
+    const data: DataFrame = {
+      rowCount: 3,
+      columns: [{ name: "note", type: "string", values: ["Dr. Jane Wilson of Acme Corp. flew from London to Paris on March 3, 2024 at 9:30 am and paid $1,200.", "Write to jane@acme.com or visit https://acme.com about the 15% discount.", null] }],
+    };
+    const asText = async (params: Record<string, unknown>) => (await runOnFrame(data, [step("tag-text", { column: "note", ...params })])).df;
+    // Entities as a column of tagged text, with a count.
+    const entities = await asText({ operation: "entities" });
+    const first = String(values(entities, "entities")[0]);
+    for (const wanted of ["PERSON: Jane Wilson", "ORG: Acme Corp", "PLACE: London", "PLACE: Paris", "DATE: March 3, 2024", "TIME: 9:30 am", "MONEY: $1,200"]) expect(first, wanted).toContain(wanted);
+    expect(values(entities, "entities_count")[0]).toBe(7);
+    expect(String(values(entities, "entities")[1])).toBe("EMAIL: jane@acme.com; URL: https://acme.com; PERCENT: 15%");
+    expect(values(entities, "entities")[2]).toBeNull();
+    // Only some kinds.
+    expect(values(await asText({ operation: "entities", entityTypes: "email, url" }), "entities")[1]).toBe("EMAIL: jane@acme.com; URL: https://acme.com");
+    await expect(asText({ operation: "entities", entityTypes: "ANIMAL" })).rejects.toThrow(/not a kind of entity/);
+    // One row for each thing found, with where in the text.
+    const rows = await asText({ operation: "entities", layout: "rows" });
+    expect(values(rows, "row")).toEqual([1, 1, 1, 1, 1, 1, 1, 2, 2, 2]);
+    expect(names(rows)).toEqual(["row", "entity", "kind", "start", "end"]);
+    const note = String(data.columns[0].values[0]);
+    values(rows, "start").slice(0, 7).forEach((s, i) => expect(note.slice(s as number, values(rows, "end")[i] as number)).toBe(values(rows, "entity")[i]));
+    // Parts of speech.
+    const tagged = String(values(await asText({ operation: "pos", column: "note" }), "tagged")[1]);
+    expect(tagged).toContain("the/DET");
+    expect(tagged).toContain("15/NUM");
+    expect(tagged).toContain("discount/NOUN");
+    expect(values(await asText({ operation: "pos", layout: "rows" }), "tag").slice(0, 3)).toEqual(["PROPN", "PROPN", "PROPN"]);
+    // A dictionary tagger: a product list.
+    const dictionary = "jane wilson = EMPLOYEE\nacme corp = COMPETITOR\ndiscount = OFFER";
+    const labelled = await asText({ operation: "dictionary", dictionary });
+    expect(values(labelled, "labels")[0]).toBe("EMPLOYEE: Jane Wilson; COMPETITOR: Acme Corp");
+    expect(values(labelled, "labels")[1]).toBe("OFFER: discount");
+    expect(values(labelled, "labels_count")).toEqual([2, 1, null]);
+    await expect(asText({ operation: "dictionary", dictionary: "" })).rejects.toThrow();
+  });
 
   ok("P11.S006", "Bag of words, term frequency and TF-IDF document vectors: the cosine similarity of six documents equals scikit-learn's TfidfVectorizer + cosine_similarity", () => {
     const { docs, cosine: expected } = reference.tfidf;
@@ -215,7 +251,7 @@ describe("P11 Stage A — text mining & NLP", () => {
     near(similarity(["same words here", "same words here"], 0.9).similarity[0], 1, 1e-12);
   });
   audited("P11.S014", "Sentence embeddings as features (semantic similarity needs the model download; no vector index)", [{ file: "lib/ml/preprocessing/transforms/text/sentenceEmbed.ts", has: ["sentence-embed"] }], { level: "L1" });
-  gap("P11.S015", "Translation of text", "no step translates text; it needs a translation service");
+  outOfScope("P11.S015", "Translation of text", "translation needs a translation service or a large model; neither runs in the page without an account or a download of gigabytes");
 
   ok("P11.S016", "Regex parsing of free text into fields: an order id, an amount and a date taken out of a log line", async () => {
     const lines = frame(txt("line", ["2024-03-05 12:01 ORDER O1005 paid $2,280.00 by card", "2024-03-06 09:30 ORDER O1006 refused", null]));
@@ -301,6 +337,6 @@ describe("P11 Stage E — documents & images", () => {
     { file: "lib/ml/preprocessing/transforms/imaging/imageNormalize.ts" },
   ]);
   audited("P11.S104", "Image classification with a pretrained model (Transformers.js pipeline)", [{ file: "lib/ml/huggingFacePipeline.ts" }]);
-  gap("P11.S105", "Barcode and QR-code decoding", "no step decodes a barcode from an image");
+  outOfScope("P11.S105", "Barcode and QR-code decoding", "decoding a barcode or a QR code from a picture needs an image-decoding library; the browser's own detector exists in only some browsers");
   audited("P11.S106", "Word and PowerPoint documents read as rows (Word: paragraphs; generation is in P16)", [{ file: "lib/dataHub/parse/docx.ts" }]);
 });

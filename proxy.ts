@@ -78,6 +78,31 @@ const SANDBOX_WORKER_CSP = [
   "base-uri 'self'",
 ].join("; ");
 
+// The Deployment preview frame (public/deploy-runtime/preview.html) runs a bundle: its own runtime, a model, and a page that someone
+// designed. It is shown inside the Studio and must be unable to reach it, so its response carries a policy of its own:
+//   - `sandbox` without allow-same-origin gives it an opaque origin however it is opened, even as a top-level page. The Studio's
+//     cookies, storage and tokens are out of its reach, and the attribute on the iframe is a second lock, not the only one.
+//   - It may be framed by the Studio and by nothing else (`frame-ancestors 'self'`), where every other page is never framed.
+//   - Scripts are our own files and the blob URLs the page makes from the bundle's runtime. The one outside script host is the
+//     CDN transformers.js is imported from, for a model that reads text or pictures through a Hugging Face encoder, and the
+//     only connections it can open are to blobs and to Hugging Face and that CDN, for the same reason.
+// The Studio gives it files by message; it fetches nothing else.
+const PREVIEW_FRAME_PATHS = ["/deploy-runtime/preview.html"];
+const PREVIEW_FRAME_CSP = [
+  "sandbox allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox",
+  "default-src 'none'",
+  `script-src 'self' blob: 'wasm-unsafe-eval' ${JSDELIVR}`,
+  "style-src 'unsafe-inline'",
+  "img-src data: blob: https:",
+  "media-src blob: data:",
+  "font-src data:",
+  `connect-src blob: data: ${JSDELIVR} https://huggingface.co https://*.huggingface.co https://*.hf.co`,
+  "worker-src blob:",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join("; ");
+
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const hasRefreshToken = req.cookies.has("dlway_refresh");
@@ -97,6 +122,12 @@ export function proxy(req: NextRequest) {
   if (SANDBOX_WORKER_PATHS.includes(pathname)) {
     const response = NextResponse.next();
     response.headers.set("Content-Security-Policy", SANDBOX_WORKER_CSP);
+    return response;
+  }
+
+  if (PREVIEW_FRAME_PATHS.includes(pathname)) {
+    const response = NextResponse.next();
+    response.headers.set("Content-Security-Policy", PREVIEW_FRAME_CSP);
     return response;
   }
 
