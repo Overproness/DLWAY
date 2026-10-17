@@ -5,7 +5,7 @@ import { Layers, X, Zap } from "lucide-react";
 import type { ColumnFormatSpec } from "@/lib/ml/preprocessing/columnFormat";
 import type { AggFn, DashboardParameter, Field, ShelfRole } from "./types";
 import { ValueFormatEditor } from "./ValueFormatEditor";
-import { AGG_LABELS, aggName, aggOptionsFor, defaultAggFor, ROWS_FIELD_ID } from "./aggFns";
+import { AGG_LABELS, aggName, aggOptionsFor, defaultAggFor, ROWS_FIELD_ID, shelfItemId } from "./aggFns";
 import { FieldGroupingEditor } from "./FieldGroupingEditor";
 import { describeGrouping, isGrouped } from "./fieldGrouping";
 import type { FieldGrouping } from "./types";
@@ -45,7 +45,7 @@ function ParamBindButton({
             !field.paramId ? "text-primary font-semibold" : ""
           }`}
           onClick={() => {
-            onChangeParam(field.id, undefined);
+            onChangeParam(shelfItemId(field), undefined);
             setOpen(false);
           }}
         >
@@ -58,7 +58,7 @@ function ParamBindButton({
               field.paramId === p.id ? "text-primary font-semibold" : ""
             }`}
             onClick={() => {
-              onChangeParam(field.id, p.id);
+              onChangeParam(shelfItemId(field), p.id);
               setOpen(false);
             }}
           >
@@ -92,6 +92,8 @@ interface ShelfProps {
   /** Some of the values a field holds, for the items of a group to be picked from. */
   valuesOf?: (fieldId: string) => (string | number)[];
   acceptType?: "dimension" | "measure" | "any";
+  /** Whether a value can be left as it is ("Don't summarize"). Off for a chart that shows one number, which has to summarize. */
+  allowRaw?: boolean;
   /** List-kind parameters available for binding — omit/empty to hide the bind affordance entirely. */
   parameters?: DashboardParameter[];
   onChangeParam?: (fieldId: string, paramId: string | undefined) => void;
@@ -173,6 +175,7 @@ function AggBadge({
   onRemove,
   onChangeAgg,
   onChangeFormat,
+  allowRaw,
   parameters,
   onChangeParam,
 }: {
@@ -181,16 +184,20 @@ function AggBadge({
   onRemove: (id: string) => void;
   onChangeAgg?: (id: string, agg: AggFn) => void;
   onChangeFormat?: (id: string, format: ColumnFormatSpec | undefined) => void;
+  allowRaw: boolean;
   parameters?: DashboardParameter[];
   onChangeParam?: (fieldId: string, paramId: string | undefined) => void;
 }) {
   const [open, setOpen] = useState(false);
   const agg = field.agg ?? "sum";
+  // What this pill is on the shelf: the same column can be on it more than once (an average and a median), each copy changed on its own.
+  const itemId = shelfItemId(field);
   const boundParam = parameters?.find((p) => p.id === field.paramId);
   // "Number of rows" and a formula measure have no function to pick (the row count is a count, a measure is worked out per bar) and read as
   // just their name.
   const isRows = field.id === ROWS_FIELD_ID || !!field.formulaMeasure;
   const label = boundParam ? boundParam.name : isRows ? field.name : field.booleanWords ? `${aggName(agg, field)} (${field.name})` : `${AGG_LABELS[agg]}(${field.name})`;
+  const notSummarized = !isRows && !boundParam && agg === "none";
   const canPickAgg = !!onChangeAgg && !isRows;
   const hasMenu = canPickAgg || !!onChangeFormat;
   const formatted = !!field.format;
@@ -203,7 +210,7 @@ function AggBadge({
       className={`text-[10px] h-5 gap-1 cursor-grab active:cursor-grabbing bg-primary/10 border-primary/30 text-primary max-w-[10rem]`}
       onClick={() => hasMenu && setOpen(true)}
     >
-      <span className="truncate min-w-0" title={formatted ? `${label}, number format set` : label}>{label}</span>
+      <span className="truncate min-w-0" title={[label, notSummarized ? "not summarized: every value is shown as it is" : "", formatted ? "number format set" : ""].filter(Boolean).join(", ")}>{label}</span>
       {formatted && <span aria-label="Number format set" className="shrink-0 text-[9px] font-semibold leading-none">#</span>}
       {parameters && onChangeParam && (
         <ParamBindButton field={field} parameters={parameters} onChangeParam={onChangeParam} />
@@ -212,7 +219,7 @@ function AggBadge({
         className="h-2.5 w-2.5 cursor-pointer hover:text-destructive transition-colors"
         onClick={(e) => {
           e.stopPropagation();
-          onRemove(field.id);
+          onRemove(itemId);
         }}
       />
     </Badge>
@@ -225,14 +232,16 @@ function AggBadge({
       <PopoverTrigger asChild>{badge}</PopoverTrigger>
       <PopoverContent className={onChangeFormat ? "w-64 p-1" : "w-40 p-1"} align="start">
         {canPickAgg &&
-          aggOptionsFor(field).map((opt) => (
+          aggOptionsFor(field)
+            .filter((opt) => allowRaw || opt !== "none" || agg === "none")
+            .map((opt) => (
             <button
               key={opt}
               className={`w-full text-left px-2 py-1 text-[10px] rounded hover:bg-muted/50 transition-colors ${
                 agg === opt ? "text-primary font-semibold" : ""
               }`}
               onClick={() => {
-                onChangeAgg!(field.id, opt);
+                onChangeAgg!(itemId, opt);
                 setOpen(false);
               }}
             >
@@ -242,7 +251,7 @@ function AggBadge({
         {onChangeFormat && (
           <div className={canPickAgg ? "mt-1 border-t border-border/60 px-2 pb-2 pt-2" : "px-2 pb-2 pt-1"}>
             <p className="mb-1.5 text-[10px] font-semibold uppercase text-muted-foreground">Number format</p>
-            <ValueFormatEditor value={field.format} onChange={(next) => onChangeFormat(field.id, next)} />
+            <ValueFormatEditor value={field.format} onChange={(next) => onChangeFormat(itemId, next)} />
           </div>
         )}
       </PopoverContent>
@@ -262,6 +271,7 @@ export function Shelf({
   onChangeItems,
   valuesOf,
   acceptType = "any",
+  allowRaw = true,
   parameters,
   onChangeParam,
   onAddCalculation,
@@ -303,12 +313,13 @@ export function Shelf({
         {fields.map((f) =>
           f.type === "measure" ? (
             <AggBadge
-              key={f.id}
+              key={shelfItemId(f)}
               field={f}
               shelfRole={shelfRole}
               onRemove={onRemove}
               onChangeAgg={onChangeAgg}
               onChangeFormat={onChangeFormat}
+              allowRaw={allowRaw}
               parameters={parameters}
               onChangeParam={onChangeParam}
             />

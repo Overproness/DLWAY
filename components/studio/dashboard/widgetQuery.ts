@@ -75,6 +75,8 @@ export function widgetSql(widget: Pick<DashboardWidget, "chartType" | "shelves" 
       notes.push(`-- ${f.name} is a calculated field, worked out in the browser`);
       return `NULL AS ${ident(f.name)}`;
     }
+    // "Don't summarize": the column as it is, one row for each value it takes in a group, so it is grouped by below
+    if (f.agg === "none") return `${ident(f.id)} AS ${ident(f.name)}`;
     const make = AGG[f.agg ?? "sum"];
     return make ? `${make(ident(f.id))} AS ${ident(f.name)}` : `SUM(${ident(f.id)}) AS ${ident(f.name)}`;
   });
@@ -87,7 +89,8 @@ export function widgetSql(widget: Pick<DashboardWidget, "chartType" | "shelves" 
   const select = [...dimSql, ...measureSql];
   const lines = [`-- ${widget.marks.title?.trim() || widget.chartType}`, ...notes, `SELECT ${select.length > 0 ? select.join(", ") : "*"}`, `FROM ${ident(table)}`];
   if (wheres.length > 0) lines.push(`WHERE ${wheres.join("\n  AND ")}`);
-  if (dims.length > 0 && measures.length > 0) lines.push(`GROUP BY ${dims.map((_, i) => i + 1).join(", ")}`);
+  const rawAt = measures.flatMap((f, i) => (f.agg === "none" && f.id !== ROWS_FIELD_ID && !f.calc ? [dims.length + i + 1] : []));
+  if (dims.length > 0 && measures.length > 0) lines.push(`GROUP BY ${[...dims.map((_, i) => i + 1), ...rawAt].join(", ")}`);
   if (dims.length > 0) lines.push("ORDER BY 1");
   return lines.join("\n");
 }

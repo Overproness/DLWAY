@@ -70,6 +70,8 @@ const SQL_AGG: Record<AggFn, (c: string) => string> = {
   sum: (c) => `SUM(${c})`, avg: (c) => `AVG(${c})`, count: (c) => `COUNT(${c})`, distinct: (c) => `COUNT(DISTINCT ${c})`, min: (c) => `MIN(${c})`, max: (c) => `MAX(${c})`, median: (c) => `MEDIAN(${c})`,
   product: (c) => `PRODUCT(${c})`, countNumbers: (c) => `COUNT(TRY_CAST(${c} AS DOUBLE))`, stdev: (c) => `STDDEV_SAMP(${c})`, stdevp: (c) => `STDDEV_POP(${c})`, var: (c) => `VAR_SAMP(${c})`, varp: (c) => `VAR_POP(${c})`,
   countYes: (c) => `COUNT(${c}) FILTER (WHERE ${c})`, percentYes: (c) => `AVG(CASE WHEN ${c} THEN 1.0 ELSE 0 END)`, countNo: (c) => `COUNT(${c}) FILTER (WHERE NOT ${c})`,
+  // "Don't summarize": the column as it is
+  none: (c) => c,
 };
 const dayLiteral = (day: number): string => `DATE '${new Date(day * 864e5).toISOString().slice(0, 10)}'`;
 

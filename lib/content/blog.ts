@@ -1,5 +1,5 @@
-// Blog posts. Add one here and it gets its own page at /blog/<slug>, a place in the sitemap, and
-// the blog index becomes indexable (it is kept out of search results while it is empty).
+// Blog posts. Add one here and it gets its own page at /blog/<slug> and a place in the sitemap. The
+// blog index itself (/blog) is indexable and in the sitemap whether or not there are any posts.
 // `content` is the small Markdown subset that components/marketing/content/Prose.tsx renders.
 
 export interface BlogPost {

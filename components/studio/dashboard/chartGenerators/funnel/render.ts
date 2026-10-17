@@ -1,4 +1,4 @@
-import { paletteSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER } from "../shared/theme";
+import { paletteSnippet, categoryColorsSnippet, fmtSnippet, tooltipDiv, titleSnippet, crossFilterEmitSnippet, TEXT_DIM, TEXT_BRIGHT, BORDER } from "../shared/theme";
 import { applySortOrder } from "../shared/dataOps";
 import type { ChartDataRow } from "../types";
 import type { FunnelChartConfig } from "./types";
@@ -20,6 +20,7 @@ export function buildFunnelCode(data: ChartDataRow[], cfg: FunnelChartConfig): s
 
   return `
 ${paletteSnippet(cfg.palette)}
+${categoryColorsSnippet(cfg.categoryColors)}
 ${fmtSnippet}
 ${showTooltip ? tooltipDiv : "const showTip=()=>{}; const hideTip=()=>{}; const tip={style:()=>tip};"}
 
@@ -57,7 +58,7 @@ stageG.append("path")
     const pad = rowH * 0.08;
     return \`M\${xTop0},\${pad} L\${xTop1},\${pad} L\${xBot1},\${rowH - pad} L\${xBot0},\${rowH - pad} Z\`;
   })
-  .attr("fill", COLORS[0])
+  .attr("fill", (d, i) => categoryColor(d.name, ${cfg.varyColors ? "COLORS[i % COLORS.length]" : "COLORS[0]"}))
   // one accent color, shaded darker as the funnel narrows (top = 100% opacity,
   // last stage = ~50%), reads as a single measure's progression, not N
   // unrelated categories each fighting for their own hue.

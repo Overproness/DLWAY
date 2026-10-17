@@ -14,7 +14,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { ChartType, DashboardBookmark, DashboardFilters, DashboardParameter, MarksConfig, SortOrder } from "./types";
-import { getColorMode } from "./colorModes";
+import { getColorMode, getColorTarget, VARY_COLOR_TYPES } from "./colorModes";
+import { chosenColor } from "./dataColors";
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES, getPreset } from "./chartGenerators/shared/palettes";
 import { ReferenceMarksEditor } from "./ReferenceMarksEditor";
 import { ValueFormatEditor } from "./ValueFormatEditor";
@@ -25,6 +26,9 @@ import { SLICER_STYLES } from "./slicerModel";
 import type { ConditionalFormatRule, ThresholdBasis, ThresholdScope } from "./chartGenerators/shared/conditionalFormat";
 import { CROSSTAB_TYPES, OBJECT_WIDGET_TYPES } from "./shelfConfig";
 import { MATRIX_STYLES } from "./matrixStyles";
+
+// The most names the Category / Series Colors list shows; a chart with more says how many it left out.
+const MAX_COLOR_NAMES = 40;
 
 // Radix's Select requires a non-empty item value, so "no bookmark chosen"
 // needs a real sentinel string rather than "".
@@ -70,6 +74,8 @@ interface MarksPanelProps {
   seriesCount: number;
   /** Distinct values of the Columns-shelf dimension, for the "Custom" sort-order reorder list. */
   sortFieldValues?: (string | number)[];
+  /** The names a colour can be picked for on this chart: its categories (the bars) or its series (the legend), by key in the data and as they read. */
+  colorNames?: { key: string; label: string }[];
   /** matrix/highlight-table/heatmap only: distinct values of the Color-shelf
    *  (column-pivot) dimension, for the Column Sort "Custom" reorder list. */
   columnSortFieldValues?: (string | number)[];
@@ -304,6 +310,7 @@ export function MarksPanel({
   chartType,
   seriesCount,
   sortFieldValues = [],
+  colorNames = [],
   columnSortFieldValues = [],
   bookmarks = [],
   customBackground,
@@ -324,6 +331,18 @@ export function MarksPanel({
   const paletteId = marks.paletteId ?? (colorMode === "sequential" ? "blues" : "default");
   const isCustomPalette = paletteId === "custom";
   const presetList = colorMode === "sequential" ? SEQUENTIAL_PALETTES : CATEGORICAL_PALETTES;
+  // Colours for particular categories (each bar) or series (each line), under the palette: a swatch for each name, starting at the colour the chart draws it in.
+  const colorTarget = colorMode === "sequential" ? null : getColorTarget(chartType, seriesCount);
+  const palette = isCustomPalette && customPalette && customPalette.length > 0 ? customPalette : (getPreset(paletteId)?.colors ?? CATEGORICAL_PALETTES[0].colors);
+  const drawnColors = colorMode === "single" && !isCustomPalette && customPalette?.[0] ? [customPalette[0], ...palette.slice(1)] : palette;
+  const defaultColorAt = (index: number) => (colorTarget === "categories" && !marks.varyColors ? drawnColors[0] : drawnColors[index % drawnColors.length]);
+  const setChosenColor = (key: string, color: string | undefined) => {
+    const next = { ...(marks.categoryColors ?? {}) };
+    if (color) next[key] = color;
+    else delete next[key];
+    onMarksChange({ ...marks, categoryColors: Object.keys(next).length > 0 ? next : undefined });
+  };
+  const anyChosen = colorNames.some((n) => chosenColor(marks.categoryColors, n.key));
 
   const hasAnalyticsSection =
     CARTESIAN_FRAME_TYPES.has(chartType) ||
@@ -660,6 +679,45 @@ export function MarksPanel({
                   <span>Low</span>
                   <span>High</span>
                 </div>
+              </Section>
+            )}
+
+            {colorTarget && colorNames.length > 0 && (
+              <Section title={colorTarget === "series" ? "Series Colors" : "Category Colors"}>
+                {colorTarget === "categories" && VARY_COLOR_TYPES.has(chartType) && (
+                  <label className="mb-2 flex items-center cursor-pointer">
+                    <Checkbox checked={marks.varyColors ?? false} onCheckedChange={(c) => onMarksChange({ ...marks, varyColors: !!c })} />
+                    <span className="text-xs ml-2">Different color for each {chartType === "funnel" ? "stage" : "bar"}</span>
+                  </label>
+                )}
+                <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1">
+                  {colorNames.slice(0, MAX_COLOR_NAMES).map((name, i) => {
+                    const chosen = chosenColor(marks.categoryColors, name.key);
+                    return (
+                      <div key={name.key} className="flex items-center gap-2">
+                        <ColorSwatch color={chosen} fallback={defaultColorAt(i)} onChange={(c) => setChosenColor(name.key, c)} />
+                        <span className="flex-1 truncate text-[10px]" title={name.label}>{name.label}</span>
+                        {chosen && (
+                          <button
+                            className="text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                            onClick={() => setChosenColor(name.key, undefined)}
+                            title={`Put ${name.label} back to the palette color`}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {colorNames.length > MAX_COLOR_NAMES && (
+                  <p className="mt-1 text-[10px] text-muted-foreground/60">Showing the first {MAX_COLOR_NAMES} of {colorNames.length}.</p>
+                )}
+                {anyChosen && (
+                  <Button size="sm" variant="ghost" className="mt-1 h-6 self-start text-[10px]" onClick={() => onMarksChange({ ...marks, categoryColors: undefined })}>
+                    Reset all colors
+                  </Button>
+                )}
               </Section>
             )}
 

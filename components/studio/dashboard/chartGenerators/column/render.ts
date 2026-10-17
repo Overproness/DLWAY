@@ -1,6 +1,6 @@
 import { cartesianFrameSnippet, bandPaddingFromBarSize } from "../shared/cartesian";
 import { applySortOrder } from "../shared/dataOps";
-import { TEXT_BRIGHT, TEXT_DIM, BORDER, crossFilterEmitSnippet } from "../shared/theme";
+import { TEXT_BRIGHT, TEXT_DIM, BORDER, categoryColorsSnippet, crossFilterEmitSnippet } from "../shared/theme";
 import type { ChartDataRow } from "../types";
 import type { ColumnChartConfig } from "./types";
 
@@ -46,6 +46,7 @@ export function buildColumnCode(data: ChartDataRow[], cfg: ColumnChartConfig): s
 
   return `
 ${frame}
+${categoryColorsSnippet(cfg.categoryColors)}
 ${crossFilterEmitSnippet(cfg.rawGroupByField, cfg.widgetId, cfg.urlAction)}
 
 const key = ${JSON.stringify(key)};
@@ -63,7 +64,8 @@ const bars = seriesG.selectAll(".bar")
   .attr("y", d => Math.min(valScale(d.v), zeroY))
   .attr("height", d => Math.max(1, Math.abs(valScale(d.v) - zeroY)))
   .attr("rx", 3)
-  .attr("fill", COLORS[0])
+  // One colour for every bar, unless the person asked for a different one each (or chose one for a bar).
+  .attr("fill", (d, i) => categoryColor(d.name, ${cfg.varyColors ? "COLORS[i % COLORS.length]" : "COLORS[0]"}))
   .attr("opacity", ${op});
 
 ${showTooltip ? `

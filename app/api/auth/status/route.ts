@@ -1,6 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyRefreshToken, isRefreshTokenValid } from "@/app/api/auth/_lib";
+import { verifyRefreshToken, isRefreshTokenValid, clearRefreshCookie } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
+
+/**
+ * "Not authenticated" for a cookie that is present but dead. Expires the cookie
+ * so proxy.ts (which only checks it exists) stops bouncing /login to /studio —
+ * see clearRefreshCookie. A missing cookie needs no clearing, and a thrown
+ * error below deliberately doesn't clear it (a DB hiccup isn't a dead session).
+ */
+function staleSession(): NextResponse {
+  const res = NextResponse.json({ authenticated: false });
+  clearRefreshCookie(res);
+  return res;
+}
 
 export async function GET(req: NextRequest) {
   const start = Date.now();
@@ -20,13 +32,13 @@ export async function GET(req: NextRequest) {
     // Verify JWT signature + expiry
     const payload = await verifyRefreshToken(token);
     if (!payload) {
-      return NextResponse.json({ authenticated: false });
+      return staleSession();
     }
 
     // Verify it's still in the DB (not rotated/reused)
     const valid = await isRefreshTokenValid(token);
     if (!valid) {
-      return NextResponse.json({ authenticated: false });
+      return staleSession();
     }
 
     logger.info(

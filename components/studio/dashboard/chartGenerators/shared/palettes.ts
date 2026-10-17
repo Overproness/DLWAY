@@ -2,6 +2,8 @@
 // A chart's `colorMode` (see MarksPanel.tsx) decides which list is relevant:
 // categorical charts (bars, donut, treemap…) get CATEGORICAL_PALETTES,
 // intensity charts (heatmap, highlight-table) get SEQUENTIAL_PALETTES.
+import { DEFAULT_PALETTE } from "./theme";
+
 export type PaletteKind = "categorical" | "sequential" | "diverging";
 
 export interface PalettePreset {
@@ -12,7 +14,7 @@ export interface PalettePreset {
 }
 
 export const CATEGORICAL_PALETTES: PalettePreset[] = [
-  { id: "default", label: "Default", kind: "categorical", colors: ["#6366f1", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#3b82f6"] },
+  { id: "default", label: "Default", kind: "categorical", colors: DEFAULT_PALETTE },
   { id: "tableau10", label: "Tableau 10", kind: "categorical", colors: ["#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#ff9da7", "#9c755f", "#bab0ac"] },
   { id: "powerbi", label: "Power BI", kind: "categorical", colors: ["#118dff", "#12239e", "#e66c37", "#6b007b", "#e044a7", "#744ec2", "#d9b300", "#d64550"] },
   { id: "bold", label: "Bold", kind: "categorical", colors: ["#e60049", "#0bb4ff", "#50e991", "#e6d800", "#9b19f5", "#ffa300", "#dc0ab4", "#00bfa0"] },
