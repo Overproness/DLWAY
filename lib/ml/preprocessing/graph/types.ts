@@ -51,7 +51,13 @@ export interface PreprocessingGraph {
  *  config panel resolve its live upstream schema (via dfToColumnMeta on the upstream result)
  *  without a separate schema-inference pass. */
 export type NodeResult =
-  | { status: "ok"; df: DataFrame; log: string[] }
+  | {
+      status: "ok";
+      df: DataFrame;
+      log: string[];
+      /** On a Source node: the dataset version that was read, so the canvas can say when the dataset has a newer one and a saved result knows what it was made from. */
+      version?: { id: string; number?: number };
+    }
   | { status: "error"; error: string };
 
 export function isStepNode(node: PrepFlowNode): node is Node<StepNodeData> {

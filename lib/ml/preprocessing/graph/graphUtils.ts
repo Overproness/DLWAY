@@ -65,10 +65,48 @@ export function inputNodeIdsInOrder(edges: Edge[], nodeId: string): string[] {
   return incomingEdgesOrdered(edges, nodeId).map((e) => e.source);
 }
 
+/** The datasets whose Source nodes feed `nodeId`, directly or through other nodes, in port order: everything behind a node's first (left) input comes before anything behind its second. */
+export function sourceDatasetIdsFeeding(nodes: PrepFlowNode[], edges: Edge[], nodeId: string): string[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const found: string[] = [];
+  const seen = new Set<string>([nodeId]);
+  const stack = [nodeId];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    const node = byId.get(id);
+    if (node?.data.kind === "source") {
+      const datasetId = (node.data as { datasetId?: unknown }).datasetId;
+      if (typeof datasetId === "string" && !found.includes(datasetId)) found.push(datasetId);
+    }
+    // Pushed last-first so the first port is the next one taken.
+    for (const from of inputNodeIdsInOrder(edges, id).reverse()) {
+      if (seen.has(from)) continue;
+      seen.add(from);
+      stack.push(from);
+    }
+  }
+  return found;
+}
+
+/** The names of the steps between a source and `nodeId`, upstream first, following each node's first input (a join or union follows its left side). */
+export function stepNamesLeadingTo(nodes: PrepFlowNode[], edges: Edge[], nodeId: string, nameOf: (node: PrepFlowNode) => string): string[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const names: string[] = [];
+  const seen = new Set<string>();
+  let current: string | undefined = nodeId;
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    const node = byId.get(current);
+    if (node?.data.kind === "step") names.unshift(nameOf(node));
+    current = inputNodeIdsInOrder(edges, current)[0];
+  }
+  return names;
+}
+
 /** Which node's output the grid/status bar/materialize action should show: the selected node if
  *  it has a resolved result, else the last-in-topological-order node that does — shared by every
  *  always-mounted component that needs "what's currently on screen" without its own selection
- *  state (PrepFlowGrid, StatusBar, the panel's Materialize button). */
+ *  state (PrepFlowGrid, StatusBar, the panel's Save result button). */
 export function resolveDisplayNodeId(
   graph: PreprocessingGraph | null,
   selectedNodeId: string | null,

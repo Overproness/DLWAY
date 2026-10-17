@@ -69,7 +69,10 @@ function mirrorToDiskIfLarge(id: string, blob: Blob): string | undefined {
   return `.dlway/datasets/${projectId}/${fileName}`;
 }
 
-/** Converts a preprocessing step's output DataFrame into a new Data Hub DataSource, persisting
+/** NOT how PrepFlow saves its result any more: that is lib/ml/preprocessing/saveFlowResult.ts (a new version of the dataset, or a new dataset, as typed Parquet). This writes the rows as an
+ *  uncompressed JSON copy (about 10 times the size of the same table as Parquet) and makes a dataset with no version history; nothing in the app calls it.
+ *
+ *  Converts a preprocessing step's output DataFrame into a new Data Hub DataSource, persisting
  *  the full rows to OPFS the same way DataHub's own file-ingest path does (blobKey + inlineSpill
  *  for large outputs) — see DataHub.tsx::emitToRegistry for the pattern this mirrors. Tags the
  *  result `origin: "preprocessing_output"` (PLAN 4.2) so Data Hub / Model Builder can tell it

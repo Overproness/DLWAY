@@ -11,8 +11,9 @@ import { checks as batch1 } from "./checks-data.mjs";
 import { checks as batch2 } from "./checks-models.mjs";
 import { checks as batch3 } from "./checks-formula.mjs";
 import { checks as batch4 } from "./checks-model.mjs";
+import { checks as batch5 } from "./checks-prepflow.mjs";
 
-const all = [...batch1, ...batch2, ...batch3, ...batch4];
+const all = [...batch1, ...batch2, ...batch3, ...batch4, ...batch5];
 const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.slice(7) ?? (process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : "");
 const wanted = onlyArg ? new Set(onlyArg.split(",").map((s) => s.trim())) : null;
 

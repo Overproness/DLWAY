@@ -83,6 +83,12 @@ function qualityPct(profiles: { count: number; missing: number }[]): number | nu
   return totalCount > 0 ? Math.round(100 * (1 - totalMissing / totalCount)) : null;
 }
 
+/** A version that is much smaller than the one it is compared with, holding the same number of rows and every column it had: the table was saved as compressed Parquet, not the CSV text it came
+ *  from. Said outright in the Versions screen, because a size that drops to a fraction of the upload looks like lost data. */
+export function isSameContentSmaller(diff: Pick<VersionDiff, "rowsBefore" | "rowsAfter" | "sizeBeforeBytes" | "sizeAfterBytes" | "schema">): boolean {
+  return diff.rowsBefore != null && diff.rowsBefore === diff.rowsAfter && diff.sizeAfterBytes < diff.sizeBeforeBytes * 0.7 && !diff.schema.some((s) => s.kind === "removed");
+}
+
 /** `from`/`to` must be two real versions of the SAME dataset — a caller comparing versions across
  *  different datasets is a real misuse this function doesn't try to guess its way around. */
 export async function computeVersionDiff(from: DatasetVersion, to: DatasetVersion): Promise<VersionDiff> {

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { usePrepFlowStore } from "@/lib/ml/preprocessing/prepFlowStore";
+import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { resolveDataSourceSample } from "@/lib/ml/preprocessing/datasetLoader";
 import { inferSchema } from "@/lib/ml/preprocessing/schemaInference";
 import { bridgeToDataFrame } from "@/lib/ml/preprocessing/dataframeBridge";
@@ -28,7 +29,14 @@ async function resolveDataset(datasetId: string): Promise<void> {
     }
     const schema = inferSchema(datasetId, source.name, resolved.parsed.headers, resolved.parsed.rows, resolved.sourceKind);
     const frame = bridgeToDataFrame(resolved.parsed.headers, resolved.parsed.rows, schema);
-    setNodeResult(nodeId, { status: "ok", df: frame, log: [`Loaded ${frame.rowCount.toLocaleString()} row(s) from "${source.name}"`] });
+    const versionId = source.versionId;
+    const versionNumber = versionId ? useDatasetStore.getState().versions[versionId]?.versionNumber : undefined;
+    setNodeResult(nodeId, {
+      status: "ok",
+      df: frame,
+      log: [`Loaded ${frame.rowCount.toLocaleString()} row(s) from "${source.name}"${versionNumber ? ` (v${versionNumber})` : ""}`],
+      ...(versionId ? { version: { id: versionId, number: versionNumber } } : {}),
+    });
   } catch (error) {
     setNodeResult(nodeId, { status: "error", error: error instanceof Error ? error.message : String(error) });
   }

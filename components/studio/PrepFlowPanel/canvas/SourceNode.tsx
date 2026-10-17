@@ -3,6 +3,7 @@ import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Database, FileText, RefreshCw, Trash2 } from "lucide-react";
 import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
+import { useDatasetStore } from "../../../../lib/dataHub/store/datasetStore";
 import { refreshAttachedDataset } from "../../../../hooks/use-attached-datasets-bridge";
 import type { PrepFlowNode, SourceNodeData } from "../../../../lib/ml/preprocessing/graph/types";
 
@@ -16,6 +17,11 @@ export const SourceNode = memo(function SourceNode({ id, data, selected }: NodeP
   const result = usePrepFlowStore((s) => s.nodeResults[id]);
   const source = usePrepFlowStore((s) => s.availableDatasets.find((ds) => ds.id === data.datasetId));
   const detachDataset = usePrepFlowStore((s) => s.detachDataset);
+  // The version this node read, against the dataset's current one: a result saved as a new version (here, or by Transform) leaves the node on the version it started from, and says so.
+  const read = result?.status === "ok" ? result.version : undefined;
+  const currentVersionId = source?.versionId;
+  const currentNumber = useDatasetStore((s) => (currentVersionId ? s.versions[currentVersionId]?.versionNumber : undefined));
+  const newerAvailable = !!read && !!currentVersionId && read.id !== currentVersionId;
 
   return (
     <div
@@ -54,10 +60,20 @@ export const SourceNode = memo(function SourceNode({ id, data, selected }: NodeP
       </div>
       <p className="mt-1 text-[10px] uppercase tracking-wide text-sky-700">Source</p>
       <p className="mt-0.5 text-[10px] text-muted-foreground">
-        {result?.status === "ok" && `${result.df.rowCount.toLocaleString()} rows · ${result.df.columns.length} cols`}
+        {result?.status === "ok" && `${result.df.rowCount.toLocaleString()} rows · ${result.df.columns.length} cols${read?.number ? ` · v${read.number}` : ""}`}
         {result?.status === "error" && <span className="text-destructive">{result.error}</span>}
         {!result && "Loading…"}
       </p>
+      {newerAvailable && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); refreshAttachedDataset(data.datasetId); }}
+          title="The dataset has a newer version than the one this workflow read. Click to read it; steps built on this source are then worked out from it."
+          className="mt-1 w-full rounded border border-warning/50 bg-warning/10 px-1.5 py-0.5 text-left text-[10px] text-warning hover:bg-warning/20"
+        >
+          {currentNumber ? `v${currentNumber} is newer` : "A newer version exists"} · read it
+        </button>
+      )}
       <Handle type="source" position={Position.Right} id="output" style={{ width: 12, height: 12, borderWidth: 2 }} className="!border-sky-300 !bg-sky-500" />
     </div>
   );
