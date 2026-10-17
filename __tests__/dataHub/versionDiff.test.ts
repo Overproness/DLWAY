@@ -297,3 +297,20 @@ describe("computeVersionDiff", () => {
     expect(diff.sizeAfterBytes).toBe(1_180_000);
   });
 });
+
+describe("isSameContentSmaller", () => {
+  it("is true for a Parquet copy of the same rows and columns (a 954 KB CSV that is 122 KB)", async () => {
+    const { isSameContentSmaller } = await import("../../lib/dataHub/versionDiff");
+    expect(isSameContentSmaller({ rowsBefore: 7043, rowsAfter: 7043, sizeBeforeBytes: 977_501, sizeAfterBytes: 125_000, schema: [{ column: "split", kind: "added" }] })).toBe(true);
+  });
+
+  it("is false when rows were removed, a column was dropped, or the size barely changed", async () => {
+    const { isSameContentSmaller } = await import("../../lib/dataHub/versionDiff");
+    const base = { rowsBefore: 100, rowsAfter: 100, sizeBeforeBytes: 1000, sizeAfterBytes: 100, schema: [] as { column: string; kind: "added" | "removed" }[] };
+    expect(isSameContentSmaller(base)).toBe(true);
+    expect(isSameContentSmaller({ ...base, rowsAfter: 90 })).toBe(false);
+    expect(isSameContentSmaller({ ...base, schema: [{ column: "x", kind: "removed" }] })).toBe(false);
+    expect(isSameContentSmaller({ ...base, sizeAfterBytes: 900 })).toBe(false);
+    expect(isSameContentSmaller({ ...base, rowsBefore: null, rowsAfter: null })).toBe(false);
+  });
+});

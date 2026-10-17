@@ -14,7 +14,7 @@ import { dataFrameToParquet } from "@/lib/dataHub/engine/dataFrameToParquet";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { ColumnFormats } from "@/lib/dataHub/transform/columnFormats";
 import { putBlob } from "@/lib/dataHub/storage/opfs";
-import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import { useDatasetStore, type NewVersionInput } from "@/lib/dataHub/store/datasetStore";
 import { recordLineage } from "@/lib/project-store";
 import { findStepOutputs, stampPipelineCommit, type PipelineCommit } from "./commitProvenance";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
@@ -35,6 +35,8 @@ export interface PublishDataFrameAsVersionInput {
   commit?: PipelineCommit;
   /** The running engine. Given one, the table is saved as typed Parquet instead of CSV. */
   engine?: EngineHandle;
+  /** The prediction target column(s) and image shape the table was prepared for, saved on the version so Model Builder doesn't have to guess them again. */
+  modelMeta?: DatasetVersion["modelMeta"];
 }
 
 /** The version this run's step already committed to this dataset, if any. */
@@ -49,14 +51,9 @@ async function versionAlreadyCommitted(projectId: string, datasetId: string, com
   return undefined;
 }
 
-export async function publishDataFrameAsVersion(input: PublishDataFrameAsVersionInput): Promise<DatasetVersion> {
-  // A step commits its output exactly once per run: if this run and step already wrote a version to this dataset — an
-  // attempt that wrote and then failed, or a step executed twice after a session takeover — that version is the result.
-  // A second attempt must never leave a second copy of the same output behind.
-  if (input.commit) {
-    const already = await versionAlreadyCommitted(input.projectId, input.datasetId, input.commit);
-    if (already) return already;
-  }
+/** The content of a version holding the table `df`: the table written to the project's blob store (typed Parquet when there is an engine, CSV otherwise) and described as the one file a version of a
+ *  table is made of. Nothing is added to a dataset yet: the caller adds it as the next version of one (publishDataFrameAsVersion) or as the first version of a new one (addDataset's initialVersion). */
+export async function buildDataFrameVersionInput(input: Pick<PublishDataFrameAsVersionInput, "projectId" | "df" | "createdBy" | "label" | "engine" | "modelMeta">): Promise<NewVersionInput> {
   let format: "parquet" | "csv" = "csv";
   let bytes: Uint8Array = new Uint8Array();
   let headers = input.df.columns.map((c) => c.name);
@@ -89,9 +86,7 @@ export async function publishDataFrameAsVersion(input: PublishDataFrameAsVersion
     rowCount: input.df.rowCount,
     addedAt: Date.now(),
   };
-
-  await ensureDatasetStoreLoaded(input.projectId);
-  const version = await useDatasetStore.getState().addVersion(input.datasetId, {
+  return {
     createdBy: input.createdBy,
     assets: [asset],
     primaryAssetPath: fileName,
@@ -104,7 +99,21 @@ export async function publishDataFrameAsVersion(input: PublishDataFrameAsVersion
     label: input.label,
     // A Format step in a PrepFlow graph leaves its formats on the table; they travel with the saved version.
     columnFormats: input.df.metadata?.columnFormats as ColumnFormats | undefined,
-  });
+    ...(input.modelMeta ? { carryOver: { modelMeta: input.modelMeta } } : {}),
+  };
+}
+
+export async function publishDataFrameAsVersion(input: PublishDataFrameAsVersionInput): Promise<DatasetVersion> {
+  // A step commits its output exactly once per run: if this run and step already wrote a version to this dataset — an
+  // attempt that wrote and then failed, or a step executed twice after a session takeover — that version is the result.
+  // A second attempt must never leave a second copy of the same output behind.
+  if (input.commit) {
+    const already = await versionAlreadyCommitted(input.projectId, input.datasetId, input.commit);
+    if (already) return already;
+  }
+  const versionInput = await buildDataFrameVersionInput(input);
+  await ensureDatasetStoreLoaded(input.projectId);
+  const version = await useDatasetStore.getState().addVersion(input.datasetId, versionInput);
   if (input.inputVersionIds?.length) recordLineage(input.inputVersionIds, version.id, input.projectId);
   if (input.commit) stampPipelineCommit(input.projectId, version.id, input.commit);
   return version;

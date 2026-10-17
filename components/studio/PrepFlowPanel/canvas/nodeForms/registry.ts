@@ -5,15 +5,19 @@ import { StandardizeNodeForm } from "./StandardizeNodeForm";
 import { TypeCastNodeForm } from "./TypeCastNodeForm";
 import { EditCellsForm } from "./EditCellsForm";
 import { AddRowsForm } from "./AddRowsForm";
+import { ImputeStatisticForm } from "./ImputeStatisticForm";
+import { ImputeConstantForm } from "./ImputeConstantForm";
 import type { NodeFormProps } from "./types";
 
-/** Hand-built forms for the tools whose settings no generic field can express. PrepFlow's node panel uses all of them; every other transform
- *  gets the schema-driven ParamsForm. */
+/** Hand-built forms for the tools whose settings no generic field can express, or that are only choosable while looking at the data (the fill values of an imputation).
+ *  PrepFlow's node panel uses all of them; every other transform gets the schema-driven ParamsForm. */
 export const BESPOKE_FORMS: Record<string, ComponentType<NodeFormProps>> = {
   join: JoinNodeForm,
   union: UnionNodeForm,
   "standardize-values": StandardizeNodeForm,
   "cast-type": TypeCastNodeForm,
+  "impute-statistic": ImputeStatisticForm,
+  "impute-constant": ImputeConstantForm,
 };
 
 /** The ones the Transform window uses. Most read one table (the data going into the step) and nothing from the canvas; Join and Append read two: the

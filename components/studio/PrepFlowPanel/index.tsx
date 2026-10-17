@@ -25,17 +25,23 @@ import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
 import { useAttachedDatasetsBridge } from "../../../hooks/use-attached-datasets-bridge";
 import { usePreprocessingWorker } from "../../../hooks/use-preprocessing-worker";
 import { runGraph } from "../../../lib/ml/preprocessing/graph/graphRunner";
-import { resolveDisplayNodeId } from "../../../lib/ml/preprocessing/graph/graphUtils";
+import { resolveDisplayNodeId, sourceDatasetIdsFeeding, stepNamesLeadingTo } from "../../../lib/ml/preprocessing/graph/graphUtils";
 import { isSourceNode } from "../../../lib/ml/preprocessing/graph/types";
+import { getTransform } from "../../../lib/ml/preprocessing/registry";
 import { serializeGraph } from "../../../lib/ml/preprocessing/graph/graphSerialization";
 import { dataFrameToSchema } from "../../../lib/ml/preprocessing/graph/schemaAtNode";
 import { flattenGraphToPipeline } from "../../../lib/ml/preprocessing/graph/flatten";
 import { serializePrepFlow } from "../../../lib/ml/preprocessing/serialization";
-import type { PreprocessingPipeline } from "../../../lib/ml/preprocessing/types";
-import { getActiveProjectId, markDependentsStale, recordLineage, setActiveAsset, upsertAsset } from "../../../lib/project-store";
+import type { DataFrame, PreprocessingPipeline } from "../../../lib/ml/preprocessing/types";
+import { getActiveProjectId, markDependentsStale, setActiveAsset, upsertAsset } from "../../../lib/project-store";
 import { AddToPipelineMenu } from "../pipelines/AddToPipelineMenu";
 import { stepForAsset, suggestedPipelineName } from "../../../lib/pipelines/operations/addToPipeline";
-import { materializeStepOutput, nextVersionedName } from "../../../lib/dataHub/materialize";
+import { nextVersionedName } from "../../../lib/dataHub/materialize";
+import { useDatasetStore } from "../../../lib/dataHub/store/datasetStore";
+import { planFlowSave, saveFlowResult, type FlowSavePlan } from "../../../lib/ml/preprocessing/saveFlowResult";
+import { formatBytes } from "../datahub/ui/format";
+import { toast } from "sonner";
+import { SaveResultDialog, type SaveChoice } from "./SaveResultDialog";
 import { DatasetBrowserPanel } from "./DatasetBrowserPanel";
 import { PrepFlowCanvas } from "./canvas/PrepFlowCanvas";
 import { OutlinePanel } from "./canvas/OutlinePanel";
@@ -58,8 +64,6 @@ interface PrepFlowPanelProps {
   /** Called with a serialized PrepFlowArtifact when Save flattens the active chain (see
    *  flatten.ts) for Model Builder's inference-replay path. */
   onSave?: (artifact: unknown) => void;
-  /** Called with a new Data Hub DataSource when a node's output is materialized. */
-  onMaterialize?: (source: DataSource) => void;
   onOpenDataHub?: () => void;
   onSampleLoaded?: (datasetId: string, parsed: ParsedDataset) => void;
 }
@@ -69,7 +73,7 @@ interface PrepFlowPanelProps {
  *  DatasetBrowserPanel's "Nodes" tab) as unconfigured nodes and wired up by drawing connections;
  *  every node's full parameter set is edited through NodeConfigPanel. Replaces the old "Add
  *  Step" linear-ledger UX entirely. */
-export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMaterialize, onOpenDataHub }: PrepFlowPanelProps) {
+export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onOpenDataHub }: PrepFlowPanelProps) {
   const {
     graph, ensureGraph, attachedDatasetIds, attachDataset, reconcileSourceNodes, nodeResults, setNodeResult,
     updateNodeData, setAvailableDatasets, runStatus, setRunStatus, runLog, appendLog, clearLog,
@@ -79,7 +83,11 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
   const closeConfigPanel = useCallback(() => setConfigNodeId(null), []);
   const [showLog, setShowLog] = useState(false);
   const [centerView, setCenterView] = useState<"canvas" | "grid">("canvas");
+  // `materializing` is true while a result is being written to Data Hub (the dialog's Save button waits on it).
   const [materializing, setMaterializing] = useState(false);
+  const [pendingSave, setPendingSave] = useState<{ nodeName: string; df: DataFrame; plan: FlowSavePlan; defaultName: string; defaultLabel: string } | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [attachWhenListed, setAttachWhenListed] = useState<{ id: string; name: string } | null>(null);
   const remoteAttached = useRemoteRuntimeStore((state) => Boolean(state.config));
   const remoteStatus = useRemoteRuntimeStore((state) => state.status);
   const executeRemote = useRemoteRuntimeStore((state) => state.execute);
@@ -89,8 +97,8 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
   // Off-thread execution for workerRequired:true nodes only (SMOTE, sentence embeddings, TF-IDF,
   // fuzzy clustering, …) — see graphRunner.ts's own header for exactly what this does and doesn't
   // cover. Booting the worker here (once, alongside the rest of this panel's own setup) rather
-  // than lazily inside handleMaterialize means it's usually already `ready` by the time a user's
-  // first Materialize click needs it, instead of eating that boot latency on the critical path.
+  // than lazily inside handleSaveResult means it's usually already `ready` by the time a user's
+  // first Save result click needs it, instead of eating that boot latency on the critical path.
   const { ready: workerReady, runTransformStep } = usePreprocessingWorker();
 
   useAttachedDatasetsBridge();
@@ -120,6 +128,15 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
   useEffect(() => {
     reconcileSourceNodes();
   }, [attachedDatasetIds, availableDatasets, reconcileSourceNodes]);
+
+  // A dataset this panel just saved joins the canvas as a Source once the library has listed it. Attaching it sooner would have the clean-up above drop it again, since
+  // it only keeps Source nodes for datasets the list has.
+  useEffect(() => {
+    if (!attachWhenListed || !availableDatasets?.some((s) => s.id === attachWhenListed.id)) return;
+    attachDataset(attachWhenListed.id, attachWhenListed.name);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAttachWhenListed(null);
+  }, [attachWhenListed, availableDatasets, attachDataset]);
 
   const displayNodeId = useMemo(
     () => resolveDisplayNodeId(graph, selectedNodeId, nodeResults),
@@ -280,12 +297,9 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
     if (artifact) onSave?.(artifact);
   };
 
-  // No separate "Run" step anymore (Option B) — Materialize always executes the whole graph
-  // fresh first (so you're never saving a stale result from before your last param edit), the
-  // computed result shows in the preview panel exactly like the old Run did, and only actually
-  // persists once you confirm the dataset name below. Cancelling that prompt — or the graph
-  // failing to run — bails out with nothing saved or changed.
-  const handleMaterialize = async () => {
+  // Saving always runs the whole graph fresh first (so a result is never from before the last settings change), shows the result in the preview like any run, and only then asks where it goes. Cancelling
+  // that question, or the graph failing to run, leaves nothing saved or changed. The result is saved as the next version of the dataset it was made from, or as a new dataset: see saveFlowResult.ts.
+  const handleSaveResult = async () => {
     if (!graph || materializing) return;
     setRunStatus("running");
     clearLog();
@@ -312,77 +326,73 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
     const targetNodeId = resolveDisplayNodeId(graph, selectedNodeId, freshResults);
     const freshResult = targetNodeId ? freshResults[targetNodeId] : undefined;
     if (!targetNodeId || freshResult?.status !== "ok") {
-      appendLog("Nothing to materialize, select a node with a successful result first.");
+      appendLog("Nothing to save, select a node with a successful result first.");
       return;
     }
 
+    const nameOf = (node: (typeof graph.nodes)[number]) =>
+      node.data.kind === "step" ? (node.data.label ?? getTransform(node.data.transformId)?.name ?? node.data.transformId) : node.data.kind === "source" ? node.data.datasetName : "Result";
     const node = graph.nodes.find((n) => n.id === targetNodeId);
-    const baseName = node?.data.kind === "step" ? (node.data.label ?? node.data.transformId) : "prepflow_output";
-    const existingNames = (availableDatasets ?? []).map((s) => s.name);
-    const name = window.prompt("Name for the new dataset", nextVersionedName(baseName, existingNames));
-    if (!name) return;
+    const feeding = sourceDatasetIdsFeeding(graph.nodes, graph.edges, targetNodeId);
+    const datasetState = useDatasetStore.getState();
+    const readVersionIds: Record<string, string | undefined> = {};
+    const readVersionNumbers: Record<string, number | undefined> = {};
+    for (const id of feeding) {
+      const read = freshResults[`source-${id}`];
+      if (read?.status === "ok" && read.version) {
+        readVersionIds[id] = read.version.id;
+        readVersionNumbers[id] = read.version.number;
+      }
+    }
+    const plan = planFlowSave({ feeding, sources: availableDatasets ?? [], datasets: datasetState.datasets, versions: datasetState.versions, readVersionIds, readVersionNumbers });
+    const stepNames = stepNamesLeadingTo(graph.nodes, graph.edges, targetNodeId, nameOf);
+    const baseName = plan.sources[0] ? `${plan.sources[0].name.replace(/\.[^.]+$/, "")} (prepared)` : "prepflow_output";
+    const note = `PrepFlow: ${stepNames.join(" → ")}`;
+    setSaveError(null);
+    setPendingSave({
+      nodeName: node ? nameOf(node) : "Result",
+      df: freshResult.df,
+      plan,
+      defaultName: nextVersionedName(baseName, (availableDatasets ?? []).map((s) => s.name)),
+      defaultLabel: stepNames.length > 0 ? (note.length > 110 ? `${note.slice(0, 109)}…` : note) : "PrepFlow",
+    });
+  };
+
+  const confirmSave = async (choice: SaveChoice) => {
+    if (!pendingSave || !graph) return;
+    const projectId = getActiveProjectId();
+    if (!projectId) {
+      setSaveError("Open a project first.");
+      return;
+    }
     setMaterializing(true);
-    appendLog(`Materializing "${name}"…`);
+    setSaveError(null);
+    appendLog(choice.target.kind === "version" ? "Saving the result as a new version…" : `Saving "${choice.target.name}"…`);
     try {
-      const newSource = await materializeStepOutput(freshResult.df, name, graph?.targetColumns);
-      onMaterialize?.(newSource);
-      // Auto-attach so the materialized output immediately shows up as a Source node on the
-      // canvas too, not just in Data Hub — attachDataset only needs the id to exist in
-      // attachedDatasetIds; the bridge resolves it once `availableDatasets` (pushed down from
-      // Data Hub via the onMaterialize callback above) catches up on the next render.
-      attachDataset(newSource.id, newSource.name);
-      // id MUST match newSource.id — Data Hub's delete handler (DataHub.tsx::removeFile) looks
-      // up the ProjectAsset by the DataSource's own id to clean it up when the dataset is
-      // deleted; without this, upsertAsset mints an unrelated random id and the asset (plus its
-      // lineage links) is orphaned in the project store forever on delete.
-      //
-      // blobKey + schema.headers MUST be present in metadata — components/studio/StudioShell.tsx's
-      // dataSourceFromAsset() (the function that rebuilds dataRegistry.sources from
-      // project.assets on every page load) requires both to reconstruct a DataSource; without
-      // them it returns null and this asset is silently skipped, which is why materialized
-      // datasets were disappearing on refresh even though their row data was already sitting in
-      // OPFS under newSource.blobKey the whole time. Mirrors the metadata shape the normal Data
-      // Hub ingest path writes (components/studio/StudioShell.tsx's upsertAsset call for uploaded files).
-      const asset = upsertAsset({
-        id: newSource.id,
-        type: "dataset",
-        name,
-        status: "ready",
-        module: "prepFlow",
-        inputs: attachedDatasetIds,
-        metadata: {
-          origin: "preprocessing_output",
-          workflowId: graph?.id,
-          format: newSource.format,
-          blobKey: newSource.blobKey,
-          schema: { headers: newSource.headers },
-          rowCount: freshResult.df.rowCount,
-          columnCount: freshResult.df.columns.length,
-          size: newSource.size,
-          // Set only when the dataset was large enough to also be mirrored to
-          // .dlway/datasets/<projectId>/ on disk — see DATASET_DISK_PERSIST_THRESHOLD_BYTES.
-          diskPath: newSource.diskPath,
-          // Set only when materializeStepOutput() also spilled the full rows to a second
-          // "inline-spill-<id>" OPFS blob (shouldSpillInline). Without persisting this, that
-          // blob's key existed only on the in-memory newSource object for this session — the
-          // reconstructed DataSource on the next project load had no way to know it existed,
-          // so DataHub.tsx's removeFile() could never find it to delete, and it leaked in OPFS
-          // forever even after the dataset itself was removed.
-          inlineSpillKey: newSource.inlineSpillKey,
-          // Target column(s) picked in the toolbar above, plus a deterministic image shape from
-          // an Image Resize step — reconstructed by dataSourceFromAsset() so Model Builder can
-          // read newSource.modelMeta again after a project reload (see lib/dataHub/types.ts).
-          modelMeta: newSource.modelMeta,
-        },
+      const saved = await saveFlowResult({
+        projectId,
+        df: pendingSave.df,
+        target: choice.target,
+        inputs: pendingSave.plan.sources.map((s) => ({ datasetId: s.datasetId, versionId: s.versionId })),
+        targetColumns: graph.targetColumns,
+        label: choice.label || undefined,
       });
-      if (asset) recordLineage(attachedDatasetIds, asset.id);
-      appendLog(`Materialized "${name}": ${freshResult.df.rowCount.toLocaleString()} row(s).`);
+      // A new dataset reaches this panel's list a moment later, when the library re-reads the project; it is added to the canvas then (see the effect above).
+      if (saved.created) setAttachWhenListed({ id: saved.datasetId, name: saved.datasetName });
+      const shape = `${saved.rowCount.toLocaleString()} rows × ${saved.columnCount} columns, ${formatBytes(saved.bytes)}`;
+      const headline = saved.created ? `Saved the new dataset “${saved.datasetName}”` : `Saved as v${saved.versionNumber} of “${saved.datasetName}”`;
+      appendLog(`${headline}: ${shape}.`);
+      toast.success(headline, { description: shape });
+      setPendingSave(null);
     } catch (err) {
-      appendLog(`Error materializing "${name}": ${err instanceof Error ? err.message : String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      appendLog(`Error saving: ${message}`);
+      setSaveError(message);
     } finally {
       setMaterializing(false);
     }
   };
+
 
   if (!activeDataset) {
     return <PrepFlowEmptyState onOpenDataHub={onOpenDataHub} />;
@@ -492,10 +502,14 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           )}
           <Button
             size="sm"
-            onClick={handleMaterialize}
+            onClick={handleSaveResult}
             disabled={!graph || runStatus === "running" || materializing || (runtimeTarget === "remote" && remoteStatus !== "ready")}
             className="gap-1.5"
-            title={runtimeTarget === "remote" ? "Run native Python on the attached kernel and save the result" : "Run the full graph in the browser and save the result"}
+            title={
+              runtimeTarget === "remote"
+                ? "Run native Python on the attached kernel, then choose where the result is saved"
+                : "Run the whole workflow in the browser, then save the result as a new version of the dataset it came from, or as a new dataset"
+            }
           >
             {runStatus === "running" || materializing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -505,10 +519,10 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
             {runStatus === "running"
               ? "Running…"
               : materializing
-                ? "Materializing…"
+                ? "Saving…"
                 : runtimeTarget === "remote"
                   ? "Run on Jupyter"
-                  : "Materialize"}
+                  : "Save result"}
           </Button>
           <Button
             size="sm"
@@ -573,7 +587,7 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
           {showLog && (
             <div className="h-32 flex-shrink-0 overflow-auto border-t border-studio-border bg-studio-bg p-2">
               {runLog.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No log entries yet. Click Materialize first.</p>
+                <p className="text-xs text-muted-foreground">No log entries yet. Click Save result first.</p>
               ) : (
                 <div className="space-y-0.5 font-mono text-xs">
                   {runLog.map((line, i) => (
@@ -593,6 +607,20 @@ export function PrepFlowPanel({ activeDataset, availableDatasets, onSave, onMate
       </ResizablePanelGroup>
 
       <NodeConfigPanel nodeId={configNodeId} onClose={closeConfigPanel} />
+      <SaveResultDialog
+        open={pendingSave !== null}
+        onOpenChange={(open) => { if (!open) setPendingSave(null); }}
+        nodeName={pendingSave?.nodeName ?? ""}
+        rows={pendingSave?.df.rowCount ?? 0}
+        columns={pendingSave?.df.columns.length ?? 0}
+        plan={pendingSave?.plan ?? { sources: [], defaultKind: "dataset" }}
+        defaultName={pendingSave?.defaultName ?? ""}
+        defaultLabel={pendingSave?.defaultLabel ?? ""}
+        existingNames={(availableDatasets ?? []).map((s) => s.name)}
+        saving={materializing}
+        error={saveError}
+        onSave={(choice) => void confirmSave(choice)}
+      />
       <StatusBar />
     </div>
   );

@@ -70,6 +70,7 @@ import {
   modalityOf,
   qualityFromProfiles,
   shapeLabel,
+  sizeHint,
   type Modality,
 } from "../ui/datasetMeta";
 import type { ProfileTab } from "../ProfileView";
@@ -924,7 +925,7 @@ export function DataHubHome(props: DataHubHomeProps) {
                     </span>
                     <span className="text-xs text-muted-foreground">{MODALITY_LABEL[m]}</span>
                     <span className="truncate font-mono text-[11.5px] text-foreground/75">{shapeLabel(version)}</span>
-                    <span className="font-mono text-[11.5px] text-foreground/75">{formatBytes(version?.stats.totalBytes ?? 0)}</span>
+                    <span className="font-mono text-[11.5px] text-foreground/75" title={sizeHint(version)}>{formatBytes(version?.stats.totalBytes ?? 0)}</span>
                     <span className="flex items-center gap-[7px]" onClick={(e) => e.stopPropagation()}>
                       {q != null ? (
                         <button type="button" onClick={() => onOpenProfile(d.id)} className="flex items-center gap-[7px] hover:opacity-80" title="Open profile">
@@ -1284,7 +1285,7 @@ function DatasetCard({
       </div>
       <div className="flex items-center gap-2">
         <Tag tone={dataset.origin === "kaggle_import" ? "magenta" : "neutral"}>{ORIGIN_LABEL[dataset.origin]}</Tag>
-        <span className="font-mono text-[10.5px] text-muted-foreground">{formatBytes(version?.stats.totalBytes ?? 0)}</span>
+        <span className="font-mono text-[10.5px] text-muted-foreground" title={sizeHint(version)}>{formatBytes(version?.stats.totalBytes ?? 0)}</span>
         <span className="flex-1" />
         <span className="font-mono text-[10px] text-muted-foreground/70">{formatRelativeTime(dataset.updatedAt)}</span>
       </div>

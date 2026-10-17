@@ -229,8 +229,8 @@ Add **Dataset Split (Train / Val / Test)**, set the proportions and a seed, and 
 ## Step 8: Check each step
 Click through the nodes from the Source to the end. Any step with a problem lists it, for example a column that no longer exists. Use undo and redo from the toolbar, or open the **outline** view to see the graph as a list.
 
-## Step 9: Materialize
-Press **Materialize**. The log shows what ran, and the result is saved as a new dataset in the Data Hub, ready to train on. If a Jupyter or Kaggle kernel is attached, the button offers to run on it instead.
+## Step 9: Save the result
+Press **Save result**. The log shows what ran, then you choose where the result goes: as a **new version of the dataset it was made from** (the first choice when the flow reads one dataset: the earlier versions stay, and any of them can be restored) or as a new dataset. It is saved as compressed Parquet, ready to train on. If a Jupyter or Kaggle kernel is attached, the button offers to run on it instead.
 
 ## Step 10: Read and keep the code
 Press **Python** to generate inspectable pandas and scikit-learn code with a requirements file. Read it to confirm it does what you drew. Press **Save** to keep the chain as a preprocessing artifact the Model Builder can use at prediction time.
@@ -695,7 +695,7 @@ In the Code Editor open a \`.py\` file and run it. The output streams to the ter
 With **Sync project files** on, a run first uploads changed text files to \`.dlway/<project-name>\` on the server and changes the kernel's working directory there. A run fails before starting if more than 300 files or 4 MB of text changed. Edit a file, run again and note that only the change is sent.
 
 ## Step 5: Run PrepFlow natively
-Open a PrepFlow graph and choose **Run on Jupyter** instead of Materialize. The graph is turned into pandas and scikit-learn code, run on the kernel and returned to your normal previews. Open \`generated/prepflow.py\` and \`requirements-remote.txt\` in the editor to see what ran. Steps that read browser-only image media will refuse with a list of what cannot run remotely.
+Open a PrepFlow graph and choose **Run on Jupyter** instead of Save result. The graph is turned into pandas and scikit-learn code, run on the kernel and returned to your normal previews. Open \`generated/prepflow.py\` and \`requirements-remote.txt\` in the editor to see what ran. Steps that read browser-only image media will refuse with a list of what cannot run remotely.
 
 ## Step 6: Train natively
 In the Model Builder choose the Jupyter target and press **Train**. The same graph that would make TensorFlow.js code makes native Python, saved as \`generated_model.py\`. Imports are checked and only missing packages are installed.

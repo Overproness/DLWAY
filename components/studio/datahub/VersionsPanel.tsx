@@ -18,7 +18,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { buildVersionGraph, type GraphRow } from "@/lib/dataHub/versionGraph";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
-import { computeVersionDiff, type VersionDiff } from "@/lib/dataHub/versionDiff";
+import { computeVersionDiff, isSameContentSmaller, type VersionDiff } from "@/lib/dataHub/versionDiff";
 import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { cn } from "@/lib/utils";
 import { Callout, CenterMessage, HubButton, Tag } from "./ui/hub";
@@ -40,7 +40,7 @@ function describeVersion(version: DatasetVersion): string {
   if (version.label) return version.label;
   switch (version.createdBy) {
     case "import":
-      return version.parentVersionId ? "re-import" : `original upload · ${formatBytes(version.stats.totalBytes)}`;
+      return version.parentVersionId ? "re-import" : "original upload";
     case "transform":
       return "transform recipe applied";
     case "prepflow":
@@ -207,6 +207,9 @@ export function VersionsPanel({
                     v{v.versionNumber}
                   </button>
                   <span className={cn(major ? "text-[12.5px] text-muted-foreground" : "text-xs text-muted-foreground/80")}>{formatVersionDate(v.createdAt)}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground/70" title="Stored size of this version. A version made by Transform, Splits or PrepFlow is compressed Parquet, much smaller than a CSV of the same rows.">
+                    {formatBytes(v.stats.totalBytes)}
+                  </span>
                   {isFrom && !isTo ? (
                     <span className="ml-auto font-mono text-[10px] text-primary">compare base</span>
                   ) : !isTo ? (
@@ -319,6 +322,7 @@ export function VersionsPanel({
           )}
           {shownDiff && (
             <DeltaStat
+              title="Stored size. A version made by Transform, Splits or PrepFlow is compressed Parquet, much smaller than a CSV of the same rows: the rows and columns are all still there (see the rows count beside it)."
               label="size"
               value={formatBytes(shownDiff.sizeAfterBytes)}
               delta={shownDiff.sizeAfterBytes === shownDiff.sizeBeforeBytes ? "±0" : `${shownDiff.sizeAfterBytes > shownDiff.sizeBeforeBytes ? "+" : "−"}${formatBytes(Math.abs(shownDiff.sizeAfterBytes - shownDiff.sizeBeforeBytes))}`}
@@ -326,6 +330,12 @@ export function VersionsPanel({
             />
           )}
         </div>
+        {shownDiff && isSameContentSmaller(shownDiff) && (
+          <p className="mt-3 text-[12px] leading-snug text-muted-foreground" data-testid="smaller-on-disk">
+            Smaller on disk, not in content: v{shownDiff.to.versionNumber} has the same {formatCompact(shownDiff.rowsAfter ?? 0)} rows and none of the columns were dropped. A version saved by Transform, Splits or PrepFlow is stored as compressed
+            Parquet, which takes a fraction of the space of the CSV text it was made from.
+          </p>
+        )}
         <div className="mt-[22px] h-px bg-border" />
 
         {sortedHistory.length === 1 ? (
@@ -514,6 +524,7 @@ function VersionSelect({
 }
 
 function DeltaStat({
+  title,
   label,
   value,
   before,
@@ -522,6 +533,7 @@ function DeltaStat({
   good,
   neutral,
 }: {
+  title?: string;
   label: string;
   value: string;
   before?: number;
@@ -533,7 +545,7 @@ function DeltaStat({
   const shown = delta ?? (before !== undefined && after !== undefined ? formatPctDelta(before, after) : "");
   const positive = good ?? (before !== undefined && after !== undefined ? after >= before : true);
   return (
-    <span className="flex flex-col gap-px">
+    <span className="flex flex-col gap-px" title={title}>
       <span className="font-mono text-[17px] text-foreground">
         {value} {shown && <span className={cn("text-[11px]", neutral ? "text-muted-foreground" : positive ? "text-hub-success" : "text-hub-danger")}>{shown}</span>}
       </span>

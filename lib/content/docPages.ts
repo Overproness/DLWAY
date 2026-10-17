@@ -600,7 +600,7 @@ Undo and redo are available from the toolbar, and the canvas shares the selectio
 Mark the **prediction target** column or columns. The mark feeds the steps that need a label (stratified splitting, SMOTE, target encoding and others) and becomes the Output node(s) in the [Model Builder](/docs/model-builder).
 
 ## Running, saving and reusing
-- **Materialize** runs the whole graph and saves the result as a new dataset in the [Data Hub](/docs/data-hub). The log panel records what ran. With a Jupyter or Kaggle kernel attached, the same button runs on the kernel instead ("Run on Jupyter"); see [Remote compute](/docs/remote-compute).
+- **Save result** runs the whole graph, then saves the result in the [Data Hub](/docs/data-hub) as a new version of the dataset it was made from (the first choice when the flow reads one dataset; the earlier versions stay and any can be restored) or as a new dataset. The log panel records what ran. With a Jupyter or Kaggle kernel attached, the same button runs on the kernel instead ("Run on Jupyter"); see [Remote compute](/docs/remote-compute).
 - **Python** generates inspectable pandas and scikit-learn code and a requirements file from the graph, so you can read, run or ship what the graph does.
 - **Save** flattens the active chain into a preprocessing artifact the Model Builder can use, so the same steps run on new data at prediction time.
 - **Add to pipeline** puts the workflow into a [pipeline](/docs/pipeline-steps) as a step, so it can run on a schedule.

@@ -7,7 +7,7 @@
 // the Structure Manager's applied layout template, both real stored facts.
 
 import type { Dataset, DatasetVersion } from "@/lib/dataHub/model/types";
-import { formatCompact } from "./format";
+import { formatBytes, formatCompact } from "./format";
 
 export type Modality = "tabular" | "images" | "text" | "audio" | "archives" | "files" | "geo";
 
@@ -75,6 +75,15 @@ export function shapeLabel(version: DatasetVersion | undefined): string {
   if (rowCount != null) return columnCount != null ? `${formatCompact(rowCount)} × ${columnCount}` : `${formatCompact(rowCount)} rows`;
   if (fileCount > 1 || version.primaryAssetPath == null) return `${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}`;
   return "-";
+}
+
+/** What the SIZE of a dataset's row means, for its tooltip. The size is that of the CURRENT version as it is stored, which is not the size of the file that was uploaded: a version made by
+ *  Transform, Splits, PrepFlow or a pipeline is saved as compressed Parquet, usually 5 to 10 times smaller than the CSV it came from, with every row and column kept. */
+export function sizeHint(version: DatasetVersion | undefined): string {
+  if (!version) return "";
+  const size = formatBytes(version.stats.totalBytes);
+  if (version.createdBy === "import" && version.versionNumber === 1) return `${size}: the file as it was uploaded.`;
+  return `${size}: the stored size of the current version (v${version.versionNumber}). Tables saved by Transform, Splits or PrepFlow are compressed Parquet, usually 5 to 10 times smaller than the CSV they came from. No rows or columns are dropped: the counts beside it are the table's own. Versions shows the size of each one.`;
 }
 
 /** A dataset with no single primary file is a multi-file tree — the Structure Manager is the only

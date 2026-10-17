@@ -57,7 +57,7 @@ import {
   hubSelectClass,
 } from "./ui/hub";
 import { formatBytes, formatCompact, formatNumber, formatPercent, formatRelativeTime, formatShortDate } from "./ui/format";
-import { MODALITY_BADGE, ORIGIN_LABEL, modalityOf, qualityFromProfiles } from "./ui/datasetMeta";
+import { MODALITY_BADGE, ORIGIN_LABEL, modalityOf, qualityFromProfiles, sizeHint } from "./ui/datasetMeta";
 import { HuggingFaceProvenance } from "./HuggingFaceProvenance";
 import { ConvertToMeasureDialog } from "./ConvertToMeasureDialog";
 import { withColumnFormats } from "@/lib/dataHub/transform/columnFormats";
@@ -366,7 +366,9 @@ export function ProfileView({
           <span className="h-[30px] w-px bg-border" />
           {rowCount !== null && <StripTag>{formatCompact(rowCount)} {liveDatabase ? "preview rows" : "rows"}</StripTag>}
           <StripTag>{version.stats.columnCount ?? profiles?.length ?? "-"} columns</StripTag>
-          <StripTag>{formatBytes(version.stats.totalBytes)}</StripTag>
+          <span title={sizeHint(version)}>
+            <StripTag>{formatBytes(version.stats.totalBytes)}</StripTag>
+          </span>
           {qualityPct !== null && qualityPct < 100 && <StripTag warn>{formatPercent(100 - qualityPct)} missing</StripTag>}
           {outlierColumnCount > 0 && <StripTag warn>{outlierColumnCount} outlier col{outlierColumnCount === 1 ? "" : "s"}</StripTag>}
           {otherIssueCount > 0 && <StripTag warn>{otherIssueCount} other issue{otherIssueCount === 1 ? "" : "s"}</StripTag>}
@@ -575,7 +577,8 @@ export function ProfileView({
               {filteredSortedProfiles.length === 0 && <span className="px-3 py-4 text-center text-[11px] text-muted-foreground">No columns match.</span>}
             </div>
 
-            <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-[18px] py-3.5">
+            {/* Nothing in this column may shrink: it scrolls, and a flex child squeezed to fit a short window took the chart's whole height (the bars are a percentage of it). */}
+            <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-[18px] py-3.5 [&>*]:shrink-0">
               {selectedProfile && (
                 <>
                   <div className="flex items-baseline gap-2.5">
@@ -632,8 +635,9 @@ export function ProfileView({
                     {selectedProfile.numeric ? (
                       <>
                         <StatBox label="min" value={formatNumber(selectedProfile.numeric.min)} />
-                        <StatBox label="mean" value={formatNumber(selectedProfile.numeric.mean)} />
+                        <StatBox label="median" value={formatNumber(selectedProfile.numeric.median)} />
                         <StatBox label="max" value={formatNumber(selectedProfile.numeric.max)} />
+                        <StatBox label="mean" value={formatNumber(selectedProfile.numeric.mean)} />
                         <StatBox label={stdevBasis === "sample" ? "std (sample)" : "std"} value={sampleOrPopulationStd === null ? "n/a" : formatNumber(sampleOrPopulationStd)} />
                         <StatBox label="unique" value={selectedProfile.distinct.toLocaleString()} />
                         <StatBox label="nulls" value={selectedProfile.missing.toLocaleString()} />

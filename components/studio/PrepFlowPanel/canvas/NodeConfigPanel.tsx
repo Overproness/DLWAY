@@ -7,11 +7,14 @@ import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore
 import { getTransform } from "../../../../lib/ml/preprocessing/registry";
 import { inputNodeIdsInOrder, getDescendantIds } from "../../../../lib/ml/preprocessing/graph/graphUtils";
 import { dataFrameToSchema } from "../../../../lib/ml/preprocessing/graph/schemaAtNode";
+import { runStepOnMainThread } from "../../../../lib/ml/preprocessing/graph/graphRunner";
 import type { DataFrame, PipelineStep, Transform } from "../../../../lib/ml/preprocessing/types";
 import type { NodeResult } from "../../../../lib/ml/preprocessing/graph/types";
 import { ParamsForm } from "../ParamsForm";
 import { PrepFlowSchemaBridge } from "../PrepFlowSchemaBridge";
 import { MiniGridPreview } from "./MiniGridPreview";
+import { StepChangeSummary } from "./StepChangeSummary";
+import { ColumnStatsPanel } from "../ColumnStatsPanel";
 import { BESPOKE_FORMS } from "./nodeForms/registry";
 import { retiredStepNote } from "../../../../lib/ml/preprocessing/retiredSteps";
 
@@ -22,20 +25,15 @@ interface NodeConfigPanelProps {
 
 /** Runs a transform once against resolved inputs — shared by the debounced live-preview effect
  *  and the Apply handler so the "preview before saving" and "actually saved" code paths can't
- *  drift apart. */
-async function runOnce(transform: Transform, params: Record<string, unknown>, inputs: DataFrame[]): Promise<{ df: DataFrame; log: string[] }> {
-  if (transform.multiInput) {
-    if (inputs.length < 2) throw new Error("Connect all required input ports first.");
-    const state = transform.fitMulti!(inputs, params as never);
-    const result = transform.transformMulti!(inputs, params as never, state);
-    if (result.assertionPassed === false) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
-    return { df: result.df, log: result.diagnostics };
-  }
-  const [input] = inputs;
-  if (!input) throw new Error("Connect this node's input first.");
-  const { result } = transform.fitAsync ? await transform.fitAsync(input, params as never) : transform.fitTransform(input, params as never);
-  if (result.assertionPassed === false) throw new Error(result.diagnostics.join("; ") || "Assertion failed");
-  return { df: result.df, log: result.diagnostics };
+ *  drift apart. It follows the rules of a whole-graph run (a step learns from the train rows of a split table, the target column reaches the steps that read it), so the preview of a step
+ *  is what the graph then produces. */
+async function runOnce(transform: Transform, params: Record<string, unknown>, inputs: DataFrame[], targetColumn?: string): Promise<{ df: DataFrame; log: string[] }> {
+  if (transform.multiInput && inputs.length < 2) throw new Error("Connect all required input ports first.");
+  if (!transform.multiInput && !inputs[0]) throw new Error("Connect this node's input first.");
+  const run = await runStepOnMainThread(transform, { ...params, _targetColumn: targetColumn }, inputs);
+  if (!run) throw new Error("Connect all required input ports first.");
+  if (run.assertionPassed === false) throw new Error(run.log.join("; ") || "Assertion failed");
+  return { df: run.df, log: run.log };
 }
 
 /**
@@ -58,6 +56,7 @@ export const NodeConfigPanel = memo(function NodeConfigPanel({ nodeId, onClose }
   const setNodeResult = usePrepFlowStore((s) => s.setNodeResult);
   const setInputSchema = usePrepFlowStore((s) => s.setInputSchema);
   const setInputSchemaRight = usePrepFlowStore((s) => s.setInputSchemaRight);
+  const targetColumn = usePrepFlowStore((s) => s.graph?.targetColumns?.[0]);
 
   const stepData = node?.data.kind === "step" ? node.data : undefined;
   const transform = stepData ? getTransform(stepData.transformId) : undefined;
@@ -111,13 +110,13 @@ export const NodeConfigPanel = memo(function NodeConfigPanel({ nodeId, onClose }
     if (!transform || !inputsReady) return;
     if (transform.validateParams?.(draftParams as never)) return;
     const timeout = setTimeout(() => {
-      runOnce(transform, draftParams, inputDfs)
+      runOnce(transform, draftParams, inputDfs, targetColumn)
         .then(({ df }) => { setPreviewDf(df); setError(null); })
         .catch((err) => setError(err instanceof Error ? err.message : String(err)));
     }, 400);
     return () => clearTimeout(timeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftParams, transform, inputsReady]);
+  }, [draftParams, transform, inputsReady, targetColumn]);
 
   if (!node || !stepData || !transform) {
     return (
@@ -152,7 +151,7 @@ export const NodeConfigPanel = memo(function NodeConfigPanel({ nodeId, onClose }
 
     if (!inputsReady) { onClose(); return; }
     try {
-      const { df, log } = await runOnce(transform, draftParams, inputDfs);
+      const { df, log } = await runOnce(transform, draftParams, inputDfs, targetColumn);
       setNodeResult(node.id, { status: "ok", df, log });
       updateNodeData(node.id, { status: "executed" });
     } catch (err) {
@@ -187,6 +186,8 @@ export const NodeConfigPanel = memo(function NodeConfigPanel({ nodeId, onClose }
         )}
 
         <div className="min-h-0 flex-1 space-y-3 overflow-auto pr-1">
+          {/* The numbers behind the choices below (the mean a fill would use, the spread an outlier rule cuts at) without leaving the step. */}
+          {inputsReady && !transform.multiInput && inputDfs[0] && <ColumnStatsPanel df={inputDfs[0]} />}
           <PrepFlowSchemaBridge>
             {BespokeForm ? (
               <BespokeForm draftParams={draftParams} onChange={setDraftParams} inputDfs={inputDfs} previewDf={previewDf} />
@@ -203,6 +204,8 @@ export const NodeConfigPanel = memo(function NodeConfigPanel({ nodeId, onClose }
 
           <div>
             <p className="mb-1 text-xs font-medium text-muted-foreground">Live preview</p>
+            <StepChangeSummary before={inputDfs[0]} after={previewDf} />
+            <div className="h-2" />
             <MiniGridPreview df={previewDf} />
           </div>
         </div>

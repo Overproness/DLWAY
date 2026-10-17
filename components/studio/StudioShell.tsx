@@ -1009,9 +1009,6 @@ export function Studio() {
   const handleNavigateToCode = useCallback(() => setActiveView("code"), [setActiveView]);
   const handleOpenProjectsView = useCallback(() => setActiveView("projects"), [setActiveView]);
   const handleOpenDataHubView = useCallback(() => setActiveView("data"), [setActiveView]);
-  const handlePrepFlowMaterialize = useCallback((source: DataSource) => {
-    setDataRegistry((prev) => ({ sources: [...prev.sources, source], activeId: prev.activeId }));
-  }, []);
 
   // Command palette action handler
   const handlePaletteAction = useCallback(
@@ -1534,7 +1531,6 @@ export function Studio() {
                 availableDatasets={dataRegistry.sources}
                 onOpenDataHub={handleOpenDataHubView}
                 onSampleLoaded={handlePrepFlowSampleLoaded}
-                onMaterialize={handlePrepFlowMaterialize}
               />
             )}
           </div>

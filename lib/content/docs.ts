@@ -286,7 +286,7 @@ On the canvas, the **Select** tool (**V**) draws a selection box when you drag o
 Preview the data as it flows through the graph, so a mistake is caught while you are still preparing instead of after a wasted training run.
 
 ## Keeping the result
-Materialize a flow's output as a new dataset in the [Data Hub](/docs/data-hub), or reuse the whole flow as a step in a [pipeline](/docs/pipelines).
+Save a flow's output in the [Data Hub](/docs/data-hub) as a new version of its dataset or as a new dataset, or reuse the whole flow as a step in a [pipeline](/docs/pipelines).
 
 ## Go deeper
 See the [transform reference](/docs/prepflow-transforms) for every step by category, or follow [Prepare Training Data with PrepFlow](/tutorials/prepflow-prepare-training-data).`,

@@ -38,6 +38,8 @@ The login is answered locally (no real credentials), and each check starts a new
 | `d4-notice`    | A dashboard without the dismissal says once which visuals may show other numbers (a division by 0), with the row count of the sample, and Got it keeps it away (the dismissal is cleared through the dashboard's React state, since a project kept only in the browser writes the dashboard nowhere a page can edit) |
 | `compare-page` | The Compare models dashboard page after a reset: slicers for version, target and part (target starting on the first), score charts, feature impact after an Explain run, regression charts when MonthlyCharges is the target |
 | `tune-neural-step` | The pipeline step Tune neural network: it says what it will do, asks for a model graph, and its form offers search, trials, time limit, score, early stopping and seed |
+| `profile-columns` | The Columns tab in a short window: the histogram keeps its height and draws its eight bars (a squeezed flex child once left a flat box), and the median is shown beside min, mean and max |
+| `prepflow-save` | PrepFlow: an imputation step shows the real mean and median (from the train rows when the table is split) and the whole table's spread in the panel above; Save result adds v2 of the dataset as Parquet with the same rows and columns, the Source node says v2 is newer, and a new dataset can be saved too |
 | `deployment-classical` | Deployment says a classical model is not listed, and why |
 
 A check that goes through the screen the way a person does is slower than a unit test, and fragile where the layout moves: when one fails, look at the screenshot first (`QA_OUT`), then at whether the page or the check is out of date.
