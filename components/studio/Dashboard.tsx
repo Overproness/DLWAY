@@ -1,5 +1,7 @@
 import { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from "react";
-import { Download, Copy, X, Plus,Pencil,Link2, Eye, Layers, Check, Undo2 } from "lucide-react";
+import { Copy, X, Plus,Pencil,Link2, Eye, Layers, Check, Undo2 } from "lucide-react";
+import { DashboardToolbar, ExportMenu, ToolDivider, ToolGroup } from "./dashboard/toolbar/DashboardToolbar";
+import { ToolButton } from "./dashboard/toolbar/ToolButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -2565,6 +2567,116 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
       {/* Center: Shelves + Canvas */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0 h-full">
+        <DashboardToolbar notice={exportError ? <p role="alert" className="px-1 pt-1 text-xs text-destructive">{exportError}</p> : undefined}>
+          <ToolGroup label="History">
+            <VersionsPanel versions={dashboardVersions} canUndo={canUndo(history)} canRedo={canRedo(history)} onUndo={undo} onRedo={redo} onSave={saveVersion} onRestore={restoreVersion} onDelete={(id) => setDashboardVersions((prev) => removeVersion(prev, id))} onStartBranch={startBranch} onUpdateBranch={updateBranch} onMerge={mergeBranch} />
+          </ToolGroup>
+          <ToolDivider />
+          <ToolGroup label="Build">
+            <TemplatesPanel ready={!!dataRegistry.activeId && !!datasetCache[dataRegistry.activeId]} datasetName={sources.find((s) => s.id === dataRegistry.activeId)?.name} onUse={addPageFromTemplate} />
+            <ArrangePanel
+              page={activePage}
+              picked={pickedIds.length}
+              grouped={!!selectedWidget?.groupId}
+              onPhone={!!selectedWidget?.onPhone}
+              phoneView={phoneView}
+              onAlign={(how) => setWidgets((prev) => reflowContainers(alignWidgets(prev, pickedIds, how, fixedCanvas)))}
+              onDistribute={(axis) => setWidgets((prev) => reflowContainers(distributeWidgets(prev, pickedIds, axis)))}
+              onTile={() => setWidgets((prev) => tileLayout(prev, fixedCanvas))}
+              onZOrder={(how) => setWidgets((prev) => pickedIds.reduce((acc, id) => zOrder(acc, id, how), prev))}
+              onGroup={() => setWidgets((prev) => groupWidgets(prev, pickedIds, crypto.randomUUID()))}
+              onUngroup={() => setWidgets((prev) => ungroupWidgets(prev, selectedWidget?.groupId ?? ""))}
+              onContainer={(direction) => setWidgets((prev) => wrapInContainer(prev, pickedIds, crypto.randomUUID(), direction, { marks: DEFAULT_MARKS, datasetId: selectedWidget?.datasetId ?? null }))}
+              onSnapGrid={(grid) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, snapGrid: grid } : p)))}
+              onPageSize={(pageSize) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, pageSize } : p)))}
+              onPhoneView={setPhoneView}
+              onTogglePhone={() => setWidgets((prev) => prev.map((w) => (pickedIds.includes(w.id) ? { ...w, onPhone: !selectedWidget?.onPhone } : w)))}
+            />
+            <Popover open={showPane} onOpenChange={setShowPane}>
+              <PopoverTrigger asChild>
+                <ToolButton icon={Layers} label="Layers" hint="The visuals of the page in their stacking order: show, hide, reorder" pressed={showPane} />
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-3" align="end">
+                <SelectionPane
+                  widgets={activePage.widgets}
+                  selectedId={selectedId}
+                  onSelect={selectWidget}
+                  onToggleHidden={(id) => setWidgets((prev) => prev.map((w) => (w.id === id ? { ...w, hidden: !w.hidden } : w)))}
+                  onReorder={(id, how) => setWidgets((prev) => zOrder(prev, id, how))}
+                />
+              </PopoverContent>
+            </Popover>
+            <ParametersPanel
+              parameters={parameters}
+              fieldSources={sources.filter((s) => s.access === "inline").map((s) => ({ datasetId: s.id, name: s.name, fields: s.headers }))}
+              recordsOf={(id) => datasetCache[id]?.records as Record<string, unknown>[] | undefined}
+              visuals={widgets.filter((w) => w.chartType !== "slicer" && w.chartType !== "button").map((w, i) => ({ id: w.id, label: `${w.marks.title?.trim() || w.chartType} (${i + 1})` }))}
+              onCreate={addParameter}
+              onUpdate={updateParameter}
+              onDelete={removeParameter}
+            />
+            <InteractionsPanel
+              page={activePage}
+              selected={selectedWidget ?? null}
+              others={widgets.filter((w) => w.chartType !== "slicer" && w.chartType !== "button").map((w, i) => ({ id: w.id, label: `${w.marks.title?.trim() || w.chartType} (${i + 1})` }))}
+              onPageChange={(patch) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, ...patch } : p)))}
+              onInteractionsChange={(id, interactions) => setWidgets((prev) => prev.map((w) => (w.id === id ? { ...w, interactions: Object.keys(interactions).length ? interactions : undefined } : w)))}
+            />
+          </ToolGroup>
+          <ToolDivider />
+          <ToolGroup label="Explore">
+            <AskPanel host={qaHostFor(dataRegistry.activeId)} />
+            <RecommendedPivotsPanel suggest={suggestPivots} onAdd={addRecommendedPivot} />
+            <InspectPanel inspect={inspectThisDashboard} onGo={goToIssue} />
+            <PerformancePanel recording={perfOn} entries={perfShown} timeline={perfTimeline} onStart={startPerf} onStop={() => setPerfOn(false)} />
+          </ToolGroup>
+          <ToolDivider />
+          <ToolGroup label="Present and share">
+            <BookmarksPanel
+              bookmarks={allBookmarks}
+              onApply={applyBookmark}
+              onCapture={captureBookmark}
+              onDelete={deleteBookmark}
+            />
+            <StoryPanel
+              stories={stories}
+              bookmarks={bookmarks}
+              onAdd={addStory}
+              onUpdate={updateStory}
+              onDelete={(id) => {
+                deleteStory(id);
+                if (activeStory?.storyId === id) setActiveStory(null);
+              }}
+              onUpdateBookmarkCaption={updateBookmarkCaption}
+              onPlay={playStory}
+              onSlideshow={(storyId, seconds, loop) => { goToStoryStep(storyId, 0); setSlideshow({ storyId, seconds, loop }); }}
+              onStopSlideshow={() => setSlideshow(null)}
+              slideshowing={!!slideshow}
+            />
+            <ToolButton icon={Eye} label="Reading view" hint="What a viewer sees: a locked filter cannot be changed and a hidden one is not listed" pressed={readingView} onClick={() => setReadingView((v) => !v)} />
+            <ToolButton icon={Link2} label="Remember my view" hint="Keep the filters, picks and parameters you set in this browser and put them back when you open the dashboard again" pressed={rememberView} onClick={() => setRememberView((v) => !v)} />
+            <ToolButton icon={Copy} label="Copy link" hint="Copy a link that carries the filters and parameters now" onClick={copyViewLink} />
+            {pending && (
+              <>
+                <ToolButton icon={Check} label={applyLabel(pending)} hint="This page holds filter, slicer and parameter changes: the visuals change when you apply them" primary disabled={pending.total === 0} onClick={applyHeld} />
+                <ToolButton icon={Undo2} label="Discard" hint="Put the filters, slicers and parameters back as they were at the last Apply" showLabel disabled={pending.total === 0} onClick={discardHeld} />
+              </>
+            )}
+          </ToolGroup>
+          <ToolDivider />
+          <ToolGroup label="Governance">
+            <StagesPanel current={() => ({ pages, globalFilters, bookmarks, stories, parameters })} />
+            <ViewAsSelect assetIds={Object.keys(rawDatasetCache)} />
+            <GovernancePopover assetId={DASHBOARD_ASSET_ID} name="Dashboard" toolbar />
+            <CommentsPanel pageId={activePage.id} pageName={activePage.name} widget={selectedWidget ? { id: selectedWidget.id, label: selectedWidget.marks.title?.trim() || selectedWidget.chartType } : null} />
+          </ToolGroup>
+          <ToolGroup label="Export" end>
+            {widgets.length > 0 && (
+              <AppPackager pages={pages.map((p) => ({ id: p.id, name: p.name, hidden: p.hidden }))} roles={[...new Set([...Object.values(viewAs.rules).flatMap(rolesOf), OTHERS_ROLE])]} busy={exporting} onBuild={(audiences) => void exportApp(audiences)} />
+            )}
+            <ExportMenu disabled={widgets.length === 0} busy={exporting} pageCount={pages.length} onPng={() => void exportCanvas()} onPdf={(scope) => void exportPdf(scope)} onPptx={() => void exportPptx(pages.length > 1 ? "all" : "current")} />
+          </ToolGroup>
+        </DashboardToolbar>
         <AutoRefreshBar settings={autoRefresh.settings} state={autoRefresh.state} onChange={autoRefresh.setSettings} onRefreshNow={autoRefresh.refreshNow} now={clock} />
         <PipelineRefreshBanner liveResults={liveChartResults} />
         <AssetWarningsBanner assetIds={[...new Set(widgets.map((w) => w.datasetId).filter((d): d is string => !!d))]} />
@@ -3294,154 +3406,6 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         </div>
       </div>
 
-      {/* Parameters + Bookmarks + Export — floating toolbar. Shifts left of the
-          right rail when it's open so it never overlaps Format/Filters content. */}
-      <div
-        className="fixed bottom-12 z-50 flex items-center gap-2 transition-[right] duration-200 ease-in-out"
-        style={{ right: isSelected ? "17.5rem" : "1.5rem" }}
-      >
-        <Button
-          size="sm"
-          variant={readingView ? "default" : "outline"}
-          className="gap-1.5 shadow-lg bg-studio-panel"
-          aria-pressed={readingView}
-          title="Reading view: what a viewer sees. A locked filter cannot be changed and a hidden one is not listed."
-          onClick={() => setReadingView((v) => !v)}
-        >
-          <Eye className="h-4 w-4" /> Reading view
-        </Button>
-        <Button
-          size="sm"
-          variant={rememberView ? "default" : "outline"}
-          className="gap-1.5 shadow-lg bg-studio-panel"
-          aria-pressed={rememberView}
-          title="Keep the filters, picks and parameters you set in this browser and put them back when you open the dashboard again"
-          onClick={() => setRememberView((v) => !v)}
-        >
-          <Link2 className="h-4 w-4" /> Remember my view
-        </Button>
-        {pending && (
-          <>
-            <Button size="sm" variant={pending.total > 0 ? "default" : "outline"} className="gap-1.5 shadow-lg" disabled={pending.total === 0} title="This page holds filter, slicer and parameter changes: the visuals change when you apply them" onClick={applyHeld}>
-              <Check className="h-4 w-4" /> {applyLabel(pending)}
-            </Button>
-            <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" disabled={pending.total === 0} title="Put the filters, slicers and parameters back as they were at the last Apply" onClick={discardHeld}>
-              <Undo2 className="h-4 w-4" /> Discard
-            </Button>
-          </>
-        )}
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="Copy a link that carries the filters and parameters now" onClick={copyViewLink}>
-          <Copy className="h-4 w-4" /> Copy link
-        </Button>
-        <TemplatesPanel ready={!!dataRegistry.activeId && !!datasetCache[dataRegistry.activeId]} datasetName={sources.find((s) => s.id === dataRegistry.activeId)?.name} onUse={addPageFromTemplate} />
-        <ArrangePanel
-          page={activePage}
-          picked={pickedIds.length}
-          grouped={!!selectedWidget?.groupId}
-          onPhone={!!selectedWidget?.onPhone}
-          phoneView={phoneView}
-          onAlign={(how) => setWidgets((prev) => reflowContainers(alignWidgets(prev, pickedIds, how, fixedCanvas)))}
-          onDistribute={(axis) => setWidgets((prev) => reflowContainers(distributeWidgets(prev, pickedIds, axis)))}
-          onTile={() => setWidgets((prev) => tileLayout(prev, fixedCanvas))}
-          onZOrder={(how) => setWidgets((prev) => pickedIds.reduce((acc, id) => zOrder(acc, id, how), prev))}
-          onGroup={() => setWidgets((prev) => groupWidgets(prev, pickedIds, crypto.randomUUID()))}
-          onUngroup={() => setWidgets((prev) => ungroupWidgets(prev, selectedWidget?.groupId ?? ""))}
-          onContainer={(direction) => setWidgets((prev) => wrapInContainer(prev, pickedIds, crypto.randomUUID(), direction, { marks: DEFAULT_MARKS, datasetId: selectedWidget?.datasetId ?? null }))}
-          onSnapGrid={(grid) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, snapGrid: grid } : p)))}
-          onPageSize={(pageSize) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, pageSize } : p)))}
-          onPhoneView={setPhoneView}
-          onTogglePhone={() => setWidgets((prev) => prev.map((w) => (pickedIds.includes(w.id) ? { ...w, onPhone: !selectedWidget?.onPhone } : w)))}
-        />
-        <Popover open={showPane} onOpenChange={setShowPane}>
-          <PopoverTrigger asChild>
-            <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-              <Layers className="h-4 w-4" /> Layers
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-3" align="end">
-            <SelectionPane
-              widgets={activePage.widgets}
-              selectedId={selectedId}
-              onSelect={selectWidget}
-              onToggleHidden={(id) => setWidgets((prev) => prev.map((w) => (w.id === id ? { ...w, hidden: !w.hidden } : w)))}
-              onReorder={(id, how) => setWidgets((prev) => zOrder(prev, id, how))}
-            />
-          </PopoverContent>
-        </Popover>
-        <VersionsPanel versions={dashboardVersions} canUndo={canUndo(history)} canRedo={canRedo(history)} onUndo={undo} onRedo={redo} onSave={saveVersion} onRestore={restoreVersion} onDelete={(id) => setDashboardVersions((prev) => removeVersion(prev, id))} onStartBranch={startBranch} onUpdateBranch={updateBranch} onMerge={mergeBranch} />
-        <AskPanel host={qaHostFor(dataRegistry.activeId)} />
-        <RecommendedPivotsPanel suggest={suggestPivots} onAdd={addRecommendedPivot} />
-        <InspectPanel inspect={inspectThisDashboard} onGo={goToIssue} />
-        <StagesPanel current={() => ({ pages, globalFilters, bookmarks, stories, parameters })} />
-        <ViewAsSelect assetIds={Object.keys(rawDatasetCache)} />
-        <GovernancePopover assetId={DASHBOARD_ASSET_ID} name="Dashboard" />
-        <CommentsPanel pageId={activePage.id} pageName={activePage.name} widget={selectedWidget ? { id: selectedWidget.id, label: selectedWidget.marks.title?.trim() || selectedWidget.chartType } : null} />
-        <PerformancePanel recording={perfOn} entries={perfShown} timeline={perfTimeline} onStart={startPerf} onStop={() => setPerfOn(false)} />
-        <InteractionsPanel
-          page={activePage}
-          selected={selectedWidget ?? null}
-          others={widgets.filter((w) => w.chartType !== "slicer" && w.chartType !== "button").map((w, i) => ({ id: w.id, label: `${w.marks.title?.trim() || w.chartType} (${i + 1})` }))}
-          onPageChange={(patch) => setPages((prev) => prev.map((p) => (p.id === activePageId ? { ...p, ...patch } : p)))}
-          onInteractionsChange={(id, interactions) => setWidgets((prev) => prev.map((w) => (w.id === id ? { ...w, interactions: Object.keys(interactions).length ? interactions : undefined } : w)))}
-        />
-        <ParametersPanel
-          parameters={parameters}
-          fieldSources={sources.filter((s) => s.access === "inline").map((s) => ({ datasetId: s.id, name: s.name, fields: s.headers }))}
-          recordsOf={(id) => datasetCache[id]?.records as Record<string, unknown>[] | undefined}
-          visuals={widgets.filter((w) => w.chartType !== "slicer" && w.chartType !== "button").map((w, i) => ({ id: w.id, label: `${w.marks.title?.trim() || w.chartType} (${i + 1})` }))}
-          onCreate={addParameter}
-          onUpdate={updateParameter}
-          onDelete={removeParameter}
-        />
-        <BookmarksPanel
-          bookmarks={allBookmarks}
-          onApply={applyBookmark}
-          onCapture={captureBookmark}
-          onDelete={deleteBookmark}
-        />
-        <StoryPanel
-          stories={stories}
-          bookmarks={bookmarks}
-          onAdd={addStory}
-          onUpdate={updateStory}
-          onDelete={(id) => {
-            deleteStory(id);
-            if (activeStory?.storyId === id) setActiveStory(null);
-          }}
-          onUpdateBookmarkCaption={updateBookmarkCaption}
-          onPlay={playStory}
-          onSlideshow={(storyId, seconds, loop) => { goToStoryStep(storyId, 0); setSlideshow({ storyId, seconds, loop }); }}
-          onStopSlideshow={() => setSlideshow(null)}
-          slideshowing={!!slideshow}
-        />
-        {widgets.length > 0 && (
-          <Button
-            onClick={exportCanvas}
-            disabled={exporting}
-            size="sm"
-            className="gap-1.5 shadow-lg"
-          >
-            <Download className="h-4 w-4" /> {exporting ? 'Exporting…' : 'Export PNG'}
-          </Button>
-        )}
-        {widgets.length > 0 && (
-          <div className="flex gap-1">
-            <Button onClick={() => void exportPdf("current")} disabled={exporting} size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="This page as a PDF">
-              <Download className="h-4 w-4" /> PDF
-            </Button>
-            {pages.length > 1 && (
-              <Button onClick={() => void exportPdf("all")} disabled={exporting} size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="Every page that is not hidden, as one PDF">
-                All pages
-              </Button>
-            )}
-            <Button onClick={() => void exportPptx(pages.length > 1 ? "all" : "current")} disabled={exporting} size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" title="A slide for each page that is not hidden, as a picture">
-              PPT
-            </Button>
-            <AppPackager pages={pages.map((p) => ({ id: p.id, name: p.name, hidden: p.hidden }))} roles={[...new Set([...Object.values(viewAs.rules).flatMap(rolesOf), OTHERS_ROLE])]} busy={exporting} onBuild={(audiences) => void exportApp(audiences)} />
-          </div>
-        )}
-        {exportError && <p role="alert" className="max-w-xs text-xs text-destructive">{exportError}</p>}
-      </div>
 
       {/* Story Player — appears while a story is playing; each Prev/Next replays
           that step's bookmark (filters/cross-filter/slicer state) via applyBookmark. */}

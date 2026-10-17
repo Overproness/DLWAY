@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import type { PivotSuggestion } from "./recommendedPivots";
 
 interface RecommendedPivotsPanelProps {
@@ -24,9 +25,7 @@ export function RecommendedPivotsPanel({ suggest, onAdd }: RecommendedPivotsPane
       }}
     >
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <Sparkles className="h-4 w-4" /> Recommended pivots
-        </Button>
+        <ToolButton icon={Sparkles} label="Recommended pivots" hint="Pivots worth a look over the data in use" />
       </PopoverTrigger>
       <PopoverContent className="w-[24rem] max-h-[70vh] overflow-auto p-3" align="end">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Pivots worth a look</div>

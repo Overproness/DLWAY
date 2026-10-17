@@ -1027,7 +1027,7 @@ def _dh_coerce(v, kind):
     return _dh_text(v)
 
 
-def _dh_union(df, other, alignment, mismatch, mappings):
+def _dh_union(df, other, alignment, mismatch, mappings, mixed="text"):
     """Append another table below this one: columns lined up by name (the rest filled empty) or by position."""
     frames = [df, other]
     for i, mapping in mappings.items():
@@ -1035,6 +1035,12 @@ def _dh_union(df, other, alignment, mismatch, mappings):
         renamed = {c: mapping[c] for c in frame.columns if c in mapping and mapping[c] is not None}
         frames[int(i)] = frame.drop(columns=[c for c in frame.columns if c in mapping and mapping[c] is None]).rename(columns=renamed)
     primary, secondary = frames
+    if mixed == "stop":
+        pairs = list(zip(primary.columns, secondary.columns)) if alignment == "by_position" else [(c, c) for c in primary.columns if c in secondary.columns]
+        for left, right in pairs:
+            a, b = _dh_app_type(primary[left]), _dh_app_type(secondary[right])
+            if a != b and _dh_widen(a, b) == "string":
+                return primary
     if alignment == "by_position":
         width = len(primary.columns)
         if len(secondary.columns) != width and mismatch == "error":
@@ -1113,7 +1119,16 @@ def _dh_percentile(ordered, p):
     return ordered[low] if low == high else ordered[low] + (ordered[high] - ordered[low]) * (index - low)
 
 
-def _dh_bin(df, method, bins, size, start, columns, labels, as_label, label_style, output):
+def _dh_bin_ranks(numbers, bins):
+    """Equal-count bins that split ties: the bin of each value's place in the sorted order (equal values in the order the rows came)."""
+    order = sorted((i for i, n in enumerate(numbers) if n is not None), key=lambda i: (numbers[i], i))
+    out = [None] * len(numbers)
+    for rank, row in enumerate(order):
+        out[row] = min(bins - 1, math.floor(rank * bins / len(order)))
+    return out
+
+
+def _dh_bin(df, method, bins, size, start, columns, labels, as_label, label_style, output, ties="together"):
     """Group numbers into bins: of a size, or a number of equal-width or equal-count bins. Written to a new column or over the original."""
     done = {}
     for c in df.columns:
@@ -1145,7 +1160,8 @@ def _dh_bin(df, method, bins, size, start, columns, labels, as_label, label_styl
     made = {}
     for c, (kind, plan) in done.items():
         values = []
-        for cell in df[c].tolist():
+        dealt = _dh_bin_ranks([_dh_plain_number(cell) for cell in df[c].tolist()], bins) if kind == "edges" and method == "equidepth" and ties == "split" else None
+        for row, cell in enumerate(df[c].tolist()):
             v = _dh_plain_number(cell)
             if v is None:
                 values.append(None)
@@ -1163,6 +1179,8 @@ def _dh_bin(df, method, bins, size, start, columns, labels, as_label, label_styl
                         low = mid
                     else:
                         high = mid - 1
+                if dealt is not None:
+                    low = dealt[row]
                 if not as_label:
                     values.append(low)
                 elif custom or label_style == "numbered":
@@ -1877,7 +1895,7 @@ const SECOND_BATCH: Record<string, ToolEmitter> = {
     const p = step.params as Record<string, unknown>;
     const second = secondTable(p);
     if (!second || text(p.sourceColumnName).trim() !== "") return null;
-    return call([second.load, `df = _dh_union(df, other, ${py(text(p.columnAlignment, "by_name"))}, ${py(text(p.schemaMismatchStrategy, "fill_null"))}, ${pyDict(p.columnMappings && typeof p.columnMappings === "object" ? p.columnMappings : {})})`], ["combine"]);
+    return call([second.load, `df = _dh_union(df, other, ${py(text(p.columnAlignment, "by_name"))}, ${py(text(p.schemaMismatchStrategy, "fill_null"))}, ${pyDict(p.columnMappings && typeof p.columnMappings === "object" ? p.columnMappings : {})}, ${py(text(p.mixedTypes) === "stop" ? "stop" : "text")})`], ["combine"]);
   },
 };
 
@@ -1890,7 +1908,7 @@ const WHEN: Record<string, ToolEmitter> = {
     const start = p.start === null || p.start === undefined || p.start === "" ? "None" : pyNum(Number(p.start));
     const labels = Array.isArray(p.labels) ? p.labels.map((l) => text(l)) : [];
     const asLabel = text(p.returnType, "label") === "label";
-    const args = [py(method), pyNum(numberOf(p.bins, 5)), pyNum(numberOf(p.binSize, 0)), start, pyList(names(p.columns)), pyList(labels), pyBool(asLabel), py(text(p.labelStyle, "numbered")), py(text(p.outputMode, "replace"))];
+    const args = [py(method), pyNum(numberOf(p.bins, 5)), pyNum(numberOf(p.binSize, 0)), start, pyList(names(p.columns)), pyList(labels), pyBool(asLabel), py(text(p.labelStyle, "numbered")), py(text(p.outputMode, "replace")), py(method === "equidepth" && text(p.ties) === "split" ? "split" : "together")];
     return call([`df = _dh_bin(df, ${args.join(", ")})`], ["bin"]);
   },
   "edit-cells": (step) => {
@@ -1918,7 +1936,8 @@ const WHEN: Record<string, ToolEmitter> = {
     const end = first(p.endColumn);
     const unit = text(p.unit, "day");
     const output = text(p.outputName) || (end ? `${unit}s from ${start} to ${end}` : `${unit}s since ${start}`);
-    return call([`df = _dh_date_difference(df, ${py(start)}, ${py(end)}, ${py(unit)}, ${py(output)})`], ["dates"], false, { formula: true, dates: true });
+    const countUnit = text(p.monthCount) === "calendar" && ["month", "quarter", "year"].includes(unit) ? `calendar-${unit}` : unit;
+    return call([`df = _dh_date_difference(df, ${py(start)}, ${py(end)}, ${py(countUnit)}, ${py(output)})`], ["dates"], false, { formula: true, dates: true });
   },
 };
 

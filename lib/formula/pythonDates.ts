@@ -73,7 +73,9 @@ def _f_add_months(moment, months):
 
 
 def _f_unit(v, fallback="day"):
-    u = _f_to_text(v).strip(_F_SPACE).lower()
+    u = "-".join(_f_to_text(v).strip(_F_SPACE).lower().replace("_", " ").split())
+    if u.startswith("calendar-") and u.rstrip("s") in ("calendar-month", "calendar-quarter", "calendar-year"):
+        return u.rstrip("s")
     return fallback if u == "" else _F_UNITS.get(u, u)
 
 
@@ -101,6 +103,14 @@ def _f_date_diff(a, b, unit):
     for name, size in (("second", 1000), ("minute", 60000), ("hour", 3600000), ("day", 86400000), ("week", 7 * 86400000)):
         if unit == name:
             return float(sign * (span // size))
+    if unit in ("calendar-month", "calendar-quarter", "calendar-year"):
+        if unit == "calendar-month":
+            crossed = (end.year - start.year) * 12 + (end.month - start.month)
+        elif unit == "calendar-quarter":
+            crossed = end.year * 4 + (end.month - 1) // 3 - (start.year * 4 + (start.month - 1) // 3)
+        else:
+            crossed = end.year - start.year
+        return float(sign * crossed)
     if unit in ("month", "quarter", "year"):
         months = (end.year - start.year) * 12 + (end.month - start.month)
         if _f_add_months(start, months) > end:

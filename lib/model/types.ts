@@ -167,6 +167,9 @@ export interface RoleDef {
   tableFilters: { table: string; expression: string }[];
   /** Tables, columns or measures a member of the role cannot see ("Orders", "Product[unit_cost]", "[Cost]"). */
   hidden?: string[];
+  /** Off by default: a table filter that is true for every row still hides the rows that belong to no row of that table (a sale whose customer is unknown), as Power BI does. On: a filter that is
+   *  true for every row of its table lifts the restriction on that table, so a "*" rule (see everything) really sees everything. */
+  liftWhenAllRowsPass?: boolean;
 }
 
 /** A curated view of the model for one kind of question: the table the questions are about, the tables joined to it and the relationship each is reached through (see lib/model/explores.ts). */
@@ -216,6 +219,8 @@ export interface RefreshPolicyDef {
 
 export interface ModelDefinition {
   name?: string;
+  /** What COUNTROWS gives for a table with no rows: "blank" (the default, as DAX does: a visual leaves the cell empty) or "zero". */
+  countRowsOfNothing?: "blank" | "zero";
   /** The table marked as the date table and its date column (a calculated table cannot carry the mark itself). */
   dateTable?: { table: string; column: string };
   /** A visual that drops a number column on its values well makes a measure of it on the fly (an implicit measure); true says to make people write measures instead. */

@@ -107,6 +107,15 @@ describe("the time between two dates", () => {
     expect(run("DATEDIFF(\"2020-03-01\", \"2021-02-28\", \"year\")")).toBe(0);
     expect(run("DATEDIFF(\"2020-03-01\", \"2021-03-01\", \"year\")")).toBe(1);
     expect(run("DATEDIFF(\"2021-01-01\", \"2021-09-30\", \"quarter\")")).toBe(2);
+    // "month" counts the whole months that have passed; the calendar units count the boundaries crossed (the DAX, SQL and Tableau way)
+    expect(run("DATEDIFF(\"2021-01-31\", \"2021-02-01\", \"month\")")).toBe(0);
+    expect(run("DATEDIFF(\"2021-01-31\", \"2021-02-01\", \"calendar month\")")).toBe(1);
+    expect(run("DATEDIFF(\"2021-02-01\", \"2021-01-31\", \"calendar-month\")")).toBe(-1);
+    expect(run("DATEDIFF(\"2021-01-15\", \"2021-03-14\", \"calendar_months\")")).toBe(2);
+    expect(run("DATEDIFF(\"2021-03-31\", \"2021-04-01\", \"calendar quarter\")")).toBe(1);
+    expect(run("DATEDIFF(\"2021-01-01\", \"2021-03-31\", \"calendar quarter\")")).toBe(0);
+    expect(run("DATEDIFF(\"2020-12-31\", \"2021-01-01\", \"calendar year\")")).toBe(1);
+    expect(run("DATEDIFF(\"2020-12-31\", \"2021-01-01\", \"year\")")).toBe(0);
   });
   it("is empty when a date is, or the unit is unknown, and DATEDIF is the same function", () => {
     expect(run("DATEDIFF([a], \"2021-03-05\")", { a: "" })).toBeNull();

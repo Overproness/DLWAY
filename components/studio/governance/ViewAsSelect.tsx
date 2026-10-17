@@ -10,9 +10,9 @@ export function ViewAsSelect({ assetIds }: { assetIds: readonly string[] }) {
   if (!hasMasks) return null;
   const roles = [...new Set([...Object.values(rules).flatMap(rolesOf), OTHERS_ROLE])];
   return (
-    <label className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground" title="Show the data the way this role sees it">
+    <label className="inline-flex items-center gap-1 text-xs text-muted-foreground" title="Show the data the way this role sees it">
       <Eye className="h-3 w-3" />
-      <select className="h-6 rounded border border-border bg-background px-1 text-[10.5px]" aria-label="Looking as" value={role ?? ""} onChange={(e) => choose(e.target.value || null)}>
+      <select className="h-8 rounded-md border border-border bg-background px-1.5 text-xs" aria-label="Looking as" value={role ?? ""} onChange={(e) => choose(e.target.value || null)}>
         <option value="">Owner (everything)</option>
         {roles.map((r) => <option key={r}>{r}</option>)}
       </select>

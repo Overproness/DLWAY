@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Download, Gauge, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import { analyzeVisual, perfCsv, perfTotals, timelineCsv, timelineTotals, type PerfEntry, type PerfEvent } from "./perfRecorder";
 
 interface PerformancePanelProps {
@@ -29,9 +30,7 @@ export function PerformancePanel({ recording, entries, timeline = [], onStart, o
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant={recording ? "default" : "outline"} className="gap-1.5 shadow-lg bg-studio-panel" aria-pressed={recording}>
-          <Gauge className="h-4 w-4" /> Performance
-        </Button>
+        <ToolButton icon={Gauge} label="Performance" hint="Time what each visual takes to draw" pressed={recording} />
       </PopoverTrigger>
       <PopoverContent className="w-96 space-y-2 p-3" align="end">
         <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Performance of this page</div>

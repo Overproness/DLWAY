@@ -40,8 +40,13 @@ const D3_AGG_FN: Record<Exclude<ThresholdBasis, "fixed">, string> = {
  *    than every continent's 2007 value). */
 export type ThresholdScope = "table" | "column" | "row";
 
+/** What happens to a cell that is exactly on the cutoff of the "threshold" rule: "at-least" (the default) colours it with the cells above, "above" only colours cells strictly over the cutoff. */
+export type ThresholdCompare = "at-least" | "above";
+
 export interface ConditionalFormatConfig {
   rule: ConditionalFormatRule;
+  /** "threshold" only: whether a cell equal to the cutoff counts as over it. Default "at-least" (>=). */
+  thresholdCompare?: ThresholdCompare;
   /** "threshold"/"threshold-gradient": ascending cutoffs, used when
    *  thresholdBasis is "fixed" (or unset). "threshold" buckets N cutoffs
    *  into N+1 flat colors; "threshold-gradient" uses only the first cutoff
@@ -65,6 +70,8 @@ export function conditionalFormatSnippet(
   keysVar = "keys",
 ): string {
   const rule = config?.rule ?? "none";
+  // The test a "threshold" cell must pass against its cutoff: at least (>=, the default) or strictly above (>).
+  const over = config?.thresholdCompare === "above" ? ">" : ">=";
 
   if (rule === "none") {
     return `const colorForCell = (k, v) => "";`;
@@ -113,7 +120,7 @@ const colorForCell = (k, v) => {
   const n = +v;
   if (isNaN(n)) return "";
   let bucket = 0;
-  for (let i = 0; i < __cfThresholds.length; i++) { if (n >= __cfThresholds[i]) bucket = i + 1; }
+  for (let i = 0; i < __cfThresholds.length; i++) { if (n ${over} __cfThresholds[i]) bucket = i + 1; }
   return __cfColors[Math.min(bucket, __cfColors.length - 1)];
 };`.trim();
     }
@@ -129,7 +136,7 @@ const colorForCell = (k, v) => {
   if (v === null || v === undefined || v === "") return "";
   const n = +v;
   if (isNaN(n)) return "";
-  return n >= __cfThreshold ? __cfColors[Math.min(1, __cfColors.length - 1)] : __cfColors[0];
+  return n ${over} __cfThreshold ? __cfColors[Math.min(1, __cfColors.length - 1)] : __cfColors[0];
 };`.trim();
     }
     if (scope === "row") {
@@ -142,7 +149,7 @@ const colorForCell = (k, v, row) => {
   const n = +v;
   if (isNaN(n)) return "";
   const __cfThreshold = ${D3_AGG_FN[basis]}(${keysVar}.map(kk => +row[kk] || 0)) || 0;
-  return n >= __cfThreshold ? __cfColors[Math.min(1, __cfColors.length - 1)] : __cfColors[0];
+  return n ${over} __cfThreshold ? __cfColors[Math.min(1, __cfColors.length - 1)] : __cfColors[0];
 };`.trim();
     }
     // Column-aggregate basis — each column's own cutoff (its average/sum/
@@ -156,7 +163,7 @@ const colorForCell = (k, v) => {
   if (v === null || v === undefined || v === "") return "";
   const n = +v;
   if (isNaN(n)) return "";
-  return n >= __cfThresholds[k] ? __cfColors[Math.min(1, __cfColors.length - 1)] : __cfColors[0];
+  return n ${over} __cfThresholds[k] ? __cfColors[Math.min(1, __cfColors.length - 1)] : __cfColors[0];
 };`.trim();
   }
 

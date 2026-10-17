@@ -33,6 +33,7 @@ export function UnionNodeForm({ draftParams, onChange, inputDfs, previewDf, inpu
   const params = draftParams as {
     columnAlignment?: ColumnAlignment;
     schemaMismatchStrategy?: MismatchStrategy;
+    mixedTypes?: "text" | "stop";
     columnMappings?: Record<number, Record<string, string | null>>;
     sourceColumnName?: string;
     sourceLabels?: string;
@@ -142,6 +143,17 @@ export function UnionNodeForm({ draftParams, onChange, inputDfs, previewDf, inpu
           <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
           <SelectContent>
             {MISMATCH.map((m) => <SelectItem key={m.value} value={m.value} className="text-xs">{m.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-1">
+        <Label className="text-xs font-medium">If a column holds numbers in one table and words in another</Label>
+        <Select value={params.mixedTypes ?? "text"} onValueChange={(v) => set({ mixedTypes: v === "stop" ? "stop" : "text" })}>
+          <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="text" className="text-xs">Keep every value and make the column text</SelectItem>
+            <SelectItem value="stop" className="text-xs">Stop and say which columns</SelectItem>
           </SelectContent>
         </Select>
       </div>

@@ -114,46 +114,46 @@ Everything below has a test that runs it. The first pass (14 October) turned the
 
 ## Decisions that are yours
 
-The incumbents disagree (see `92-semantics-and-gotchas.md`); each of these is what DLWAY does now, written down so you can overrule it.
+The incumbents disagree (see `92-semantics-and-gotchas.md`); each of these is what DLWAY does by default, written down so you can overrule it. The last column says where the alternative is a setting (the defaults are unchanged, so nothing you saved behaves differently).
 
-| Where | DLWAY does | The alternative |
-|---|---|---|
-| `0.1 + 0.2 = 0.3` | TRUE: numbers are compared to 15 significant digits (Excel's way) | exact doubles (FALSE), which is how SQL and pandas compare |
-| `WEEKNUM(date)` | ISO week (a type argument gives Sunday- or Monday-start) | Excel's default (week of 1 January is week 1) |
-| `MODE` with ties | the smaller value | the first seen / all |
-| `DATEVALUE` | returns a date; `DATESERIAL` gives the serial | Excel's `DATEVALUE` gives the serial |
-| Date serials | epoch 1899-12-30; no 1900 leap-year bug; no 1904 system | Excel's (serial 60 = 1900-02-29) |
-| `DATEDIFF` in months | complete months (like Excel's `DATEDIF`): 31 Jan → 1 Feb is 0 | boundaries crossed, as DAX/SQL/Tableau: 1 (the DAX engine of the model does count boundaries) |
-| `TRIM` | also collapses runs of inner spaces (as Excel does) | trim the ends only (SQL, pandas) |
-| Anti joins | keep the other side's nulls | drop them |
-| Join suffixes | both key columns when they have the same name, unless "prefer left" | only the right one |
-| Profile standard deviation | population | sample |
-| AIC | counts the variance as a parameter (R's way) | Excel/SciPy's |
-| `parse-values` dates | the day/month order is inferred from the column (days over 12 decide), and the ambiguous ones are counted in the log; Excel serials only with the option | a fixed locale |
-| Equal-depth bins | ties are kept together | split ties |
-| tf-idf | sublinear is `log(1 + tf)`; l2 norm for new steps | scikit-learn's `1 + log(tf)` |
-| k-means | 20 restarts, greedy k-means++ | one start |
-| STL | low-pass default is the smallest odd above the period (statsmodels' rule) | — |
-| Polygons | the perimeter counts every ring; the area is on a sphere (R = 6,371,008.8 m) with edges along great circles | planar |
-| `COUNTROWS` of no rows | BLANK | 0 |
-| Interpolation | extrapolates the edges linearly | leaves them empty |
-| Highlight rule "greater than" | is "at least" (≥) | strictly greater |
-| Top N ties | keep the order of the data (GOLD-18's tie rule says by name) | order by name; a DAX `TOPN` returns both |
-| Top N and a filter | the filter is always applied to the rows first (a context filter's order) | Top N first, then the filter (the spec's S026 "empty view") |
-| Dashboard Top N "Others" | none (the Transform steps can make an Others row) | an Others bar |
-| Row-level security with `*` | one dynamic role whose rule says `"*" = all` gives the CEO **6240**, because the order of an unknown customer (75) has no region row to pass a row filter (this is also how Power BI behaves); a role with no filter gives 6315. The spec says 6315 for the `*` user. | make a TRUE filter lift the whole table |
-| Union, mixed types | every strategy keeps all values and makes the column text; "stop" blocks only when the columns differ | refuse the mix |
-| Level of detail `INCLUDE` / `EXCLUDE` | need a summary around them (`AVG({INCLUDE [x] : SUM([y])})`) and a chart; `EXCLUDE` needs the chart's view to know what to leave out. Without them the formula says so | give them a meaning of their own per row |
-| Native SQL on a connection | read-only, one statement, no `INTO`, no locking, no server-side file or sleep functions; parameters are bound by the driver (`:name`); 1,000 rows by default, 50,000 at most; 30 s by default, 120 s at most | allow writes (the database writer is the way to write) |
-| Privacy firewall | data may not go to a destination with a lower privacy level than the data's; the strictest of an asset's own and its sources' level counts | warn only |
-| Direct Lake | the files of a Delta/Iceberg folder are read in place by the engine; the wizard imports a Parquet **snapshot** of them | a live link kept in the dataset |
-| Blend | a left join on the link fields; values compared as text, case-sensitive, an empty value matches nothing; a name already taken gets " (2)" | an error on a clash |
-| Pivot layouts | Compact indents two spaces a level; a subtotal under its rows in Outline/Tabular is named "<item> Total" | an Excel PivotTable's wording |
-| Apply to each group | the groups come in the order they first appear; "one value" takes the last column of the first row of what the recipe gives | the first column |
-| Workflow button | runs the **published** version of the pipeline, not the draft | the draft |
-| Secrets for a pipeline | kept in this browser's database under a name; the pipeline holds only the name; not exported with it | an encrypted store (there is none) |
-| Pipelines | steps of one run go one after another unless a loop asks for parallel passes; only split/fit/apply preprocessing results are reused by themselves | parallel branches, caching of every step |
-| Spec | `ALL(Orders)` in the %-of-grand-total measure of P07.S068 is wrong DAX | |
+| Where | DLWAY does (the default) | The alternative | How to change it |
+|---|---|---|---|
+| `0.1 + 0.2 = 0.3` | TRUE: numbers are compared to 15 significant digits (Excel's way) | exact doubles (FALSE), which is how SQL and pandas compare | not a setting |
+| `WEEKNUM(date)` | ISO week (a type argument gives Sunday- or Monday-start) | Excel's default (week of 1 January is week 1) | not a setting |
+| `MODE` with ties | the smaller value | the first seen / all | not a setting |
+| `DATEVALUE` | returns a date; `DATESERIAL` gives the serial | Excel's `DATEVALUE` gives the serial | not a setting |
+| Date serials | epoch 1899-12-30; no 1900 leap-year bug; no 1904 system | Excel's (serial 60 = 1900-02-29) | not a setting |
+| `DATEDIFF` in months | complete months (like Excel's `DATEDIF`): 31 Jan → 1 Feb is 0 | boundaries crossed, as DAX/SQL/Tableau: 1 (the DAX engine of the model does count boundaries) | **An option.** In a formula use the unit `"calendar month"` (or `"calendar quarter"`, `"calendar year"`); in the *Time between dates* step set *Months, quarters and years are* to *Calendar boundaries crossed*. |
+| `TRIM` | also collapses runs of inner spaces (as Excel does) | trim the ends only (SQL, pandas) | **An option.** `TRIM(text, "ends")` trims only the ends (and `TRIM(text, "all")` is the default). The *Trim whitespace* step already trims only the ends. |
+| Anti joins | keep the other side's nulls | drop them | not a setting |
+| Join suffixes | both key columns when they have the same name, unless "prefer left" | only the right one | not a setting |
+| Profile standard deviation | population | sample | **A setting.** Switch Population / Sample on a column's profile, or in Settings → Data Analysis; the exported profile table (and its CSV and HTML) takes the same choice and names it in the heading. |
+| AIC | counts the variance as a parameter (R's way) | Excel/SciPy's | not a setting |
+| `parse-values` dates | the day/month order is inferred from the column (days over 12 decide), and the ambiguous ones are counted in the log; Excel serials only with the option | a fixed locale | **Already settable in the step.** Untick *Work the order out from the column*, tick *Day first* or set the *Date formats* list and *Month names in* for your own locale; *A number in the column is* turns on Excel serials. |
+| Equal-depth bins | ties are kept together | split ties | **An option.** In *Bin numbers*, with equal-count bins, set *Equal values* to *Split across bins* (advanced). Runs in memory, not folded into SQL. |
+| tf-idf | sublinear is `log(1 + tf)`; l2 norm for new steps | scikit-learn's `1 + log(tf)` | **An option.** In *TF-IDF vectorization* set *Sublinear form* to *1 + log(tf)*. Used by Transform, deploy and the generated Python. |
+| k-means | 20 restarts, greedy k-means++ | one start | **An option.** *Starts* (advanced) in *Cluster rows* and *Cluster quality*, from 1 to 100. |
+| STL | low-pass default is the smallest odd above the period (statsmodels' rule) | — | not a setting |
+| Polygons | the perimeter counts every ring; the area is on a sphere (R = 6,371,008.8 m) with edges along great circles | planar | **An option.** In *Geo calculate → Area, perimeter and centre*: *Area is worked on* (curved Earth / flat plane) and *Perimeter counts* (every ring / outside edge only); in formulas `AREA(shape, unit, "flat")` and `PERIMETER(shape, unit, "outer")`. |
+| `COUNTROWS` of no rows | BLANK | 0 | **An option of the model**, which is written as code: `countRowsOfNothing: "zero"` in the model definition. |
+| Interpolation | extrapolates the edges linearly | leaves them empty | **An option.** In *Interpolate* set *Empty values before the first and after the last known one* to *Leave them empty*. |
+| Highlight rule "greater than" | is "at least" (≥) | strictly greater | **An option.** Marks → Conditional formatting → *Fixed threshold*: *A cell on the threshold counts as over it (at least)* or *Only cells strictly above it count (greater than)*. The cell rules in a table (*Greater than*) were always strict. |
+| Top N ties | keep the order of the data (GOLD-18's tie rule says by name) | order by name; a DAX `TOPN` returns both | **An option.** On a Top N filter set *Tied rows* to keep the order of the data, order by name (GOLD-18's rule) or keep them all (DAX `TOPN`'s way; the list may then be longer than N). |
+| Top N and a filter | the filter is always applied to the rows first (a context filter's order) | Top N first, then the filter (the spec's S026 "empty view") | **Already a setting.** Tick *Rank before the other filters narrow the data* on the Top N filter (Tableau's order of operations). |
+| Dashboard Top N "Others" | none (the Transform steps can make an Others row) | an Others bar | **Already a setting.** Fill *Add the rest as one row called…* on the Top N filter. |
+| Row-level security with `*` | one dynamic role whose rule says `"*" = all` gives the CEO **6240**, because the order of an unknown customer (75) has no region row to pass a row filter (this is also how Power BI behaves); a role with no filter gives 6315. The spec says 6315 for the `*` user. | make a TRUE filter lift the whole table | **An option of the role**, written as code: `liftWhenAllRowsPass: true` on the role. A filter that is true for every row then leaves its table unrestricted, so the `*` user sees 6315 as the spec says; the other users keep their limits. |
+| Union, mixed types | every strategy keeps all values and makes the column text; "stop" blocks only when the columns differ | refuse the mix | **An option.** In *Union* set *A column that holds numbers in one table and words in another* to *Stop and say which columns*. Whole and decimal numbers together are not a mix. |
+| Level of detail `INCLUDE` / `EXCLUDE` | need a summary around them (`AVG({INCLUDE [x] : SUM([y])})`) and a chart; `EXCLUDE` needs the chart's view to know what to leave out. Without them the formula says so | give them a meaning of their own per row | not a setting |
+| Native SQL on a connection | read-only, one statement, no `INTO`, no locking, no server-side file or sleep functions; parameters are bound by the driver (`:name`); 1,000 rows by default, 50,000 at most; 30 s by default, 120 s at most | allow writes (the database writer is the way to write) | not a setting |
+| Privacy firewall | data may not go to a destination with a lower privacy level than the data's; the strictest of an asset's own and its sources' level counts | warn only | not a setting |
+| Direct Lake | the files of a Delta/Iceberg folder are read in place by the engine; the wizard imports a Parquet **snapshot** of them | a live link kept in the dataset | not a setting |
+| Blend | a left join on the link fields; values compared as text, case-sensitive, an empty value matches nothing; a name already taken gets " (2)" | an error on a clash | not a setting |
+| Pivot layouts | Compact indents two spaces a level; a subtotal under its rows in Outline/Tabular is named "<item> Total" | an Excel PivotTable's wording | not a setting |
+| Apply to each group | the groups come in the order they first appear; "one value" takes the last column of the first row of what the recipe gives | the first column | not a setting |
+| Workflow button | runs the **published** version of the pipeline, not the draft | the draft | not a setting |
+| Secrets for a pipeline | kept in this browser's database under a name; the pipeline holds only the name; not exported with it | an encrypted store (there is none) | not a setting |
+| Pipelines | steps of one run go one after another; the results of steps that give the same table for the same inputs (a recipe, a SQL query that does not read the clock) are reused | parallel branches, no reuse | **Already settings.** Settings → Pipelines → *Steps at the same time* (1 to 3 branches together); untick *Reuse results* in the Run panel to run every step again. |
+| Spec | `ALL(Orders)` in the %-of-grand-total measure of P07.S068 was wrong DAX | | **Fixed in the spec** (`ALL(Customer)`: the region filter sits on Customer). |
 
 ## What is out of scope, and what is left
 

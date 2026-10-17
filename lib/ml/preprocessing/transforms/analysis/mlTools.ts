@@ -31,6 +31,8 @@ type Params = Record<string, unknown>;
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : typeof v === "string" && v !== "" ? [v] : []);
 const text = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : v === undefined || v === null ? fallback : String(v));
 const numberOr = (v: unknown, fallback: number): number => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : fallback);
+/** How many k-means starts to try: 20 unless set (a step saved before the setting existed has none), from 1 to 100. */
+const restartsOf = (v: unknown): number => Math.min(100, Math.max(1, Math.trunc(numberOr(v, 20))));
 const isNumeric = (c: Column): boolean => c.type === "float64" || c.type === "int64";
 
 /** The columns a method reads: the picked ones, or every number column. */
@@ -145,7 +147,7 @@ function fitClusters(df: DataFrame, params: Params): ClusterFit {
   let distances: number[] | undefined;
   let inertia: number | undefined;
   if (algorithm === "kmeans") {
-    const r = kmeans(scaledPoints, k, { seed });
+    const r = kmeans(scaledPoints, k, { seed, restarts: restartsOf(params.restarts) });
     labels = r.labels;
     state.centroids = r.centroids;
     inertia = r.inertia;
@@ -308,6 +310,7 @@ const clusterRows: Transform<Params, ClusterState> = {
       learningRate: { type: "number", label: "Starting learning rate", minimum: 0.01, maximum: 1, default: 0.5, visibleWhen: { field: "algorithm", in: ["som"] }, advanced: true },
       standardize: { type: "boolean", label: "Standardize the columns first (so a large column does not decide everything)", default: true },
       seed: { type: "number", label: "Seed", default: 42, visibleWhen: { field: "algorithm", in: ["kmeans", "gmm", "som"] } },
+      restarts: { type: "number", label: "Starts (k-means keeps the best of them)", minimum: 1, maximum: 100, default: 20, description: "Each start picks new centres with k-means++. More starts find a better grouping more reliably; 1 is a single start, the way a plain k-means run works.", visibleWhen: { field: "algorithm", in: ["kmeans"] }, advanced: true },
       output: {
         type: "select",
         label: "Result",
@@ -384,6 +387,7 @@ stateless({
       kMax: { type: "number", label: "To k =", minimum: 2, default: 8 },
       standardize: { type: "boolean", label: "Standardize the columns first", default: true },
       seed: { type: "number", label: "Seed", default: 42 },
+      restarts: { type: "number", label: "k-means starts (the best of them is kept)", minimum: 1, maximum: 100, default: 20, visibleWhen: { field: "algorithm", in: ["kmeans"] }, advanced: true },
     },
   },
   validateParams: (p) => (numberOr(p.kMax, 8) < numberOr(p.kMin, 2) ? "The highest k is below the lowest." : null),
@@ -405,7 +409,7 @@ stateless({
       let bic: number | null = null;
       let aic: number | null = null;
       if (algorithm === "kmeans") {
-        const r = kmeans(x, k, { seed });
+        const r = kmeans(x, k, { seed, restarts: restartsOf(p.restarts) });
         labels = r.labels;
         inertia = r.inertia;
       } else if (algorithm === "hierarchical") {

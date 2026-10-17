@@ -4,6 +4,7 @@ import { useState } from "react";
 import { History, Redo2, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToolButton } from "./toolbar/ToolButton";
 import type { DashboardVersion } from "./history";
 import type { MergeConflict, MergeResult, Resolution } from "@/lib/governance/merge";
 
@@ -42,17 +43,11 @@ export function VersionsPanel({ versions, canUndo, canRedo, onUndo, onRedo, onSa
   };
   return (
     <>
-      <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" disabled={!canUndo} aria-label="Undo" title="Undo (Ctrl+Z)" onClick={onUndo}>
-        <Undo2 className="h-4 w-4" />
-      </Button>
-      <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel" disabled={!canRedo} aria-label="Redo" title="Redo (Ctrl+Y)" onClick={onRedo}>
-        <Redo2 className="h-4 w-4" />
-      </Button>
+      <ToolButton icon={Undo2} label="Undo" hint="Ctrl+Z" disabled={!canUndo} onClick={onUndo} />
+      <ToolButton icon={Redo2} label="Redo" hint="Ctrl+Y" disabled={!canRedo} onClick={onRedo} />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-            <History className="h-4 w-4" /> Versions
-          </Button>
+          <ToolButton icon={History} label="Versions" hint="Save named versions of the dashboard and go back to one" />
         </PopoverTrigger>
         <PopoverContent className="w-80 space-y-2 p-3" align="end">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Versions of this dashboard</div>

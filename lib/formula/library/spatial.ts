@@ -85,11 +85,15 @@ export const SPATIAL_FUNCTIONS: Record<string, Fn> = {
   AREA: (a) => {
     const g = geometryOf(a[0]);
     const u = unit(a[1]);
-    return g && u !== null && (g.type === "Polygon" || g.type === "MultiPolygon") ? finite(geoArea(g) / (u * u)) : null;
+    const how = isBlank(a[2]) ? "sphere" : text(a[2]).trim().toLowerCase();
+    if (how !== "sphere" && how !== "flat") return null;
+    return g && u !== null && (g.type === "Polygon" || g.type === "MultiPolygon") ? finite(geoArea(g, { surface: how }) / (u * u)) : null;
   },
   PERIMETER: (a) => {
     const g = geometryOf(a[0]);
     const u = unit(a[1]);
-    return g && u !== null && (g.type === "Polygon" || g.type === "MultiPolygon") ? finite(perimeter(g) / u) : null;
+    const rings = isBlank(a[2]) ? "all" : text(a[2]).trim().toLowerCase();
+    if (rings !== "all" && rings !== "outer") return null;
+    return g && u !== null && (g.type === "Polygon" || g.type === "MultiPolygon") ? finite(perimeter(g, { rings }) / u) : null;
   },
 };

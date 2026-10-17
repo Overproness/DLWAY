@@ -1039,6 +1039,7 @@ export function MarksPanel({
                                 thresholds: marks.conditionalFormat?.thresholds,
                                 colors: marks.conditionalFormat?.colors,
                                 thresholdScope: marks.conditionalFormat?.thresholdScope,
+                                thresholdCompare: marks.conditionalFormat?.thresholdCompare,
                                 thresholdBasis: e.target.value as ThresholdBasis,
                               },
                             })
@@ -1070,6 +1071,26 @@ export function MarksPanel({
                           <option value="row">of Row</option>
                         </select>
                       </div>
+                      {marks.conditionalFormat?.rule === "threshold" && (
+                        <select
+                          className="h-7 w-full text-xs rounded border border-studio-border bg-studio-bg px-2"
+                          aria-label="A cell exactly on the threshold"
+                          value={marks.conditionalFormat?.thresholdCompare ?? "at-least"}
+                          onChange={(e) =>
+                            onMarksChange({
+                              ...marks,
+                              conditionalFormat: {
+                                ...marks.conditionalFormat,
+                                rule: "threshold",
+                                thresholdCompare: e.target.value === "above" ? "above" : "at-least",
+                              },
+                            })
+                          }
+                        >
+                          <option value="at-least">A cell on the threshold counts as over it (at least)</option>
+                          <option value="above">Only cells strictly above it count (greater than)</option>
+                        </select>
+                      )}
                       {(marks.conditionalFormat?.thresholdBasis ?? "fixed") === "fixed" && (
                         <Input
                           className="h-7 text-xs"

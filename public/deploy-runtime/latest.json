@@ -1,16 +1,16 @@
 {
-  "version": "42475c8cdda7",
-  "sourceHash": "42475c8cdda771526dda2e84da33861d8da3900e111485e1ae075ba5bd6d67d9",
+  "version": "2b70f79c427c",
+  "sourceHash": "2b70f79c427cb8342ef6e5d375928c256a136646d5182312d8022c8321560689",
   "files": [
     {
       "path": "dlway-runtime.js",
-      "size": 55344,
-      "hash": "sha256-851cc941271cb6456ab6b9afc094eb2e05d771215033698a1ebd12f9ac89ad26"
+      "size": 55386,
+      "hash": "sha256-e4678fc3f63a4d341f528f13250d8ba2c749cf0536bce8f72dbd2ccd5d1b4174"
     },
     {
       "path": "dlway-runtime.mjs",
-      "size": 54850,
-      "hash": "sha256-3ffff75596c76f1d1587a3f8956ed5f6381b881e7b870678e78ab0c1dd149d1a"
+      "size": 54892,
+      "hash": "sha256-815f8272e1cfb34ccc61c7f0ff87825e1eecc2d0c98dda4ed20cd74b6ac47c29"
     },
     {
       "path": "dlway-widget.js",

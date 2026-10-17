@@ -85,6 +85,8 @@ const geoCalculate: Transform<Params, Record<string, never>> = {
       size: { type: "number", label: "Hexagon size, centre to corner (in the unit)", default: 10, minimum: 0, visibleWhen: { field: "operation", in: ["hexbin"] } },
       direction: { type: "select", label: "Direction", enum: ["forward", "inverse"], default: "forward", options: [{ value: "forward", label: "Latitude and longitude → x and y (metres)" }, { value: "inverse", label: "x and y (metres) → latitude and longitude" }], visibleWhen: { field: "operation", in: ["mercator"] } },
       geometryColumn: { type: "string", label: "Column with the shape (written as WKT, or as a map shape)", default: "", visibleWhen: { field: "operation", in: ["measure", "dissolve"] } },
+      surface: { type: "select", label: "Area is worked on", enum: ["sphere", "flat"], default: "sphere", options: [{ value: "sphere", label: "The curved Earth", hint: "A sphere with great-circle edges: right for any size of shape (the default)" }, { value: "flat", label: "A flat plane", hint: "A plane laid around each shape, as a map of a town: close for small shapes, off for a country" }], visibleWhen: { field: "operation", in: ["measure"] } },
+      rings: { type: "select", label: "Perimeter counts", enum: ["all", "outer"], default: "all", options: [{ value: "all", label: "Every ring", hint: "The outside edge and the edge of every hole (the default)" }, { value: "outer", label: "The outside edge only" }], visibleWhen: { field: "operation", in: ["measure"] } },
       groupColumn: { type: "string", label: "Merge the shapes that share a value of this column (empty: all rows into one)", default: "", visibleWhen: { field: "operation", in: ["dissolve"] } },
       valueColumn: { type: "string", label: "Column with the value to look for hot spots in", default: "", visibleWhen: { field: "operation", in: ["hotspot"] } },
       band: { type: "number", label: "Places within this distance are neighbours (in the unit)", default: 50, minimum: 0, visibleWhen: { field: "operation", in: ["hotspot"] } },
@@ -170,6 +172,7 @@ const geoCalculate: Transform<Params, Record<string, never>> = {
     if (op === "measure") {
       const g = col("geometryColumn", "shape");
       const prefix = name || "geometry";
+      const measuring = { surface: text(p.surface) === "flat" ? ("flat" as const) : ("sphere" as const), rings: text(p.rings) === "outer" ? ("outer" as const) : ("all" as const) };
       const areaKm: (number | null)[] = [];
       const perimKm: (number | null)[] = [];
       const clat: (number | null)[] = [];
@@ -186,8 +189,8 @@ const geoCalculate: Transform<Params, Record<string, never>> = {
           continue;
         }
         const c = centroid(shape);
-        areaKm.push(area(shape) / 1e6);
-        perimKm.push(perimeter(shape) / 1000);
+        areaKm.push(area(shape, measuring) / 1e6);
+        perimKm.push(perimeter(shape, measuring) / 1000);
         clat.push(c ? c[1] : null);
         clon.push(c ? c[0] : null);
       }

@@ -1,7 +1,7 @@
 // collab/CommentsPanel.tsx
 // The dashboard's comments button: the comments on the page and on the visual selected, and the comments that mention the person (their inbox).
 import { MessageSquare } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ToolButton } from "../dashboard/toolbar/ToolButton";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { badgeFor, inbox, markSeen } from "@/lib/collab/comments";
 import { CommentThreadsView } from "./CommentThreadsView";
@@ -23,10 +23,10 @@ export function CommentsPanel({ pageId, pageName, widget }: CommentsPanelProps) 
   return (
     <Popover onOpenChange={(isOpen) => !isOpen && mine.length > 0 && update((s) => markSeen(s, me, Date.now()))}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" className="gap-1.5 shadow-lg bg-studio-panel">
-          <MessageSquare className="h-4 w-4" /> Comments{open > 0 ? ` (${open})` : ""}
-          {mine.length > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{mine.length} for you</span>}
-        </Button>
+        <span className="relative inline-flex">
+          <ToolButton icon={MessageSquare} label={open > 0 ? `Comments (${open})` : "Comments"} hint={mine.length > 0 ? `${mine.length} for you` : "Comments on this page and on the visual picked"} />
+          {(open > 0 || mine.length > 0) && <span className="pointer-events-none absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[9px] leading-4 text-primary-foreground">{mine.length > 0 ? mine.length : open}</span>}
+        </span>
       </PopoverTrigger>
       <PopoverContent className="w-[26rem] max-h-[70vh] overflow-auto p-3" align="end">
         {mine.length > 0 && (

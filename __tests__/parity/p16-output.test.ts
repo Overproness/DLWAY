@@ -690,7 +690,7 @@ describe("P16 — what leaves the tool", () => {
   });
 
   // ── Stage B — reports & documents ──────────────────────────────────────────────────────────────────────────────
-  audited("P16.S030", "A dashboard exports as an image of the current page with its filters applied", [{ file: "components/studio/Dashboard.tsx", has: ["Export PNG"] }], { level: "L1" });
+  audited("P16.S030", "A dashboard exports as an image of the current page with its filters applied", [{ file: "components/studio/dashboard/toolbar/DashboardToolbar.tsx", has: ["Picture (PNG)"] }, { file: "components/studio/Dashboard.tsx", has: ["exportCanvas"] }], { level: "L1" });
   ok("P16.S030b", "Export a dashboard to PDF: the pages of the dashboard are pages of the file, each with its name, its date and \"Page 2 of 3\", the label on every page, the open page alone or all of them, hidden pages left out (and said), and the comments on pages after the dashboard when asked", async () => {
     const picture = (w: number, h: number, shade: number): RgbImage => ({ width: w, height: h, rgb: new Uint8Array(w * h * 3).fill(shade) });
     const pages = [

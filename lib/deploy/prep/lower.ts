@@ -217,7 +217,7 @@ const LOWERERS: Record<string, Lowerer> = {
       return name;
     });
     return {
-      steps: [{ op: "tfidf", column, vocab, idf, sublinear: state.sublinearTf as boolean, l2: state.norm === "l2", names }],
+      steps: [{ op: "tfidf", column, vocab, idf, sublinear: state.sublinearTf as boolean, sublinearForm: state.sublinearForm === "sklearn" ? "sklearn" : "log1p", l2: state.norm === "l2", names }],
       frame: [...frame.filter((c) => c.name !== column), ...names.map((name) => ({ name, type: "float64" as ColumnType }))],
     };
   },

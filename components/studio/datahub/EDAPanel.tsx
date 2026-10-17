@@ -7,6 +7,8 @@ import { Hash, Type, ToggleLeft, CircleSlash, Loader2 } from "lucide-react";
 import { profileTable, type ColumnProfile } from "@/lib/dataHub/eda";
 import { profileDataset, type DuckDbProfileSource } from "@/lib/dataHub/profile";
 import type { DataHubCell } from "@/lib/dataHub/types";
+import { stdevOf } from "@/lib/dataHub/profile/stdev";
+import { StdevBasisToggle, useStdevBasis } from "./StdevBasisToggle";
 
 const KIND_META: Record<ColumnProfile["kind"], { label: string; icon: typeof Hash; color: string }> = {
   numeric: { label: "Numeric", icon: Hash, color: "hsl(var(--primary))" },
@@ -18,6 +20,9 @@ const KIND_META: Record<ColumnProfile["kind"], { label: string; icon: typeof Has
 function ColumnCard({ profile, compact }: { profile: ColumnProfile; compact: boolean }) {
   const meta = KIND_META[profile.kind];
   const Icon = meta.icon;
+  const basis = useStdevBasis();
+  const stdev = profile.numeric ? stdevOf(profile.numeric, basis) : null;
+  const stdevText = stdev === null ? "n/a" : stdev.toFixed(2);
   const missingPct = profile.count > 0 ? Math.round((profile.missing / profile.count) * 100) : 0;
 
   const chartData = useMemo(() => {
@@ -86,7 +91,7 @@ function ColumnCard({ profile, compact }: { profile: ColumnProfile; compact: boo
           <span>Count: {profile.count.toLocaleString()}</span>
           <span>Distinct: {profile.distinct.toLocaleString()}</span>
           <span>Missing: {profile.missing.toLocaleString()} ({missingPct}%)</span>
-          {profile.numeric && <span>Std dev: {profile.numeric.std.toFixed(2)}</span>}
+          {profile.numeric && <span>Std dev{basis === "sample" ? " (sample)" : ""}: {stdevText}</span>}
           {profile.numeric && <span>Min: {formatVal(profile.numeric.min)}</span>}
           {profile.numeric && <span>Max: {formatVal(profile.numeric.max)}</span>}
           {profile.numeric && <span>Mean: {formatVal(profile.numeric.mean)}</span>}
@@ -161,6 +166,7 @@ export function EDAPanel({
             : `${rows.length.toLocaleString()} rows sampled across ${headers.length} columns`}
           {isUpgrading && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground/60" aria-label="Profiling full dataset" />}
         </p>
+        {profiles.some((p) => p.numeric) && !compact && <StdevBasisToggle />}
         {compact && profiles.length > 12 && (
           <p className="text-[10px] text-muted-foreground/70">Showing first 12 of {profiles.length} columns</p>
         )}

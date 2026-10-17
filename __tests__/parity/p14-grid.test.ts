@@ -1008,6 +1008,13 @@ describe("P14 Stage E — conditional formatting", () => {
     const between = rows.filter((_, i) => bands[i][0] === "rgb(255, 255, 0)").map((r) => Number(r.sales));
     expect(between.every((v) => v >= 100 && v < 1000)).toBe(true);
     expect(between.length).toBe(dataset.records.filter((r) => Number(r.sales) >= 100 && Number(r.sales) < 1000).length);
+    // The choice: a cell exactly on the cut-off is coloured by default (at least), and is not when the rule is set to strictly above.
+    const edge = Number(dataset.records[0].sales);
+    const onEdge = dataset.records.filter((r) => Number(r.sales) === edge).length;
+    const count = (extra: Record<string, unknown>) => backgrounds(rows, keys(["sales"]), { rule: "threshold", thresholds: [edge], colors: ["#ffffff", "#ff0000"], ...extra }).filter((c) => c[0] === RED).length;
+    expect(count({})).toBe(dataset.records.filter((r) => Number(r.sales) >= edge).length);
+    expect(count({ thresholdCompare: "at-least" })).toBe(count({}));
+    expect(count({ thresholdCompare: "above" })).toBe(count({}) - onEdge);
   });
   ok("P14.S070b", "Highlight rules: cells equal to a value (status Cancelled → 1), text that contains (product 'lap' → the laptops), a date occurring (this week, this month, last month, yesterday — counted from a day), duplicate and unique values (customers who ordered more than once), between, greater, less and blank — each drawn on the cells it holds for, in a table", () => {
     const rows = dataset.records;

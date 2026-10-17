@@ -121,6 +121,11 @@ describe("P17 Stage C — data security", () => {
     expect(sm.scalar("[Sales]", as("asia.manager@globalmart.test"))).toBe(1500);
     expect(sm.scalar("[Sales]", as("ceo@globalmart.test"))).toBe(6240);
     expect(sm.scalar("[Sales]", as("nobody@globalmart.test"))).toBeNull();
+    // The spec says 6315 for the "*" user. A role set to lift a rule that lets every region through gives that number; the managers' rules still restrict.
+    const lifting = new SemanticModel({ ...m.def, roles: [{ ...DYNAMIC_ROLE, liftWhenAllRowsPass: true }] }, { today: 45473 });
+    expect(lifting.scalar("[Sales]", as("ceo@globalmart.test"))).toBe(6315);
+    expect(lifting.scalar("[Sales]", as("east.manager@globalmart.test"))).toBe(3900);
+    expect(lifting.scalar("[Sales]", as("nobody@globalmart.test"))).toBeNull();
   });
 
   ok("P17.S042", "Orphan facts stay hidden: the order of an unknown customer (O1010, 75) and the Europe order (200) belong to no manager's region — the three managers add up to 6040 and 10 orders, the '*' user sees 11 and only a model without a role filter sees all 12", () => {
