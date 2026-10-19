@@ -6,9 +6,15 @@ import type { ColumnMeta, DatasetSchema } from "../columnSchema";
  *  live, schema-aware column dropdowns. Distinct from lib/ml/preprocessing/types.ts's
  *  dfToColumnMeta, which produces the unrelated lib/database/types.ts ColumnMeta shape used for
  *  the database wire format, not this one (uniqueCount/sampleValues/min/max). */
-export function dataFrameToSchema(df: DataFrame, datasetId: string, datasetName: string): DatasetSchema {
+export function dataFrameToSchema(
+  df: DataFrame,
+  datasetId: string,
+  datasetName: string,
+): DatasetSchema {
   const columns: ColumnMeta[] = df.columns.map((column) => {
-    const nonNull = column.values.filter((value) => value !== null && value !== "");
+    const nonNull = column.values.filter(
+      (value) => value !== null && value !== "",
+    );
     const numeric = nonNull
       .map((value) => (typeof value === "number" ? value : Number(value)))
       .filter((value) => !Number.isNaN(value));
@@ -21,17 +27,25 @@ export function dataFrameToSchema(df: DataFrame, datasetId: string, datasetName:
       sampleValues.push(typeof value === "number" ? value : String(value));
       if (sampleValues.length >= 5) break;
     }
-    const stringLengths = column.type === "string" ? nonNull.map((value) => String(value).length) : [];
+    const stringLengths =
+      column.type === "string"
+        ? nonNull.map((value) => String(value).length)
+        : [];
     return {
       name: column.name,
       type: column.type,
       nullable: nonNull.length < column.values.length,
       uniqueCount: new Set(nonNull.map((value) => String(value))).size,
       sampleValues,
-      min: numeric.length ? Math.min(...numeric) : undefined,
-      max: numeric.length ? Math.max(...numeric) : undefined,
+      min: numeric.length
+        ? numeric.reduce((a, b) => Math.min(a, b), Infinity)
+        : undefined,
+      max: numeric.length
+        ? numeric.reduce((a, b) => Math.max(a, b), -Infinity)
+        : undefined,
       meanLength: stringLengths.length
-        ? stringLengths.reduce((sum, value) => sum + value, 0) / stringLengths.length
+        ? stringLengths.reduce((sum, value) => sum + value, 0) /
+          stringLengths.length
         : undefined,
     };
   });

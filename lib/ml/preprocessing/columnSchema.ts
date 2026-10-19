@@ -4,13 +4,20 @@ import type { ColumnType } from "./types";
 // Deliberately NOT merged into ColumnType itself — every existing transform's
 // acceptedColumnTypes filters against ColumnType, and widening it to include these would ripple
 // through ~50 transform files for a UI-only feature (the type-icon badge + its override menu).
-export type SemanticType = "email" | "phone" | "currency" | "percentage" | "category" | "geospatial";
+export type SemanticType =
+  | "email"
+  | "phone"
+  | "currency"
+  | "percentage"
+  | "category"
+  | "geospatial";
 
 export interface ColumnMeta {
   name: string;
   type: ColumnType;
   nullable: boolean;
   uniqueCount: number;
+  missingCount?: number;
   sampleValues: (string | number | null)[];
   min?: number;
   max?: number;

@@ -35,7 +35,7 @@ export const RIBBON_LAYOUT: readonly RibbonTabLayout[] = [
       { caption: "Reduce rows", transformIds: ["filter-rows", "deduplicate-rows", "drop-missing-rows"], compactIds: ["keep-duplicates", "drop-empty-records", "remove-errors"] },
       // The presets of Keep rows ("Keep top rows", "Remove bottom rows", …) join this group as small buttons.
       { caption: "Keep or remove rows", transformIds: ["keep-rows"] },
-      { caption: "Sort & group", transformIds: ["sort-rows", "aggregate-group-by"], compactIds: ["reverse-rows", "count-rows", "event-windows"] },
+      { caption: "Sort & group", transformIds: ["sort-rows", "aggregate-group-by"], compactIds: ["reverse-rows", "count-rows"] },
       { caption: "Combine", transformIds: ["join", "union"] },
     ],
   },
@@ -59,8 +59,6 @@ export const RIBBON_LAYOUT: readonly RibbonTabLayout[] = [
       { caption: "Header row", transformIds: ["promote-header", "demote-header"] },
       { caption: "Make rows", transformIds: ["generate-date-table", "generate-sequence", "expand-rows", "sample-rows"], compactIds: ["fill-series", "generate-random-data", "create-table"] },
       { caption: "Match and update", transformIds: ["record-linkage", "scd-merge", "compare-tables"], compactIds: ["consolidate", "blend-data"] },
-      // A saved recipe run here, once or for each group or row of a table.
-      { caption: "Recipes", transformIds: ["use-recipe", "apply-per-group"] },
     ],
   },
   {
@@ -70,43 +68,32 @@ export const RIBBON_LAYOUT: readonly RibbonTabLayout[] = [
       { caption: "From scratch", transformIds: ["derive-column", "conditional-column"], compactIds: ["derive-columns", "index-column"] },
       { caption: "From existing columns", transformIds: ["duplicate-column"], compactIds: ["merge-columns", "split-column", "regex-extract", "hash-column"] },
       { caption: "Dates", transformIds: ["extract-date-parts", "date-difference"] },
-      { caption: "Calculate", transformIds: ["rank-column", "running-total", "percent-of-total"], compactIds: ["bin", "sessionize"] },
+      { caption: "Calculate", transformIds: ["rank-column", "running-total", "percent-of-total"], compactIds: ["bin"] },
+    ],
+  },
+  {
+    id: "parse",
+    label: "Parse",
+    groups: [
+      { caption: "Lists", transformIds: ["normalize-delimited-tokens", "explode-to-rows"] },
+      { caption: "Structure", transformIds: ["schema-discovery"] },
+      { caption: "Addresses", transformIds: ["ip-convert", "url-parse"] },
     ],
   },
   {
     id: "analyze",
-    label: "Analyze",
+    label: "Statistics",
     groups: [
-      { caption: "Describe", transformIds: ["describe-statistics", "correlation-matrix"], compactIds: ["lorenz-curve", "fit-distribution", "count-rows"] },
-      { caption: "Test", transformIds: ["statistical-test"], compactIds: ["adjust-p-values", "bootstrap-interval", "sample-size-calculator"] },
-      { caption: "Model", transformIds: ["regression-analysis", "forecast-series"], compactIds: ["kaplan-meier"] },
-      { caption: "Machine learning", transformIds: ["cluster-rows", "detect-anomalies", "select-features"], compactIds: ["cluster-quality", "project-rows", "learn-rules", "association-rules"] },
-      { caption: "What-if", transformIds: ["goal-seek", "what-if-table", "linear-solver"] },
-    ],
-  },
-  {
-    id: "time-series",
-    label: "Time series",
-    groups: [
-      { caption: "Reshape a series", transformIds: ["resample-series", "rolling-window"], compactIds: ["difference-series"] },
-      { caption: "Find patterns", transformIds: ["decompose-series", "detect-changepoints"], compactIds: ["autocorrelation", "event-paths"] },
-    ],
-  },
-  {
-    id: "text-and-map",
-    label: "Text & map",
-    groups: [
-      { caption: "Text mining", transformIds: ["score-sentiment", "extract-keywords", "topic-model"], compactIds: ["text-tokens", "detect-language", "text-similarity", "tag-text"] },
-      { caption: "Spatial and network", transformIds: ["geo-calculate"], compactIds: ["geocode-places", "graph-analysis", "shortest-paths"] },
+      { caption: "Describe", transformIds: ["describe-statistics"], compactIds: ["count-rows"] },
     ],
   },
   {
     id: "quality",
     label: "Data quality",
     groups: [
-      { caption: "Assertions", transformIds: ["assert-not-null", "assert-range", "assert-unique"], compactIds: ["add-row-origin"] },
+      { caption: "Row source", transformIds: [], compactIds: ["add-row-origin"] },
       { caption: "Cleanup", transformIds: ["deduplicate-rows", "merge-duplicates", "drop-empty-records", "drop-constant-columns"] },
-      { caption: "Fix from knowledge", transformIds: ["impute-model", "dictionary-replace"] },
+      { caption: "Fix from knowledge", transformIds: ["dictionary-replace"] },
     ],
   },
 ];

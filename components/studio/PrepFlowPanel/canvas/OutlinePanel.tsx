@@ -1,9 +1,20 @@
 "use client";
-import type { ReactNode } from "react";
-import { CheckCircle2, XCircle, AlertTriangle, Circle, Trash2, HardDriveDownload } from "lucide-react";
+import { memo, type ReactNode } from "react";
+import {
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Circle,
+  Trash2,
+  HardDriveDownload,
+} from "lucide-react";
 import { ScrollArea } from "../../../ui/scroll-area";
 import { Switch } from "../../../ui/switch";
 import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
+import {
+  presentationFor,
+  configurationSummary,
+} from "@/lib/ml/preprocessing/nodePresentation";
 import { getTransform } from "../../../../lib/ml/preprocessing/registry";
 import { topologicalSort } from "../../../../lib/ml/preprocessing/graph/graphUtils";
 import { CATEGORY_COLORS } from "../categoryColors";
@@ -29,10 +40,12 @@ const STATUS_ICON: Record<string, ReactNode> = {
  * (PrepFlowCanvas.tsx reacts to selectedNodeId) and opens its config panel for step nodes. It
  * never *adds* anything — that's the palette's job now, not this list's.
  */
-export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
+export const OutlinePanel = memo(function OutlinePanel({
+  onOpenNodeConfig,
+}: OutlinePanelProps) {
   const graph = usePrepFlowStore((s) => s.graph);
   const selectedNodeId = usePrepFlowStore((s) => s.selectedNodeId);
-  const setSelectedNode = usePrepFlowStore((s) => s.setSelectedNode);
+  const focusNode = usePrepFlowStore((s) => s.focusNode);
   const removeNode = usePrepFlowStore((s) => s.removeNode);
   const updateNodeData = usePrepFlowStore((s) => s.updateNodeData);
 
@@ -55,7 +68,10 @@ export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
         {ordered.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground">
             <p>No steps yet.</p>
-            <p className="mt-1 text-xs">Drag a node from the palette to build on your attached dataset(s).</p>
+            <p className="mt-1 text-xs">
+              Choose a step from the library, or use Add step after this on a
+              dataset.
+            </p>
           </div>
         ) : (
           ordered.map((node) => {
@@ -68,10 +84,21 @@ export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
             }
             if (node.data.kind === "output") {
               return (
-                <div key={node.id} className={`mb-1 flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 ${isSelected ? "border-primary" : "border-studio-border"}`}>
+                <div
+                  key={node.id}
+                  className={`mb-1 flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 ${isSelected ? "border-primary" : "border-studio-border"}`}
+                >
                   <HardDriveDownload className="h-3 w-3 flex-shrink-0 text-emerald-600" />
-                  <span className="min-w-0 flex-1 truncate text-xs" title={node.data.name}>{node.data.name}</span>
-                  <button onClick={() => removeNode(node.id)} className="flex-shrink-0 text-muted-foreground hover:text-destructive">
+                  <span
+                    className="min-w-0 flex-1 truncate text-xs"
+                    title={node.data.name}
+                  >
+                    {node.data.name}
+                  </span>
+                  <button
+                    onClick={() => removeNode(node.id)}
+                    className="flex-shrink-0 text-muted-foreground hover:text-destructive"
+                  >
                     <Trash2 className="h-3 w-3" />
                   </button>
                 </div>
@@ -79,7 +106,9 @@ export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
             }
             const transform = getTransform(node.data.transformId);
             if (!transform) return null;
-            const colorClass = CATEGORY_COLORS[transform.category] ?? "bg-gray-100 text-gray-800";
+            const colorClass =
+              CATEGORY_COLORS[transform.category] ??
+              "bg-gray-100 text-gray-800";
             return (
               <div
                 key={node.id}
@@ -88,22 +117,34 @@ export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
                 <div className="flex min-w-0 items-center gap-1.5">
                   {STATUS_ICON[node.data.status]}
                   <button
-                    onClick={() => { setSelectedNode(node.id); onOpenNodeConfig(node.id); }}
+                    onClick={() => {
+                      focusNode(node.id);
+                      onOpenNodeConfig(node.id);
+                    }}
                     className="min-w-0 flex-1 truncate text-left text-xs font-medium"
-                    title={node.data.label ?? transform.name}
+                    title={node.data.label ?? presentationFor(transform).name}
                   >
-                    {node.data.label ?? transform.name}
+                    {node.data.label ?? presentationFor(transform).name}
                   </button>
                   <Switch
                     checked={node.data.enabled}
-                    onCheckedChange={(v) => updateNodeData(node.id, { enabled: v })}
+                    onCheckedChange={(v) =>
+                      updateNodeData(node.id, { enabled: v })
+                    }
                     className="scale-75 flex-shrink-0"
                   />
-                  <button onClick={() => removeNode(node.id)} className="flex-shrink-0 text-muted-foreground hover:text-destructive">
+                  <button
+                    onClick={() => removeNode(node.id)}
+                    className="flex-shrink-0 text-muted-foreground hover:text-destructive"
+                  >
                     <Trash2 className="h-3 w-3" />
                   </button>
                 </div>
-                <span className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[9px] font-medium ${colorClass}`}>{transform.category}</span>
+                <span
+                  className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[9px] font-medium ${colorClass}`}
+                >
+                  {configurationSummary(transform, node.data.params)}
+                </span>
               </div>
             );
           })
@@ -111,4 +152,4 @@ export function OutlinePanel({ onOpenNodeConfig }: OutlinePanelProps) {
       </ScrollArea>
     </aside>
   );
-}
+});

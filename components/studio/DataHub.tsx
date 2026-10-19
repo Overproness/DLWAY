@@ -1,4 +1,5 @@
 import { DropZone } from "@/components/studio/datahub/DropZone";
+import { useSearchReveal } from "./search/useSearchReveal";
 import { FormatBadge } from "@/components/studio/datahub/FormatBadge";
 import { FormatMatrix } from "@/components/studio/datahub/FormatMatrix";
 import { PreviewRouter } from "@/components/studio/datahub/PreviewRouter";
@@ -1055,6 +1056,7 @@ export const DataHubView = memo(function DataHubView({
       try {
         engine = withScopedFiles(await createEngine());
         const resolved = await loadDatasetSource(projectId, datasetId, engine, 10000);
+        if (getActiveProject()?.id !== projectId) { await engine.close().catch(() => {}); return; }
         if (!resolved) {
           engine.close().catch(() => {});
           toast({ title: "Can't open in Transform", description: "This file's format isn't one DuckDB can read directly." });
@@ -1077,6 +1079,21 @@ export const DataHubView = memo(function DataHubView({
     },
     [toast],
   );
+
+  const openingTransformFeature = useRef<Promise<void> | null>(null);
+  useSearchReveal("data", async destination => {
+    if (destination.surface !== "transform") return true;
+    if (transformWindowOpen) return false; // The mounted ribbon reveals its matching tab.
+    const datasetId = dataRegistry.activeId;
+    if (!datasetId) {
+      toast({ title: "Choose a dataset to open Transform", description: "Select a dataset in Data Hub, then open its Transform window." });
+      return true;
+    }
+    if (!openingTransformFeature.current) openingTransformFeature.current = handleOpenTransformForDataset(datasetId);
+    await openingTransformFeature.current;
+    openingTransformFeature.current = null;
+    return false; // Leave the request for the ribbon after the window mounts.
+  });
 
   // The file workspace's "Open Transform Window" button. It used to read the workspace's own copy of the file (the one registered for
   // profiling) while labelling the session with the dataset's current version: after a restore, or a Transform that made a new version,

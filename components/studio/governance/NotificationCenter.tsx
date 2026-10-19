@@ -1,13 +1,13 @@
 // governance/NotificationCenter.tsx
 // The bell in the header: what wants the person's attention (mentions, certifications waiting, failed runs, warnings) with the unread count, and the project's activity log — who did what and when —
 // that can be filtered, saved as a CSV and pruned to a retention.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { getProfile } from "@/lib/account-store";
-import { getActiveProjectId } from "@/lib/project-store";
+import { getActiveProjectId, subscribeProject } from "@/lib/project-store";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { activityCsv, filterActivity, loadActivity, pruneStoredActivity, summarize, type ActivityEntry, type ActivityKind } from "@/lib/governance/activity";
 import { forMe, isRead, loadNotifications, markStoredRead, NOTIFICATIONS_EVENT, unreadFor, type AppNotification } from "@/lib/governance/notifications";
@@ -23,7 +23,7 @@ function person(): string {
 }
 
 export function NotificationCenter() {
-  const projectId = getActiveProjectId();
+  const projectId = useSyncExternalStore(subscribeProject, getActiveProjectId, () => null);
   const me = person();
   const [list, setList] = useState<AppNotification[]>([]);
   const [log, setLog] = useState<ActivityEntry[]>([]);

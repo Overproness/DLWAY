@@ -8,8 +8,13 @@ import type { PrepFlowNode, NodeResult, PrepFlowNodeStatus } from "./types";
 import type { TransformStepResultData } from "../workerProtocol";
 
 export interface GraphRunCallbacks {
+  onNodeStart?: (nodeId: string) => void;
   onNodeResult: (nodeId: string, result: NodeResult) => void;
-  onNodeStatus: (nodeId: string, status: PrepFlowNodeStatus, errorMessage?: string) => void;
+  onNodeStatus: (
+    nodeId: string,
+    status: PrepFlowNodeStatus,
+    errorMessage?: string,
+  ) => void;
 }
 
 /** The one worker function this runner actually needs — deliberately the narrowest possible
@@ -21,10 +26,17 @@ export interface GraphRunCallbacks {
 export interface GraphWorkerDispatch {
   ready: boolean;
   /** `fitDf`, when given, is the rows the transform learns from (the train rows of a split table); `df` is what it is then applied to. */
-  runTransformStep: (transformId: string, df: DataFrame, params: Record<string, unknown>, fitDf?: DataFrame) => Promise<TransformStepResultData>;
+  runTransformStep: (
+    transformId: string,
+    df: DataFrame,
+    params: Record<string, unknown>,
+    fitDf?: DataFrame,
+  ) => Promise<TransformStepResultData>;
 }
 
-function okResult(result: NodeResult): result is Extract<NodeResult, { status: "ok" }> {
+function okResult(
+  result: NodeResult,
+): result is Extract<NodeResult, { status: "ok" }> {
   return result.status === "ok";
 }
 
@@ -62,7 +74,10 @@ function okResult(result: NodeResult): result is Extract<NodeResult, { status: "
  */
 /** Whether a step's failed check stops the graph. A check that is set to "warn" (the Assert not null step, say) is shown in the node's log and the graph
  *  goes on; anything else that fails (a check with no such setting, a union that was blocked) stops it, as it always has. */
-function stopsTheRun(assertionPassed: boolean | undefined, params: Record<string, unknown>): boolean {
+function stopsTheRun(
+  assertionPassed: boolean | undefined,
+  params: Record<string, unknown>,
+): boolean {
   return assertionPassed === false && params.failureMode !== "warn";
 }
 
@@ -79,30 +94,58 @@ export interface StepRun {
  * The node sheet's live preview and its Apply use this too, so what a step shows while it is being set up is what the graph then produces, not a version fitted on all the rows.
  * Null when a step that takes two or more tables has fewer than two.
  */
-export async function runStepOnMainThread(transform: Transform, params: Record<string, unknown>, inputs: DataFrame[]): Promise<StepRun | null> {
+export async function runStepOnMainThread(
+  transform: Transform,
+  params: Record<string, unknown>,
+  inputs: DataFrame[],
+): Promise<StepRun | null> {
   if (transform.multiInput) {
     if (inputs.length < 2) return null; // join/union need both ports wired
     const state = transform.fitMulti!(inputs, params as never);
     const result = transform.transformMulti!(inputs, params as never, state);
-    return { df: result.df, log: result.diagnostics, assertionPassed: result.assertionPassed };
+    return {
+      df: result.df,
+      log: result.diagnostics,
+      assertionPassed: result.assertionPassed,
+    };
   }
   const [input] = inputs;
   const resampleFrom = transform.resamplesRows ? trainRowsOf(input) : null;
   if (resampleFrom) {
     // Resampling on the main thread: the train rows alone, then the rest as they were.
-    const { result } = transform.fitAsync ? await transform.fitAsync(resampleFrom.train, params as never) : transform.fitTransform(resampleFrom.train, params as never);
-    return { df: appendRowsByName(result.df, resampleFrom.rest), log: [resampledNote(resampleFrom), ...result.diagnostics], assertionPassed: result.assertionPassed };
+    const { result } = transform.fitAsync
+      ? await transform.fitAsync(resampleFrom.train, params as never)
+      : transform.fitTransform(resampleFrom.train, params as never);
+    return {
+      df: appendRowsByName(result.df, resampleFrom.rest),
+      log: [resampledNote(resampleFrom), ...result.diagnostics],
+      assertionPassed: result.assertionPassed,
+    };
   }
   // A transform that learns from the rows learns from the train rows when the table has been split, then is applied to all of them.
-  const learnFrom = transform.fitsOnTrainRows && !transform.fitAsync ? trainRowsOf(input) : null;
+  const learnFrom =
+    transform.fitsOnTrainRows && !transform.fitAsync
+      ? trainRowsOf(input)
+      : null;
   const { result } = learnFrom
-    ? { result: transform.transform(input, params as never, transform.fit(learnFrom.train, params as never)) }
+    ? {
+        result: transform.transform(
+          input,
+          params as never,
+          transform.fit(learnFrom.train, params as never),
+        ),
+      }
     : transform.fitAsync
       ? await transform.fitAsync(input, params as never)
       : transform.fitTransform(input, params as never);
   return {
     df: result.df,
-    log: learnFrom ? [`Fitted on the ${learnFrom.trainCount.toLocaleString()} train rows (of ${learnFrom.totalCount.toLocaleString()}), applied to all of them`, ...result.diagnostics] : result.diagnostics,
+    log: learnFrom
+      ? [
+          `Fitted on the ${learnFrom.trainCount.toLocaleString()} train rows (of ${learnFrom.totalCount.toLocaleString()}), applied to all of them`,
+          ...result.diagnostics,
+        ]
+      : result.diagnostics,
     assertionPassed: result.assertionPassed,
   };
 }
@@ -120,15 +163,27 @@ export async function runGraph(
 
   for (const node of order) {
     if (node.data.kind !== "step") continue;
-    if (!node.data.enabled) continue;
 
     const inputIds = inputNodeIdsInOrder(edges, node.id);
     const inputResults = inputIds.map((id) => results[id]);
     if (inputIds.length === 0 || inputResults.some((r) => !r || !okResult(r))) {
       continue; // required input(s) missing or unresolved — not configured yet, not an error
     }
-    const inputs = inputResults.map((r) => (r as Extract<NodeResult, { status: "ok" }>).df);
+    const inputs = inputResults.map(
+      (r) => (r as Extract<NodeResult, { status: "ok" }>).df,
+    );
 
+    if (!node.data.enabled) {
+      const result: NodeResult = {
+        status: "ok",
+        df: inputs[0],
+        log: ["Step disabled; the first input passes through unchanged."],
+      };
+      results[node.id] = result;
+      callbacks.onNodeResult(node.id, result);
+      continue;
+    }
+    callbacks.onNodeStart?.(node.id);
     const transform = requireTransform(node.data.transformId);
     if (transform.validateParams?.(node.data.params as never)) continue; // params incomplete
 
@@ -147,20 +202,45 @@ export async function runGraph(
       let df: DataFrame;
       let log: string[];
 
-      if (!transform.multiInput && transform.workerRequired && workerDispatch?.ready) {
+      if (
+        !transform.multiInput &&
+        transform.workerRequired &&
+        workerDispatch?.ready
+      ) {
         const [input] = inputs;
         // The worker is given the same rows the main thread would use (trainRows.ts): the train rows alone to resample, or to learn from, with every row to apply it to.
-        const resampleFrom = transform.resamplesRows ? trainRowsOf(input) : null;
-        const learnFrom = !resampleFrom && transform.fitsOnTrainRows && !transform.fitAsync ? trainRowsOf(input) : null;
-        const stepResult = await workerDispatch.runTransformStep(node.data.transformId, resampleFrom ? resampleFrom.train : input, params, learnFrom?.train);
-        if (stopsTheRun(stepResult.assertionPassed, params)) throw new Error(stepResult.diagnostics.join("; ") || "Assertion failed");
+        const resampleFrom = transform.resamplesRows
+          ? trainRowsOf(input)
+          : null;
+        const learnFrom =
+          !resampleFrom && transform.fitsOnTrainRows && !transform.fitAsync
+            ? trainRowsOf(input)
+            : null;
+        const stepResult = await workerDispatch.runTransformStep(
+          node.data.transformId,
+          resampleFrom ? resampleFrom.train : input,
+          params,
+          learnFrom?.train,
+        );
+        if (stopsTheRun(stepResult.assertionPassed, params))
+          throw new Error(
+            stepResult.diagnostics.join("; ") || "Assertion failed",
+          );
         const out = deserializeDataFrame(stepResult.dataFrame);
         df = resampleFrom ? appendRowsByName(out, resampleFrom.rest) : out;
-        log = resampleFrom ? [resampledNote(resampleFrom), ...stepResult.diagnostics] : learnFrom ? [`Fitted on the ${learnFrom.trainCount.toLocaleString()} train rows (of ${learnFrom.totalCount.toLocaleString()}), applied to all of them`, ...stepResult.diagnostics] : stepResult.diagnostics;
+        log = resampleFrom
+          ? [resampledNote(resampleFrom), ...stepResult.diagnostics]
+          : learnFrom
+            ? [
+                `Fitted on the ${learnFrom.trainCount.toLocaleString()} train rows (of ${learnFrom.totalCount.toLocaleString()}), applied to all of them`,
+                ...stepResult.diagnostics,
+              ]
+            : stepResult.diagnostics;
       } else {
         const run = await runStepOnMainThread(transform, params, inputs);
         if (!run) continue; // join/union need both ports wired
-        if (stopsTheRun(run.assertionPassed, params)) throw new Error(run.log.join("; ") || "Assertion failed");
+        if (stopsTheRun(run.assertionPassed, params))
+          throw new Error(run.log.join("; ") || "Assertion failed");
         df = run.df;
         log = run.log;
       }
@@ -182,7 +262,11 @@ export async function runGraph(
 /** True once every required input port is connected AND resolved — used to gate whether a node
  *  can transition from "not_configured" to "configured" when its config panel is Applied, and
  *  to drive the input-port indicator on the node itself. */
-export function hasRequiredInputs(node: PrepFlowNode, edges: Edge[], nodeResults: Record<string, NodeResult>): boolean {
+export function hasRequiredInputs(
+  node: PrepFlowNode,
+  edges: Edge[],
+  nodeResults: Record<string, NodeResult>,
+): boolean {
   if (node.data.kind !== "step") return true;
   const transform = requireTransform(node.data.transformId);
   const inputIds = inputNodeIdsInOrder(edges, node.id);

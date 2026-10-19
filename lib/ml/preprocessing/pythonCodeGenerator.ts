@@ -55,7 +55,8 @@ function packageBootstrap(packages: string[]): string {
 }
 
 /** The Python every generated PrepFlow script starts with: the helpers and `_apply_step`, and the formula helpers a Custom column calls. Exported so a test can run a step in a real Python. */
-export const PYTHON_RUNTIME = String.raw`
+export const PYTHON_RUNTIME =
+  String.raw`
 import base64
 import hashlib
 import ipaddress
@@ -507,10 +508,29 @@ def _apply_step(step_id, frames, params, target_columns):
         return df, ["Filled missing values with a constant"]
     if step_id == "impute-statistic":
         strategy = params.get("strategy", "mean")
-        chosen = _columns(df, params)
+        methods = params.get("columnStrategies")
+        chosen = list(methods) if methods is not None else _columns(df, params)
         fit = _train(df)
         for name in chosen:
-            value = fit[name].mode(dropna=True).iloc[0] if strategy == "mode" and not fit[name].mode(dropna=True).empty else fit[name].median() if strategy == "median" else fit[name].mean()
+            method = methods[name] if methods is not None else strategy
+            if name not in fit.columns:
+                raise ValueError("Column " + name + " is no longer in the input")
+            available = fit[name].dropna()
+            if available.empty:
+                continue
+            # Completed graph steps use object dtype to preserve missing cells. Inspect
+            # actual values so numeric imputation works after any upstream operation.
+            numeric = all(isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, (bool, np.bool_)) for v in available)
+            if method != "mode" and not numeric:
+                if methods is not None:
+                    raise ValueError("Mean and median require a number column: " + name)
+                continue
+            if method == "mode":
+                counts = available.value_counts(sort=False)
+                most = counts.max()
+                value = next(v for v in available if counts[v] == most)
+            else:
+                value = available.median() if method == "median" else available.mean()
             df[name] = df[name].fillna(value)
         return df, ["Statistic imputation complete"]
     if step_id == "keep-rows":
@@ -1040,7 +1060,11 @@ def _apply_step(step_id, frames, params, target_columns):
         return result, ["Executed custom Python"]
 
     raise NotImplementedError("Remote Python support is not implemented for PrepFlow transform: " + step_id)
-` + FORMULA_PYTHON_RUNTIME + FORMULA_PYTHON_DATES + FORMULA_PYTHON_TEXT + FORMULA_PYTHON_ROWS;
+` +
+  FORMULA_PYTHON_RUNTIME +
+  FORMULA_PYTHON_DATES +
+  FORMULA_PYTHON_TEXT +
+  FORMULA_PYTHON_ROWS;
 
 export interface GeneratedPrepFlowPython {
   code: string;
@@ -1053,10 +1077,19 @@ export interface GeneratedPrepFlowPython {
 }
 
 /** The params a step carries in the generated script's plan: a Custom column's formula is translated here, once, into the helper calls the runtime defines (lib/formula/pandas.ts). */
-export function planParams(transformId: string, params: Record<string, unknown>): Record<string, unknown> {
+export function planParams(
+  transformId: string,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
   if (transformId !== "derive-column") return params;
-  const translated = formulaToPandas(String(params.formulaExpression ?? params.expression ?? params.formula ?? ""));
-  return translated.ok ? { ...params, pandasExpression: translated.expression } : { ...params, pandasError: translated.reason };
+  const translated = formulaToPandas(
+    String(
+      params.formulaExpression ?? params.expression ?? params.formula ?? "",
+    ),
+  );
+  return translated.ok
+    ? { ...params, pandasExpression: translated.expression }
+    : { ...params, pandasError: translated.reason };
 }
 
 export function generatePrepFlowPython(
@@ -1066,14 +1099,22 @@ export function generatePrepFlowPython(
   targetColumns: string[] = [],
 ): GeneratedPrepFlowPython {
   const order = topologicalSort(nodes, edges);
-  const steps = order.filter((node) => node.data.kind === "step" && node.data.enabled);
-  const unsupportedTransformIds = [...new Set(
-    steps
-      .map((node) => node.data.kind === "step" ? node.data.transformId : "")
-      .filter((id) => REMOTE_UNSUPPORTED.has(id)),
-  )];
-  const usesSentenceEmbeddings = steps.some((node) => node.data.kind === "step" && node.data.transformId === "sentence-embed");
-  const packages = usesSentenceEmbeddings ? [...CORE_REQUIREMENTS, "sentence-transformers>=3.0"] : CORE_REQUIREMENTS;
+  const steps = order.filter((node) => node.data.kind === "step");
+  const unsupportedTransformIds = [
+    ...new Set(
+      steps
+        .filter((node) => node.data.kind === "step" && node.data.enabled)
+        .map((node) => (node.data.kind === "step" ? node.data.transformId : ""))
+        .filter((id) => REMOTE_UNSUPPORTED.has(id)),
+    ),
+  ];
+  const usesSentenceEmbeddings = steps.some(
+    (node) =>
+      node.data.kind === "step" && node.data.transformId === "sentence-embed",
+  );
+  const packages = usesSentenceEmbeddings
+    ? [...CORE_REQUIREMENTS, "sentence-transformers>=3.0"]
+    : CORE_REQUIREMENTS;
   const sourceRows: Record<string, Record<string, unknown>[]> = {};
   for (const node of order) {
     if (node.data.kind !== "source") continue;
@@ -1082,10 +1123,12 @@ export function generatePrepFlowPython(
   }
   const stepPlan = steps.map((node) => {
     const transformId = node.data.kind === "step" ? node.data.transformId : "";
-    const params: Record<string, unknown> = node.data.kind === "step" ? node.data.params : {};
+    const params: Record<string, unknown> =
+      node.data.kind === "step" ? node.data.params : {};
     return {
       id: node.id,
       transformId,
+      enabled: node.data.kind === "step" && node.data.enabled,
       params: planParams(transformId, params),
       inputs: inputNodeIdsInOrder(edges, node.id),
     };
@@ -1114,7 +1157,10 @@ export function generatePrepFlowPython(
     "    missing = [node_id for node_id in step['inputs'] if node_id not in results]",
     "    if missing:",
     "        raise ValueError('Unresolved input(s) for ' + step['id'] + ': ' + ', '.join(missing))",
-    "    frame, diagnostics = _apply_step(step['transformId'], [results[node_id] for node_id in step['inputs']], step['params'], TARGET_COLUMNS)",
+    "    if not step.get('enabled', True):",
+    "        frame, diagnostics = results[step['inputs'][0]], ['Step disabled; the first input passes through unchanged.']",
+    "    else:",
+    "        frame, diagnostics = _apply_step(step['transformId'], [results[node_id] for node_id in step['inputs']], step['params'], TARGET_COLUMNS)",
     "    frame = frame.astype(object).where(pd.notna(frame), None)",
     "    results[step['id']] = frame",
     "    payload[step['id']] = {'records': frame.to_dict(orient='records'), 'log': diagnostics}",

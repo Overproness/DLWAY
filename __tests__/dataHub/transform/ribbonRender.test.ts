@@ -17,8 +17,9 @@ const commands: RibbonCommandGroup[] = [
 describe("the ribbon, drawn", () => {
   const html = renderToStaticMarkup(createElement(TransformRibbon, { onAddStep: () => {}, commands }));
 
-  it("lists the tabs, the Analyze tab among them", () => {
-    for (const label of ["Home", "Transform", "Reshape", "Add column", "Analyze", "Time series", "Text &amp; map", "Data quality"]) expect(html).toContain(`>${label}`);
+  it("offers table-shaping tabs without ML or media analysis tabs", () => {
+    for (const label of ["Home", "Transform", "Reshape", "Add column", "Parse", "Statistics", "Data quality"]) expect(html).toContain(`>${label}`);
+    for (const label of ["Time series", "Text &amp; map", "Machine learning"]) expect(html).not.toContain(`>${label}`);
   });
 
   it("draws the rarely used tools of the open tab as small buttons beside the large ones", () => {

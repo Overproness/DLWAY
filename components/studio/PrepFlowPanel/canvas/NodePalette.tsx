@@ -1,95 +1,146 @@
 "use client";
 import { useMemo, useState } from "react";
-import { Search, X } from "lucide-react";
-import { ScrollArea } from "../../../ui/scroll-area";
-import { Input } from "../../../ui/input";
-import { getTransformsForSurface } from "../../../../lib/ml/preprocessing/surfaces";
-import { CATEGORY_COLORS } from "../categoryColors";
-import type { TransformCategory } from "../../../../lib/ml/preprocessing/types";
-
-// Same taxonomy AddStepMenu.tsx used — registry-driven, mirrors the backend Step.type
-// categories 1:1 (PLAN §3.2) rather than maintaining a second, hand-written list.
-const CATEGORY_ORDER: TransformCategory[] = [
-  "combine", "row", "structural", "cleaning", "aggregate", "derive", "code",
-  "encoding", "scaling", "text",
-  "datetime", "timeseries", "imbalance", "validation", "mlprep",
-  "featureEngineering", "imaging", "audio", "specialized",
-];
-
+import { Search, X, Plus, ArrowRight } from "lucide-react";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { getTransformsForSurface } from "@/lib/ml/preprocessing/surfaces";
+import {
+  presentationFor,
+  TASK_GROUPS,
+} from "@/lib/ml/preprocessing/nodePresentation";
+import { usePrepFlowStore } from "@/lib/ml/preprocessing/prepFlowStore";
 export const PALETTE_DRAG_MIME = "application/prepflow-node-template";
-
-/** Draggable node-template list, grouped by category — the replacement for the old "Add Step"
- *  menu (PLAN §1: no more click-to-insert-preconfigured-step). Dragging a template onto the
- *  canvas creates an unconfigured node with zero params; the user wires its input port(s) and
- *  fills in its config panel before it can run. */
-export function NodePalette() {
-  const transforms = getTransformsForSurface("prepflow");
+export function NodePalette({
+  onConfigure,
+}: {
+  onConfigure?: (id: string) => void;
+}) {
   const [query, setQuery] = useState("");
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return transforms;
-    return transforms.filter(
-      (t) => t.name.toLowerCase().includes(q) || t.description?.toLowerCase().includes(q) || t.category.toLowerCase().includes(q),
-    );
-  }, [transforms, query]);
-
-  const byCategory = CATEGORY_ORDER.reduce<Record<string, typeof transforms>>((acc, cat) => {
-    const group = filtered.filter((t) => t.category === cat);
-    if (group.length) acc[cat] = group;
-    return acc;
-  }, {});
-  const hasResults = Object.keys(byCategory).length > 0;
-
+  const [group, setGroup] = useState("");
+  const insertStep = usePrepFlowStore((s) => s.insertStep);
+  const afterId = usePrepFlowStore((s) => s.addingAfterId);
+  const setAddingAfter = usePrepFlowStore((s) => s.setAddingAfter);
+  const transforms = useMemo(
+    () =>
+      getTransformsForSurface("prepflow").map((transform) => ({
+        transform,
+        ui: presentationFor(transform),
+      })),
+    [],
+  );
+  const items = transforms.filter(
+    ({ transform, ui }) =>
+      (!group || ui.group === group) &&
+      `${ui.name} ${ui.purpose} ${ui.group} ${transform.name} ${transform.id} ${transform.description}`
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  );
+  const add = (id: string) => {
+    const created = insertStep(id, afterId ?? undefined);
+    if (created) {
+      setAddingAfter(null);
+      onConfigure?.(created);
+    }
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="relative shrink-0 p-2 pb-1">
-        <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search nodes…"
-          className="h-7 pl-7 pr-7 text-xs bg-studio-bg border-studio-border"
-        />
-        {query && (
-          <button
-            onClick={() => setQuery("")}
-            className="absolute right-4 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded hover:bg-muted"
-            title="Clear search"
-          >
-            <X className="h-3 w-3 text-muted-foreground" />
-          </button>
+      <div className="space-y-3 border-b border-studio-border p-3">
+        <div>
+          <h2 className="text-sm font-semibold">Choose a step</h2>
+          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+            Prepare model inputs, images, and audio. Click to add, or drag onto the flow.
+          </p>
+        </div>
+        {afterId && (
+          <div className="flex items-center gap-2 rounded-md bg-primary/10 p-2 text-[13px]">
+            <ArrowRight className="h-4 w-4 shrink-0" />
+            <span className="flex-1">
+              The next step will connect after your chosen node.
+            </span>
+            <button
+              type="button"
+              onClick={() => setAddingAfter(null)}
+              aria-label="Cancel adding a connected step"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         )}
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search nodes…"
+            aria-label="Search preprocessing steps"
+            className="h-10 w-full rounded-md border bg-studio-bg pl-9 pr-8 text-sm"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Clear search"
+              className="absolute right-2 top-3"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+        <select
+          aria-label="Filter steps by task"
+          value={group}
+          onChange={(e) => setGroup(e.target.value)}
+          className="h-9 w-full rounded-md border bg-studio-bg px-2 text-[13px]"
+        >
+          <option value="">All tasks · {transforms.length} steps</option>
+          {TASK_GROUPS.filter(g => transforms.some(item => item.ui.group === g)).map((g) => (
+            <option key={g}>{g}</option>
+          ))}
+        </select>
       </div>
-      <ScrollArea className="min-w-0 flex-1">
-        <div className="space-y-3 p-2 pt-1">
-          {!hasResults && (
-            <p className="px-1 py-4 text-center text-xs text-muted-foreground">
-              No nodes match &quot;{query}&quot;
+      <ScrollArea className="min-h-0 min-w-0 flex-1">
+        <div className="space-y-5 p-3">
+          {!items.length && (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              No steps match “{query}”. Try missing values, encoding, images,
+              audio, or scaling. Table editing is in Data Hub’s Transform.
             </p>
           )}
-          {Object.entries(byCategory).map(([category, items]) => (
-            <div key={category}>
-              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{category}</p>
-              <div className="space-y-1">
-                {items.map((t) => (
-                  <div
-                    key={t.id}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(PALETTE_DRAG_MIME, t.id);
-                      e.dataTransfer.effectAllowed = "move";
-                    }}
-                    title={t.description}
-                    className="flex cursor-grab items-center gap-1.5 rounded border border-studio-border px-2 py-1 text-xs hover:bg-muted active:cursor-grabbing"
-                  >
-                    <span className={`h-2 w-2 flex-shrink-0 rounded-full ${(CATEGORY_COLORS[t.category] ?? "bg-gray-100").split(" ")[0]}`} />
-                    <span className="truncate">{t.name}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
+          {TASK_GROUPS.map((g) => {
+            const entries = items.filter((item) => item.ui.group === g);
+            return entries.length ? (
+              <section key={g}>
+                <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">
+                  {g} <span className="font-normal">· {entries.length}</span>
+                </h3>
+                <div className="space-y-1">
+                  {entries.map(({ transform, ui }) => (
+                    <button
+                      type="button"
+                      key={transform.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(PALETTE_DRAG_MIME, transform.id);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onClick={() => add(transform.id)}
+                      title={`${transform.name}\n${ui.purpose}`}
+                      className="group flex w-full items-start gap-2 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-primary/[0.06] focus-visible:outline focus-visible:outline-primary"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-medium leading-snug">
+                          {ui.name}
+                        </span>
+                        <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-muted-foreground">
+                          {ui.purpose}
+                        </span>
+                      </div>
+                      <Plus className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null;
+          })}
         </div>
       </ScrollArea>
     </div>

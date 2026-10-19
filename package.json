@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "next dev",
     "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs && node scripts/postinstall-tesseract.mjs && node scripts/postinstall-tfjs.mjs",
-    "prebuild": "npm run check:bundle-discipline && npm run check:deploy-runtime",
+    "prebuild": "npm run check:search-catalog && npm run check:bundle-discipline && npm run check:deploy-runtime",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -16,6 +16,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "check:bundle-discipline": "node scripts/check-bundle-discipline.mjs",
+    "build:search-catalog": "node scripts/build-search-catalog.mjs",
+    "check:search-catalog": "node scripts/build-search-catalog.mjs --check",
     "build:deploy-runtime": "node scripts/build-deploy-runtime.mjs",
     "check:deploy-runtime": "node scripts/build-deploy-runtime.mjs --check"
   },

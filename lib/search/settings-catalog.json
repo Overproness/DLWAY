@@ -1,0 +1,530 @@
+[
+  {
+    "section": "appearance",
+    "title": "Appearance",
+    "description": "The Studio's light or dark mode, and the Explorer's colour theme and file icons.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "appearance",
+    "title": "Theme",
+    "anchor": "search-theme",
+    "description": ""
+  },
+  {
+    "section": "appearance",
+    "title": "Explorer",
+    "anchor": "search-explorer",
+    "description": "A colour theme for the code editor and the Explorer around it, and the icons its files and folders are shown with. The rest of the Studio keeps the theme above. The same choices are behind the palette button in the Explorer&apos;s header."
+  },
+  {
+    "section": "appearance",
+    "title": "Colour theme",
+    "anchor": "search-colour-theme",
+    "description": "A colour theme for the code editor and the Explorer around it, and the icons its files and folders are shown with. The rest of the Studio keeps the theme above. The same choices are behind the palette button in the Explorer&apos;s header."
+  },
+  {
+    "section": "appearance",
+    "title": "File icons",
+    "anchor": "search-file-icons",
+    "description": "A colour theme for the code editor and the Explorer around it, and the icons its files and folders are shown with. The rest of the Studio keeps the theme above. The same choices are behind the palette button in the Explorer&apos;s header."
+  },
+  {
+    "section": "editor",
+    "title": "Editor",
+    "description": "How the code editor looks, wraps, formats and completes.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "editor",
+    "title": "Editor",
+    "anchor": "search-editor",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Font Size",
+    "anchor": "search-font-size",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Font Family",
+    "anchor": "search-font-family",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Tab Size",
+    "anchor": "search-tab-size",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Word Wrap",
+    "anchor": "search-word-wrap",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Minimap",
+    "anchor": "search-minimap",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Line Numbers",
+    "anchor": "search-line-numbers",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Cursor Style",
+    "anchor": "search-cursor-style",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Line Highlight",
+    "anchor": "search-line-highlight",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Format on Paste",
+    "anchor": "search-format-on-paste",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Format on Save",
+    "anchor": "search-format-on-save",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "AI Assistant",
+    "anchor": "search-ai-assistant",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Auto-complete",
+    "anchor": "search-auto-complete",
+    "description": ""
+  },
+  {
+    "section": "editor",
+    "title": "Suggestion Delay",
+    "anchor": "search-suggestion-delay",
+    "description": ""
+  },
+  {
+    "section": "shortcuts",
+    "title": "Keyboard shortcuts",
+    "description": "Rebind any Studio shortcut, or put the defaults back.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "shortcuts",
+    "title": "Keyboard Shortcuts",
+    "anchor": "search-keyboard-shortcuts",
+    "description": ""
+  },
+  {
+    "section": "data",
+    "title": "Data and pipelines",
+    "description": "Automatic analysis in Data Hub, and how pipeline runs are kept and retried.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "data",
+    "title": "Data Analysis",
+    "anchor": "search-data-analysis",
+    "description": "Controls the automatic Overview shown in the Data Hub when you load a dataset. Which standard deviation a column&rsquo;s profile shows. Population divides by n (the rows are all the data; the default). Sample divides by n &minus; 1 (the rows stand for something larger), as Excel&rsquo;s STDEV.S and pandas do. It changes only the figure shown and exported; the outlier checks keep using the population figure."
+  },
+  {
+    "section": "data",
+    "title": "Pipelines",
+    "anchor": "search-pipelines",
+    "description": "Defaults for pipeline runs. They apply to this browser only; alerts for finished runs follow the Notifications settings above.  The starting choice for a schedule you add; each pipeline&rsquo;s own schedule can still be set differently. Schedules run only while DLWAY is open in a tab."
+  },
+  {
+    "section": "data",
+    "title": "- , default",
+    "anchor": "search-default",
+    "description": "Defaults for pipeline runs. They apply to this browser only; alerts for finished runs follow the Notifications settings above.  The starting choice for a schedule you add; each pipeline&rsquo;s own schedule can still be set differently. Schedules run only while DLWAY is open in a tab."
+  },
+  {
+    "section": "data",
+    "title": "New schedules, when a run was missed",
+    "anchor": "search-new-schedules-when-a-run-was-missed",
+    "description": "Defaults for pipeline runs. They apply to this browser only; alerts for finished runs follow the Notifications settings above.  The starting choice for a schedule you add; each pipeline&rsquo;s own schedule can still be set differently. Schedules run only while DLWAY is open in a tab."
+  },
+  {
+    "section": "notifications",
+    "title": "Notifications",
+    "description": "Alerts for jobs that finish while you are doing something else.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "notifications",
+    "title": "Notifications",
+    "anchor": "search-notifications",
+    "description": "Get told when imports, profiling and transforms finish. Jobs run in this tab, so alerts only fire while DLWAY is open. These settings apply to this browser only."
+  },
+  {
+    "section": "compute",
+    "title": "Compute",
+    "description": "Where Python runs: in this browser, or on a Jupyter kernel you attach.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "compute",
+    "title": "Compute Runtime",
+    "anchor": "search-compute-runtime",
+    "description": "Route Python from the editor, Copilot tools, and pipeline code steps to one Jupyter kernel. Browser execution remains the fallback when nothing is attached.  "
+  },
+  {
+    "section": "git",
+    "title": "Source control",
+    "description": "The identity, token and remote that Studio's git client uses.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "git",
+    "title": "Source Control",
+    "anchor": "search-source-control",
+    "description": ""
+  },
+  {
+    "section": "git",
+    "title": "Saved",
+    "anchor": "search-saved",
+    "description": ""
+  },
+  {
+    "section": "git",
+    "title": "Remote URL",
+    "anchor": "search-remote-url",
+    "description": ""
+  },
+  {
+    "section": "git",
+    "title": "GitHub Username",
+    "anchor": "search-github-username",
+    "description": ""
+  },
+  {
+    "section": "git",
+    "title": "Personal Access Token",
+    "anchor": "search-personal-access-token",
+    "description": ""
+  },
+  {
+    "section": "git",
+    "title": "Commit Author",
+    "anchor": "search-commit-author",
+    "description": ""
+  },
+  {
+    "section": "git",
+    "title": "Author Email",
+    "anchor": "search-author-email",
+    "description": ""
+  },
+  {
+    "section": "git",
+    "title": "Git CORS Proxy",
+    "anchor": "search-git-cors-proxy",
+    "description": ""
+  },
+  {
+    "section": "privacy",
+    "title": "Privacy",
+    "description": "What usage information DLWAY collects, and how to turn it off.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "privacy",
+    "title": "Usage analytics",
+    "anchor": "search-usage-analytics",
+    "description": "DLWAY records which parts of the app are opened, how long each is used, which buttons are clicked and which errors appear, so we can fix what trips people up. It never records your files, datasets, code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. The full list of what is recorded is in the ."
+  },
+  {
+    "section": "privacy",
+    "title": "Share anonymous usage information",
+    "anchor": "search-share-anonymous-usage-information",
+    "description": "DLWAY records which parts of the app are opened, how long each is used, which buttons are clicked and which errors appear, so we can fix what trips people up. It never records your files, datasets, code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. The full list of what is recorded is in the ."
+  },
+  {
+    "section": "copilot",
+    "title": "Provider and model",
+    "description": "Which model answers, and the key it is called with.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "copilot",
+    "title": "Copilot Provider",
+    "anchor": "search-copilot-provider",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Saved",
+    "anchor": "search-saved",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Provider",
+    "anchor": "search-provider",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Model",
+    "anchor": "search-model",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "API Key",
+    "anchor": "search-api-key",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Remember key on this device",
+    "anchor": "search-remember-key-on-this-device",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Research request cap",
+    "anchor": "search-research-request-cap",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Research token cap",
+    "anchor": "search-research-token-cap",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Base URL",
+    "anchor": "search-base-url",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Max Output Tokens",
+    "anchor": "search-max-output-tokens",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Temperature",
+    "anchor": "search-temperature",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Requests Per Minute",
+    "anchor": "search-requests-per-minute",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Daily Message Limit",
+    "anchor": "search-daily-message-limit",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Include active file context",
+    "anchor": "search-include-active-file-context",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Include chat history",
+    "anchor": "search-include-chat-history",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Custom System Prompt",
+    "anchor": "search-custom-system-prompt",
+    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+  },
+  {
+    "section": "copilot",
+    "title": "Turn AI off",
+    "anchor": "search-turn-ai-off",
+    "description": "Switch a kind of AI off for everything in this browser, or just for the project that is open. "
+  },
+  {
+    "section": "copilot",
+    "title": "On in this workspace",
+    "anchor": "search-on-in-this-workspace",
+    "description": "Switch a kind of AI off for everything in this browser, or just for the project that is open. "
+  },
+  {
+    "section": "copilot",
+    "title": "On in this project",
+    "anchor": "search-on-in-this-project",
+    "description": "Switch a kind of AI off for everything in this browser, or just for the project that is open. "
+  },
+  {
+    "section": "agent",
+    "title": "Agent mode",
+    "description": "How far the agent may act by itself, what it remembers, and the hooks around its tools.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "agent",
+    "title": "Agent Mode",
+    "anchor": "search-agent-mode",
+    "description": ""
+  },
+  {
+    "section": "agent",
+    "title": "Saved",
+    "anchor": "search-saved",
+    "description": ""
+  },
+  {
+    "section": "agent",
+    "title": "Enable agent mode (tool-use loop)",
+    "anchor": "search-enable-agent-mode-tool-use-loop",
+    "description": ""
+  },
+  {
+    "section": "agent",
+    "title": "Permission mode",
+    "anchor": "search-permission-mode",
+    "description": ""
+  },
+  {
+    "section": "agent",
+    "title": "Default model",
+    "anchor": "search-default-model",
+    "description": ""
+  },
+  {
+    "section": "agent",
+    "title": "Max iterations per turn",
+    "anchor": "search-max-iterations-per-turn",
+    "description": ""
+  },
+  {
+    "section": "agent",
+    "title": "Effort",
+    "anchor": "search-effort",
+    "description": ""
+  },
+  {
+    "section": "agent",
+    "title": "User memory (applied across every project)",
+    "anchor": "search-user-memory-applied-across-every-project",
+    "description": ""
+  },
+  {
+    "section": "agent",
+    "title": "Hooks",
+    "anchor": "search-hooks",
+    "description": "Built-in templates that run automatically around tool calls. For custom hooks, add a section to your project&apos;s DLWAY.md."
+  },
+  {
+    "section": "costs",
+    "title": "Spending limits",
+    "description": "What Copilot has cost so far, and where it should stop.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "costs",
+    "title": "Cost Controls",
+    "anchor": "search-cost-controls",
+    "description": "Today: turns, $ This month: $"
+  },
+  {
+    "section": "costs",
+    "title": "Daily budget (USD)",
+    "anchor": "search-daily-budget-usd",
+    "description": "Today: turns, $ This month: $"
+  },
+  {
+    "section": "costs",
+    "title": "Monthly budget (USD)",
+    "anchor": "search-monthly-budget-usd",
+    "description": "Today: turns, $ This month: $"
+  },
+  {
+    "section": "costs",
+    "title": "Warning threshold",
+    "anchor": "search-warning-threshold",
+    "description": "Today: turns, $ This month: $"
+  },
+  {
+    "section": "mcp",
+    "title": "MCP servers",
+    "description": "Extra tools the agent can reach over the Model Context Protocol.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "mcp",
+    "title": "MCP Servers",
+    "anchor": "search-mcp-servers",
+    "description": "Connect external tool servers over SSE. Auth tokens are stored only in this browser, never in project files. No servers configured.  "
+  },
+  {
+    "section": "profile",
+    "title": "Profile",
+    "description": "Who is signed in to DLWAY in this browser.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "profile",
+    "title": "Your usage",
+    "anchor": "search-your-usage",
+    "description": "Loading your account… You are not signed in Sign in to see your profile, plan and security settings.  There are no paid plans right now. That may change in the future; the pricing page will say so if it does."
+  },
+  {
+    "section": "security",
+    "title": "Security",
+    "description": "Two-factor sign-in and your password.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "connections",
+    "title": "Connected accounts",
+    "description": "Outside accounts linked to this one.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "connections",
+    "title": "Saved connections",
+    "anchor": "search-saved-connections",
+    "description": ""
+  },
+  {
+    "section": "connections",
+    "title": "Saved provider connections",
+    "anchor": "search-saved-provider-connections",
+    "description": ""
+  },
+  {
+    "section": "connections",
+    "title": "In use",
+    "anchor": "search-in-use",
+    "description": ""
+  },
+  {
+    "section": "connections",
+    "title": "· ·",
+    "anchor": "search-",
+    "description": ""
+  }
+]

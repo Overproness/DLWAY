@@ -11,6 +11,7 @@ import type { RecipeRef } from "../../../lib/ml/preprocessing/subRecipe";
  * its transform session state.
  */
 export interface SchemaContextValue {
+  explicitChoices?: boolean;
   inputSchema: DatasetSchema | null;
   inputSchemaRight: DatasetSchema | null;
   /** A few real rows of the input, one record per row, for showing what a formula gives. */
@@ -25,7 +26,10 @@ export interface SchemaContextValue {
   savedRecipes?: () => Promise<RecipeRef[]>;
 }
 
-const EMPTY_SCHEMA_CONTEXT: SchemaContextValue = { inputSchema: null, inputSchemaRight: null };
+const EMPTY_SCHEMA_CONTEXT: SchemaContextValue = {
+  inputSchema: null,
+  inputSchemaRight: null,
+};
 
 const SchemaContext = createContext<SchemaContextValue>(EMPTY_SCHEMA_CONTEXT);
 
@@ -36,7 +40,9 @@ export function SchemaProvider({
   value: SchemaContextValue;
   children: React.ReactNode;
 }) {
-  return <SchemaContext.Provider value={value}>{children}</SchemaContext.Provider>;
+  return (
+    <SchemaContext.Provider value={value}>{children}</SchemaContext.Provider>
+  );
 }
 
 export function useSchemaContext(): SchemaContextValue {
@@ -66,20 +72,30 @@ const EMPTY_COLUMNS: string[] = [];
  *  context value, which is why SchemaProvider callers must useMemo their `value`. */
 export function useSchemaColumnNames(): string[] {
   const { inputSchema } = useSchemaContext();
-  return useMemo(() => inputSchema?.columns.map((c) => c.name) ?? EMPTY_COLUMNS, [inputSchema]);
+  return useMemo(
+    () => inputSchema?.columns.map((c) => c.name) ?? EMPTY_COLUMNS,
+    [inputSchema],
+  );
 }
 
 /** Same as useSchemaColumnNames but for the second (right-side) input schema — only populated
  *  while a multi-input node/step (join/union) is being configured. */
 export function useSchemaRightColumnNames(): string[] {
   const { inputSchemaRight } = useSchemaContext();
-  return useMemo(() => inputSchemaRight?.columns.map((c) => c.name) ?? EMPTY_COLUMNS, [inputSchemaRight]);
+  return useMemo(
+    () => inputSchemaRight?.columns.map((c) => c.name) ?? EMPTY_COLUMNS,
+    [inputSchemaRight],
+  );
 }
 
 /** The input's columns with their types, for the formula editor's suggestions. */
 export function useSchemaColumnInfo(): { name: string; type: string }[] {
   const { inputSchema } = useSchemaContext();
-  return useMemo(() => inputSchema?.columns.map((c) => ({ name: c.name, type: c.type })) ?? [], [inputSchema]);
+  return useMemo(
+    () =>
+      inputSchema?.columns.map((c) => ({ name: c.name, type: c.type })) ?? [],
+    [inputSchema],
+  );
 }
 
 /** Rows to try a formula on: the real preview rows when the host supplies them, otherwise rows put
@@ -89,7 +105,14 @@ export function useSchemaSampleRows(): Record<string, unknown>[] {
   return useMemo(() => {
     if (previewRows && previewRows.length > 0) return previewRows;
     if (!inputSchema) return [];
-    const count = Math.min(3, Math.max(0, ...inputSchema.columns.map((c) => c.sampleValues.length)));
-    return Array.from({ length: count }, (_, i) => Object.fromEntries(inputSchema.columns.map((c) => [c.name, c.sampleValues[i] ?? null])));
+    const count = Math.min(
+      3,
+      Math.max(0, ...inputSchema.columns.map((c) => c.sampleValues.length)),
+    );
+    return Array.from({ length: count }, (_, i) =>
+      Object.fromEntries(
+        inputSchema.columns.map((c) => [c.name, c.sampleValues[i] ?? null]),
+      ),
+    );
   }, [inputSchema, previewRows]);
 }

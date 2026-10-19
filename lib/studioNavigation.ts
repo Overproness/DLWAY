@@ -3,6 +3,8 @@
 // first visit — so the request is kept here until that view reads it on mount, and an event covers
 // the already-mounted case. Same shape as the "open the job centre" request in lib/jobs/notify.ts.
 
+import { getActiveProjectId } from "@/lib/project-store";
+
 export const OPEN_VIEW_EVENT = "dlway:open-view";
 
 export interface OpenViewRequest {
@@ -14,6 +16,9 @@ export interface OpenViewRequest {
   target?: Record<string, string>;
   /** Anything else the view needs to act on the request (Pipelines: a step to add). Typed by whoever sends and reads it. */
   payload?: unknown;
+  /** Search requests are scoped so a lazy view cannot consume a previous project's destination. */
+  projectId?: string;
+  requestToken?: number;
 }
 
 let pending: OpenViewRequest | null = null;
@@ -25,6 +30,7 @@ export function requestOpenView(request: OpenViewRequest): void {
 
 /** The pending request for `view`, once; null when there is none or it is for another view. */
 export function consumeOpenViewRequest(view: string): OpenViewRequest | null {
+  if (pending?.projectId && pending.projectId !== getActiveProjectId()) pending = null;
   if (pending?.view !== view) return null;
   const request = pending;
   pending = null;
@@ -35,5 +41,6 @@ export function consumeOpenViewRequest(view: string): OpenViewRequest | null {
  *  be thrown away and made again (a view that loads lazily is), and taking the request then would lose
  *  it. The view clears it with `consumeOpenViewRequest` once it has mounted. */
 export function peekOpenViewRequest(view: string): OpenViewRequest | null {
+  if (pending?.projectId && pending.projectId !== getActiveProjectId()) pending = null;
   return pending?.view === view ? pending : null;
 }

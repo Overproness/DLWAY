@@ -180,10 +180,18 @@ export function SettingsView({
     let frame = 0;
     let flashTimer: ReturnType<typeof setTimeout> | undefined;
     const seek = () => {
-      const el = document.getElementById(anchorId);
+      if (document.querySelector("[data-studio-search]")) { if (++frames < 60) frame = requestAnimationFrame(seek); return; }
+      const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const el = document.getElementById(anchorId) ?? (anchorId.startsWith("search-")
+        ? Array.from(contentRef.current?.querySelectorAll<HTMLElement>("span, label, h3, h4, [aria-label]") ?? []).find(element => { const value = slug(element.getAttribute("aria-label") ?? element.textContent?.trim() ?? ""); return value === anchorId.slice(7) || element.tagName === "LABEL" && value.startsWith(`${anchorId.slice(7)}-`); })
+        : null);
       if (el && el.offsetParent !== null) {
         el.scrollIntoView({ block: "start", behavior: "smooth" });
         el.setAttribute("data-anchor-flash", "");
+        let row: HTMLElement | null = el;
+        let control: HTMLElement | null | undefined;
+        for (let depth = 0; row && depth < 5 && !control; depth++, row = row.parentElement) control = row.querySelector<HTMLElement>("input, button, [role='switch'], [role='slider'], [role='combobox']");
+        control?.focus({ preventScroll: true });
         flashTimer = setTimeout(() => el.removeAttribute("data-anchor-flash"), 1800);
         return;
       }

@@ -1,8 +1,11 @@
 "use client";
 import { Plus, X } from "lucide-react";
 import { Button } from "../../../ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../ui/select";
-import { useSchemaColumnNames, useSchemaRightColumnNames } from "./useSchemaColumns";
+import { ColumnSinglePicker } from "./ColumnSinglePicker";
+import {
+  useSchemaColumnNames,
+  useSchemaRightColumnNames,
+} from "./useSchemaColumns";
 
 export interface KeyPair {
   left: string;
@@ -28,19 +31,22 @@ export function KeyPairsField({ value, onChange }: KeyPairsFieldProps) {
     <div className="space-y-2">
       {pairs.map((pair, i) => (
         <div key={i} className="flex items-center gap-1.5">
-          <Select value={pair.left} onValueChange={(v) => update(i, { left: v })}>
-            <SelectTrigger className="h-8 text-xs flex-1"><SelectValue placeholder="Left column…" /></SelectTrigger>
-            <SelectContent>
-              {leftColumns.map(c => <SelectItem key={c} value={c} className="text-xs">{c}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <ColumnSinglePicker
+            value={pair.left}
+            onChange={(v) => update(i, { left: v })}
+            label={`Left key ${i + 1}`}
+            names={leftColumns}
+            className="flex-1"
+          />
           <span className="text-xs text-muted-foreground">=</span>
-          <Select value={pair.right} onValueChange={(v) => update(i, { right: v })}>
-            <SelectTrigger className="h-8 text-xs flex-1"><SelectValue placeholder="Right column…" /></SelectTrigger>
-            <SelectContent>
-              {rightColumns.map(c => <SelectItem key={c} value={c} className="text-xs">{c}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <ColumnSinglePicker
+            value={pair.right}
+            onChange={(v) => update(i, { right: v })}
+            label={`Right key ${i + 1}`}
+            names={rightColumns}
+            source="right"
+            className="flex-1"
+          />
           <Button
             type="button"
             variant="ghost"

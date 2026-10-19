@@ -67,6 +67,8 @@ import { startScheduler } from "@/lib/jobs/runner";
 import { registerJobHandler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
 import { OPEN_VIEW_EVENT, requestOpenView, type OpenViewRequest } from "@/lib/studioNavigation";
+import { getActiveProjectId } from "@/lib/project-store";
+const GlobalSearch = dynamic(() => import("./search/GlobalSearch").then(module => module.GlobalSearch), { ssr: false });
 import { REQUEST_RUNNER_EVENT } from "@/lib/studio/runConsole";
 import { OPEN_APPEARANCE_EVENT, type AppearanceTab } from "@/lib/studio/explorerAppearance";
 import { feedbackModuleForView } from "@/lib/feedback";
@@ -268,6 +270,14 @@ const DEFAULT_SHORTCUTS: EditorShortcut[] = [
     keysRaw: "meta+backtick",
     defaultKeys: `${cmdKey}+\``,
     defaultKeysRaw: "meta+backtick",
+  },
+  {
+    id: "search.global",
+    action: "Search Studio",
+    keys: `${cmdKey}+K`,
+    keysRaw: "meta+k",
+    defaultKeys: `${cmdKey}+K`,
+    defaultKeysRaw: "meta+k",
   },
   {
     id: "palette.open",
@@ -683,6 +693,7 @@ export function Studio() {
   // address is written with the History API here instead of being navigated to.
   const pathname = usePathname();
   const [activeView, setActiveViewState] = useState<StudioView>(() => parseStudioPath(pathname)?.view ?? "code");
+  const [visitedViews, setVisitedViews] = useState<Set<StudioView>>(() => new Set([activeView]));
   /** The open section of Settings; the last part of its address. */
   const [settingsSection, setSettingsSection] = useState<string | null>(() => {
     const at = parseStudioPath(pathname);
@@ -705,6 +716,7 @@ export function Studio() {
       const section = view === "settings" ? (options.section !== undefined ? options.section : settingsSectionRef.current) : null;
       activeViewRef.current = view;
       setActiveViewState(view);
+      setVisitedViews(previous => previous.has(view) ? previous : new Set(previous).add(view));
       if (view === "settings") {
         settingsSectionRef.current = section;
         setSettingsSection(section);
@@ -754,7 +766,8 @@ export function Studio() {
   // A view can ask for another one (a finished pipeline package opening Deployment).
   useEffect(() => {
     const onOpenView = (event: Event) => {
-      const { view, tab, target } = (event as CustomEvent<OpenViewRequest>).detail ?? {};
+      const { view, tab, target, projectId } = (event as CustomEvent<OpenViewRequest>).detail ?? {};
+      if (projectId && projectId !== getActiveProjectId()) return;
       if (!isStudioView(view)) return;
       // For Settings, `tab` names the section to land on and `target.anchor` the spot inside it.
       setActiveView(view, view === "settings" && tab ? { section: tab, hash: target?.anchor } : undefined);
@@ -769,12 +782,6 @@ export function Studio() {
   // Views mount lazily on first visit and then stay mounted (matching the
   // pre-existing "hidden via CSS for state persistence" behavior) — see the
   // dynamic() definitions above.
-  const [visitedViews, setVisitedViews] = useState<Set<StudioView>>(
-    () => new Set([activeView]),
-  );
-  useEffect(() => {
-    setVisitedViews((prev) => (prev.has(activeView) ? prev : new Set(prev).add(activeView)));
-  }, [activeView]);
   // The Code editor owns the only code runner, and it is what creates and opens projects. A view
   // that needs either before the editor was ever opened (Model Builder's Train, the Projects view)
   // asks for it here; it then mounts hidden, like any other visited view.
@@ -921,19 +928,19 @@ export function Studio() {
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [generatedCode, setGeneratedCode] = useState<{ code: string; filename: string } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  // Data Hub's own ⌘K palette (dataset search + quick actions) — a separate component from the
-  // editor CommandPalette above, but sharing the same single "palette.open" shortcut handler
-  // below rather than a second independent keydown listener, so the two never both try to open
-  // on the same keypress.
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  // Kept for explicit Data Hub quick actions; global and command shortcuts have one meaning everywhere.
   const [dataHubCommandPaletteOpen, setDataHubCommandPaletteOpen] = useState(false);
   const [editorSettings, setEditorSettings] = useState(DEFAULT_SETTINGS);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restore browser preferences after hydration
     setEditorSettings(loadPersisted(SETTINGS_KEY, DEFAULT_SETTINGS));
   }, []);
 
   const [shortcuts, setShortcuts] = useState(DEFAULT_SHORTCUTS);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restore customized shortcuts after hydration
     setShortcuts(loadPersistedShortcuts());
   }, []);
 
@@ -1191,6 +1198,7 @@ export function Studio() {
       // Always open command palette on F1
       if (e.key === "F1") {
         e.preventDefault();
+        e.stopPropagation();
         setCommandPaletteOpen(true);
         return;
       }
@@ -1206,13 +1214,12 @@ export function Studio() {
 
           switch (sc.id) {
             case "palette.open":
-              // One shortcut, two palettes — branch on the active view rather than a second
-              // independent keydown listener (which would double-open on the same keypress).
-              if (activeView === "data") {
-                setDataHubCommandPaletteOpen(true);
-              } else {
-                setCommandPaletteOpen(true);
-              }
+              e.stopPropagation();
+              setCommandPaletteOpen(true);
+              break;
+            case "search.global":
+              e.stopPropagation();
+              if (!e.isComposing) setGlobalSearchOpen(true);
               break;
             case "view.search":
               setActiveView("search");
@@ -1261,8 +1268,8 @@ export function Studio() {
       }
     };
 
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
   }, [shortcuts, matchShortcut, activeView, setActiveView]);
 
   // "git" (Source Control) is rendered inside CodeEditorView's own sidebar
@@ -1283,6 +1290,7 @@ export function Studio() {
 
   return (
     <div className="h-screen flex flex-col bg-studio-bg overflow-hidden">
+      {globalSearchOpen && <GlobalSearch open onOpenChange={setGlobalSearchOpen} />}
       {/* Command Palette */}
       <CommandPalette
         open={commandPaletteOpen}
@@ -1314,14 +1322,15 @@ export function Studio() {
         <div className="@container min-w-0 flex-1 max-w-xl mx-5">
           <button
             className="w-full h-10 overflow-hidden text-sm bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center px-3.5 gap-2.5"
-            onClick={() => setCommandPaletteOpen(true)}
+            onClick={() => setGlobalSearchOpen(true)}
+            aria-label="Search Studio"
           >
             <Search className="h-4 w-4 shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">
-              Search files and commands...
+              Find a feature…
             </span>
             <kbd className="hidden shrink-0 text-[9px] font-mono bg-muted px-1 py-0.5 rounded @[11rem]:inline">
-              {`${cmdKey}⇧P`}
+              {`${cmdKey}K`}
             </kbd>
           </button>
         </div>
