@@ -4,6 +4,8 @@ import type { DataFrame } from "../../../../../lib/ml/preprocessing/types";
  *  the node's local draft params (owned by NodeConfigPanel, committed on Apply) against the
  *  live-connected input DataFrame(s) and the panel's already-computed live preview. */
 export interface NodeFormProps {
+  explicitChoices?: boolean;
+  profiles?: import("@/lib/ml/preprocessing/nodeInspection").InputProfile[];
   draftParams: Record<string, unknown>;
   onChange: (params: Record<string, unknown>) => void;
   /** Connected input DataFrames in port order (index 0 = left/primary). */

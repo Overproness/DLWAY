@@ -128,10 +128,10 @@ export interface ParamsSchema {
 }
 
 // ── Transform surfaces ────────────────────────────────────────────────────────
-// Which palette(s) a transform appears in. Absent = ["prepflow"] (back-compat: every
-// existing transform object keeps compiling unchanged and stays PrepFlow-only by
-// default). The DataHub Transform window's actual allowlist lives in surfaces.ts
-// rather than being set per-transform-file — see DATA_HUB_TRANSFORMS there.
+// Tool ownership is resolved in surfaces.ts: Power Query-style table shaping
+// belongs to Data Hub's Transform; other preprocessing belongs to PrepFlow.
+// Explicit surfaces can assign a single home or hide a tool with []. This does
+// not affect execution of already saved steps on either surface.
 
 export type TransformSurface = "prepflow" | "dataHub";
 
@@ -184,9 +184,8 @@ export interface Transform<
    */
   readonly mainThreadOnly?: boolean;
   /**
-   * Palettes this transform appears in. Absent = ["prepflow"]. Escape hatch for
-   * transforms authored after surfaces.ts's DATA_HUB_TRANSFORMS allowlist was
-   * written — registry.ts's getTransformsForSurface() takes the union of both.
+   * Override the default ownership in surfaces.ts. [] hides a tool from palettes;
+   * ["dataHub"] or ["prepflow"] assigns its home. Tools never appear in both.
    */
   readonly surfaces?: readonly TransformSurface[];
 

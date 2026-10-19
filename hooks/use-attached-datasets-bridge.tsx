@@ -7,11 +7,59 @@ import { resolveDataSourceSample } from "@/lib/ml/preprocessing/datasetLoader";
 import { inferSchema } from "@/lib/ml/preprocessing/schemaInference";
 import { bridgeToDataFrame } from "@/lib/ml/preprocessing/dataframeBridge";
 
-// Module-level (not per-hook-instance) so every caller shares one resolved-set — SourceNode.tsx
-// used to call the whole hook itself just to reach `refresh`, which meant N source nodes on the
-// canvas ran N redundant copies of the resolution effect below, each re-fetching every attached
-// dataset. `refreshAttachedDataset` lets it call straight into the resolver instead.
-const resolvedIds = new Set<string>();
+// Cache reads by immutable source identity so settings and the source bridge share the same data.
+const sourceReads = new WeakMap<
+  import("@/lib/dataHub/types").DataSource,
+  Promise<
+    Extract<
+      import("@/lib/ml/preprocessing/graph/types").NodeResult,
+      { status: "ok" }
+    >
+  >
+>();
+
+/** Shared full-data read for attached sources and an explicitly chosen, unsaved settings input. */
+export function readPrepFlowSource(
+  source: import("@/lib/dataHub/types").DataSource,
+) {
+  const cached = sourceReads.get(source);
+  if (cached) return cached;
+  const read = (async () => {
+    const resolved = await resolveDataSourceSample(source);
+    if (!resolved) throw new Error("Could not load this dataset.");
+    const schema = inferSchema(
+      source.id,
+      source.name,
+      resolved.parsed.headers,
+      resolved.parsed.rows,
+      resolved.sourceKind,
+    );
+    const frame = bridgeToDataFrame(
+      resolved.parsed.headers,
+      resolved.parsed.rows,
+      schema,
+    );
+    const versionId = source.versionId;
+    const versionNumber = versionId
+      ? useDatasetStore.getState().versions[versionId]?.versionNumber
+      : undefined;
+    return {
+      status: "ok" as const,
+      df: frame,
+      log: [
+        `Loaded ${frame.rowCount.toLocaleString()} row(s) from “${source.name}”${versionNumber ? ` (v${versionNumber})` : ""}`,
+      ],
+      ...(versionId
+        ? { version: { id: versionId, number: versionNumber } }
+        : {}),
+    };
+  })();
+  sourceReads.set(source, read);
+  void read.catch(() => {
+    if (sourceReads.get(source) === read) sourceReads.delete(source);
+  });
+  return read;
+}
 
 async function resolveDataset(datasetId: string): Promise<void> {
   const { availableDatasets, setNodeResult } = usePrepFlowStore.getState();
@@ -19,26 +67,19 @@ async function resolveDataset(datasetId: string): Promise<void> {
   const source = availableDatasets.find((s) => s.id === datasetId);
   if (!source) return;
   try {
-    // Reads the full dataset (chunked + yielding for cursor-backed sources — see
-    // resolveDataSourceSample's doc comment) rather than an arbitrary small sample, so every
-    // PrepFlow step actually operates on the whole file, not a 5,000-row preview of it.
-    const resolved = await resolveDataSourceSample(source);
-    if (!resolved) {
-      setNodeResult(nodeId, { status: "error", error: "Could not load this dataset." });
-      return;
-    }
-    const schema = inferSchema(datasetId, source.name, resolved.parsed.headers, resolved.parsed.rows, resolved.sourceKind);
-    const frame = bridgeToDataFrame(resolved.parsed.headers, resolved.parsed.rows, schema);
-    const versionId = source.versionId;
-    const versionNumber = versionId ? useDatasetStore.getState().versions[versionId]?.versionNumber : undefined;
-    setNodeResult(nodeId, {
-      status: "ok",
-      df: frame,
-      log: [`Loaded ${frame.rowCount.toLocaleString()} row(s) from "${source.name}"${versionNumber ? ` (v${versionNumber})` : ""}`],
-      ...(versionId ? { version: { id: versionId, number: versionNumber } } : {}),
-    });
+    const result = await readPrepFlowSource(source);
+    const state = usePrepFlowStore.getState();
+    if (
+      state.attachedDatasetIds.includes(datasetId) &&
+      state.graph?.nodes.some((n) => n.id === nodeId) &&
+      !state.nodeResults[nodeId]
+    )
+      setNodeResult(nodeId, result);
   } catch (error) {
-    setNodeResult(nodeId, { status: "error", error: error instanceof Error ? error.message : String(error) });
+    setNodeResult(nodeId, {
+      status: "error",
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
@@ -46,8 +87,21 @@ async function resolveDataset(datasetId: string): Promise<void> {
  *  it's safe to call from any component (SourceNode's per-dataset "Refresh" button) without
  *  mounting a second copy of the resolution effect in useAttachedDatasetsBridge below. */
 export function refreshAttachedDataset(datasetId: string): void {
-  resolvedIds.delete(datasetId);
-  void resolveDataset(datasetId);
+  const state = usePrepFlowStore.getState();
+  const source = state.availableDatasets.find((s) => s.id === datasetId);
+  if (!source) return;
+  sourceReads.delete(source);
+  void readPrepFlowSource(source)
+    .then((result) => {
+      if (usePrepFlowStore.getState().attachedDatasetIds.includes(datasetId))
+        state.setNodeResult(`source-${datasetId}`, result);
+    })
+    .catch((error) =>
+      state.setNodeResult(`source-${datasetId}`, {
+        status: "error",
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
 }
 
 /** Resolves every dataset attached to the current workflow into a cached Source-node result
@@ -66,14 +120,16 @@ export function useAttachedDatasetsBridge() {
     async function resolveAll() {
       for (const datasetId of attachedDatasetIds) {
         if (cancelled) return;
-        if (resolvedIds.has(datasetId)) continue;
+        if (usePrepFlowStore.getState().nodeResults[`source-${datasetId}`])
+          continue;
         if (!availableDatasets.some((s) => s.id === datasetId)) continue;
-        resolvedIds.add(datasetId);
         await resolveDataset(datasetId);
       }
     }
 
     void resolveAll();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [attachedDatasetIds, availableDatasets]);
 }

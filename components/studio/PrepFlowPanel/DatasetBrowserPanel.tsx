@@ -1,5 +1,5 @@
 "use client";
-import { useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Database, FileText, Plus } from "lucide-react";
 import { ScrollArea } from "../../ui/scroll-area";
 import { Checkbox } from "../../ui/checkbox";
@@ -9,12 +9,14 @@ import type { DataSource } from "../../../lib/dataHub/types";
 import { NodePalette } from "./canvas/NodePalette";
 
 interface DatasetBrowserPanelProps {
+  onConfigure?: (id: string) => void;
   activeDataset: DataSource | null;
   onOpenDataHub?: () => void;
 }
 
 function rowCountLabel(source: DataSource): string {
-  const n = source.access === "inline" ? source.records.length : source.totalRows;
+  const n =
+    source.access === "inline" ? source.records.length : source.totalRows;
   return `${n.toLocaleString()} rows`;
 }
 
@@ -29,25 +31,58 @@ export const DATASET_DRAG_MIME = "application/prepflow-dataset-attach";
  *  any join/union by drawing a connection to it (this replaces the old datasetPicker mechanism
  *  the "one dataset green, other grey" report was about). Unchecking (or the Source node's own
  *  trash icon on canvas) detaches it. "Nodes" tab is the draggable transform-node palette (§3.2). */
-export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBrowserPanelProps) {
+export const DatasetBrowserPanel = memo(function DatasetBrowserPanel({
+  activeDataset,
+  onOpenDataHub,
+  onConfigure,
+}: DatasetBrowserPanelProps) {
+  const [tab, setTab] = useState("datasets");
+  const configure = useCallback(
+    (id: string) => {
+      setTab("nodes");
+      onConfigure?.(id);
+    },
+    [onConfigure],
+  );
+  const addingAfterId = usePrepFlowStore((s) => s.addingAfterId);
+  const setAddingAfter = usePrepFlowStore((s) => s.setAddingAfter);
   const availableDatasets = usePrepFlowStore((s) => s.availableDatasets);
   const attachedDatasetIds = usePrepFlowStore((s) => s.attachedDatasetIds);
   const attachDataset = usePrepFlowStore((s) => s.attachDataset);
   const detachDataset = usePrepFlowStore((s) => s.detachDataset);
 
-  const attachedSet = useMemo(() => new Set(attachedDatasetIds), [attachedDatasetIds]);
+  const attachedSet = useMemo(
+    () => new Set(attachedDatasetIds),
+    [attachedDatasetIds],
+  );
 
   return (
     <aside className="flex w-full h-full flex-col bg-studio-sidebar">
-      <Tabs defaultValue="datasets" className="flex min-h-0 flex-1 flex-col">
+      <Tabs
+        value={addingAfterId ? "nodes" : tab}
+        onValueChange={(value) => {
+          setTab(value);
+          if (value === "datasets") setAddingAfter(null);
+        }}
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <TabsList className="mx-2 mt-2 w-fit">
-          <TabsTrigger value="datasets" className="text-xs">Datasets</TabsTrigger>
-          <TabsTrigger value="nodes" className="text-xs">Nodes</TabsTrigger>
+          <TabsTrigger value="datasets" className="text-xs">
+            Datasets
+          </TabsTrigger>
+          <TabsTrigger value="nodes" className="text-xs">
+            Steps
+          </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="datasets" className="mt-0 flex min-h-0 flex-1 flex-col">
+        <TabsContent
+          value="datasets"
+          className="mt-0 flex min-h-0 flex-1 flex-col"
+        >
           <div className="flex items-center justify-between border-b border-studio-border px-3 py-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Attached</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Attached
+            </span>
             <button
               type="button"
               onClick={onOpenDataHub}
@@ -60,7 +95,9 @@ export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBro
           <ScrollArea className="min-h-0 flex-1">
             <div className="p-1.5">
               {availableDatasets.length === 0 && (
-                <p className="p-2 text-xs text-muted-foreground">No datasets loaded yet, use Data Hub to add some.</p>
+                <p className="p-2 text-xs text-muted-foreground">
+                  No datasets loaded yet, use Data Hub to add some.
+                </p>
               )}
               {availableDatasets.map((source) => {
                 const attached = attachedSet.has(source.id);
@@ -69,7 +106,10 @@ export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBro
                     key={source.id}
                     draggable
                     onDragStart={(e) => {
-                      e.dataTransfer.setData(DATASET_DRAG_MIME, JSON.stringify({ id: source.id, name: source.name }));
+                      e.dataTransfer.setData(
+                        DATASET_DRAG_MIME,
+                        JSON.stringify({ id: source.id, name: source.name }),
+                      );
                       e.dataTransfer.effectAllowed = "copy";
                     }}
                     title={`Drag onto the canvas, or check to attach "${source.name}"`}
@@ -88,11 +128,17 @@ export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBro
                       <FileText className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs" title={source.name}>{source.name}</p>
-                      <p className="text-[10px] text-muted-foreground">{rowCountLabel(source)}</p>
+                      <p className="truncate text-xs" title={source.name}>
+                        {source.name}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {rowCountLabel(source)}
+                      </p>
                     </div>
                     {source.id === activeDataset?.id && (
-                      <span className="flex-shrink-0 rounded-sm bg-primary/10 px-1 text-[9px] font-medium text-primary">active</span>
+                      <span className="flex-shrink-0 rounded-sm bg-primary/10 px-1 text-[9px] font-medium text-primary">
+                        active
+                      </span>
                     )}
                   </label>
                 );
@@ -101,10 +147,13 @@ export function DatasetBrowserPanel({ activeDataset, onOpenDataHub }: DatasetBro
           </ScrollArea>
         </TabsContent>
 
-        <TabsContent value="nodes" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <NodePalette />
+        <TabsContent
+          value="nodes"
+          className="mt-0 flex min-h-0 flex-1 flex-col"
+        >
+          <NodePalette onConfigure={configure} />
         </TabsContent>
       </Tabs>
     </aside>
   );
-}
+});

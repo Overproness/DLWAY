@@ -3046,118 +3046,120 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
         </div>
 
         {/* Dashboard page tabs — Tableau/Excel-style strip for multiple dashboards */}
-        <div className="flex-shrink-0 flex items-center gap-1 border-t border-studio-border bg-studio-panel px-2 py-1 overflow-x-auto">
-          {drillthroughContext && (
-            <button
-              className="flex items-center gap-1 rounded px-2 py-1 text-[11px] bg-accent/15 text-accent hover:bg-accent/25 transition-colors shrink-0"
-              onClick={goBackFromDrillthrough}
-              title={`Back to the page you drilled through from`}
-            >
-              ← Back
-            </button>
-          )}
-          {pages.map((page) => (
-            <div
-              key={page.id}
-              role="button"
-              tabIndex={0}
-              className={`group flex items-center gap-1 rounded px-2 py-1 text-[11px] cursor-pointer shrink-0 ${
-                page.id === activePageId
-                  ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:bg-muted/50"
-              }`}
-              onClick={() => switchPage(page.id)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  switchPage(page.id);
-                }
-              }}
-              onDoubleClick={() => {
-                setRenameValue(page.name);
-                setRenameTarget(page);
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setDrillthroughValue((page.drillthroughFields ?? []).join(", "));
-                setDrillthroughTarget(page);
-              }}
-              title="Double-click to rename · right-click to set as a drill-through target"
-            >
-              {!!page.drillthroughFields?.length && (
-                <span className="text-[9px] px-1 rounded bg-accent/20 text-accent" title={`Drill-through target: ${page.drillthroughFields.join(", ")}`}>
-                  ⤵
-                </span>
-              )}
-              <span className="max-w-[10rem] truncate">{page.name}</span>
+        <div className="min-w-0 flex-shrink-0 flex items-center gap-1 border-t border-studio-border bg-studio-panel px-2 py-1">
+          <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto overflow-y-hidden">
+            {drillthroughContext && (
               <button
-                className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
-                onClick={(e) => {
-                  e.stopPropagation();
+                className="flex items-center gap-1 rounded px-2 py-1 text-[11px] bg-accent/15 text-accent hover:bg-accent/25 transition-colors shrink-0"
+                onClick={goBackFromDrillthrough}
+                title={`Back to the page you drilled through from`}
+              >
+                ← Back
+              </button>
+            )}
+            {pages.map((page) => (
+              <div
+                key={page.id}
+                role="button"
+                tabIndex={0}
+                className={`group flex items-center gap-1 rounded px-2 py-1 text-[11px] cursor-pointer shrink-0 ${
+                  page.id === activePageId
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:bg-muted/50"
+                }`}
+                onClick={() => switchPage(page.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    switchPage(page.id);
+                  }
+                }}
+                onDoubleClick={() => {
                   setRenameValue(page.name);
                   setRenameTarget(page);
                 }}
-                title="Rename dashboard"
-              >
-                <Pencil className="h-3 w-3" />
-              </button>
-              <button
-                className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
-                onClick={(e) => {
-                  e.stopPropagation();
+                onContextMenu={(e) => {
+                  e.preventDefault();
                   setDrillthroughValue((page.drillthroughFields ?? []).join(", "));
                   setDrillthroughTarget(page);
                 }}
-                title="Configure drill-through target"
+                title="Double-click to rename · right-click to set as a drill-through target"
               >
-                <Link2 className="h-3 w-3" />
-              </button>
-              <button
-                className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  duplicatePage(page.id);
-                }}
-                title="Duplicate dashboard"
-              >
-                <Copy className="h-3 w-3" />
-              </button>
-              <button
-                className={`transition-opacity ${page.hidden ? "opacity-80" : "opacity-0 group-hover:opacity-60 hover:!opacity-100"}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPages((prev) => prev.map((p) => (p.id === page.id ? { ...p, hidden: p.hidden ? undefined : true } : p)));
-                }}
-                title={page.hidden ? "Hidden from PDF exports; click to include it" : "Leave this dashboard out of PDF exports"}
-                aria-pressed={!!page.hidden}
-              >
-                <Eye className={`h-3 w-3 ${page.hidden ? "line-through" : ""}`} />
-              </button>
-              <button
-                className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSplitValue("");
-                  setSplitTarget(page);
-                }}
-                title="Make a dashboard for each value of a field"
-              >
-                <Layers className="h-3 w-3" />
-              </button>
-              {pages.length > 1 && (
+                {!!page.drillthroughFields?.length && (
+                  <span className="text-[9px] px-1 rounded bg-accent/20 text-accent" title={`Drill-through target: ${page.drillthroughFields.join(", ")}`}>
+                    ⤵
+                  </span>
+                )}
+                <span className="max-w-[10rem] truncate">{page.name}</span>
                 <button
                   className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setDeletePageTarget(page);
+                    setRenameValue(page.name);
+                    setRenameTarget(page);
                   }}
-                  title="Delete dashboard"
+                  title="Rename dashboard"
                 >
-                  <X className="h-3 w-3" />
+                  <Pencil className="h-3 w-3" />
                 </button>
-              )}
-            </div>
-          ))}
+                <button
+                  className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDrillthroughValue((page.drillthroughFields ?? []).join(", "));
+                    setDrillthroughTarget(page);
+                  }}
+                  title="Configure drill-through target"
+                >
+                  <Link2 className="h-3 w-3" />
+                </button>
+                <button
+                  className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    duplicatePage(page.id);
+                  }}
+                  title="Duplicate dashboard"
+                >
+                  <Copy className="h-3 w-3" />
+                </button>
+                <button
+                  className={`transition-opacity ${page.hidden ? "opacity-80" : "opacity-0 group-hover:opacity-60 hover:!opacity-100"}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPages((prev) => prev.map((p) => (p.id === page.id ? { ...p, hidden: p.hidden ? undefined : true } : p)));
+                  }}
+                  title={page.hidden ? "Hidden from PDF exports; click to include it" : "Leave this dashboard out of PDF exports"}
+                  aria-pressed={!!page.hidden}
+                >
+                  <Eye className={`h-3 w-3 ${page.hidden ? "line-through" : ""}`} />
+                </button>
+                <button
+                  className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSplitValue("");
+                    setSplitTarget(page);
+                  }}
+                  title="Make a dashboard for each value of a field"
+                >
+                  <Layers className="h-3 w-3" />
+                </button>
+                {pages.length > 1 && (
+                  <button
+                    className="opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeletePageTarget(page);
+                    }}
+                    title="Delete dashboard"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
           <button
             className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/50 shrink-0"
             onClick={addPage}

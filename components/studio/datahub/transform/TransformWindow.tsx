@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@/lib/ml/preprocessing/transforms/index";
 import { PipelineRunner } from "@/lib/ml/preprocessing/pipeline";
 import { defaultParams, getTransform } from "@/lib/ml/preprocessing/registry";
+import { isTransformOnSurface } from "@/lib/ml/preprocessing/surfaces";
 import { stepTitle } from "@/lib/dataHub/transform/stepNames";
 import { dfToRecords, type CellValue, type DataFrame, type PreprocessingPipeline } from "@/lib/ml/preprocessing/types";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
@@ -198,7 +199,7 @@ export function TransformWindow({
     setParameterValue,
     loadTemplate,
     addStep,
-    addSteps,
+    addSteps: appendSteps,
     replaceSteps,
     removeStep,
     removeStepsFrom,
@@ -216,6 +217,15 @@ export function TransformWindow({
   } = useTransformSession({ recipeId, datasetId, baseVersionId, pipeline: initialPipeline }, previewBaseDf, baseTableSql, projectId, engine);
 
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
+  const [commandNote, setCommandNote] = useState<{ tone: "success" | "warn"; text: string } | null>(null);
+  const canAddTool = useCallback((transformId: string) => {
+    if (isTransformOnSurface(transformId, "dataHub")) return true;
+    setCommandNote({ tone: "warn", text: "This preprocessing tool belongs in PrepFlow. Transform is for table and column editing." });
+    return false;
+  }, []);
+  const addSteps = useCallback((specs: StepSpec[]) => {
+    if (specs.every(spec => canAddTool(spec.transformId))) appendSteps(specs);
+  }, [canAddTool, appendSteps]);
   // A tool opens as a draft: its settings are filled in against a live preview, and the step only stays if the person chooses "Add step".
   // Cancel removes it again, so nothing is left behind by clicking a tool to look at it.
   const [draftStepId, setDraftStepId] = useState<string | null>(null);
@@ -223,6 +233,7 @@ export function TransformWindow({
   const [insertAfter, setInsertAfter] = useState<number | null>(null);
   const addDraftStep = useCallback(
     (transformId: string, params: Record<string, unknown>) => {
+      if (!canAddTool(transformId)) return;
       const atIndex = insertAfter === null ? undefined : insertAfter + 1;
       const id = addStep(transformId, params, atIndex === undefined ? undefined : { atIndex });
       if (atIndex !== undefined) {
@@ -232,7 +243,7 @@ export function TransformWindow({
       setSelectedStepId(id);
       setDraftStepId(id);
     },
-    [addStep, insertAfter, setPreviewAtStep],
+    [addStep, insertAfter, setPreviewAtStep, canAddTool],
   );
   const [applyState, setApplyState] = useState<ApplyState>({ status: "idle" });
   const [templateState, setTemplateState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -256,6 +267,7 @@ export function TransformWindow({
         return;
       }
       if (edit.kind === "add") {
+        if (!canAddTool(edit.transformId)) return;
         const atIndex = insertAfter === null ? undefined : insertAfter + 1;
         setSelectedStepId(addStep(edit.transformId, edit.params, atIndex === undefined ? undefined : { atIndex }));
         if (atIndex !== undefined) {
@@ -268,7 +280,7 @@ export function TransformWindow({
       }
       setDraftStepId(null);
     },
-    [addStep, updateStepParams, removeStep, insertAfter, setPreviewAtStep],
+    [addStep, updateStepParams, removeStep, insertAfter, setPreviewAtStep, canAddTool],
   );
 
   // Panel sizes the person dragged to (the left and right rails, the step editor, the code panel), remembered in this browser; a panel without one sizes itself.
@@ -307,7 +319,6 @@ export function TransformWindow({
   }, [addToolStep]);
 
   // What a ribbon command that is not a tool has to say (Detect data types found nothing; it made a step).
-  const [commandNote, setCommandNote] = useState<{ tone: "success" | "warn"; text: string } | null>(null);
   const [examplesOpen, setExamplesOpen] = useState(false);
 
   // Steps picked from the ⌘K palette while this window is open.

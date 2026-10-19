@@ -3,7 +3,10 @@ import type { NodeResult, PrepFlowNode, PreprocessingGraph } from "./types";
 
 /** Kahn's algorithm. Throws on a cycle — shouldn't be reachable via the UI, since
  *  PrepFlowCanvas.tsx's onConnect rejects a connection that would create one. */
-export function topologicalSort(nodes: PrepFlowNode[], edges: Edge[]): PrepFlowNode[] {
+export function topologicalSort(
+  nodes: PrepFlowNode[],
+  edges: Edge[],
+): PrepFlowNode[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const inDegree = new Map(nodes.map((n) => [n.id, 0]));
   const adjacency = new Map<string, string[]>(nodes.map((n) => [n.id, []]));
@@ -14,7 +17,9 @@ export function topologicalSort(nodes: PrepFlowNode[], edges: Edge[]): PrepFlowN
     inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
   }
 
-  const queue = nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0).map((n) => n.id);
+  const queue = nodes
+    .filter((n) => (inDegree.get(n.id) ?? 0) === 0)
+    .map((n) => n.id);
   const order: PrepFlowNode[] = [];
   while (queue.length > 0) {
     const id = queue.shift()!;
@@ -56,7 +61,11 @@ export function getDescendantIds(edges: Edge[], nodeId: string): string[] {
 export function incomingEdgesOrdered(edges: Edge[], nodeId: string): Edge[] {
   return edges
     .filter((e) => e.target === nodeId)
-    .sort((a, b) => (a.targetHandle ?? "").localeCompare(b.targetHandle ?? ""));
+    .sort((a, b) =>
+      (a.targetHandle ?? "").localeCompare(b.targetHandle ?? "", undefined, {
+        numeric: true,
+      }),
+    );
 }
 
 /** Source node ids feeding `nodeId`, in port order — what the graph runner passes as
@@ -66,7 +75,11 @@ export function inputNodeIdsInOrder(edges: Edge[], nodeId: string): string[] {
 }
 
 /** The datasets whose Source nodes feed `nodeId`, directly or through other nodes, in port order: everything behind a node's first (left) input comes before anything behind its second. */
-export function sourceDatasetIdsFeeding(nodes: PrepFlowNode[], edges: Edge[], nodeId: string): string[] {
+export function sourceDatasetIdsFeeding(
+  nodes: PrepFlowNode[],
+  edges: Edge[],
+  nodeId: string,
+): string[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const found: string[] = [];
   const seen = new Set<string>([nodeId]);
@@ -76,7 +89,8 @@ export function sourceDatasetIdsFeeding(nodes: PrepFlowNode[], edges: Edge[], no
     const node = byId.get(id);
     if (node?.data.kind === "source") {
       const datasetId = (node.data as { datasetId?: unknown }).datasetId;
-      if (typeof datasetId === "string" && !found.includes(datasetId)) found.push(datasetId);
+      if (typeof datasetId === "string" && !found.includes(datasetId))
+        found.push(datasetId);
     }
     // Pushed last-first so the first port is the next one taken.
     for (const from of inputNodeIdsInOrder(edges, id).reverse()) {
@@ -89,7 +103,12 @@ export function sourceDatasetIdsFeeding(nodes: PrepFlowNode[], edges: Edge[], no
 }
 
 /** The names of the steps between a source and `nodeId`, upstream first, following each node's first input (a join or union follows its left side). */
-export function stepNamesLeadingTo(nodes: PrepFlowNode[], edges: Edge[], nodeId: string, nameOf: (node: PrepFlowNode) => string): string[] {
+export function stepNamesLeadingTo(
+  nodes: PrepFlowNode[],
+  edges: Edge[],
+  nodeId: string,
+  nameOf: (node: PrepFlowNode) => string,
+): string[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const names: string[] = [];
   const seen = new Set<string>();
@@ -112,7 +131,8 @@ export function resolveDisplayNodeId(
   selectedNodeId: string | null,
   nodeResults: Record<string, NodeResult>,
 ): string | null {
-  if (selectedNodeId && nodeResults[selectedNodeId]?.status === "ok") return selectedNodeId;
+  if (selectedNodeId && nodeResults[selectedNodeId]?.status === "ok")
+    return selectedNodeId;
   if (!graph) return null;
   try {
     const ordered = topologicalSort(graph.nodes, graph.edges);

@@ -1,112 +1,281 @@
 "use client";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Trash2, Settings2 } from "lucide-react";
-import { Switch } from "../../../ui/switch";
-import { usePrepFlowStore } from "../../../../lib/ml/preprocessing/prepFlowStore";
-import { getTransform } from "../../../../lib/ml/preprocessing/registry";
-import { CATEGORY_COLORS } from "../categoryColors";
-import type { StepNodeData } from "../../../../lib/ml/preprocessing/graph/types";
-
-const STATUS_STYLES: Record<StepNodeData["status"], string> = {
-  not_configured: "bg-destructive",
-  configured: "bg-warning",
-  executed: "bg-success",
-  error: "bg-destructive animate-pulse",
-};
-
-const STATUS_LABELS: Record<StepNodeData["status"], string> = {
-  not_configured: "Not configured",
-  configured: "Configured",
-  executed: "Executed",
-  error: "Error",
-};
-
-const UNION_MAX_PORTS = 6;
+import {
+  Check,
+  Copy,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Settings2,
+  Trash2,
+  AlertCircle,
+  Circle,
+  Loader2,
+} from "lucide-react";
+import { usePrepFlowStore } from "@/lib/ml/preprocessing/prepFlowStore";
+import { getTransform } from "@/lib/ml/preprocessing/registry";
+import {
+  presentationFor,
+  configurationSummary,
+} from "@/lib/ml/preprocessing/nodePresentation";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import type { StepNodeData } from "@/lib/ml/preprocessing/graph/types";
+import { useNodeActions } from "./NodeActionsContext";
 
 interface StepNodeProps extends NodeProps {
   data: StepNodeData;
 }
-
-export const StepNode = memo(function StepNode({ id, data, selected }: StepNodeProps) {
-  const removeNode = usePrepFlowStore((s) => s.removeNode);
-  const updateNodeData = usePrepFlowStore((s) => s.updateNodeData);
-  // Selects a derived primitive (count), not the edges array itself — this node only re-renders
-  // when ITS OWN connection count changes, not on every edge added/removed anywhere on the
-  // canvas (a raw `s.graph?.edges ?? []` selector both risks the classic Zustand
-  // getSnapshot-must-be-cached infinite loop on the `?? []` fallback and re-renders every node
-  // on every graph edit).
-  const connectedCount = usePrepFlowStore((s) => s.graph?.edges.filter((e) => e.target === id).length ?? 0);
-  // Primitive string, not an array — safe inside a Zustand selector (see connectedCount above)
-  // and lets each input Handle show a clear "connected" state instead of looking identical to an
-  // unconnected one, which was making successful connections easy to mistake for failed ones.
-  const connectedHandleIds = usePrepFlowStore(
-    (s) => s.graph?.edges.filter((e) => e.target === id).map((e) => e.targetHandle ?? "").join("|") ?? "",
+export const StepNode = memo(function StepNode({
+  id,
+  data,
+  selected,
+}: StepNodeProps) {
+  const { openSettings } = useNodeActions();
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState("");
+  const running = usePrepFlowStore(
+    (s) => s.runStatus === "running" && s.runningNodeId === id,
   );
+  const result = usePrepFlowStore((s) => s.nodeResults[id]);
+  const connected = usePrepFlowStore(
+    (s) =>
+      s.graph?.edges
+        .filter((e) => e.target === id)
+        .map((e) => e.targetHandle ?? "")
+        .join("|") ?? "",
+  );
+  const update = usePrepFlowStore((s) => s.updateNodeData);
+  const remove = usePrepFlowStore((s) => s.removeNode);
+  const setAfter = usePrepFlowStore((s) => s.setAddingAfter);
   const transform = getTransform(data.transformId);
   if (!transform) return null;
-
-  const colorClass = CATEGORY_COLORS[transform.category] ?? "bg-gray-100 text-gray-800";
-
-  // Input ports: 1 for ordinary transforms; join gets fixed "left"/"right" ports; other
-  // multiInput transforms (union) get as many ports as are connected + one free slot, capped —
-  // React Flow needs ports declared up front, so truly unlimited fan-in isn't supported here.
-  const inputHandles: { id: string; label?: string; top: string }[] = transform.multiInput
+  const ui = presentationFor(transform);
+  const count = connected ? connected.split("|").length : 0;
+  const handles = transform.multiInput
     ? data.transformId === "join"
-      ? [{ id: "left", label: "L", top: "35%" }, { id: "right", label: "R", top: "65%" }]
-      : Array.from({ length: Math.min(connectedCount + 1, UNION_MAX_PORTS) }, (_, i) => ({
+      ? [
+          { id: "left", label: "Left" },
+          { id: "right", label: "Right" },
+        ]
+      : Array.from({ length: count + 1 }, (_, i) => ({
           id: String(i),
-          top: `${((i + 1) / (Math.min(connectedCount + 1, UNION_MAX_PORTS) + 1)) * 100}%`,
+          label: `Input ${i + 1}`,
         }))
-    : [{ id: "input", top: "50%" }];
-
+    : [{ id: "input", label: "Input" }];
+  const status = !data.enabled
+    ? "Disabled · first input passes through"
+    : running
+      ? "Running"
+      : data.status === "error" || result?.status === "error"
+        ? "Needs attention"
+        : result?.status === "ok"
+          ? "Result available"
+          : data.status === "not_configured"
+            ? "Needs settings"
+            : "Needs rerun";
+  const icon = running ? (
+    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+  ) : status === "Result available" ? (
+    <Check className="h-3.5 w-3.5 text-success" />
+  ) : status === "Needs attention" ? (
+    <AlertCircle className="h-3.5 w-3.5 text-destructive" />
+  ) : (
+    <Circle className="h-3 w-3 text-muted-foreground" />
+  );
+  const duplicate = () => {
+    const state = usePrepFlowStore.getState();
+    const node = state.graph?.nodes.find((n) => n.id === id);
+    if (!node) return;
+    state.pasteNodes(
+      [
+        {
+          ...node,
+          id: `step-${crypto.randomUUID()}`,
+          position: { x: node.position.x + 40, y: node.position.y + 160 },
+          data: {
+            ...structuredClone(data),
+            label: `${data.label ?? ui.name} copy`,
+            status: Object.keys(data.params).length
+              ? "configured"
+              : "not_configured",
+            errorMessage: undefined,
+          },
+          selected: false,
+        },
+      ],
+      [],
+    );
+  };
   return (
-    <div
-      className={`group w-[190px] rounded-lg border-2 bg-studio-panel shadow-sm ${selected ? "border-primary" : "border-studio-border"} ${!data.enabled ? "opacity-50" : ""}`}
-    >
-      {inputHandles.map((h) => {
-        const isConnected = connectedHandleIds.split("|").includes(h.id);
-        return (
+    <>
+      <div
+        className={`w-[242px] rounded-xl border bg-studio-panel shadow-sm ${selected ? "border-primary ring-2 ring-primary/15" : "border-studio-border"} ${!data.enabled ? "opacity-60" : ""}`}
+      >
+        {handles.map((handle, i) => (
           <Handle
-            key={h.id}
+            key={handle.id}
+            id={handle.id}
             type="target"
             position={Position.Left}
-            id={h.id}
-            style={{ top: h.top, width: 12, height: 12, borderWidth: 2 }}
-            className={isConnected ? "!border-success !bg-success" : "!border-slate-400 !bg-slate-200 dark:!bg-slate-600"}
+            title={handle.label}
+            style={{
+              top: `${((i + 1) / (handles.length + 1)) * 100}%`,
+              width: 12,
+              height: 12,
+              borderWidth: 2,
+            }}
+            className={
+              connected.split("|").includes(handle.id)
+                ? "!border-success !bg-success"
+                : "!border-muted-foreground !bg-studio-panel"
+            }
           >
-            {h.label && <span className="pointer-events-none absolute -left-3 -top-1.5 text-[8px] text-muted-foreground">{h.label}</span>}
+            <span className="pointer-events-none absolute right-4 top-[-3px] whitespace-nowrap rounded bg-studio-bg px-1 text-[9px] text-muted-foreground">
+              {transform.multiInput ? handle.label : ""}
+            </span>
           </Handle>
-        );
-      })}
-
-      <div className="flex items-center gap-1.5 border-b border-studio-border px-2 py-1.5">
-        <span className={`h-2 w-2 flex-shrink-0 rounded-full ${STATUS_STYLES[data.status]}`} title={data.errorMessage ?? STATUS_LABELS[data.status]} />
-        <span className="min-w-0 flex-1 truncate text-xs font-semibold" title={data.label ?? transform.name}>
-          {data.label ?? transform.name}
-        </span>
-        <div className="hidden flex-shrink-0 items-center gap-1 group-hover:flex">
-          <Switch checked={data.enabled} onCheckedChange={(v) => updateNodeData(id, { enabled: v })} className="scale-75" />
+        ))}
+        <div className="flex items-start gap-2 px-3 pb-2 pt-3">
+          <span className="mt-0.5 rounded-md bg-primary/10 p-1.5 text-primary">
+            <Settings2 className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="break-words text-[13px] font-semibold leading-snug">
+              {data.label ?? ui.name}
+            </p>
+            <p className="mt-1 text-[11px] text-muted-foreground">{ui.group}</p>
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Actions for ${data.label ?? ui.name}`}
+                className="nodrag rounded p-1 text-muted-foreground hover:bg-muted"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onSelect={() => openSettings(id)}>
+                <Settings2 className="mr-2 h-4 w-4" />
+                Settings
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setName(data.label ?? ui.name);
+                  setRenaming(true);
+                }}
+              >
+                <Pencil className="mr-2 h-4 w-4" />
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={duplicate}>
+                <Copy className="mr-2 h-4 w-4" />
+                Duplicate
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => update(id, { enabled: !data.enabled })}
+              >
+                {data.enabled ? "Disable step" : "Enable step"}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-destructive"
+                onSelect={() => remove(id)}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete step
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <p className="px-3 pb-3 text-xs leading-relaxed text-muted-foreground">
+          {configurationSummary(transform, data.params)}
+        </p>
+        <div className="flex items-center gap-1.5 border-t border-studio-border px-3 py-2 text-[11px]">
+          {icon}
+          <span className="flex-1">{status}</span>
+          {result?.status === "ok" && (
+            <span className="tabular-nums text-muted-foreground">
+              {result.df.rowCount.toLocaleString()} rows
+            </span>
+          )}
+        </div>
+        <div className="nodrag flex items-center border-t border-studio-border">
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); removeNode(id); }}
-            className="text-muted-foreground hover:text-destructive"
-            title="Delete node"
+            onClick={(e) => {
+              e.stopPropagation();
+              openSettings(id);
+            }}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-bl-xl px-2 py-2 text-xs text-primary hover:bg-primary/5"
           >
-            <Trash2 className="h-3 w-3" />
+            <Settings2 className="h-3.5 w-3.5" />
+            Settings
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAfter(id);
+            }}
+            title="Add step after this"
+            aria-label={`Add step after ${data.label ?? ui.name}`}
+            className="flex flex-1 items-center justify-center gap-1.5 border-l border-studio-border px-2 py-2 text-xs text-muted-foreground hover:bg-muted/40"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Next step
           </button>
         </div>
+        <Handle
+          id="output"
+          type="source"
+          position={Position.Right}
+          title="Output"
+          style={{ width: 12, height: 12, borderWidth: 2 }}
+          className="!border-primary !bg-primary"
+        />
       </div>
-      <div className="flex items-center gap-1 px-2 py-1.5">
-        <span className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${colorClass}`}>{transform.category}</span>
-        {data.status === "not_configured" && (
-          <span className="flex items-center gap-0.5 text-[9px] text-muted-foreground">
-            <Settings2 className="h-2.5 w-2.5" /> double-click to configure
-          </span>
-        )}
-      </div>
-
-      <Handle type="source" position={Position.Right} id="output" style={{ width: 12, height: 12, borderWidth: 2 }} className="!border-slate-400 !bg-slate-500" />
-    </div>
+      <Dialog open={renaming} onOpenChange={setRenaming}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Rename this step</DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (name.trim()) {
+                update(id, { label: name.trim() });
+                setRenaming(false);
+              }
+            }}
+            className="space-y-4"
+          >
+            <input
+              aria-label="Step name"
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+            />
+            <Button type="submit" disabled={!name.trim()}>
+              Save name
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 });

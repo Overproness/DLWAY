@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
+import { useSearchReveal } from "../../search/useSearchReveal";
 import { BarChart3, ChevronDown, ChevronUp, Eye, Minus, Pin, Plus, RefreshCw, ScanSearch, WandSparkles, Wrench, type LucideIcon } from "lucide-react";
 import { dataHubLabel, getDataHubRibbon } from "@/lib/ml/preprocessing/surfaces";
 import { defaultParams } from "@/lib/ml/preprocessing/registry";
@@ -125,6 +126,14 @@ export function TransformRibbon({ onAddStep, right, view, commands }: { onAddSte
   const [activeTab, setActiveTab] = useState(tabs[0]?.id ?? "home");
   const [collapsed, setCollapsed] = useState(false);
   const current = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
+  useSearchReveal("data", destination => {
+    if (destination.surface !== "transform") return false;
+    const tab = destination.section ? tabs.find(tab => tab.id === destination.section)
+      : tabs.find(tab => tab.groups.some(group => [...group.items, ...group.compactItems].some(tool => tool.id === destination.toolId)));
+    if (tab) setActiveTab(tab.id);
+    setCollapsed(false);
+    return true;
+  });
 
   return (
     <div className="shrink-0 border-b border-border/70 bg-foreground/[0.02]">

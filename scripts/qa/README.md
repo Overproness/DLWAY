@@ -43,3 +43,17 @@ The login is answered locally (no real credentials), and each check starts a new
 | `deployment-classical` | Deployment says a classical model is not listed, and why |
 
 A check that goes through the screen the way a person does is slower than a unit test, and fragile where the layout moves: when one fails, look at the screenshot first (`QA_OUT`), then at whether the page or the check is out of date.
+
+## PrepFlow settings redesign
+
+Run `node scripts/qa/prepflow-settings.mjs` with the same environment variables for the centered overlay, exact training statistics, explicit preview, stale results, draft cancellation, keyboard focus restoration, searchable column selection, and both theme/viewport checks.
+
+The `prepflow-save` check in `plan-section6.mjs` also verifies the redesigned controls, explicit Run flow action, and saving a version or new dataset.
+
+The settings and execution suites include a real generated-Python parity test. Set `DLWAY_PREPFLOW_PYTHON` to a Python executable with pandas and numpy installed to run it; without that variable the Python integration tests are skipped.
+
+`node scripts/qa/prepflow-canvas.mjs` checks initial centering, stable selection, removal of Grid view, explicit input selection, draft discard, and connection creation. It records profile startup and canvas frame timing; `PREPFLOW_BASELINE=1` runs only the comparable measurements.
+
+## Studio search
+
+`node scripts/qa/search.mjs` checks static feature/task matching, Transform and PrepFlow navigation, project-content exclusion, keyboard/IME behavior, settings focus, theme screenshots and mobile fit. It uses the same isolated browser harness and environment variables listed above.
