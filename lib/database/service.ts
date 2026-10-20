@@ -5,6 +5,7 @@ import type { IDatabaseConnection } from "@/lib/models";
 import { decryptDatabaseSecrets, encryptDatabaseSecrets } from "./crypto";
 import { evictPool } from "./pool";
 import { normalizeWritePolicy } from "./write/policy";
+import { assertInternalDatabase } from "@/lib/ai/server-network";
 import type { DatabaseConnectionConfig, DatabaseConnectionInput, DatabaseConnectionPublic, EncryptedSecretPayload, LoadedDatabaseConnection, SchemaSnapshot } from "./types";
 
 function sanitizeConfig(config: DatabaseConnectionConfig): DatabaseConnectionConfig {
@@ -107,10 +108,12 @@ export async function loadConnectionForUser(userId: string, connectionId: string
   await connectDB();
   const doc = (await DatabaseConnection.findOne({ userId, connectionId })) as IDatabaseConnection | null;
   if (!doc) return null;
+  const secrets = decryptDatabaseSecrets(doc.encryptedSecrets as EncryptedSecretPayload);
+  await assertInternalDatabase(userId, doc.engine, doc.config as DatabaseConnectionConfig, secrets.connectionString);
   return {
     ...publicConnection(doc),
     userId: doc.userId,
-    secrets: decryptDatabaseSecrets(doc.encryptedSecrets as EncryptedSecretPayload),
+    secrets,
   };
 }
 

@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readNetworkPolicyCookie } from "@/lib/ai/network-cookie";
+import { AI_NETWORK_COOKIE, industryConnectSources } from "@/lib/ai/network-policy";
+import { policyLayerSchema } from "@/lib/ai/policy";
 
 const PROTECTED = ["/studio"];
 const AUTH_ROUTES = ["/login", "/signup"];
@@ -105,6 +108,17 @@ const PREVIEW_FRAME_CSP = [
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  const allowedOrigins = (process.env.STUDIO_GATEWAY_ALLOWED_ORIGINS ?? "").split(",").map(value => value.trim()).filter(Boolean);
+  const origin = req.headers.get("origin");
+  if (pathname.startsWith("/api/") && allowedOrigins.length && origin) {
+    if (origin !== req.nextUrl.origin && !allowedOrigins.includes(origin)) return NextResponse.json({ error: "Origin is not approved for this internal gateway." }, { status: 403 });
+    const headers = { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS", "Access-Control-Allow-Headers": "Authorization,Content-Type,X-Studio-Project,X-Studio-Agent-Run", "Access-Control-Allow-Private-Network": "true", "Vary": "Origin" };
+    if (req.method === "OPTIONS") return new NextResponse(null, { status: 204, headers });
+    return NextResponse.next({ headers });
+  }
+  const installation = policyLayerSchema.parse(process.env.STUDIO_AI_POLICY ? JSON.parse(process.env.STUDIO_AI_POLICY) : {});
+  const networkPolicy = installation.mode !== "normal" ? installation : readNetworkPolicyCookie(req.cookies.get(AI_NETWORK_COOKIE)?.value);
+  const industry = networkPolicy && networkPolicy.mode !== "normal";
   const hasRefreshToken = req.cookies.has("dlway_refresh");
 
   if (AUTH_ROUTES.some((r) => pathname.startsWith(r))) {
@@ -121,18 +135,18 @@ export function proxy(req: NextRequest) {
 
   if (SANDBOX_WORKER_PATHS.includes(pathname)) {
     const response = NextResponse.next();
-    response.headers.set("Content-Security-Policy", SANDBOX_WORKER_CSP);
+    response.headers.set("Content-Security-Policy", industry ? `default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob: ${networkPolicy.networkOrigins.join(" ")}; connect-src ${industryConnectSources(networkPolicy, req.nextUrl.origin, true).join(" ")}; worker-src 'self' blob:; object-src 'none'` : SANDBOX_WORKER_CSP);
     return response;
   }
 
   if (PREVIEW_FRAME_PATHS.includes(pathname)) {
     const response = NextResponse.next();
-    response.headers.set("Content-Security-Policy", PREVIEW_FRAME_CSP);
+    response.headers.set("Content-Security-Policy", industry ? `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; connect-src ${industryConnectSources(networkPolicy, req.nextUrl.origin, true).join(" ")}; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; sandbox allow-scripts; frame-ancestors 'self'` : PREVIEW_FRAME_CSP);
     return response;
   }
 
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
-  const csp = buildAppCsp(nonce);
+  const csp = industry ? buildAppCsp(nonce).replace(/connect-src[^;]+/, `connect-src ${industryConnectSources(networkPolicy, req.nextUrl.origin).join(" ")}`).replace(/img-src[^;]+/, "img-src 'self' data: blob:").replace(/style-src[^;]+/, "style-src 'self' 'unsafe-inline'").replace(/font-src[^;]+/, "font-src 'self' data:").replace(/worker-src[^;]+/, "worker-src 'self' blob:") : buildAppCsp(nonce);
 
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-nonce", nonce);

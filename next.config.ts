@@ -20,7 +20,13 @@ const SECURITY_HEADERS = [
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
 ];
 
+// Keep local verification bounded when Studio shares a machine with the editor.
+// This only changes build-worker concurrency, never application runtime behavior.
+const buildCpus = process.env.STUDIO_BUILD_CPUS ? Number(process.env.STUDIO_BUILD_CPUS) : undefined;
+if (buildCpus !== undefined && (!Number.isInteger(buildCpus) || buildCpus < 1 || buildCpus > 32)) throw new Error("STUDIO_BUILD_CPUS must be an integer from 1 to 32.");
+
 const nextConfig: NextConfig = {
+  ...(buildCpus ? { experimental: { cpus: buildCpus } } : {}),
   // Source maps for the browser bundles, so an error in production points at the code that wrote it
   // and PageSpeed can read the large scripts. The site is open about how it works, so they are public.
   productionBrowserSourceMaps: true,

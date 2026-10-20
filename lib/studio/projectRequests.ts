@@ -11,7 +11,7 @@ import { useSyncExternalStore } from "react";
 
 export const PROJECT_REQUEST_EVENT = "studio:projectRequest";
 
-export type ProjectRequest = { kind: "new"; template: string; projectName: string } | { kind: "open"; projectId: string };
+export type ProjectRequest = { kind: "new"; template: string; projectName: string } | { kind: "open"; projectId: string; filePath?: string };
 
 /** A request nobody takes is dropped after this long, so the shell is not left waiting on it. */
 const UNHEARD_AFTER_MS = 30_000;

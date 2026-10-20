@@ -8,6 +8,7 @@
 // A worker separates the script from the page; it is NOT a security boundary — the script can still
 // make network requests and use as much CPU and memory as the browser allows.
 
+import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
 export type CodeRuntime = "javascript" | "python";
 
 export interface CodeWorkerLike {
@@ -135,7 +136,7 @@ async function runPythonOnAttachedKernel(input: CodeRunInput): Promise<CodeResul
 const WORKER_URL: Record<CodeRuntime, string> = { javascript: "/js-sandbox-worker.js", python: "/pyodide-worker.js" };
 
 function defaultWorker(runtime: CodeRuntime): CodeWorkerLike {
-  return new Worker(WORKER_URL[runtime]) as unknown as CodeWorkerLike;
+  return new Worker(runtimeWorkerUrl(WORKER_URL[runtime])) as unknown as CodeWorkerLike;
 }
 
 interface WorkerMessage {

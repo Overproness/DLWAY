@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAccessToken } from "@/app/api/auth/_lib";
+import { guardAiApiRequest } from "@/lib/ai/server-policy";
 
 export interface AuthenticatedApiUser {
   id: string;
@@ -15,7 +16,7 @@ export interface AuthenticatedApiUser {
 
 export type RequireUserResult =
   | { ok: true; user: AuthenticatedApiUser }
-  | { ok: false; response: NextResponse };
+  | { ok: false; response: Response };
 
 export async function requireUser(req: NextRequest): Promise<RequireUserResult> {
   const authHeader = req.headers.get("authorization");
@@ -37,6 +38,9 @@ export async function requireUser(req: NextRequest): Promise<RequireUserResult> 
       response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
   }
+
+  const denied = await guardAiApiRequest(req, decoded.sub);
+  if (denied) return { ok: false, response: denied };
 
   return {
     ok: true,

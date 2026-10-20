@@ -76,7 +76,7 @@ const stagedFor = (projectId: string, runId: string, nodeId: string): ProjectAss
 
 /** The step's result is recorded: what it registered is now a result. */
 export function confirmStepAssets(projectId: string, runId: string, nodeId: string): number {
-  const staged = stagedFor(projectId, runId, nodeId);
+  const staged = findStepOutputs(projectId, runId, nodeId).filter(asset => ["staged", "unconfirmed"].includes(String(asset.metadata?.commitState)));
   for (const a of staged) upsertAsset({ id: a.id, type: a.type, name: a.name, module: a.module, status: a.status, metadata: { ...a.metadata, commitState: "committed" satisfies CommitState } }, projectId);
   return staged.length;
 }

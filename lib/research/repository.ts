@@ -4,11 +4,13 @@ import { getActiveProjectId, getProjectLockState } from "@/lib/project-store";
 import { sessionSchema, documentSchema, specSchema, extractionRecordSchema, generationSchema, runSchema } from "./schemas";
 import { fingerprint, newId } from "./hash";
 import type { ContentHash } from "@/lib/dataHub/model/types";
+import { aiOffReason } from "@/lib/ai/switches";
 import type { ResearchSession, PaperDocument, ResearchSpec, ExtractionRecord, GenerationManifest, ResearchRun } from "./types";
 
 export const RESEARCH_CHANGED = "studio:researchChanged";
 export function notifyResearch(projectId: string): void { if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(RESEARCH_CHANGED, { detail: { projectId } })); }
 export function assertResearchOwner(projectId: string): void {
+  const disabled = aiOffReason("research", projectId); if (disabled) throw new Error(disabled);
   if (typeof window !== "undefined" && (getActiveProjectId() !== projectId || getProjectLockState() !== "leader")) throw new Error("LOCK_LOST: reopen this project and acquire its write lock.");
 }
 export async function createSession(projectId: string, title = "Untitled research"): Promise<ResearchSession> {

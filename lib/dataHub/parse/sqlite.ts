@@ -1,5 +1,6 @@
 import initSqlJs, { type Database, type SqlJsStatic } from "sql.js";
 import type { DataHubCell } from "../types";
+import { runtimeAssetUrl } from "@/lib/ai/runtime-assets";
 
 export interface ParsedTable {
   headers: string[];
@@ -20,7 +21,7 @@ export function resetSqlJsForTests(): void {
 
 function loadSqlJs(locateFile?: (file: string) => string): Promise<SqlJsStatic> {
   if (!sqlJsPromise) {
-    sqlJsPromise = initSqlJs(locateFile ? { locateFile } : { locateFile: (f) => SQLJS_CDN_BASE + f });
+    sqlJsPromise = initSqlJs(locateFile ? { locateFile } : { locateFile: (f) => runtimeAssetUrl(SQLJS_CDN_BASE + f) });
   }
   return sqlJsPromise;
 }

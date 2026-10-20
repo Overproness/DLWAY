@@ -14,6 +14,7 @@
 
 /** The worker couldn't load TensorFlow.js or pick a backend (it loads from a CDN). Nothing had run yet, so
  *  trying again is safe, and a dropped connection often mends itself — this is the one failure pipelines retry. */
+import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
 export class TfjsInitError extends Error {
   constructor(message = "TF.js worker failed to initialize.") {
     super(message);
@@ -93,7 +94,7 @@ export class TfjsClient {
   private readonly statusListeners = new Set<(status: TfjsClientStatus) => void>();
 
   constructor(opts?: { workerFactory?: () => TfjsWorkerLike }) {
-    this.workerFactory = opts?.workerFactory ?? (() => new Worker("/tfjs-worker.js") as unknown as TfjsWorkerLike);
+    this.workerFactory = opts?.workerFactory ?? (() => new Worker(runtimeWorkerUrl("/tfjs-worker.js")) as unknown as TfjsWorkerLike);
   }
 
   get status(): TfjsClientStatus {

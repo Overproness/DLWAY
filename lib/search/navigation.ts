@@ -9,6 +9,10 @@ let pending: SearchReveal | null = null;
 
 /** Reads the active project solely to guard navigation; it never reads or indexes its content. */
 export async function revealSearchDestination(destination: SearchDestination): Promise<boolean> {
+  if (destination.action === "studio-agent") {
+    window.dispatchEvent(new CustomEvent("studio:openAgent", { detail: {} }));
+    return true;
+  }
   const projectId = getActiveProjectId();
   if (!projectId && !["settings", "projects"].includes(destination.view)) {
     requestOpenView({ view: "projects" });

@@ -67,7 +67,8 @@ export async function loadHFPipeline(
   selection: HFModelSelection,
   onProgress?: (info: HFProgressInfo) => void,
 ): Promise<HFPipeline> {
-  const { pipeline } = await import("@huggingface/transformers");
+  const { pipeline, env } = await import("@huggingface/transformers");
+  (await import("@/lib/ai/runtime-assets")).configureInternalModels(env);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return pipeline(selection.task as any, selection.modelId, {
     progress_callback: onProgress,

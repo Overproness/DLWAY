@@ -31,7 +31,8 @@ async function flush(): Promise<void> {
     const toDelete: string[] = [];
     for (const id of ids) {
       const job = state.jobs[id];
-      if (job && PERSISTED_STATES.has(job.state)) toPut.push(job);
+      // Agent recovery needs terminal receipts even if the tab closes before its next step save.
+      if (job && (PERSISTED_STATES.has(job.state) || job.id.startsWith("studio-agent:"))) toPut.push(job);
       else toDelete.push(id);
     }
     if (toPut.length > 0) await bulkPut(db, "jobs", toPut);

@@ -1,6 +1,7 @@
 // What the agent route accepts: the checks on a request from the browser, kept apart from the route so they can be tested without a server.
 
 import type { CopilotProvider } from "./providerRoute";
+import { PROVIDER_IDS } from "@/lib/ai/providers/registry";
 
 const MODEL_ID_RE = /^claude-[a-zA-Z0-9.\-]+$/;
 export const MAX_MESSAGES_BYTES = 2 * 1024 * 1024;
@@ -24,13 +25,13 @@ export interface AgentProxyRequest {
   baseUrl?: string;
 }
 
-const PROVIDERS: CopilotProvider[] = ["anthropic", "anthropic-compatible", "openai-compatible"];
+const PROVIDERS: CopilotProvider[] = PROVIDER_IDS;
 
 export function validateAgentProxyRequest(body: unknown): { ok: true; value: AgentProxyRequest } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Invalid request body" };
   const b = body as Partial<AgentProxyRequest>;
   const provider: CopilotProvider = PROVIDERS.includes(b.provider as CopilotProvider) ? (b.provider as CopilotProvider) : "anthropic";
-  const custom = provider !== "anthropic";
+  const custom = provider === "anthropic-compatible" || provider === "openai-compatible";
 
   if (typeof b.apiKey !== "string" || !b.apiKey.trim()) {
     return { ok: false, error: "Missing API key" };

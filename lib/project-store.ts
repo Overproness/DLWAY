@@ -675,7 +675,7 @@ export function saveProject(project: StudioProject): StudioProject {
 }
 
 /** Research publication acknowledges one transaction spanning the manifest, assets and files. */
-export async function commitProjectBatch(projectId: string, expectedUpdatedAt: number, drafts: ProjectAssetDraft[], session?: SavedSession, generation?: unknown, active?: StudioProject['active']): Promise<StudioProject> {
+export async function commitProjectBatch(projectId: string, expectedUpdatedAt: number, drafts: ProjectAssetDraft[], session?: SavedSession, generation?: unknown, active?: StudioProject['active'], restore?: { replacements: ProjectAsset[]; removeIds: string[] }): Promise<StudioProject> {
   await flushPendingProjectWrites();
   const current = readManifest(projectId);
   if (!current || current.updatedAt !== expectedUpdatedAt || (canUseStorage() && (getActiveProjectId() !== projectId || getProjectLockState() !== "leader"))) throw new Error("FILE_CONFLICT: project changed or write ownership was lost.");
@@ -685,6 +685,14 @@ export async function commitProjectBatch(projectId: string, expectedUpdatedAt: n
     const assetId = draft.id ?? createAssetId(draft.type), old = next.assets[assetId];
     next.assets[assetId] = { ...old, ...draft, id: assetId, createdAt: old?.createdAt ?? Date.now(), updatedAt: Date.now(), version: (old?.version ?? 0) + 1, inputs: draft.inputs ?? old?.inputs ?? [], outputs: draft.outputs ?? old?.outputs ?? [], metadata: { ...old?.metadata, ...draft.metadata } };
   }
+  if (restore) {
+    for (const asset of restore.replacements) next.assets[asset.id] = { ...structuredClone(asset), updatedAt: Date.now(), version: (next.assets[asset.id]?.version ?? 0) + 1 };
+    for (const id of restore.removeIds) {
+      delete next.assets[id];
+      for (const [kind, activeId] of Object.entries(next.active)) if (activeId === id) delete next.active[kind as ActiveAssetKind];
+      for (const asset of Object.values(next.assets)) { asset.inputs = asset.inputs.filter(input => input !== id); asset.outputs = asset.outputs.filter(output => output !== id); }
+    }
+  }
   for (const asset of Object.values(next.assets)) for (const input of asset.inputs) if (next.assets[input]) next.assets[input].outputs = unique([...next.assets[input].outputs, asset.id]);
   const task = writeChain.then(async () => {
     const db = await openStudioDb(); const tx = db.transaction(["projects", "assets", "kv", "researchGenerations"], "readwrite"), done = idbTxDone(tx);
@@ -693,6 +701,7 @@ export async function commitProjectBatch(projectId: string, expectedUpdatedAt: n
       if (request.result && request.result.updatedAt !== expectedUpdatedAt) { tx.abort(); return; }
       tx.objectStore("projects").put(next);
       for (const asset of Object.values(next.assets)) tx.objectStore("assets").put({ ...asset, projectId });
+      for (const id of restore?.removeIds ?? []) tx.objectStore("assets").delete(id);
       if (session) tx.objectStore("kv").put({ key: `research:editor:${projectId}`, projectId, value: session });
       if (generation) tx.objectStore("researchGenerations").put(generation);
     };

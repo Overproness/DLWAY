@@ -9,10 +9,9 @@ import { getSession } from '@/lib/research/repository';
 import { BoundedSlots } from '@/lib/research/concurrency';
 import { RESEARCH_LIMITS } from '@/lib/research/limits';
 const slots = new BoundedSlots(RESEARCH_LIMITS.aiCalls);
-export async function authenticatedPost(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
-  const token = await useAccountStore.getState().getValidToken(); if (!token) throw new AIError("AUTH_REQUIRED", "Sign in to use the provider proxy. Your local draft is saved.", false, 401);
-  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body), signal });
-}
+import { authenticatedPost } from "./http-client";
+export { authenticatedPost } from "./http-client";
+
 interface Reservation { id: string; reservedTokens: number; requests: number; usage: AIUsage | null; provider: string; model: string; stage: string; at: number; }
 // A settled request is charged what the provider reported; an unsettled or unreported one keeps its reservation.
 const chargedTokens = (row: Reservation): number => row.usage?.inputTokens !== null && row.usage?.outputTokens !== null && row.usage ? row.usage.inputTokens! + row.usage.outputTokens! : row.reservedTokens;

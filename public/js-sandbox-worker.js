@@ -1,3 +1,11 @@
+// Runtime mirrors are configured by the worker URL, never by generated code.
+function studioRuntimeAsset(url) {
+  const base = typeof URL !== "undefined" && self.location?.href ? new URL(self.location.href).searchParams.get("assetBase") : null;
+  if (!base) return url;
+  if (!base.startsWith("/") && !base.startsWith("https://")) throw new Error("Invalid runtime asset mirror.");
+  const source = new URL(url);
+  return base.replace(/\/$/, "") + "/" + source.hostname + source.pathname + source.search;
+}
 /* JS Sandbox Web Worker — executes arbitrary JS/TS code off the main thread */
 
 let timeoutId = null;
@@ -105,7 +113,7 @@ self.onmessage = async (e) => {
           }
         } else {
           try {
-            ns = await import("https://cdn.jsdelivr.net/npm/" + spec + "/+esm");
+            ns = await import(studioRuntimeAsset("https://cdn.jsdelivr.net/npm/" + spec + "/+esm"));
           } catch (err) {
             throw new Error("Couldn't load the package '" + spec + "' from the CDN: " + err);
           }

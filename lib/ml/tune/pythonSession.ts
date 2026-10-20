@@ -30,7 +30,8 @@ export interface PythonSessionLike {
 /** A new session each time: a search owns its session and ends it. */
 export type PythonSessionFactory = () => PythonSessionLike;
 
-export const pyodideWorkerFactory: PythonWorkerFactory = () => new Worker("/pyodide-worker.js") as unknown as PythonWorkerLike;
+import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
+export const pyodideWorkerFactory: PythonWorkerFactory = () => new Worker(runtimeWorkerUrl("/pyodide-worker.js")) as unknown as PythonWorkerLike;
 
 export class PythonCancelled extends Error {
   constructor() {

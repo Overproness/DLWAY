@@ -154,6 +154,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
   const streamFlushRafRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
+      abortControllerRef.current?.abort();
       if (streamFlushRafRef.current !== null) cancelAnimationFrame(streamFlushRafRef.current);
     };
   }, []);

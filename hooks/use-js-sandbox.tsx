@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect } from "react";
+import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
 import type { DataHubCell } from "@/lib/dataHub/types";
 
 export type JSSandboxStatus = "loading" | "ready" | "running" | "error";
@@ -17,7 +18,7 @@ export function useJSSandbox() {
 
   const spawnWorker = useCallback(() => {
     try {
-      const worker = new Worker("/js-sandbox-worker.js");
+      const worker = new Worker(runtimeWorkerUrl("/js-sandbox-worker.js"));
       workerRef.current = worker;
 
       worker.onmessage = (e) => {
@@ -52,6 +53,7 @@ export function useJSSandbox() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Starting the external worker also reports a synchronous creation failure.
     spawnWorker();
     return () => {
       workerRef.current?.terminate();

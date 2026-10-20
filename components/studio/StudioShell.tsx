@@ -42,6 +42,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette } from "@/components/studio/editor/CommandPalette";
 import { ProjectLockOverlay } from "@/components/studio/ProjectLockOverlay";
 import { useAccountStore } from "@/lib/account-store";
+import { AiRuntime } from "./ai/AiRuntime";
+import { AiFeatureGate } from "./ai/AiFeatureGate";
+import { OPEN_STUDIO_AGENT, type OpenStudioAgentRequest } from "./ai/events";
+const StudioAgentPanel = dynamic(() => import("./ai/StudioAgentPanel").then(module => module.StudioAgentPanel), { ssr: false });
 import { setFormulaUser } from "@/lib/formula/library/misc";
 import { storeBlob } from "@/lib/dataHub/storage";
 import { warmEngineInBackground } from "@/lib/dataHub/engine";
@@ -929,6 +933,14 @@ export function Studio() {
   const [generatedCode, setGeneratedCode] = useState<{ code: string; filename: string } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [studioAgentOpen, setStudioAgentOpen] = useState(false);
+  const askAiButton = useRef<HTMLButtonElement>(null);
+  const [studioAgentRequest, setStudioAgentRequest] = useState<OpenStudioAgentRequest & { nonce: number }>();
+  useEffect(() => {
+    const open = (event: Event) => { setStudioAgentRequest({ ...((event as CustomEvent<OpenStudioAgentRequest>).detail ?? {}), nonce: Date.now() }); setStudioAgentOpen(true); };
+    window.addEventListener(OPEN_STUDIO_AGENT, open);
+    return () => window.removeEventListener(OPEN_STUDIO_AGENT, open);
+  }, []);
   // Kept for explicit Data Hub quick actions; global and command shortcuts have one meaning everywhere.
   const [dataHubCommandPaletteOpen, setDataHubCommandPaletteOpen] = useState(false);
   const [editorSettings, setEditorSettings] = useState(DEFAULT_SETTINGS);
@@ -1290,6 +1302,7 @@ export function Studio() {
 
   return (
     <div className="h-screen flex flex-col bg-studio-bg overflow-hidden">
+      <AiRuntime />
       {globalSearchOpen && <GlobalSearch open onOpenChange={setGlobalSearchOpen} />}
       {/* Command Palette */}
       <CommandPalette
@@ -1303,7 +1316,7 @@ export function Studio() {
       <ProjectLockOverlay />
 
       {/* Top Bar */}
-      <header className="min-h-16 bg-studio-panel border-b border-studio-border flex items-center justify-between px-4 shrink-0">
+      <header className="min-h-16 bg-studio-panel border-b border-studio-border flex items-center justify-between px-3 sm:px-4 shrink-0">
         <div className="flex min-w-0 shrink-0 items-center gap-3.5">
           <Link
             href="/"
@@ -1314,19 +1327,19 @@ export function Studio() {
           </Link>
           <Wordmark className="text-sm font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline whitespace-nowrap" />
           <ChevronLeft className="h-4 w-4 text-muted-foreground/40 hidden sm:inline" />
-          <span className="text-sm text-muted-foreground hidden sm:inline max-w-[180px] truncate">
+          <span className="text-sm text-muted-foreground hidden lg:inline max-w-[180px] truncate">
             {workspaceName}
           </span>
         </div>
 
-        <div className="@container min-w-0 flex-1 max-w-xl mx-5">
+        <div className="@container mx-2 w-10 min-w-0 flex-none sm:mx-5 sm:w-auto sm:flex-1 sm:max-w-xl">
           <button
-            className="w-full h-10 overflow-hidden text-sm bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center px-3.5 gap-2.5"
+            className="w-full h-10 overflow-hidden text-sm bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center justify-center px-0 sm:px-3.5 gap-2.5"
             onClick={() => setGlobalSearchOpen(true)}
             aria-label="Search Studio"
           >
             <Search className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-left">
+            <span className="hidden min-w-0 flex-1 truncate text-left sm:block">
               Find a feature…
             </span>
             <kbd className="hidden shrink-0 text-[9px] font-mono bg-muted px-1 py-0.5 rounded @[11rem]:inline">
@@ -1336,6 +1349,12 @@ export function Studio() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <Button ref={askAiButton} variant="outline" size="sm" aria-expanded={studioAgentOpen} aria-controls="studio-agent-panel" onClick={() => {
+            const project = getActiveProject();
+            const selected: Record<string, string | undefined> = { data: project?.active.datasetId, prepflow: project?.active.prepFlowId, model: project?.active.modelGraphId, dashboard: project?.active.visualReportId, finetune: project?.active.modelArtifactId, deploy: project?.active.deploymentId };
+            if (!studioAgentOpen && selected[activeView]) setStudioAgentRequest({ assetId: selected[activeView], nonce: Date.now() });
+            setStudioAgentOpen(previous => !previous);
+          }}><Sparkles className="mr-1.5 h-4 w-4" />Ask AI</Button>
           {/* <Badge
               variant="outline"
               className="text-xs h-6 border-primary/30 text-primary hidden sm:inline-flex"
@@ -1347,7 +1366,7 @@ export function Studio() {
               <TooltipTrigger asChild>
                 <button
                   onClick={() => setActiveView("data")}
-                  className="hidden sm:flex items-center gap-2 h-8 px-2.5 rounded-md border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors text-xs font-medium"
+                  className="hidden xl:flex items-center gap-2 h-8 px-2.5 rounded-md border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors text-xs font-medium"
                 >
                   <span className="h-2 w-2 rounded-full bg-success shrink-0 animate-pulse" />
                   <Database className="h-3.5 w-3.5 shrink-0" />
@@ -1369,13 +1388,14 @@ export function Studio() {
               </TooltipContent>
             </Tooltip>
           )}
-          <NotificationCenter />
-          <RemoteComputeButton />
+          <div className="hidden sm:block"><NotificationCenter /></div>
+          <div className="hidden md:block"><RemoteComputeButton /></div>
           <Button
             variant="ghost"
             size="icon"
             className="h-10 w-10"
             onClick={cycleTheme}
+            aria-label="Change theme"
             suppressHydrationWarning
           >
             {mounted && <ThemeIcon className="h-5 w-5" />}
@@ -1465,7 +1485,7 @@ export function Studio() {
         {/* View Content — each view lazy-mounts on first visit (dynamic
             import), then stays mounted and is hidden via CSS afterward so
             its state persists across tab switches. */}
-        <div className="flex-1 flex flex-col overflow-hidden relative">
+        <div id="studio-workspace" tabIndex={-1} aria-label="Studio workspace" className="flex-1 min-w-0 flex flex-col overflow-hidden relative outline-none">
           <div
             style={{ display: activeView === "projects" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
@@ -1550,7 +1570,7 @@ export function Studio() {
             {visitedViews.has("pipelines") && <PipelinesView projectId={activeProjectId} />}
           </div>
           <div style={{ display: activeView === "research" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
-            {visitedViews.has("research") && <ResearchView key={activeProjectId} projectId={activeProjectId} />}
+            {visitedViews.has("research") && <AiFeatureGate feature="research" projectId={activeProjectId}><ResearchView key={activeProjectId} projectId={activeProjectId} /></AiFeatureGate>}
           </div>
           <div
             style={{ display: activeView === "dashboard" ? "flex" : "none" }}
@@ -1600,6 +1620,7 @@ export function Studio() {
           <WriteApprovalDialog />
           <PublishSignInDialog />
         </div>
+        {studioAgentOpen && <StudioAgentPanel key={activeProjectId ?? "no-project"} projectId={activeProjectId} onClose={() => { setStudioAgentOpen(false); askAiButton.current?.focus(); }} request={studioAgentRequest} />}
       </div>
     </div>
   );

@@ -38,7 +38,8 @@ try {
   const sections = {
     appearance: ["ThemeCard", "ExplorerAppearanceCard"], editor: ["EditorSettingsCard", "AIAssistantQuickSettingsCard"],
     shortcuts: ["KeyboardShortcutsCard"], data: ["DataAnalysisCard", "PipelinesCard"], notifications: ["NotificationsCard"],
-    compute: ["RemoteComputeCard"], git: ["SourceControlSettingsCard"], privacy: ["PrivacyCard"], copilot: ["CopilotProviderCard", "AiSwitchesCard"],
+    compute: ["RemoteComputeCard"], git: ["SourceControlSettingsCard"], privacy: ["PrivacyCard"], copilot: ["CopilotProviderCard"],
+    ai: ["AiSwitchesCard"], "studio-agent": ["GlobalAgentCard"], "ai-industry": ["IndustryAiCard"],
     agent: ["AgentModeCard", "HooksCard"], costs: ["CostControlsCard"], mcp: ["McpServersCard"],
     profile: ["AccountSections"], security: [], connections: ["ProviderConnectionList"],
   };

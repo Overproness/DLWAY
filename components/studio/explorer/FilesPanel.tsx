@@ -11,6 +11,7 @@
 import { Fragment, memo, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronRight, Copy, FilePlus2, Files, FolderPlus, GitBranch, ListCollapse, MoreHorizontal, PanelLeftClose, Pencil, Search, SplitSquareHorizontal, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { askStudioAgent } from "@/components/studio/ai/events";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -152,6 +153,7 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
         ]
       : [
           { label: "Open", run: () => props.onOpen(item.name) },
+          { label: "Ask AI about this", run: () => askStudioAgent({ prompt: `Help me with the project file at ${JSON.stringify(item.name)}. Inspect it only if file context is permitted.` }) },
           { label: "Open to the side", icon: <SplitSquareHorizontal className="h-3.5 w-3.5" />, run: () => props.onOpenToSide(item.name) },
           { label: "Rename", icon: <Pencil className="h-3.5 w-3.5" />, shortcut: "F2", separatorBefore: true, run: () => startRename(item.name) },
           { label: "Delete…", icon: <Trash2 className="h-3.5 w-3.5" />, shortcut: "Del", danger: true, run: () => setPendingDelete({ path: item.name, kind: "file" }) },

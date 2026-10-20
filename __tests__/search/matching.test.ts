@@ -45,7 +45,8 @@ describe("Studio functionality search", () => {
     expect(featureDocuments.length).toBeGreaterThan(100);
     expect(new Set(featureDocuments.map(document => document.id)).size).toBe(featureDocuments.length);
     expect(featureDocuments.every(document => ["module", "tool", "setting"].includes(document.kind))).toBe(true);
-    for (const document of featureDocuments) expect(Object.keys(document.destination).every(key => ["view", "surface", "toolId", "section", "anchor"].includes(key))).toBe(true);
+    for (const document of featureDocuments) expect(Object.keys(document.destination).every(key => ["view", "surface", "toolId", "section", "anchor", "action"].includes(key))).toBe(true);
+    expect(searchFeatures("ask ai")[0].destination.action).toBe("studio-agent");
     expect(searchFeatures("private_customer_records_8675309.csv")).toEqual([]);
   });
   it("filters modules, tools and settings independently", () => {

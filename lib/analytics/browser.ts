@@ -5,6 +5,7 @@
 // complete list of what can ever be sent.
 
 import { toast } from "sonner";
+import { getAiPolicySnapshot, subscribeAiPolicy } from "@/lib/ai/policy-state";
 import { useAccountStore } from "@/lib/account-store";
 import { createAnalyticsClient, type AnalyticsClient } from "./client";
 import { describeClick, createRageDetector } from "./clicks";
@@ -13,6 +14,11 @@ import { createModuleTimer, type ModuleTimer } from "./moduleTimer";
 import { analyticsAllowedHere, browserAsksNotToTrack, getAnalyticsChoice, setAnalyticsChoice, subscribeAnalyticsChoice } from "./preference";
 
 const ENDPOINT = "/api/analytics";
+function policyAllowsAnalytics(): boolean {
+  const policy = getAiPolicySnapshot();
+  if (policy) return policy.mode === "normal";
+  return !window.location.pathname.startsWith("/studio");
+}
 
 function randomId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -59,7 +65,7 @@ function accessToken(): string | null {
 /** Asks the server whether to collect from this visitor, who may now be signed in to an excluded account. */
 export async function checkAnalytics(): Promise<void> {
   if (!client) return;
-  if (!analyticsAllowedHere(getAnalyticsChoice(), browserAsksNotToTrack())) {
+  if (!policyAllowsAnalytics() || !analyticsAllowedHere(getAnalyticsChoice(), browserAsksNotToTrack())) {
     client.setEnabled(false);
     return;
   }
@@ -67,9 +73,9 @@ export async function checkAnalytics(): Promise<void> {
     const token = accessToken();
     const res = await fetch(ENDPOINT, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
     const body = (await res.json()) as { enabled?: boolean };
-    client.setEnabled(res.ok && body.enabled === true);
+    client?.setEnabled(policyAllowsAnalytics() && res.ok && body.enabled === true);
   } catch {
-    client.setEnabled(false);
+    client?.setEnabled(false);
   }
 }
 
@@ -102,6 +108,7 @@ export function startAnalytics(): () => void {
     setTimer: (fn, ms) => window.setTimeout(fn, ms),
     clearTimer: (handle) => window.clearTimeout(handle as number),
     send: (batch, { beacon }) => {
+      if (!policyAllowsAnalytics()) return;
       const body = JSON.stringify(batch);
       if (beacon && typeof navigator.sendBeacon === "function") {
         navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" }));
@@ -117,6 +124,7 @@ export function startAnalytics(): () => void {
     },
   });
   client = instance;
+  if (!policyAllowsAnalytics()) instance.setEnabled(false);
   announced = false;
 
   const moduleTimer = createModuleTimer({
@@ -179,6 +187,7 @@ export function startAnalytics(): () => void {
   window.addEventListener("error", onError);
   window.addEventListener("unhandledrejection", onRejection);
   const unsubscribeChoice = subscribeAnalyticsChoice(() => void checkAnalytics());
+  const unsubscribePolicy = subscribeAiPolicy(() => { if (!policyAllowsAnalytics()) instance.setEnabled(false); else void checkAnalytics(); });
 
   stop = () => {
     document.removeEventListener("click", onClick, true);
@@ -190,6 +199,7 @@ export function startAnalytics(): () => void {
     window.removeEventListener("error", onError);
     window.removeEventListener("unhandledrejection", onRejection);
     unsubscribeChoice();
+    unsubscribePolicy();
     toastApi.error = originalToastError;
     moduleTimer.flush();
     instance.flush(true);

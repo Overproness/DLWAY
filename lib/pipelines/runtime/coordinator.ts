@@ -58,6 +58,8 @@ export interface StartRunInput {
   reuseResults?: boolean;
   /** Why this run started; recorded on the run. Manual when omitted. */
   triggerContext?: unknown;
+  /** Persist a parent orchestration receipt before this run or its child jobs are admitted. */
+  recordRun?: (runId: string) => Promise<void>;
 }
 
 export type StartRunResult = { ok: true; runId: string } | { ok: false; issues: ValidateIssue[] };
@@ -264,6 +266,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     outputCommitRefs: [],
   }));
 
+  await input.recordRun?.(runId);
   await createRun(run, nodeRuns);
   // Bounded history: a pipeline keeps its newest runs, so a schedule or many manual runs can't grow storage forever.
   void pruneRunHistory(input.projectId, { keepPerPipeline: pipelineSettings().runsKeptPerPipeline, definitionId: revision.definitionId }).catch(() => {});
@@ -632,6 +635,7 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
           executeResult = result;
         } else {
           const jobInput: PipelineStepJobInput = {
+            ...((run.triggerContext as { agentRunId?: string })?.agentRunId ? { agentRunId: (run.triggerContext as { agentRunId: string }).agentRunId } : {}),
             definitionId: run.definitionId,
             pipelineRunId: run.id,
             nodeId,
