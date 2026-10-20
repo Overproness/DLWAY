@@ -8,6 +8,7 @@ import { openStudioDb } from "@/lib/idb/schema";
 import type { Dataset, DatasetVersion } from "@/lib/dataHub/model/types";
 import type { PipelineDefinition, PipelineRun } from "@/lib/pipelines/types";
 import { deleteRuns } from "@/lib/pipelines/runs/store";
+import type { AgentRun } from "@/lib/ai/agent/types";
 
 const PROJECT_RANGE = (projectId: string) => IDBKeyRange.bound([projectId, ""], [projectId, "￿"]);
 
@@ -62,6 +63,15 @@ export async function deleteProjectRecords(projectId: string): Promise<ProjectRe
   await bulkDelete(db, "pipelineDefinitions", definitions.map((definition) => definition.id));
   removed.pipelines = definitions.length;
   removed.runs = runs.length;
+  const agentRuns = await getAllByIndex<AgentRun>(db, "agentRuns", "by_project", projectId);
+  await runTransaction(db, ["agentRuns", "agentSessions", "agentPlans", "agentApprovals", "agentSteps", "agentEvents"], tx => {
+    for (const run of agentRuns) {
+      tx.objectStore("agentRuns").delete(run.id); tx.objectStore("agentSessions").delete(run.sessionId); tx.objectStore("agentPlans").delete(run.id); tx.objectStore("agentApprovals").delete(run.id);
+      tx.objectStore("agentSteps").delete(IDBKeyRange.bound([run.id, ""], [run.id, "￿"]));
+      tx.objectStore("agentEvents").delete(IDBKeyRange.bound([run.id, 0], [run.id, Number.MAX_SAFE_INTEGER]));
+    }
+  });
+  removed.other += agentRuns.length;
 
   // Settings and caches kept by key: those that carry the project's id, or name it in their key.
   const kv = (await idbGetAll<{ key: string; projectId?: string }>(db, "kv")).filter((row) => typeof row.key === "string" && (row.projectId === projectId || row.key.includes(`:${projectId}:`) || row.key.endsWith(`:${projectId}`)));

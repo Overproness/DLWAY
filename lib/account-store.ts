@@ -12,6 +12,7 @@
 
 import { create } from "zustand";
 import { resolveProviderSettings, saveProviderFacade } from "./ai/settings";
+import { getAiPolicySnapshot } from "./ai/policy-state";
 import type { ProviderId } from "./ai/providers/registry";
 import {
   signIn as authSignIn,
@@ -218,6 +219,8 @@ export function getAISettings(): AISettings {
   // nested objects existed would carry an incomplete/absent value.
   settings.agentMode = { ...DEFAULT_AGENT_MODE_SETTINGS, ...settings.agentMode };
   settings.costTracking = { ...DEFAULT_COST_TRACKING_SETTINGS, ...settings.costTracking };
+  const policy = getAiPolicySnapshot();
+  if (policy && policy.mode !== "normal") { settings.apiKey = "gateway-managed"; settings.rememberKey = false; }
   return settings;
 }
 

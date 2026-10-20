@@ -185,7 +185,12 @@ describe("lib/pipelines/runtime/coordinator.ts, fixture DAG", () => {
     const env = await freshEnv();
     const { revision, stopScheduler } = await setupTwoNodeFixture(env, makeFakeEngine());
     try {
-      const started = await env.coordinator.startRun({ projectId: "proj-1", revisionId: revision.id });
+      const recordRun = vi.fn(async (runId: string) => {
+        expect(await env.runsStore.getRun(runId)).toBeUndefined();
+        expect(await env.runsStore.getNodeRuns(runId)).toEqual([]);
+      });
+      const started = await env.coordinator.startRun({ projectId: "proj-1", revisionId: revision.id, recordRun });
+      expect(recordRun).toHaveBeenCalledOnce();
       expect(started.ok).toBe(true);
       if (!started.ok) return;
 
@@ -199,6 +204,15 @@ describe("lib/pipelines/runtime/coordinator.ts, fixture DAG", () => {
     } finally {
       stopScheduler();
     }
+  });
+
+  it("does not admit work when its parent receipt cannot be saved", async () => {
+    const env = await freshEnv();
+    const { revision, stopScheduler } = await setupTwoNodeFixture(env, makeFakeEngine());
+    try {
+      await expect(env.coordinator.startRun({ projectId: "proj-1", revisionId: revision.id, recordRun: async () => { throw new Error("Receipt could not be saved"); } })).rejects.toThrow("Receipt could not be saved");
+      expect(await env.runsStore.queryRunsByProject("proj-1")).toEqual([]);
+    } finally { stopScheduler(); }
   });
 
   it("fails: a node's execution failure fails that node, blocks the downstream node, and fails the run", async () => {

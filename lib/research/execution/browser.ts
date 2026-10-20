@@ -8,7 +8,7 @@ import { RESEARCH_LIMITS } from '../limits';
 import type { GenerationManifest, ResearchSpec, ResearchRun } from '../types';
 import type { trainEvaluate } from './browserRuntime.mjs';
 
-export async function runBrowser(generation: GenerationManifest, spec: ResearchSpec, mode: 'smoke' | 'full', signal: AbortSignal, report: (observation: ResearchRun['history'][number]) => void, rows?: Record<string, unknown>[]): Promise<ResearchRun> {
+export async function runBrowser(generation: GenerationManifest, spec: ResearchSpec, mode: 'smoke' | 'full', signal: AbortSignal, report: (observation: ResearchRun['history'][number]) => void, rows?: Record<string, unknown>[], recordRun?: (id: string) => Promise<void>): Promise<ResearchRun> {
   assertResearchOwner(generation.projectId);
   if (generation.target !== 'tfjs' || generation.status !== 'committed') throw new Error('Publish a browser project before running.');
   const files = currentProjectFiles(generation.projectId);
@@ -22,6 +22,7 @@ export async function runBrowser(generation: GenerationManifest, spec: ResearchS
   if (mode === 'full' && (!rows?.length || JSON.stringify(rows).length > RESEARCH_LIMITS.artifactBytes)) throw new Error('Bind a full JSON dataset within the browser transfer limit.');
   const run: ResearchRun = runSchema.parse({ schemaVersion: 1, id: newId('run'), projectId: generation.projectId, sessionId: generation.sessionId, generationId: generation.id, experimentId: experiment.id, specHash: spec.hash, configHash: await fingerprint(doc.values), codeHash: await fingerprint(Object.fromEntries(Object.entries(files).filter(([p]) => p.endsWith('.mjs')))), dataHash: await fingerprint(mode === 'smoke' ? { source: 'synthetic-v1', seed: doc.values.seed, shape: doc.architecture.inputShape } : rows), config: doc.values, mode, runtime: 'TensorFlow.js 4.22 CPU worker', environment: { target: 'browser', backend: 'cpu' }, status: 'running', history: [], metrics: [], classes: [], confusion: [], predictions: [], artifacts: [], checks: [], diagnostic: null, startedAt: Date.now(), finishedAt: null });
   await saveRun(run);
+  await recordRun?.(run.id);
   const worker = new Worker(new URL('../workers/run.worker.ts', import.meta.url), { type: 'module' });
   try {
     const result = await new Promise<Awaited<ReturnType<typeof trainEvaluate>>>((resolve, reject) => {

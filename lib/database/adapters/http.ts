@@ -27,6 +27,7 @@ async function fetchJson(ctx: AdapterContext, url: string): Promise<unknown> {
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
     const res = await fetch(url, {
+      redirect: "error",
       headers: { Accept: "application/json", ...authHeaders(ctx) },
       signal: controller.signal,
     });

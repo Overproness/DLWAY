@@ -8,6 +8,12 @@ const mocks = vi.hoisted(() => ({ fetch: vi.fn(), auth: vi.fn(), limit: vi.fn(),
 vi.mock('@/lib/net/safe-fetch', () => ({ safeFetch: mocks.fetch }));
 vi.mock('@/lib/api-auth', () => ({ requireUser: mocks.auth }));
 vi.mock('@/lib/rate-limit', () => ({ rateLimit: mocks.limit }));
+vi.mock('@/lib/ai/server-policy', async original => {
+  const actual = await original<typeof import('@/lib/ai/server-policy')>();
+  const { effectivePolicy, policyLayerSchema, restrictionsSchema, agentControlsSchema } = await import('@/lib/ai/policy');
+  return { ...actual, getServerAiPolicy: async () => effectivePolicy(policyLayerSchema.parse({}), null, restrictionsSchema.parse({}), agentControlsSchema.parse({})) };
+});
+vi.mock('@/lib/ai/server-usage', () => ({ reserveAiUsage: async () => 'test-reservation', settleAiUsage: async () => {} }));
 const connection = (provider: AIConnection['provider']): AIConnection => ({ provider, baseUrl: '', model: 'test-model', apiKey: 'test-only-key', maxTokens: 512 });
 beforeEach(() => { vi.clearAllMocks(); mocks.auth.mockResolvedValue({ ok: true, user: { id: 'test' } }); mocks.limit.mockReturnValue(true); });
 it('accepts one complete fenced JSON document but rejects prose, truncation and multiple blocks', () => {

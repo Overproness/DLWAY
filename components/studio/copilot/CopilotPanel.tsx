@@ -3,11 +3,13 @@
 // Copilot, docked at the Explorer's right while it is open: a chat about the open file, or an agent
 // that reads, edits and runs the project's files with your approval.
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { getActiveProjectId, subscribeProject } from "@/lib/project-store";
+import { AiFeatureGate } from "../ai/AiFeatureGate";
 import { Sparkles, X } from "lucide-react";
 import type { OnMount } from "@monaco-editor/react";
 import { getAISettings } from "@/lib/account-store";
-import { speaksAnthropic } from "@/lib/copilot/providerRoute";
+import { supportsToolAgent } from "@/lib/copilot/providerRoute";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { Segmented } from "../datahub/ui/hub";
 import { ChatMode } from "./ChatMode";
@@ -28,7 +30,7 @@ interface CopilotPanelProps {
  *  only renders in the browser. */
 function initialMode(): { agentAvailable: boolean; mode: Mode } {
   const settings = getAISettings();
-  const agentAvailable = speaksAnthropic(settings.provider) && settings.agentMode.enabled;
+  const agentAvailable = supportsToolAgent(settings.provider) && settings.agentMode.enabled;
   let stored: Mode | null = null;
   try {
     stored = localStorage.getItem(MODE_KEY) as Mode | null;
@@ -39,6 +41,7 @@ function initialMode(): { agentAvailable: boolean; mode: Mode } {
 }
 
 export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: CopilotPanelProps) {
+  const projectId = useSyncExternalStore(subscribeProject, getActiveProjectId, () => null);
   const [initial] = useState(initialMode);
   const { agentAvailable } = initial;
   const [mode, setMode] = useState<Mode>(initial.mode);
@@ -79,9 +82,10 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
         )}
       </div>
 
+      <AiFeatureGate feature="copilot" projectId={projectId}>
       {!agentAvailable && (
         <div className="shrink-0 border-b border-border/60 px-3 py-2 text-[11.5px] leading-snug text-muted-foreground">
-          Agent mode, reading, editing and running files, needs an Anthropic-compatible provider.{" "}
+          Enable coding agent mode in global AI settings to read, edit and run project files.{" "}
           <button type="button" onClick={() => requestOpenView({ view: "settings", tab: "copilot" })} className="font-medium text-primary hover:underline">
             Set it in Settings
           </button>
@@ -90,8 +94,9 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
       )}
 
       <div className="min-h-0 flex-1">
-        {mode === "agent" && agentAvailable ? <AgentMode activeFile={activeFile} /> : <ChatMode editorRef={editorRef} activeFile={activeFile} fileContent={fileContent} />}
+        {mode === "agent" && agentAvailable ? <AgentMode key={projectId} activeFile={activeFile} /> : <ChatMode key={projectId} editorRef={editorRef} activeFile={activeFile} fileContent={fileContent} />}
       </div>
+      </AiFeatureGate>
     </aside>
   );
 }

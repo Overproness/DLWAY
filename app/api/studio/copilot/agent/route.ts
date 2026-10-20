@@ -5,6 +5,8 @@ import { requireUser } from "@/lib/api-auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
 import { validateAgentProxyRequest, type AgentProxyRequest } from "@/lib/copilot/agentProxyRequest";
+import { getServerAiPolicy, resolveInternalConnection } from "@/lib/ai/server-policy";
+import { structuredAgentEvents } from "@/lib/ai/providers/agent-turn";
 
 // Agent-mode route: a thin streaming proxy. The agent loop lives in the
 // browser (lib/copilot/agent-loop.ts) — this route just relays one raw
@@ -85,6 +87,15 @@ export async function POST(request: NextRequest) {
   }
   const body = parsed.value;
   const encoder = new TextEncoder();
+  try {
+    const policy = await getServerAiPolicy(auth.user.id);
+    const connection = resolveInternalConnection(policy, { provider: body.provider, baseUrl: body.baseUrl ?? "", apiKey: body.apiKey, model: body.model, maxTokens: Math.min(body.maxTokens, 32000) });
+    body.apiKey = connection.apiKey; body.baseUrl = connection.baseUrl;
+    if (!["anthropic", "anthropic-compatible", "openai-compatible"].includes(body.provider)) {
+      const result = await structuredAgentEvents(connection, body.system, body.messages, body.tools, request.signal, { userId: auth.user.id, surface: "copilot" });
+      return new Response(result.stream, { headers: SSE_HEADERS });
+    }
+  } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Provider policy or structured action request failed." }, { status: 502 }); }
 
   if (body.provider === "openai-compatible") {
     const validatedBaseUrl = await assertSafeExternalUrl(cleanBaseUrl(body.baseUrl!), {
@@ -100,7 +111,7 @@ export async function POST(request: NextRequest) {
   }
 
   let baseURL: string | undefined;
-  if (body.provider === "anthropic-compatible") {
+  if (body.provider === "anthropic-compatible" || (body.provider === "anthropic" && body.baseUrl)) {
     // The address is whatever the person typed, and this server will call it: the same guard as the OpenAI-compatible provider.
     const validatedBaseUrl = await assertSafeExternalUrl(cleanBaseUrl(body.baseUrl!), {
       allowedProtocols: ["https:", "http:"],
@@ -111,7 +122,7 @@ export async function POST(request: NextRequest) {
     }
     baseURL = cleanBaseUrl(body.baseUrl!);
   }
-  const client = new Anthropic({ apiKey: body.apiKey, ...(baseURL ? { baseURL } : {}) });
+  const client = new Anthropic({ apiKey: body.apiKey, fetch: (input, init) => fetch(input, { ...init, redirect: "error" }), ...(baseURL ? { baseURL } : {}) });
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -196,6 +207,7 @@ async function handleOpenAICompatible(request: NextRequest, body: AgentProxyRequ
 
       try {
         const upstream = await fetch(endpoint, {
+          redirect: "error",
           method: "POST",
           headers: { Authorization: `Bearer ${body.apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({

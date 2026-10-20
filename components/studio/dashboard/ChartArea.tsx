@@ -1,5 +1,6 @@
 // dashboard/ChartArea.tsx
 import { useMemo } from "react";
+import { runtimeAssetUrl } from "@/lib/ai/runtime-assets";
 import { BarChart3 } from "lucide-react";
 import { getGenerator } from "./chartGenerators";
 import type { VisualChartConfig, ChartDataRow } from "./chartGenerators/types";
@@ -243,7 +244,7 @@ ${needsLeaflet ? `<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/l
 })();
 </script>
 </body>
-</html>`;
+</html>`.replace(/https:\/\/cdn\.jsdelivr\.net\/[^\s"'`<>]+/g, url => runtimeAssetUrl(url));
 }
 export function ChartArea({
   data,
@@ -405,7 +406,7 @@ export function ChartArea({
       return valueFormat
         ? applyValueFormat(code, resolveValueFormat(valueFormat, data, measureKeys), { displayUnit: marks.displayUnit, numberFormat: marks.numberFormat })
         : code;
-    } catch (e: any) {
+    } catch (e) {
       // Mirrors the runtime error path below (a JS comment here would render
       // as a silent blank chart — the generator threw before producing any
       // code to run, so build real D3 code that shows the same visible error).

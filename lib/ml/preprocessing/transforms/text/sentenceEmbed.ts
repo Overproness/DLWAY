@@ -30,6 +30,7 @@ async function transformAsync(df: DataFrame, params: Params, state: State): Prom
   if (!hf) {
     return { df, diagnostics: ["sentence-embed: @huggingface/transformers not available in this context"] };
   }
+  (await import("@/lib/ai/runtime-assets")).configureInternalModels(hf.env);
 
   const pipe = await hf.pipeline("feature-extraction", state.modelId, { revision: "main" });
 

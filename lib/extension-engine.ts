@@ -17,6 +17,7 @@
 import { getExplorerAppearance, setExplorerAppearance } from "@/lib/studio/explorerAppearance";
 import { AUTO_THEME } from "@/lib/studio/explorerThemes";
 import { DEFAULT_ICON_PACK } from "@/lib/studio/fileIcons";
+import { runtimeAssetUrl } from "@/lib/ai/runtime-assets";
 
 const isBrowser = typeof window !== "undefined";
 
@@ -199,7 +200,7 @@ let prettierModules: { prettier: any; plugins: any[] } | null = null;
 
 async function loadPrettier() {
   if (prettierModules) return prettierModules;
-  const base = "https://unpkg.com/prettier@3.3.3";
+  const base = runtimeAssetUrl("https://unpkg.com/prettier@3.3.3");
   const [prettier, babel, estree, postcss, markdown, typescript] = await Promise.all([
     import(/* webpackIgnore: true */ `${base}/standalone.mjs`),
     import(/* webpackIgnore: true */ `${base}/plugins/babel.mjs`),

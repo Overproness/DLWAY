@@ -8,6 +8,15 @@
 // built for CLI/server clients today and won't out of the box.
 
 import type { MCPServerConfig as BaseMCPServerConfig, MCPToolRegistry } from "./types";
+import { getAiPolicySnapshot, trackAiRequest } from "@/lib/ai/policy-state";
+import { aiOffReason } from "@/lib/ai/switches";
+import { getActiveProjectId } from "@/lib/project-store";
+
+function mcpRestriction(): string | null {
+  const policy = getAiPolicySnapshot();
+  if (!policy) return "Load global AI settings before connecting MCP.";
+  return aiOffReason("copilot", getActiveProjectId()) ?? (policy.mode !== "normal" ? "MCP connections are unavailable under industry policy." : null);
+}
 
 export interface MCPServerConfig extends BaseMCPServerConfig {
   headers?: Record<string, string>;
@@ -132,6 +141,7 @@ interface Connection {
   pending: Map<number, PendingCall>;
   nextId: number;
   abortController: AbortController;
+  stopTracking(): void;
 }
 
 const connections = new Map<string, Connection>();
@@ -159,6 +169,8 @@ async function pumpSSE(conn: Connection, body: ReadableStream<Uint8Array>): Prom
     }
   } catch {
     // Stream ended/aborted — connection cleanup happens in disconnect()/caller.
+  } finally {
+    conn.abortController.abort();
   }
 }
 
@@ -173,7 +185,9 @@ function handleSSEEvent(conn: Connection, rawEvent: string): void {
   if (!data) return;
 
   if (eventName === "endpoint") {
-    conn.postEndpoint = new URL(data, conn.config.url).toString();
+    const destination = new URL(data, conn.config.url);
+    if (destination.origin !== new URL(conn.config.url).origin) { disconnectServer(conn.config.name); return; }
+    conn.postEndpoint = destination.toString();
     const waiters = conn.endpointWaiters.splice(0);
     waiters.forEach((w) => w());
     return;
@@ -193,38 +207,45 @@ function handleSSEEvent(conn: Connection, rawEvent: string): void {
 }
 
 function waitForEndpoint(conn: Connection): Promise<void> {
+  conn.abortController.signal.throwIfAborted();
   if (conn.postEndpoint) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Timed out waiting for the MCP server's endpoint event")), ENDPOINT_TIMEOUT_MS);
-    conn.endpointWaiters.push(() => {
+    const finish = (error?: Error) => {
       clearTimeout(timer);
-      resolve();
-    });
+      conn.abortController.signal.removeEventListener("abort", aborted);
+      conn.endpointWaiters = conn.endpointWaiters.filter(waiter => waiter !== ready);
+      if (error) reject(error); else resolve();
+    };
+    const ready = () => finish();
+    const aborted = () => finish(new Error("MCP connection stopped."));
+    const timer = setTimeout(() => finish(new Error("Timed out waiting for the MCP server's endpoint event")), ENDPOINT_TIMEOUT_MS);
+    conn.endpointWaiters.push(ready);
+    conn.abortController.signal.addEventListener("abort", aborted, { once: true });
   });
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function rpcCall(conn: Connection, method: string, params: any): Promise<any> {
   if (!conn.postEndpoint) throw new Error("Not connected");
+  conn.abortController.signal.throwIfAborted();
   const id = conn.nextId++;
+  let timer: ReturnType<typeof setTimeout>;
   const promise = new Promise((resolve, reject) => {
     conn.pending.set(id, { resolve, reject });
-    setTimeout(() => {
+    timer = setTimeout(() => {
       if (conn.pending.delete(id)) reject(new Error(`MCP call "${method}" timed out`));
     }, RPC_TIMEOUT_MS);
   });
 
-  const resp = await fetch(conn.postEndpoint, {
+  const sent = fetch(conn.postEndpoint, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/json", ...(conn.config.headers ?? {}) },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
     signal: conn.abortController.signal,
-  });
-  if (!resp.ok) {
-    conn.pending.delete(id);
-    throw new Error(`MCP request failed: ${resp.status}`);
-  }
-  return promise;
+  }).then(resp => { if (!resp.ok) throw new Error(`MCP request failed: ${resp.status}`); });
+  try { const [result] = await Promise.all([promise, sent]); return result; }
+  finally { clearTimeout(timer!); conn.pending.delete(id); }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -232,6 +253,7 @@ function rpcNotify(conn: Connection, method: string, params: any): void {
   if (!conn.postEndpoint) return;
   void fetch(conn.postEndpoint, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/json", ...(conn.config.headers ?? {}) },
     body: JSON.stringify({ jsonrpc: "2.0", method, params }),
     signal: conn.abortController.signal,
@@ -239,6 +261,8 @@ function rpcNotify(conn: Connection, method: string, params: any): void {
 }
 
 export async function connectServer(config: MCPServerConfig): Promise<MCPConnectionInfo> {
+  const blocked = mcpRestriction();
+  if (blocked) { disconnectServer(config.name); return { config, status: "error", error: blocked, tools: [] }; }
   const existing = connections.get(config.name);
   if (existing?.status === "connected") return toInfo(existing);
 
@@ -251,15 +275,25 @@ export async function connectServer(config: MCPServerConfig): Promise<MCPConnect
     pending: new Map(),
     nextId: 1,
     abortController: new AbortController(),
+    stopTracking: () => {},
   };
+  conn.stopTracking = trackAiRequest("copilot", conn.abortController, getActiveProjectId());
+  conn.abortController.signal.addEventListener("abort", () => {
+    conn.status = "disconnected";
+    conn.pending.forEach(call => call.reject(new Error("MCP connection stopped.")));
+    conn.pending.clear(); conn.stopTracking();
+    if (connections.get(config.name) === conn) connections.delete(config.name);
+  }, { once: true });
   connections.set(config.name, conn);
 
   try {
     const resp = await fetch(config.url, {
+      redirect: "error",
       headers: { Accept: "text/event-stream", ...(config.headers ?? {}) },
       signal: conn.abortController.signal,
     });
     if (resp.status === 401 || resp.status === 403) {
+      conn.abortController.abort();
       conn.status = "needs-auth";
       conn.error = "Authorization required";
       return toInfo(conn);
@@ -288,6 +322,8 @@ export async function connectServer(config: MCPServerConfig): Promise<MCPConnect
   } catch (err) {
     conn.status = "error";
     conn.error = err instanceof Error ? err.message : String(err);
+    conn.stopTracking(); conn.abortController.abort();
+    conn.status = "error";
   }
   return toInfo(conn);
 }
@@ -301,6 +337,8 @@ export function disconnectServer(name: string): void {
 }
 
 export async function callServerTool(server: string, rawName: string, input: unknown): Promise<unknown> {
+  const blocked = mcpRestriction();
+  if (blocked) { disconnectServer(server); throw new Error(blocked); }
   const conn = connections.get(server);
   if (!conn || conn.status !== "connected") throw new Error(`MCP server "${server}" is not connected`);
   return rpcCall(conn, "tools/call", { name: rawName, arguments: input });

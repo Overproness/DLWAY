@@ -5,6 +5,7 @@
 // building a third execution environment (see PLAN 3.17's "reuse the Claude Code sandbox infra"
 // instruction, and the deviation note in transforms/code/customCode.ts).
 
+import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
 export type SandboxRow = Record<string, unknown>;
 
 interface WorkerHandle {
@@ -19,7 +20,7 @@ const REMOTE_RESULT_MARKER = "__DLWAY_PREPFLOW_RESULT__";
 
 function ensurePyodideWorker(): WorkerHandle {
   if (!pyodideHandle) {
-    const worker = new Worker("/pyodide-worker.js");
+    const worker = new Worker(runtimeWorkerUrl("/pyodide-worker.js"));
     const ready = new Promise<void>((resolve, reject) => {
       const handler = (e: MessageEvent) => {
         if (e.data?.type === "ready") { worker.removeEventListener("message", handler); resolve(); }
@@ -34,7 +35,7 @@ function ensurePyodideWorker(): WorkerHandle {
 
 function ensureJsWorker(): WorkerHandle {
   if (!jsHandle) {
-    const worker = new Worker("/js-sandbox-worker.js");
+    const worker = new Worker(runtimeWorkerUrl("/js-sandbox-worker.js"));
     const ready = new Promise<void>((resolve) => {
       const handler = (e: MessageEvent) => {
         if (e.data?.type === "ready") { worker.removeEventListener("message", handler); resolve(); }

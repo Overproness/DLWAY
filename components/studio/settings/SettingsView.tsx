@@ -55,6 +55,8 @@ import { AIAssistantQuickSettingsCard } from "./AIAssistantQuickSettingsCard";
 import { AgentModeCard } from "./AgentModeCard";
 import { CopilotProviderCard } from "./CopilotProviderCard";
 import { AiSwitchesCard } from "./AiSwitchesCard";
+import { GlobalAgentCard } from "./GlobalAgentCard";
+import { IndustryAiCard } from "./IndustryAiCard";
 import { CostControlsCard } from "./CostControlsCard";
 import { DataAnalysisCard } from "./DataAnalysisCard";
 import { EditorSettingsCard } from "./EditorSettingsCard";
@@ -103,9 +105,12 @@ const GROUPS: { label: string; sections: Section[] }[] = [
     ],
   },
   {
-    label: "AI Copilot",
+    label: "AI",
     sections: [
+      { id: "ai", label: "AI controls", icon: Sparkles, summary: "Enable or disable each AI feature globally and for this project." },
       { id: "copilot", label: "Provider and model", icon: Sparkles, summary: "Which model answers, and the key it is called with." },
+      { id: "studio-agent", label: "Studio Agent", icon: Bot, summary: "Workflow execution, shared limits, data sharing, history and project memory." },
+      { id: "ai-industry", label: "Industry policy", icon: ShieldCheck, summary: "Internal AI services, company gateways and administrator restrictions." },
       { id: "agent", label: "Agent mode", icon: Bot, summary: "How far the agent may act by itself, what it remembers, and the hooks around its tools." },
       { id: "costs", label: "Spending limits", icon: Wallet, summary: "What Copilot has cost so far, and where it should stop." },
       { id: "mcp", label: "MCP servers", icon: Server, summary: "Extra tools the agent can reach over the Model Context Protocol." },
@@ -364,6 +369,12 @@ export function SettingsView({
         return <PrivacyCard />;
       case "git":
         return <SourceControlSettingsCard gitSettings={gitSettings} onUpdate={updateGitSetting} onSave={saveGitSettings} saved={savedSection === "git"} />;
+      case "ai":
+        return <AiSwitchesCard />;
+      case "studio-agent":
+        return <GlobalAgentCard />;
+      case "ai-industry":
+        return <IndustryAiCard />;
       case "copilot":
         return (
           <>

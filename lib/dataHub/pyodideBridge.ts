@@ -1,4 +1,5 @@
 import type { DataHubCell } from "./types";
+import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
 
 export interface PyodideDatasetResult {
   kind: "tabular" | "tensor-listing";
@@ -19,7 +20,7 @@ const pending = new Map<string, PendingRequest>();
 
 function ensureWorker(): { worker: Worker; ready: Promise<void> } {
   if (!worker) {
-    const w = new Worker("/pyodide-worker.js");
+    const w = new Worker(runtimeWorkerUrl("/pyodide-worker.js"));
     worker = w;
     readyPromise = new Promise<void>((resolve, reject) => {
       w.onmessage = (e: MessageEvent) => {

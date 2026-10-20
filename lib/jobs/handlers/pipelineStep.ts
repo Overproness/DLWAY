@@ -15,6 +15,7 @@ import type { JobContext, JobProgress } from "../types";
  *  ProfileJobInput) of typing `ctx.job.input as ThisKindsInput` inside the handler rather than
  *  adding kind-specific fields to the generic Job interface. */
 export interface PipelineStepJobInput {
+  agentRunId?: string;
   definitionId: string;
   pipelineRunId: string;
   nodeId: string;
@@ -88,6 +89,7 @@ export function registerPipelineStepJobHandler(): void {
 
   registerJobHandler("pipelineStep", async (ctx: JobContext) => {
     const input = ctx.job.input as PipelineStepJobInput;
+    if (input.agentRunId || ctx.job.id.startsWith("studio-agent:")) await (await import("@/lib/ai/agent/execution-policy")).assertAgentJobAllowed(input.agentRunId ?? input.pipelineRunId, input.projectId, input.operationId, input.config);
 
     const adapter = getOperationAdapter(input.operationId);
     if (!adapter) throw new Error(`No registered adapter for operation "${input.operationId}".`);

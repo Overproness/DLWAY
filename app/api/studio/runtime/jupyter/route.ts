@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import WebSocket, { type RawData } from "ws";
 import { requireUser } from "@/lib/api-auth";
+import { assertInternalRuntime } from "@/lib/ai/server-network";
 import { assertSafeExternalUrl } from "@/lib/net/ssrf-guard";
 import { rateLimit } from "@/lib/rate-limit";
 import {
@@ -311,6 +312,8 @@ export async function POST(request: NextRequest) {
   if (!body.action || !isRelayConfig(body.connection)) {
     return Response.json({ error: "A valid action and Jupyter connection are required." }, { status: 400 });
   }
+  try { await assertInternalRuntime(auth.user.id, body.connection.baseUrl); }
+  catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Compute destination blocked." }, { status: 403 }); }
   const targetError = await validateTarget(body.connection);
   if (targetError) return Response.json({ error: `Unsafe Jupyter URL: ${targetError}` }, { status: 400 });
 

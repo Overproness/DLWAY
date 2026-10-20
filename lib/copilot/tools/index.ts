@@ -1,5 +1,8 @@
 import type { ToolClass, ToolContext, ToolDefinition, ToolExecutionResult } from "../types";
 import { errorResult } from "./tool-module";
+import { aiOffReason } from "@/lib/ai/switches";
+import { getActiveProjectId } from "@/lib/project-store";
+import { getAiPolicySnapshot } from "@/lib/ai/policy-state";
 import { readFileTool, writeFileTool, editFileTool, multiEditFileTool, listFilesTool } from "./fs";
 import { globTool, grepTool } from "./search";
 import { runPythonTool } from "./python";
@@ -132,6 +135,11 @@ export function getToolDefinitions(opts: ToolAvailability): ToolDefinition[] {
 }
 
 export async function executeTool(name: string, input: unknown, ctx: ToolContext): Promise<ToolExecutionResult> {
+  ctx.abortSignal.throwIfAborted();
+  const disabled = aiOffReason("copilot", getActiveProjectId());
+  if (disabled) return errorResult(disabled);
+  const policy = getAiPolicySnapshot();
+  if (policy && policy.mode !== "normal" && (name.startsWith("mcp_") || ["run_python", "task", "web_search", "web_fetch", "deployments_publish"].includes(name))) return errorResult("Industry policy blocks this tool. Use approved internal execution services.");
   if (name.startsWith("mcp_")) {
     if (!ctx.mcpTools) return errorResult(`MCP tool "${name}" called but no MCP servers are connected.`);
     return ctx.mcpTools.executeTool(name, input);

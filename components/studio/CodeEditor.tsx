@@ -879,7 +879,7 @@ export function CodeEditorView({
     event.target.value = "";
   };
 
-  const openSavedProject = (projectId: string) => {
+  const openSavedProject = (projectId: string, filePath?: string) => {
     const saved = loadSavedProjects().find((project) => project.id === projectId);
     if (!saved) {
       toast.error("Project not found");
@@ -899,8 +899,8 @@ export function CodeEditorView({
       tree: saved.fileTree,
       contents: saved.fileContents,
       originals: { ...saved.fileContents },
-      activeFile: saved.activeFile,
-      openTabs: saved.openTabs,
+      activeFile: filePath && filePath in saved.fileContents ? filePath : saved.activeFile,
+      openTabs: filePath && filePath in saved.fileContents ? [...new Set([...saved.openTabs, filePath])] : saved.openTabs,
       expanded: saved.expandedFolders,
     });
     saveRecentProject(saved.sourceKey || "project", saved.projectName, saved.id);
@@ -2401,7 +2401,7 @@ export function CodeEditorView({
       if (!taken) return;
       const { request, done } = taken;
       if (request.kind === "open") {
-        openSavedProject(request.projectId);
+        openSavedProject(request.projectId, request.filePath);
         done();
       } else if (request.template in TEMPLATES) {
         void loadTemplate(request.template as TemplateKey, request.projectName).finally(done);

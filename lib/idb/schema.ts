@@ -1,7 +1,7 @@
 import { openDatabase, type IdbStoreDef } from "./db";
 
 export const DB_NAME = "dlway-studio";
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 
 // Full v1 schema up front, even though only `projects`, `assets`, and `kv` have
 // a writer yet (project-store.ts, chunk 1). `datasets`/`versions`/`trees` land
@@ -13,6 +13,13 @@ export const DB_VERSION = 3;
 // see below. openDatabase()'s onupgradeneeded skips any store name already present, so this is a
 // purely additive migration: every v1 store and its data is untouched.
 export const STORES: IdbStoreDef[] = [
+  // Studio Agent v4: additive, with project-local conversations and resumable execution.
+  { name: "agentSessions", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }] },
+  { name: "agentPlans", keyPath: "id" },
+  { name: "agentRuns", keyPath: "id", indexes: [{ name: "by_project", keyPath: "projectId" }] },
+  { name: "agentSteps", keyPath: ["runId", "id"] },
+  { name: "agentApprovals", keyPath: "id" },
+  { name: "agentEvents", keyPath: ["runId", "sequence"], indexes: [{ name: "by_run", keyPath: "runId" }] },
   { name: "projects", keyPath: "id", indexes: [{ name: "by_updated", keyPath: "updatedAt" }] },
   {
     name: "assets",

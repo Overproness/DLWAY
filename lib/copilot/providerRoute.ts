@@ -10,6 +10,10 @@ export type CopilotProvider = import("@/lib/ai/providers/registry").ProviderId;
 export function speaksAnthropic(provider: CopilotProvider | undefined): boolean {
   return provider === undefined || provider === "anthropic" || provider === "anthropic-compatible";
 }
+/** All registered providers can use locally validated structured actions when native tool streaming is unavailable. */
+export function supportsToolAgent(provider: CopilotProvider | undefined): boolean {
+  return provider === undefined || ["anthropic", "anthropic-compatible", "openai", "openai-compatible", "gemini", "deepseek"].includes(provider);
+}
 
 /** Providers that need a base URL the person typed. */
 export function needsBaseUrl(provider: CopilotProvider | undefined): boolean {

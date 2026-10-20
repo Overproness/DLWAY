@@ -90,6 +90,11 @@ vi.mock("@anthropic-ai/sdk", () => {
   return { default: Anthropic };
 });
 vi.mock("@/lib/api-auth", () => ({ requireUser: async () => ({ ok: true, user: { id: "u1" } }) }));
+vi.mock("@/lib/ai/server-policy", async original => {
+  const actual = await original<typeof import("@/lib/ai/server-policy")>();
+  const { effectivePolicy, policyLayerSchema, restrictionsSchema, agentControlsSchema } = await import("@/lib/ai/policy");
+  return { ...actual, getServerAiPolicy: async () => effectivePolicy(policyLayerSchema.parse({}), null, restrictionsSchema.parse({}), agentControlsSchema.parse({})) };
+});
 vi.mock("@/lib/rate-limit", () => ({ rateLimit: () => true }));
 const guarded: string[] = [];
 vi.mock("@/lib/net/ssrf-guard", () => ({
@@ -120,7 +125,7 @@ describe("the agent route with an Anthropic-compatible provider", () => {
     expect(text).toContain("message_start");
     expect(text).toContain("[DONE]");
     expect(guarded).toEqual(["https://api.kimi.ai/coding"]); // the address is checked before the server calls it, without its trailing slash
-    expect(sdk.constructed).toEqual([{ apiKey: "key", baseURL: "https://api.kimi.ai/coding" }]);
+    expect(sdk.constructed).toEqual([expect.objectContaining({ apiKey: "key", baseURL: "https://api.kimi.ai/coding", fetch: expect.any(Function) })]);
     expect(sdk.streamed[0]).toMatchObject({ model: "k3-256k", max_tokens: 4096, tools: [{ name: "t" }] });
   });
 
@@ -135,7 +140,8 @@ describe("the agent route with an Anthropic-compatible provider", () => {
     const response = await post({ ...base, apiKey: "sk-ant-abc", model: "claude-sonnet-5" });
     expect(response.status).toBe(200);
     await response.text();
-    expect(sdk.constructed).toEqual([{ apiKey: "sk-ant-abc" }]);
+    expect(sdk.constructed).toEqual([expect.objectContaining({ apiKey: "sk-ant-abc", fetch: expect.any(Function) })]);
+    expect(sdk.constructed[0]).not.toHaveProperty("baseURL");
     expect(guarded).toEqual([]);
   });
 

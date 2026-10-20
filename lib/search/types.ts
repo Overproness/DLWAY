@@ -7,6 +7,7 @@ export type SearchFilter = "all" | "modules" | "tools" | "settings";
 /** Feature destinations never identify project files, datasets, assets or graph objects. */
 export interface SearchDestination {
   view: StudioView;
+  action?: "studio-agent";
   surface?: SearchModule;
   toolId?: string;
   section?: string;

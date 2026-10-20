@@ -14,7 +14,8 @@ interface AIAssistantQuickSettingsCardProps {
 export const AIAssistantQuickSettingsCard = memo(function AIAssistantQuickSettingsCard({ settings, onSet }: AIAssistantQuickSettingsCardProps) {
   return (
     <Card className="p-6">
-      <h3 className="text-sm font-semibold mb-5">AI Assistant</h3>
+      <h3 className="text-sm font-semibold mb-2">Editor suggestions</h3>
+      <p className="mb-5 text-xs text-muted-foreground">Standard language suggestions run in the editor. AI inline completions are controlled separately in global AI settings and run when explicitly requested.</p>
       <div className="space-y-5">
         <div className="flex items-center justify-between">
           <span className="text-xs">Auto-complete</span>

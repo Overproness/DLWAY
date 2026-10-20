@@ -1,3 +1,11 @@
+// Runtime mirrors are configured by the worker URL, never by generated code.
+function studioRuntimeAsset(url) {
+  const base = typeof URL !== "undefined" && self.location?.href ? new URL(self.location.href).searchParams.get("assetBase") : null;
+  if (!base) return url;
+  if (!base.startsWith("/") && !base.startsWith("https://")) throw new Error("Invalid runtime asset mirror.");
+  const source = new URL(url);
+  return base.replace(/\/$/, "") + "/" + source.hostname + source.pathname + source.search;
+}
 // TF.js Web Worker — loads TensorFlow.js from CDN, TypeScript transpiler,
 // sets up WebGPU/WebGL/WASM backend, and runs user code.
 
@@ -107,7 +115,7 @@ const TFJS_VERSION = "4.22.0";
 async function init() {
   try {
     self.postMessage({ type: "status", text: "Loading TensorFlow.js…" });
-    importScripts(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@${TFJS_VERSION}/dist/tf.min.js`);
+    importScripts(studioRuntimeAsset(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@${TFJS_VERSION}/dist/tf.min.js`));
     self.postMessage({ type: "status", text: "TensorFlow.js loaded. Setting up backend…" });
 
     // Try WebGPU → WebGL → WASM → CPU
@@ -125,7 +133,7 @@ async function init() {
         });
         if (!adapter) throw new Error("navigator.gpu present but no GPU adapter available");
 
-        importScripts(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@${TFJS_VERSION}/dist/tf-backend-webgpu.min.js`);
+        importScripts(studioRuntimeAsset(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@${TFJS_VERSION}/dist/tf-backend-webgpu.min.js`));
         const ok = await tf.setBackend("webgpu");
         if (!ok) throw new Error("WebGPU backend failed to initialize");
         await tf.ready();
@@ -188,8 +196,8 @@ async function init() {
     if (!backendSet) {
       try {
         // The WASM backend is also a separate package; load + point it at its .wasm binaries.
-        importScripts(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@${TFJS_VERSION}/dist/tf-backend-wasm.min.js`);
-        tf.wasm.setWasmPaths(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@${TFJS_VERSION}/dist/`);
+        importScripts(studioRuntimeAsset(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@${TFJS_VERSION}/dist/tf-backend-wasm.min.js`));
+        tf.wasm.setWasmPaths(studioRuntimeAsset(`https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@${TFJS_VERSION}/dist/`));
         const ok = await tf.setBackend("wasm");
         if (!ok) throw new Error("WASM backend failed to initialize");
         await tf.ready();
@@ -214,7 +222,7 @@ async function init() {
     // Load TypeScript transpiler
     self.postMessage({ type: "status", text: "Loading TypeScript compiler…" });
     try {
-      importScripts("https://cdn.jsdelivr.net/npm/typescript@5.4.5/lib/typescript.js");
+      importScripts(studioRuntimeAsset("https://cdn.jsdelivr.net/npm/typescript@5.4.5/lib/typescript.js"));
       tsReady = true;
       self.postMessage({ type: "status", text: "TypeScript compiler ready." });
     } catch (e) {

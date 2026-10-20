@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect } from "react";
+import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
 import { describeHolder, tryAcquireTfjs, type TfjsLease } from "@/lib/runtime/tfjsLease";
 
 export type TFJSStatus = "loading" | "ready" | "running" | "error";
@@ -116,7 +117,7 @@ export function useTFJS() {
 
   const spawnWorker = useCallback(() => {
     try {
-      const worker = new Worker("/tfjs-worker.js");
+      const worker = new Worker(runtimeWorkerUrl("/tfjs-worker.js"));
       workerRef.current = worker;
       attachWorker(worker);
     } catch (err) {
@@ -126,6 +127,7 @@ export function useTFJS() {
   }, [attachWorker]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- A replacement worker starts a new external runtime lifecycle.
     setStatus("loading");
     spawnWorker();
     const leases = leasesRef.current; // the same Map for the hook's whole life; only its entries change

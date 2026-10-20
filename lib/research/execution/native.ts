@@ -61,7 +61,7 @@ export function nativeSnapshotCode(files: Record<string, string>, projectId: str
 }
 
 /** Explicit generated-code action. It sends only the frozen snapshot, never the editor workspace. */
-export async function runNative(generation: GenerationManifest, spec: ResearchSpec, mode: 'smoke' | 'full', signal: AbortSignal, report: (message: string) => void, previous?: ResearchRun, reconcileOnly = false): Promise<ResearchRun> {
+export async function runNative(generation: GenerationManifest, spec: ResearchSpec, mode: 'smoke' | 'full', signal: AbortSignal, report: (message: string) => void, previous?: ResearchRun, reconcileOnly = false, recordRun?: (id: string) => Promise<void>): Promise<ResearchRun> {
   assertResearchOwner(spec.projectId);
   const remote = useRemoteRuntimeStore.getState();
   if (remote.status !== 'ready' || !remote.config) throw new Error('Connect a Python runtime using Remote Compute first.');
@@ -76,12 +76,14 @@ export async function runNative(generation: GenerationManifest, spec: ResearchSp
   const code = nativeSnapshotCode(files, spec.projectId, id, mode, !!previous, generation.target, reconcileOnly);
   const placeholder = previous ? { ...previous, status: 'running' as const, environment: { ...previous.environment, segmentState: 'executing' } } : runSchema.parse({ schemaVersion: 1, id, projectId: spec.projectId, sessionId: spec.sessionId, experimentId: doc.experimentId, generationId: generation.id, specHash: spec.hash, configHash: await fingerprint(doc.values), codeHash: await fingerprint(Object.fromEntries(Object.entries(files).filter(([path]) => /\.(py|mjs)$/.test(path)))), dataHash: '0'.repeat(64), config: doc.values, mode, runtime: generation.target === 'sklearn' ? 'native-sklearn' : 'native-pytorch', environment: { remoteRoot: '.dlway-research/' + spec.projectId + '/' + id }, status: 'running', history: [], metrics: [], classes: [], confusion: [], predictions: [], artifacts: [], checks: [], diagnostic: null, startedAt: Date.now(), finishedAt: null });
   await saveRun(placeholder);
+  await recordRun?.(id);
   let pending = '', manifest: ResearchRun | null = null, failure = '', receivedBytes = 0;
   const binaries = new Map<string, { bytes: Uint8Array; hash: string }>();
   const reader = new RunEventReader(id, event => { if (event.type === 'epoch_metric') report(JSON.stringify(event.observation)); else report(event.type.replaceAll('_', ' ')); });
   try {
     await new Promise<void>((resolve, reject) => {
       const abort = () => { void useRemoteRuntimeStore.getState().interrupt(); };
+      signal.throwIfAborted();
       signal.addEventListener('abort', abort, { once: true });
       remote.execute(code, {
         onOutput: text => {

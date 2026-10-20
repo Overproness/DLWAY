@@ -44,8 +44,10 @@ export function openDatabase(name: string, version: number, stores: IdbStoreDef[
       resolve(req.result);
     };
     req.onerror = () => reject(req.error ?? new Error(`Failed to open IndexedDB database "${name}"`));
-    req.onblocked = () =>
+    req.onblocked = () => {
+      if ("window" in globalThis) window.dispatchEvent(new Event("studio:storageVersionChanged"));
       reject(new Error(`IndexedDB "${name}" open blocked, another tab may be holding an older version open.`));
+    };
   });
 }
 

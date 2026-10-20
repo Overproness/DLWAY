@@ -103,21 +103,21 @@
   },
   {
     "section": "editor",
-    "title": "AI Assistant",
-    "anchor": "search-ai-assistant",
-    "description": ""
+    "title": "Editor suggestions",
+    "anchor": "search-editor-suggestions",
+    "description": "Standard language suggestions run in the editor. AI inline completions are controlled separately in global AI settings and run when explicitly requested."
   },
   {
     "section": "editor",
     "title": "Auto-complete",
     "anchor": "search-auto-complete",
-    "description": ""
+    "description": "Standard language suggestions run in the editor. AI inline completions are controlled separately in global AI settings and run when explicitly requested."
   },
   {
     "section": "editor",
     "title": "Suggestion Delay",
     "anchor": "search-suggestion-delay",
-    "description": ""
+    "description": "Standard language suggestions run in the editor. AI inline completions are controlled separately in global AI settings and run when explicitly requested."
   },
   {
     "section": "shortcuts",
@@ -267,115 +267,199 @@
     "section": "copilot",
     "title": "Copilot Provider",
     "anchor": "search-copilot-provider",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Saved",
     "anchor": "search-saved",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Provider",
     "anchor": "search-provider",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Model",
     "anchor": "search-model",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "API Key",
     "anchor": "search-api-key",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Remember key on this device",
     "anchor": "search-remember-key-on-this-device",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Research request cap",
     "anchor": "search-research-request-cap",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Research token cap",
     "anchor": "search-research-token-cap",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Base URL",
     "anchor": "search-base-url",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Max Output Tokens",
     "anchor": "search-max-output-tokens",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Temperature",
     "anchor": "search-temperature",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Requests Per Minute",
     "anchor": "search-requests-per-minute",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Daily Message Limit",
     "anchor": "search-daily-message-limit",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Include active file context",
     "anchor": "search-include-active-file-context",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Include chat history",
     "anchor": "search-include-chat-history",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Custom System Prompt",
     "anchor": "search-custom-system-prompt",
-    "description": " Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
-    "section": "copilot",
-    "title": "Turn AI off",
-    "anchor": "search-turn-ai-off",
-    "description": "Switch a kind of AI off for everything in this browser, or just for the project that is open. "
+    "section": "ai",
+    "title": "AI controls",
+    "description": "Enable or disable each AI feature globally and for this project.",
+    "anchor": "settings-section"
   },
   {
-    "section": "copilot",
-    "title": "On in this workspace",
-    "anchor": "search-on-in-this-workspace",
-    "description": "Switch a kind of AI off for everything in this browser, or just for the project that is open. "
+    "section": "ai",
+    "title": "AI availability",
+    "anchor": "search-ai-availability",
+    "description": "Configure AI once for Studio. Project switches can further restrict global settings. Organization restrictions cannot be overridden.   Locked by your administrator. Currently unavailable because a required global switch is off. "
   },
   {
-    "section": "copilot",
-    "title": "On in this project",
-    "anchor": "search-on-in-this-project",
-    "description": "Switch a kind of AI off for everything in this browser, or just for the project that is open. "
+    "section": "ai",
+    "title": "Allow in this project",
+    "anchor": "search-allow-in-this-project",
+    "description": "Configure AI once for Studio. Project switches can further restrict global settings. Organization restrictions cannot be overridden.   Locked by your administrator. Currently unavailable because a required global switch is off. "
+  },
+  {
+    "section": "studio-agent",
+    "title": "Studio Agent",
+    "description": "Workflow execution, shared limits, data sharing, history and project memory.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "studio-agent",
+    "title": "Studio Agent execution and data",
+    "anchor": "search-studio-agent-execution-and-data",
+    "description": "You approve a concrete workflow before it runs. New destinations, broader access and additional spending require a new approval. Work runs while the app and approved runtimes are connected. Shared usage today (UTC) / requests · / tokens reserved or used. Monetary cost is unverified; aborted requests keep their reservation until usage is known. "
+  },
+  {
+    "section": "studio-agent",
+    "title": "Share redacted samples",
+    "anchor": "search-share-redacted-samples",
+    "description": "You approve a concrete workflow before it runs. New destinations, broader access and additional spending require a new approval. Work runs while the app and approved runtimes are connected. Shared usage today (UTC) / requests · / tokens reserved or used. Monetary cost is unverified; aborted requests keep their reservation until usage is known. "
+  },
+  {
+    "section": "studio-agent",
+    "title": "Excluded columns",
+    "anchor": "search-excluded-columns",
+    "description": "You approve a concrete workflow before it runs. New destinations, broader access and additional spending require a new approval. Work runs while the app and approved runtimes are connected. Shared usage today (UTC) / requests · / tokens reserved or used. Monetary cost is unverified; aborted requests keep their reservation until usage is known. "
+  },
+  {
+    "section": "studio-agent",
+    "title": "Project memory",
+    "anchor": "search-project-memory",
+    "description": "You approve a concrete workflow before it runs. New destinations, broader access and additional spending require a new approval. Work runs while the app and approved runtimes are connected. Shared usage today (UTC) / requests · / tokens reserved or used. Monetary cost is unverified; aborted requests keep their reservation until usage is known. "
+  },
+  {
+    "section": "studio-agent",
+    "title": "Use summaries of completed tasks in this project. Memory is never shared across projects.",
+    "anchor": "search-use-summaries-of-completed-tasks-in-this-project-memory-is-never-shared-across-projects",
+    "description": "You approve a concrete workflow before it runs. New destinations, broader access and additional spending require a new approval. Work runs while the app and approved runtimes are connected. Shared usage today (UTC) / requests · / tokens reserved or used. Monetary cost is unverified; aborted requests keep their reservation until usage is known. "
+  },
+  {
+    "section": "ai-industry",
+    "title": "Industry policy",
+    "description": "Internal AI services, company gateways and administrator restrictions.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "ai-industry",
+    "title": "Industry AI and data boundary",
+    "anchor": "search-industry-ai-and-data-boundary",
+    "description": " Industry policy blocks external AI and cloud fallback. All AI can also be disabled. Companies requiring control over the interface code must self-host Studio. Approved gateway: The token stays in memory. Your browser may request permission to connect to the company network. Checked features are disabled for every member. Installation restrictions always take precedence. "
+  },
+  {
+    "section": "ai-industry",
+    "title": "Short-lived company access token",
+    "anchor": "search-short-lived-company-access-token",
+    "description": " Industry policy blocks external AI and cloud fallback. All AI can also be disabled. Companies requiring control over the interface code must self-host Studio. Approved gateway: The token stays in memory. Your browser may request permission to connect to the company network. Checked features are disabled for every member. Installation restrictions always take precedence. "
+  },
+  {
+    "section": "ai-industry",
+    "title": "Disable",
+    "anchor": "search-disable",
+    "description": " Industry policy blocks external AI and cloud fallback. All AI can also be disabled. Companies requiring control over the interface code must self-host Studio. Approved gateway: The token stays in memory. Your browser may request permission to connect to the company network. Checked features are disabled for every member. Installation restrictions always take precedence. "
+  },
+  {
+    "section": "ai-industry",
+    "title": "Daily requests",
+    "anchor": "search-daily-requests",
+    "description": " Industry policy blocks external AI and cloud fallback. All AI can also be disabled. Companies requiring control over the interface code must self-host Studio. Approved gateway: The token stays in memory. Your browser may request permission to connect to the company network. Checked features are disabled for every member. Installation restrictions always take precedence. "
+  },
+  {
+    "section": "ai-industry",
+    "title": "Daily tokens",
+    "anchor": "search-daily-tokens",
+    "description": " Industry policy blocks external AI and cloud fallback. All AI can also be disabled. Companies requiring control over the interface code must self-host Studio. Approved gateway: The token stays in memory. Your browser may request permission to connect to the company network. Checked features are disabled for every member. Installation restrictions always take precedence. "
+  },
+  {
+    "section": "ai-industry",
+    "title": "Deployment policy",
+    "anchor": "search-deployment-policy",
+    "description": " Industry policy blocks external AI and cloud fallback. All AI can also be disabled. Companies requiring control over the interface code must self-host Studio. Approved gateway: The token stays in memory. Your browser may request permission to connect to the company network. Checked features are disabled for every member. Installation restrictions always take precedence. "
+  },
+  {
+    "section": "ai-industry",
+    "title": "Internal gateway HTTPS origin",
+    "anchor": "search-internal-gateway-https-origin",
+    "description": " Industry policy blocks external AI and cloud fallback. All AI can also be disabled. Companies requiring control over the interface code must self-host Studio. Approved gateway: The token stays in memory. Your browser may request permission to connect to the company network. Checked features are disabled for every member. Installation restrictions always take precedence. "
   },
   {
     "section": "agent",

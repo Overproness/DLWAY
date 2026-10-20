@@ -312,7 +312,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
   } = params;
 
   // AI turned off for the workspace or the project (Settings): the model is not asked
-  const off = aiOffReason("model", params.projectId);
+  const off = aiOffReason("copilot", params.projectId);
   if (off) {
     callbacks.onError(off);
     return {

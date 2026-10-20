@@ -13,7 +13,8 @@
 /** Per package spec ("lodash@4.17.21"), the SHA-256 of every module it loads, by the module's CDN path. */
 export type PackageLock = Record<string, Record<string, string>>;
 
-const CDN = "https://cdn.jsdelivr.net";
+import { runtimeAssetUrl } from "@/lib/ai/runtime-assets";
+const CDN = runtimeAssetUrl("https://cdn.jsdelivr.net").replace(/\/$/, "");
 export const LOCK_HASH = /^sha256-[0-9a-f]{64}$/;
 export const LOCK_PATH = /^\/npm\/[A-Za-z0-9@._~+\/-]+$/;
 export const MAX_MODULES_PER_PACKAGE = 200;

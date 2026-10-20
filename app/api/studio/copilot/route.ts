@@ -1,3 +1,4 @@
+import { getServerAiPolicy, resolveInternalConnection } from "@/lib/ai/server-policy";
 import { NextRequest } from "next/server";
 import type { AISettings } from "@/lib/account-store";
 import { requireUser } from "@/lib/api-auth";
@@ -35,7 +36,7 @@ async function readError(response: Response): Promise<string> {
   }
 }
 
-async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
+async function openAICompatible(settings: AISettings, messages: ChatMessage[], signal?: AbortSignal) {
   const base = cleanBaseUrl(settings.baseUrl);
   const validated = await assertSafeExternalUrl(base, {
     allowedProtocols: ["https:", "http:"],
@@ -46,6 +47,7 @@ async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
   }
   const endpoint = `${base}/chat/completions`;
   const upstream = await fetch(endpoint, {
+    redirect: "error", signal,
     method: "POST",
     headers: {
       Authorization: `Bearer ${settings.apiKey}`,
@@ -76,7 +78,7 @@ async function openAICompatible(settings: AISettings, messages: ChatMessage[]) {
   });
 }
 
-async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint = "https://api.anthropic.com/v1/messages") {
+async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint = "https://api.anthropic.com/v1/messages", signal?: AbortSignal) {
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) => message.content)
@@ -89,6 +91,7 @@ async function anthropic(settings: AISettings, messages: ChatMessage[], endpoint
     }));
 
   const upstream = await fetch(endpoint, {
+    redirect: "error", signal,
     method: "POST",
     headers: {
       "x-api-key": settings.apiKey,
@@ -201,12 +204,18 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Missing AI model" }, { status: 400 });
   }
 
+  try {
+    const connection = resolveInternalConnection(await getServerAiPolicy(auth.user.id), { provider: settings.provider, baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, maxTokens: Math.min(32000, settings.maxTokens) });
+    settings.apiKey = connection.apiKey; settings.baseUrl = connection.baseUrl;
+  } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Provider policy blocked the request." }, { status: 403 }); }
+
   if (settings.provider === "anthropic") {
-    return anthropic(settings, messages);
+    const base = (settings.baseUrl ?? "").replace(/\/+$/, "") || "https://api.anthropic.com";
+    return anthropic(settings, messages, `${base}${base.endsWith("/v1") ? "" : "/v1"}/messages`, request.signal);
   }
-  if (settings.provider === "gemini") {
+  if (["gemini", "openai", "deepseek"].includes(settings.provider)) {
     try {
-      const result = await generateStructured({ provider: "gemini", baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, maxTokens: settings.maxTokens }, "Answer the chat in the answer field.", JSON.stringify(messages), { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false }, request.signal);
+      const result = await generateStructured({ provider: settings.provider, baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, maxTokens: settings.maxTokens }, "Answer the chat in the answer field.", JSON.stringify(messages), { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false }, request.signal, { userId: auth.user.id, surface: "copilot" });
       const answer = (result.data as { answer?: string }).answer; if (typeof answer !== "string") return Response.json({ error: "Gemini returned an invalid chat response." }, { status: 502 });
       return new Response(streamChunk(answer) + streamDone(), { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" } });
     } catch (error) { return Response.json({ error: errorEnvelope(error).message }, { status: 502 }); }
@@ -221,7 +230,7 @@ export async function POST(request: NextRequest) {
     if (!validated.ok) {
       return Response.json({ error: `Invalid AI provider base URL: ${validated.error}` }, { status: 400 });
     }
-    return anthropic(settings, messages, `${base}/v1/messages`);
+    return anthropic(settings, messages, `${base}${base.endsWith("/v1") ? "" : "/v1"}/messages`, request.signal);
   }
-  return openAICompatible(settings, messages);
+  return openAICompatible(settings, messages, request.signal);
 }

@@ -1,4 +1,5 @@
 "use client";
+import { askStudioAgent } from "@/components/studio/ai/events";
 import { useEffect, useState } from "react";
 import { Dot } from "@/components/studio/datahub/ui/hub";
 import { useJobStore } from "@/lib/jobs/jobStore";
@@ -160,6 +161,7 @@ export function RunDetails({ run, live, onRerun, rerunDisabled }: RunDetailsProp
           )}
         </div>
       )}
+      <button type="button" onClick={() => askStudioAgent({ prompt: `Help me understand pipeline run ${JSON.stringify(run.id)} in definition ${JSON.stringify(run.definitionId)}. Read its actual step results and failures; do not rerun it without a reviewed plan.` })} className="w-fit rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted">Ask AI about this run</button>
       <RunTimeline run={run} live={live} names={names} />
     </div>
   );

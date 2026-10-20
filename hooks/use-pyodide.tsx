@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect } from "react";
+import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
 
 export type PyodideStatus = "loading" | "ready" | "running" | "error";
 
@@ -31,7 +32,7 @@ export function usePyodide() {
   const runIdCounter = useRef(0);
 
   const spawnWorker = useCallback(() => {
-    const worker = new Worker("/pyodide-worker.js");
+    const worker = new Worker(runtimeWorkerUrl("/pyodide-worker.js"));
     workerRef.current = worker;
 
     worker.onmessage = (e) => {

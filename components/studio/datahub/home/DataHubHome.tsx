@@ -1,4 +1,5 @@
 "use client";
+import { askStudioAgent } from "@/components/studio/ai/events";
 
 // DataHub's home screen — design artboards 1a / 2a (the library at the chosen "compact" density,
 // dark + light), 16a (bulk actions, nested + smart collections, trash) and 16b (first run).
@@ -1496,6 +1497,7 @@ function RowMenu({
         ) : (
           <>
             <DropdownMenuItem onSelect={onOpen}>Open</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => askStudioAgent({ assetId: dataset.id, prompt: `Help me analyze the attached dataset. Inspect its schema and profile before suggesting work.` })}>Ask AI about this</DropdownMenuItem>
             {profileable && <DropdownMenuItem onSelect={() => onProfile("columns")}>Profile · columns</DropdownMenuItem>}
             {profileable && <DropdownMenuItem onSelect={onSchema}>Schema editor</DropdownMenuItem>}
             {profileable && <DropdownMenuItem onSelect={onTransform}>Open in Transform</DropdownMenuItem>}

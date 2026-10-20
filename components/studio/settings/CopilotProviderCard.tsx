@@ -15,7 +15,8 @@ import { getAISettings, saveAISettings } from "@/lib/account-store";
 import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "@/lib/ai/providers/registry";
 import { createProviderProfile, selectProviderProfile, readProviderSettings, writeProviderSettings, removeProviderProfile, renameProviderProfile, resetProviderProfile } from "@/lib/ai/settings";
 import { ProviderConnectionList } from "./ProviderConnectionList";
-import { authenticatedPost } from "@/lib/ai/client";
+import { authenticatedPost } from "@/lib/ai/http-client";
+import { useAiPolicy } from "../ai/useAiPolicy";
 
 interface CopilotProviderCardProps {
   aiSettings: AISettings;
@@ -26,9 +27,11 @@ interface CopilotProviderCardProps {
 
 export const CopilotProviderCard = memo(function CopilotProviderCard({ aiSettings, onUpdate, onSave, saved }: CopilotProviderCardProps) {
   const [status, setStatus] = useState(""); const [models, setModels] = useState<string[]>([]); const [busy, setBusy] = useState(false);
+  const policy = useAiPolicy();
+  const managed = !!policy && policy.mode !== "normal";
   const profiles = readProviderSettings();
   const reload = () => { const next = getAISettings(); for (const key of Object.keys(next) as (keyof AISettings)[]) onUpdate(key, next[key]); setModels([]); setStatus(""); };
-  const check = async (action: "models" | "test") => { setBusy(true); setStatus(""); try { const response = await authenticatedPost(`/api/studio/ai/${action}`, { provider: aiSettings.provider, model: aiSettings.model || "discovery", apiKey: aiSettings.apiKey, baseUrl: aiSettings.baseUrl, maxTokens: aiSettings.maxTokens }); const result = await response.json(); if (!response.ok) throw new Error(result.message ?? "Connection failed."); if (action === "models") { setModels(result.models); setStatus(`${result.models.length} account model IDs. Capabilities and prices remain unverified until tested.`); } else { setStatus("Connection and structured JSON tested. Image support/context/pricing unverified. No paper content was sent."); const current = readProviderSettings(); if (current) writeProviderSettings({ ...current, profiles: current.profiles.map(profile => profile.id === aiSettings.profileId ? { ...profile, testedAt: Date.now() } : profile) }); } } catch(error) { setStatus(error instanceof Error ? error.message : "Connection failed."); } finally {setBusy(false);} };
+  const check = async (action: "models" | "test") => { setBusy(true); setStatus(""); try { const response = await authenticatedPost(`/api/studio/ai/${action}`, { provider: aiSettings.provider, model: aiSettings.model || "discovery", apiKey: managed ? "gateway-managed" : aiSettings.apiKey, baseUrl: aiSettings.baseUrl, maxTokens: aiSettings.maxTokens }); const result = await response.json(); if (!response.ok) throw new Error(result.message ?? "Connection failed."); if (action === "models") { setModels(result.models); setStatus(`${result.models.length} account model IDs. Capabilities and prices remain unverified until tested.`); } else { setStatus("Connection and structured JSON tested. Image support/context/pricing unverified. No paper content was sent."); const current = readProviderSettings(); if (current) writeProviderSettings({ ...current, profiles: current.profiles.map(profile => profile.id === aiSettings.profileId ? { ...profile, testedAt: Date.now() } : profile) }); } } catch(error) { setStatus(error instanceof Error ? error.message : "Connection failed."); } finally {setBusy(false);} };
   return (
     <Card id="provider" className="p-6 scroll-mt-4">
       <div className="flex items-center justify-between mb-5">
@@ -68,20 +71,21 @@ export const CopilotProviderCard = memo(function CopilotProviderCard({ aiSetting
           </div>
         </div>
         <datalist id="research-provider-models">{models.map(model => <option key={model} value={model} />)}</datalist>
-        <div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy || !aiSettings.apiKey} onClick={() => void check("models")}>Refresh models</Button><Button size="sm" variant="outline" disabled={busy || !aiSettings.apiKey || !aiSettings.model} onClick={() => void check("test")}>Test connection</Button></div>
+        <div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy || (!managed && !aiSettings.apiKey)} onClick={() => void check("models")}>Refresh models</Button><Button size="sm" variant="outline" disabled={busy || (!managed && !aiSettings.apiKey) || !aiSettings.model} onClick={() => void check("test")}>Test connection</Button></div>
         {status && <p role="status" className="text-xs text-muted-foreground">{status}</p>}
         <div>
           <label className="text-[10px] text-muted-foreground uppercase tracking-wider">API Key</label>
           <input
             type="password"
-            value={aiSettings.apiKey}
+            value={managed ? "" : aiSettings.apiKey}
+            disabled={managed}
             onChange={(e) => onUpdate("apiKey", e.target.value)}
-            placeholder="Session memory unless Remember is enabled"
+            placeholder={managed ? "Managed by your internal gateway" : "Session memory unless Remember is enabled"}
             className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
           />
         </div>
-        <label className="flex items-center gap-2 text-xs"><Switch checked={aiSettings.rememberKey ?? false} onCheckedChange={value => onUpdate("rememberKey", value)} />Remember key on this device</label>
-        <p className="text-xs text-muted-foreground">Remembered credentials are accessible to code under this application origin. Research inherits this connection. Only selected source text is sent; images are disabled.</p>
+        <label className="flex items-center gap-2 text-xs"><Switch disabled={managed} checked={!managed && (aiSettings.rememberKey ?? false)} onCheckedChange={value => onUpdate("rememberKey", value)} />Remember key on this device</label>
+        <p className="text-xs text-muted-foreground">Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway.</p>
         {profiles && <div className="grid sm:grid-cols-2 gap-3 border-t pt-3"><label className="text-xs">Research request cap<input aria-label="Research request cap" type="number" min={1} className="mt-1 w-full rounded border bg-muted p-2" value={profiles.research.maxRequests} onChange={event => { const value = Number(event.target.value); if (Number.isInteger(value) && value > 0) {writeProviderSettings({...profiles,research:{...profiles.research,maxRequests:value}}); setStatus("Research request cap saved.");} }} /></label><label className="text-xs">Research token cap<input aria-label="Research token cap" type="number" min={1} className="mt-1 w-full rounded border bg-muted p-2" value={profiles.research.maxTokens} onChange={event => {const value = Number(event.target.value); if (Number.isInteger(value) && value > 0) {writeProviderSettings({...profiles,research:{...profiles.research,maxTokens:value}}); setStatus("Research token cap saved.");} }} /></label></div>}
         {(aiSettings.provider === "openai-compatible" || aiSettings.provider === "anthropic-compatible") && (
           <div>

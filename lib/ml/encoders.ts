@@ -141,6 +141,7 @@ function scaled(vectors: Float32Array, size: number, normalize: boolean): Float3
 
 export const transformersRuntime: RuntimeFactory = async (spec, onProgress) => {
   const hf = await import("@huggingface/transformers");
+  (await import("@/lib/ai/runtime-assets")).configureInternalModels(hf.env);
   const task = spec.kind === "text" ? "feature-extraction" : "image-feature-extraction";
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const make = (device: EncoderDevice): Promise<any> => hf.pipeline(task as any, spec.modelId, { dtype: spec.dtype, ...(device === "webgpu" ? { device: "webgpu" } : {}), progress_callback: onProgress } as any);

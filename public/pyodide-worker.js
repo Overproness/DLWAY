@@ -1,5 +1,13 @@
+// Runtime mirrors are configured by the worker URL, never by generated code.
+function studioRuntimeAsset(url) {
+  const base = typeof URL !== "undefined" && self.location?.href ? new URL(self.location.href).searchParams.get("assetBase") : null;
+  if (!base) return url;
+  if (!base.startsWith("/") && !base.startsWith("https://")) throw new Error("Invalid runtime asset mirror.");
+  const source = new URL(url);
+  return base.replace(/\/$/, "") + "/" + source.hostname + source.pathname + source.search;
+}
 /* Pyodide Web Worker — runs Python code in a background thread */
-importScripts("https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js");
+importScripts(studioRuntimeAsset("https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"));
 
 let pyodide = null;
 let interrupted = false;
@@ -227,7 +235,7 @@ def _ds_parse_tfrecord(path):
 `;
 
 async function loadPyodideInstance() {
-  pyodide = await loadPyodide();
+  pyodide = await loadPyodide({ indexURL: studioRuntimeAsset("https://cdn.jsdelivr.net/pyodide/v0.26.4/full/") });
 
   // Capture stdout / stderr
   pyodide.setStdout({

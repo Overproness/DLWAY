@@ -3,9 +3,12 @@ import { allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
 import { PROVIDERS, providerEndpoint } from "./registry";
 import { AIError } from "../errors";
 import type { AIConnection, StructuredResult } from "../types";
-import { RESEARCH_LIMITS } from "@/lib/research/limits";
-import { BoundedSlots } from '@/lib/research/concurrency';
-const upstreamSlots = new BoundedSlots(RESEARCH_LIMITS.aiCalls);
+const AI_TRANSPORT_LIMITS = { aiCalls: 2, deadlineMs: 120000, responseBytes: 2 * 1024 * 1024 };
+import { BoundedSlots } from "../concurrency";
+import { getServerAiPolicy, assertServerFeature, resolveInternalConnection } from "../server-policy";
+import { reserveAiUsage, settleAiUsage } from "../server-usage";
+import type { AiFeature } from "../policy";
+const upstreamSlots = new BoundedSlots(AI_TRANSPORT_LIMITS.aiCalls);
 
 export function structuredRequest(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>) {
   const base = providerEndpoint(connection.provider, connection.baseUrl); const protocol = PROVIDERS[connection.provider].protocol;
@@ -39,13 +42,20 @@ export function parseStructuredJson(text: string): unknown {
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(trimmed);
   return JSON.parse(fenced ? fenced[1] : trimmed);
 }
-export async function generateStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal): Promise<StructuredResult> {
-  return upstreamSlots.run(() => performStructured(connection, system, input, schema, signal), signal);
+export async function generateStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal, identity?: { userId: string; surface: AiFeature; runId?: string }): Promise<StructuredResult> {
+  return upstreamSlots.run(async () => {
+    if (!identity) return performStructured(connection, system, input, schema, signal);
+    const policy = await getServerAiPolicy(identity.userId); assertServerFeature(policy, identity.surface);
+    const resolved = resolveInternalConnection(policy, connection);
+    const reservation = await reserveAiUsage(identity.userId, identity.surface, new TextEncoder().encode(system + input + JSON.stringify(schema)).byteLength + connection.maxTokens, policy, identity.runId);
+    const result = await performStructured(resolved, system, input, schema, signal);
+    await settleAiUsage(reservation, result.usage); return result;
+  }, signal);
 }
 async function performStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal): Promise<StructuredResult> {
   const started = Date.now(); const request = structuredRequest(connection, system, input, providerSchema(schema));
-  const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(RESEARCH_LIMITS.deadlineMs)]);
-  const response = await safeFetch(request.endpoint, { method: "POST", headers: request.headers, body: JSON.stringify(request.body), signal: deadline, maxBytes: RESEARCH_LIMITS.responseBytes, allowPrivate: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST") });
+  const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(AI_TRANSPORT_LIMITS.deadlineMs)]);
+  const response = await safeFetch(request.endpoint, { method: "POST", headers: request.headers, body: JSON.stringify(request.body), signal: deadline, maxBytes: AI_TRANSPORT_LIMITS.responseBytes, allowPrivate: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST") });
   if (!response.ok) {
     const code = response.status === 401 || response.status === 403 ? "PROVIDER_AUTH_FAILED" : response.status === 404 ? "MODEL_UNAVAILABLE" : response.status === 429 ? "RATE_LIMITED" : response.status === 400 ? "CAPABILITY_UNSUPPORTED" : "PROVIDER_FAILED";
     const retry = response.status === 429 || response.status >= 500;

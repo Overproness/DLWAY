@@ -1,4 +1,5 @@
 "use client";
+import { askStudioAgent } from "@/components/studio/ai/events";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Archive, ArchiveRestore, Copy, Download, FileJson, MoreHorizontal, Package, Trash2 } from "lucide-react";
@@ -52,6 +53,7 @@ export function PipelineActions({ definition, onChanged }: PipelineActionsProps)
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuItem onSelect={() => askStudioAgent({ prompt: `Help me with pipeline definition ${JSON.stringify(definition.id)}. Inspect its saved graph and existing runs before suggesting changes.` })}>Ask AI about this</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void duplicate()}>
             <Copy className="mr-2 h-3.5 w-3.5" /> Duplicate
           </DropdownMenuItem>
