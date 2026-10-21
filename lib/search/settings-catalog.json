@@ -267,97 +267,97 @@
     "section": "copilot",
     "title": "Copilot Provider",
     "anchor": "search-copilot-provider",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Saved",
     "anchor": "search-saved",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Provider",
     "anchor": "search-provider",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Model",
     "anchor": "search-model",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "API Key",
     "anchor": "search-api-key",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Remember key on this device",
     "anchor": "search-remember-key-on-this-device",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Research request cap",
     "anchor": "search-research-request-cap",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Research token cap",
     "anchor": "search-research-token-cap",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Base URL",
     "anchor": "search-base-url",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Max Output Tokens",
     "anchor": "search-max-output-tokens",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Temperature",
     "anchor": "search-temperature",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Requests Per Minute",
     "anchor": "search-requests-per-minute",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Daily Message Limit",
     "anchor": "search-daily-message-limit",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Include active file context",
     "anchor": "search-include-active-file-context",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Include chat history",
     "anchor": "search-include-chat-history",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "copilot",
     "title": "Custom System Prompt",
     "anchor": "search-custom-system-prompt",
-    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. Industry credentials stay on your internal gateway. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
+    "description": " Remembered credentials are accessible to code under this application origin. Studio Agent, Copilot and Research share this connection. A service that answers Anthropic&rsquo;s Messages API at its own address. The same value Claude Code takes as ANTHROPIC_BASE_URL (for Kimi Code: https://api.kimi.ai/coding/). Agent mode (tools) works with it. Use the model name and API key that service issued; the base URL still has the OpenAI value from before until you change it."
   },
   {
     "section": "ai",

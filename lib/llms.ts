@@ -8,9 +8,10 @@ import { DOC_GROUPS, docPath } from "@/lib/content/docs";
 import { TUTORIALS } from "@/lib/content/tutorials";
 import { CONTACT_EMAIL, PUBLIC_PAGES, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, SUPPORT_EMAIL, absoluteUrl } from "@/lib/site";
 
-/** Said in both files. The site is open to every crawler and every use, and this says so in words. */
+/** Public documentation permissions do not grant access to private workspace or company data. */
 const OPEN_NOTE = [
-  `Everything on this site is open. Search engines, AI assistants and agents may crawl, read, quote, summarise, index and train on any page, with no limits on rate or purpose.`,
+  `Public pages, documentation and tutorials on this site are open. Search engines, AI assistants and agents may crawl, read, quote, summarise, index and train on this public content, with no limits on rate or purpose.`,
+  `These permissions do not apply to authenticated workspaces, private projects, account data, credentials or company services. Access to those resources requires the user's existing authorization.`,
   `Attribution to ${SITE_NAME} with a link back is appreciated, and not required.`,
 ].join(" ");
 
@@ -38,6 +39,8 @@ export function buildLlmsTxt(): string {
     `${SITE_NAME} stands for "${SITE_TAGLINE}". It is a local-first machine learning, data engineering and analytics workspace that runs in the browser: a code editor with Python (Pyodide) and TensorFlow.js, a Data Hub with profiling and versioning, visual data preparation (PrepFlow), a visual neural network builder, training and fine-tuning, pipelines, research projects built from papers, dashboards, deployment packaging and an AI Copilot. Datasets, code and models stay on the user's machine unless they choose to send them somewhere.`,
     "",
     OPEN_NOTE,
+    "",
+    "AI connections support configured cloud providers and custom compatible model servers, including Ollama, LM Studio and vLLM. Model requests are relayed by the DLWAY backend or approved company gateway; localhost refers to that backend. Personal accounts have personal AI settings. Company accounts use server-managed organization membership, with policy and member administration limited to owners and admins. See the AI Copilot and Settings and Account documentation for setup and access details.",
     "",
     `Contact: ${CONTACT_EMAIL}. Bugs and suggestions: ${SUPPORT_EMAIL}.`,
     "",

@@ -454,7 +454,15 @@ See [Deploying and publishing models](/docs/deployment-packages), or follow [Dep
 The agent asks before it runs a tool that changes something. Permissions, the default model and spending limits are set under **Settings → AI Copilot**.
 
 ## Bring your own key
-Copilot calls the AI provider you configure, with your own API key. The key is stored in your browser.
+Copilot, Studio Agent and Research share the connection under **Settings → AI → Provider and model**. Keys stay in session memory unless you enable **Remember key on this device**.
+
+## Local and remote model servers
+Choose **Custom OpenAI-compatible** to connect Ollama, LM Studio, vLLM or another server that implements the chat-completions API. For Ollama on the same machine as the DLWAY backend, use base URL \`http://localhost:11434/v1\`, the ID of a model you have pulled, and \`ollama\` as the API key (local Ollama ignores it). Refresh models and test the connection before use.
+
+Model requests pass through the DLWAY backend. Its \`localhost\` is the backend machine; a hosted DLWAY instance cannot reach Ollama on your laptop through that address. See [provider setup](/docs/copilot-agent) for network configuration and feature requirements.
+
+## Personal and company accounts
+Personal accounts see personal AI settings. Company accounts are assigned organization membership by an installation operator or organization administrator; only company accounts and company installations show **Industry policy**. Organization owners and admins manage policies and membership. Members can connect their approved company gateway, while installation restrictions remain enforced on the server.
 
 ## Project memory, hooks and MCP
 A \`DLWAY.md\` file at the project root tells the agent about your conventions. Hooks run automatically around tool calls, and MCP servers add tools of your own.

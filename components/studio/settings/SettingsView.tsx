@@ -57,6 +57,8 @@ import { CopilotProviderCard } from "./CopilotProviderCard";
 import { AiSwitchesCard } from "./AiSwitchesCard";
 import { GlobalAgentCard } from "./GlobalAgentCard";
 import { IndustryAiCard } from "./IndustryAiCard";
+import { useAiPolicy } from "../ai/useAiPolicy";
+import { canViewAiSettingsSection } from "@/lib/ai/settings-access";
 import { CostControlsCard } from "./CostControlsCard";
 import { DataAnalysisCard } from "./DataAnalysisCard";
 import { EditorSettingsCard } from "./EditorSettingsCard";
@@ -118,7 +120,6 @@ const GROUPS: { label: string; sections: Section[] }[] = [
   },
 ];
 
-const SECTIONS = GROUPS.flatMap((group) => group.sections.map((section) => ({ ...section, group: group.label })));
 const DEFAULT_SECTION = "profile";
 
 /** Each section's cards are memoized, so editing one field (typing an API key, recording a
@@ -146,6 +147,9 @@ export function SettingsView({
 }) {
   const { theme, setTheme } = useTheme();
   const { account, loading: accountLoading } = useAccount();
+  const policy = useAiPolicy();
+  const groups = GROUPS.map((group) => ({ ...group, sections: group.sections.filter((item) => canViewAiSettingsSection(item.id, account ? policy : null)) }));
+  const sections = groups.flatMap((group) => group.sections.map((item) => ({ ...item, group: group.label })));
   // Read straight from this browser's storage. StudioShell loads this view with `ssr: false`, so
   // these initializers never run on the server; rendering it there would need them moved into an effect.
   const [gitSettings, setGitSettings] = useState<GitHubCredentials>(() => getGitHubCredentials());
@@ -157,7 +161,8 @@ export function SettingsView({
   const [dailyUsage, setDailyUsage] = useState(() => getDailyUsage());
   const [monthlyUsageUsd, setMonthlyUsageUsd] = useState(() => getMonthlyUsageUsd());
 
-  const active = SECTIONS.find((item) => item.id === section) ?? SECTIONS.find((item) => item.id === DEFAULT_SECTION)!;
+  // Resolve direct links against the same visible sections as both navigation menus.
+  const active = sections.find((item) => item.id === section) ?? sections.find((item) => item.id === DEFAULT_SECTION)!;
 
   const openSection = (id: string) => {
     // Copilot spend moves while Settings sits mounted in the background; show it fresh on arrival.
@@ -435,7 +440,7 @@ export function SettingsView({
         </button>
 
         <nav aria-label="Settings sections" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-          {GROUPS.map((group) => (
+          {groups.map((group) => (
             <div key={group.label} className="mt-4 first:mt-1">
               <h2 className="px-2.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/80">{group.label}</h2>
               <ul className="space-y-0.5">
@@ -479,7 +484,7 @@ export function SettingsView({
             onChange={(event) => openSection(event.target.value)}
             className="h-9 w-full rounded-md border border-studio-border bg-studio-bg px-2.5 text-sm"
           >
-            {GROUPS.map((group) => (
+            {groups.map((group) => (
               <optgroup key={group.label} label={group.label}>
                 {group.sections.map((item) => (
                   <option key={item.id} value={item.id}>
