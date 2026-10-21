@@ -104,6 +104,10 @@ Turn a trained model into a web page that runs it on the visitor's own device, w
 ### AI Copilot
 A coding **agent**, not a bolted-on chat box. Chat mode proxies to an OpenAI-compatible endpoint; agent mode runs the loop *in the browser* while the server route is a stateless SSE relay. Tools cover filesystem, editor, git, Python, notebooks, search, todos, and web; it also supports subagents, MCP clients, custom agents and slash commands, a tool-approval model, checkpoints/diffs for undo, and context compaction.
 
+Under **Settings → AI → Provider and model**, **Custom OpenAI-compatible** connects Ollama, LM Studio, vLLM and other compatible model servers. For local Ollama use `http://localhost:11434/v1`, a pulled model ID, and `ollama` as the key. Requests originate from the DLWAY backend, so `localhost` is that backend's machine. Production private-network access requires the operator's `AI_PROVIDER_ALLOW_PRIVATE_HOST=true` setting; company deployments additionally enforce approved HTTPS origins, models and server-managed credentials.
+
+Personal accounts do not see Industry policy in settings, search or direct settings links. Company accounts use server-managed organization membership, and company installations can enforce their own installation policy. Members can connect approved gateways; owners and admins manage organization policy and membership. See [Industry Studio deployments](docs/studio-agent-industry.md) for provisioning and internal-only operation. The generated `/llms.txt` and `/llms-full.txt` include these setup and access details from the public documentation.
+
 ### Source Control
 A real git client that runs entirely client-side (`isomorphic-git` on an in-browser filesystem): status, diff, stage, commit, and branches — no server-side git process.
 

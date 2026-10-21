@@ -1,4 +1,5 @@
 import { VIEW_TITLES } from "@/lib/studio/views";
+import { canViewAiSettingsSection, type AiSettingsIdentity } from "@/lib/ai/settings-access";
 import tools from "./tool-catalog.json";
 import settings from "./settings-catalog.json";
 import { toolAliases } from "./aliases";
@@ -31,8 +32,9 @@ export const featureDocuments: readonly SearchDocument[] = [
 ];
 
 const index = featureDocuments.map(indexDocument);
-export function searchFeatures(query: string, filter: SearchFilter = "all") {
-  if (query.trim()) return rankDocuments(index, query, filter);
-  return featureDocuments.filter(document => filter === "all" || document.kind === ({ modules: "module", tools: "tool", settings: "setting" } as const)[filter])
+export function searchFeatures(query: string, filter: SearchFilter = "all", policy: AiSettingsIdentity | null = null) {
+  const visible = (document: SearchDocument) => canViewAiSettingsSection(document.destination.section, policy);
+  if (query.trim()) return rankDocuments(index.filter(entry => visible(entry.document)), query, filter);
+  return featureDocuments.filter(document => visible(document) && (filter === "all" || document.kind === ({ modules: "module", tools: "tool", settings: "setting" } as const)[filter]))
     .map(document => ({ document, destination: document.destination, tier: 0, score: 0 }));
 }

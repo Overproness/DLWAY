@@ -6,6 +6,8 @@ import { revealSearchDestination } from "@/lib/search/navigation";
 import { searchFeatures } from "@/lib/search/catalog";
 import type { SearchFilter, SearchResult } from "@/lib/search/types";
 import { SearchResults } from "./SearchResults";
+import { useAiPolicy } from "../ai/useAiPolicy";
+import { useAccountStore } from "@/lib/account-store";
 
 const filters: [SearchFilter, string][] = [["all", "All features"], ["modules", "Modules"], ["tools", "Tools"], ["settings", "Settings"]];
 export function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -15,7 +17,9 @@ export function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChan
   const [filter, setFilter] = useState<SearchFilter>("all");
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
-  const results = useMemo(() => searchFeatures(query, filter), [query, filter]);
+  const userId = useAccountStore(state => state.user?.id);
+  const policy = useAiPolicy();
+  const results = useMemo(() => searchFeatures(query, filter, userId ? policy : null), [query, filter, policy, userId]);
   const openResult = async (result: SearchResult) => {
     try { await revealSearchDestination(result.destination); navigated.current = true; onOpenChange(false); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "This feature could not be opened."); }

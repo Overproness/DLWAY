@@ -31,7 +31,7 @@ The public control plane stores account, membership and feature-policy metadata 
 
 On the company gateway set `STUDIO_GATEWAY_ALLOWED_ORIGINS=https://your-public-studio.example`. The proxy implements exact-origin CORS preflight and private-network permission headers; wildcard origins are not used. Deploy a valid HTTPS certificate. The browser can still refuse local-network access; denied access produces a setup failure and never cloud fallback. See browser requirements for [local network access](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Local_network_access) and [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-In **Settings → AI → Industry administration**, connect with a short-lived company access token. It stays in memory and replaces the public account token on gateway-bound requests. It is not written to settings, project files or transcripts. Expiry requires reconnection. Private column restrictions are saved directly to the company gateway; public settings receive only feature-policy metadata and an empty column list. The gateway must authenticate against company accounts; a public DLWAY access token is insufficient. An installation operator can issue a ten-minute company token with the command below; normal company login access tokens are also supported. Never paste provider/database secrets into the public interface.
+In **Settings → AI → Industry policy**, connect with a short-lived company access token. It stays in memory and replaces the public account token on gateway-bound requests. It is not written to settings, project files or transcripts. Expiry requires reconnection. Private column restrictions are saved directly to the company gateway; public settings receive only feature-policy metadata and an empty column list. The gateway must authenticate against company accounts; a public DLWAY access token is insufficient. An installation operator can issue a ten-minute company token with the command below; normal company login access tokens are also supported. Never paste provider/database secrets into the public interface.
 
 ```sh
 node scripts/manage-ai-organization.mjs gateway-token --email person@company.example
@@ -40,6 +40,8 @@ node scripts/manage-ai-organization.mjs gateway-token --email person@company.exa
 The hosted JavaScript remains a trust boundary. A company requiring control over delivered code must self-host reviewed builds. Browser destination guards and CSP complement the network boundary; firewall/runtime restrictions remain necessary against arbitrary code and changes to delivered JavaScript.
 
 ## Organization bootstrap and roles
+
+Personal accounts on a standard installation do not see **Industry policy** in settings, global search or direct settings links. Company accounts are identified by server-managed organization membership. Members can inspect their boundary and connect an approved gateway; only owners and admins see policy editing and membership administration. An industry installation also exposes the company connection section to its users when installation restrictions apply without organization membership. An organization may be provisioned in Standard mode before its administrator configures industry restrictions.
 
 Use the operator CLI on the installation's trusted server. It reads `MONGODB_URI` and server secrets locally and never needs a public bootstrap endpoint:
 

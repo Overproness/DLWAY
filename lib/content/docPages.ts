@@ -1125,11 +1125,26 @@ Building, checking and previewing run in your browser; nothing is uploaded until
 Open the Explorer and choose **AI Copilot** in the sidebar, or press Ctrl+Shift+A. It has two modes, **Chat** and **Agent**, a message box with slash commands, a transcript that shows each tool call as a card, and a cost footer.
 
 ## Connect a provider
-Under **Settings → AI Copilot → Provider and model**, create a connection:
+Under **Settings → AI → Provider and model**, create a connection:
 - **Anthropic**, **Google Gemini**, **OpenAI** and **DeepSeek**, each with its own endpoint and key
 - **Anthropic-compatible** or **custom OpenAI-compatible** services, where you enter the base URL yourself. For a service that speaks Anthropic's Messages API (for example Kimi Code), enter its base URL and the model name and key that service issued. Agent mode works with these.
 
-Choose the model and use **Test connection**. The key is yours and is kept in your browser. Model calls pass through the DLWAY server as a stateless relay, and the agent's tools (reading and editing files, running code) run in your browser, not on the server.
+Choose the model and use **Test connection**. The key stays in session memory unless you enable **Remember key on this device**. Model calls pass through the DLWAY backend, and the agent's tools (reading and editing files, running code) run in your browser.
+
+## Ollama and other model servers
+Select **Custom OpenAI-compatible** and enter the server's API base URL, model ID and key:
+
+| Server | Example base URL | Model and key |
+| --- | --- | --- |
+| Ollama | \`http://localhost:11434/v1\` | A model you have pulled; use \`ollama\` as the key for local Ollama, which ignores it. |
+| LM Studio | \`http://localhost:1234/v1\` | A model served by LM Studio; use its configured credential, or a nonempty placeholder if authentication is disabled. |
+| vLLM or another compatible server | \`https://models.example.com/v1\` | The model ID and credential configured by its operator. |
+
+Use **Refresh models**, select an available model ID, then **Test connection**. DLWAY calls the server's chat-completions endpoint; it does not download or start models. Chat, structured JSON, images and tool use depend on the server and model. The connection test checks structured JSON; test the features you need with your chosen model.
+
+These URLs are reached from the DLWAY backend. \`localhost\` refers to that backend's machine or container, and cannot reach a hosted user's laptop. Run DLWAY alongside your local server, configure an address reachable from your backend, or use an approved company gateway. Production blocks private AI hosts by default; the installation operator can explicitly enable \`AI_PROVIDER_ALLOW_PRIVATE_HOST=true\` for an installation that needs them. Development permits them automatically. Industry deployments require approved HTTPS origins, approved models and server-managed internal credentials, even when the underlying model server is Ollama.
+
+See the server documentation for [Ollama](https://docs.ollama.com/api/openai-compatibility), [LM Studio](https://lmstudio.ai/docs/developer/openai-compat), or [vLLM](https://docs.vllm.ai/en/latest/serving/online_serving/openai_compatible_server/).
 
 The built-in model list names Claude Opus 4.8 (most capable), Claude Sonnet 5 (recommended) and Claude Haiku 4.5 (fastest); you can switch model mid-conversation with \`/model\`.
 
@@ -1212,7 +1227,7 @@ Only the text of your messages and the tool results you allow are sent to the pr
       description: "Every Settings section explained: account and security, appearance, editor, shortcuts, data and pipelines, notifications, compute, source control and the AI Copilot options.",
       readTime: "5 min read",
       content: `## Opening Settings
-Press Ctrl+, or choose the gear at the bottom of the sidebar. Sections are grouped as **Account**, **Workspace** and **AI Copilot**. Many places in the Studio link straight to the section that explains a setting.
+Press Ctrl+, or choose the gear at the bottom of the sidebar. Sections are grouped as **Account**, **Workspace** and **AI**. Many places in the Studio link straight to the section that explains a setting.
 
 ## Account
 - **Profile:** who is signed in to DLWAY in this browser.
@@ -1230,13 +1245,20 @@ Sign-in uses short-lived access tokens with refresh rotation, and password reset
 - **Compute:** where Python runs, in this browser or on a Jupyter or Kaggle kernel you attach. See [Remote compute](/docs/remote-compute).
 - **Source control:** the identity, token and remote used by the git client: remote URL, GitHub username, personal access token, commit author and email, and the **CORS proxy** that remote operations go through. See [Source Control](/docs/source-control).
 
-## AI Copilot
-- **Provider and model:** the provider, endpoint, model and key. The same connection is shared with Research.
+## AI
+- **AI controls:** enable or disable each AI feature globally or for the current project.
+- **Provider and model:** the provider, endpoint, model and key, including local or remote compatible model servers. The connection is shared by Copilot, Studio Agent and Research.
+- **Studio Agent:** task limits, shared usage, data sharing, history and project memory.
 - **Agent mode:** enable the tool-use loop, the permission mode, the default model, the maximum iterations per turn, and user memory applied across projects, plus hooks.
 - **Spending limits:** daily and monthly budgets.
 - **MCP servers:** extra tools over the Model Context Protocol.
 
 See [AI Copilot reference](/docs/copilot-agent).
+
+## Company accounts
+Personal accounts do not see **Industry policy** in desktop or mobile settings, global search, or direct settings links. Company accounts use server-managed organization membership; a personal account cannot grant itself industry access in Settings. An installation operator creates the organization, and its owner or administrators add existing accounts as members or administrators.
+
+Company members can view their applied boundary and connect an approved company gateway. Owners and administrators can edit organization policy and manage membership; only owners can manage administrator membership. Company installations also show the industry section when installation policy applies without organization membership. Installation restrictions always take precedence, and policy and membership changes are authorized on the server.
 
 ## Where settings are stored
 Editor, pipeline and notification preferences are stored in this browser. They do not follow you to another browser, but your account does. Credentials you ask to be remembered are held in this browser's storage; the Hugging Face token never goes to the DLWAY server, and Kaggle and database credentials are encrypted on the server. See [Privacy and storage](/docs/privacy-and-storage).`,

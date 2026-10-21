@@ -30,6 +30,16 @@ describe("llms.txt", () => {
     expect(text).toContain("/llms-full.txt");
     expect(text).toContain("/sitemap.xml");
   });
+
+  it("explains model connections and scopes crawler permissions to public content", () => {
+    for (const output of [text, buildLlmsFullTxt()]) {
+      expect(output).toContain("Ollama");
+      expect(output).toContain("LM Studio");
+      expect(output).toContain("server-managed organization membership");
+      expect(output).toContain("These permissions do not apply to authenticated workspaces");
+      expect(output).not.toContain("Everything on this site is open");
+    }
+  });
 });
 
 describe("llms-full.txt", () => {

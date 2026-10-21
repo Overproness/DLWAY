@@ -6,6 +6,7 @@ import { connectIndustryGateway, disconnectIndustryGateway, gatewayConnected, re
 import { useAccountStore } from "@/lib/account-store";
 import { useAiPolicy } from "../ai/useAiPolicy";
 import { AI_FEATURES, type AiFeature, type AiPolicyLayer } from "@/lib/ai/policy";
+import { canViewIndustrySettings } from "@/lib/ai/settings-access";
 import { AiOrganizationMembers } from "./AiOrganizationMembers";
 const featureNames: Record<AiFeature, string> = { all: "All AI", model: "Provider requests", globalAgent: "Studio Agent", copilot: "Copilot", research: "Research", inline: "Inline completions", assist: "Local assistants" };
 export function IndustryAiCard() {
@@ -14,6 +15,7 @@ export function IndustryAiCard() {
   const admin = policy?.organizationId && ["admin", "owner"].includes(policy.role ?? "");
   const [organization, setOrganization] = useState<AiPolicyLayer | null>(null);
   const [audit, setAudit] = useState<{ action: string; at: string }[]>([]);
+  if (!canViewIndustrySettings(policy)) return null;
   const edit = async () => {
     setBusy(true); setMessage(null);
     try {
