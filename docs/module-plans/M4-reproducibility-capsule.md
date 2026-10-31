@@ -380,15 +380,15 @@ A Docs page "Capsules and Verify", a tutorial, and a README paragraph.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Where the capsule lives before M3 | **In the run asset's metadata, with blobs in OPFS**, then M3's `run.json` once M3 lands. |
-| D2 | Seed default for a new run | **A fresh random seed, recorded**, with a "Pin seed" option. Repeated runs stay independent (M5 needs that), and every run is repeatable. |
-| D3 | Offer an "exact mode" that trains on the CPU backend | **No forced mode.** Show "Expected: Identical" only where the backend allows it, and explain why elsewhere. |
-| D4 | Default tolerances | **As in §5.4, replaced by Phase 5's measured values.** |
-| D5 | Store held-out predictions (≤ 1,000 rows) per run | **Yes.** It makes Verify compare predictions, not only averages. |
-| D6 | Methods by template or by language model | **Template.** Every claim must trace to a field. A model may rephrase later, but never add facts. |
-| D7 | Verify for pipelines and Fine-Tune kernel runs in v1 | **v1.1.** Capture capsules for them in v1 (cheap) and verify later. Pipelines already record revision and input hashes. |
-| D8 | Does "Verified" grant governance certification? | **No.** It is shown to the certifier. Certification stays a human decision (`lib/governance/assets.ts`). |
-| D9 | Include data in capsule exports by default | **Yes when ≤ 2 GB and not labelled sensitive** (governance sensitivity label); otherwise off by default with a warning. |
+| D1 | Where the capsule lives before M3 | **In the run asset's metadata, with blobs in OPFS**, then M3's `run.json` once M3 lands. **Decided 31 Oct 2026: as recommended.** |
+| D2 | Seed default for a new run | **A fresh random seed, recorded**, with a "Pin seed" option. Repeated runs stay independent (M5 needs that), and every run is repeatable. **Decided 31 Oct 2026: as recommended.** |
+| D3 | Offer an "exact mode" that trains on the CPU backend | **No forced mode.** Show "Expected: Identical" only where the backend allows it, and explain why elsewhere. **Decided 31 Oct 2026: as recommended.** |
+| D4 | Default tolerances | **As in §5.4, replaced by Phase 5's measured values.** **Decided 31 Oct 2026: as recommended.** |
+| D5 | Store held-out predictions (≤ 1,000 rows) per run | **Yes.** It makes Verify compare predictions, not only averages. **Decided 31 Oct 2026: as recommended.** |
+| D6 | Methods by template or by language model | **Template.** Every claim must trace to a field. A model may rephrase later, but never add facts. **Decided 31 Oct 2026: as recommended.** |
+| D7 | Verify for pipelines and Fine-Tune kernel runs in v1 | **v1.1.** Capture capsules for them in v1 (cheap) and verify later. Pipelines already record revision and input hashes. **Decided 31 Oct 2026: as recommended.** |
+| D8 | Does "Verified" grant governance certification? | **No.** It is shown to the certifier. Certification stays a human decision (`lib/governance/assets.ts`). **Decided 31 Oct 2026: as recommended.** |
+| D9 | Include data in capsule exports by default | **Yes when ≤ 2 GB and not labelled sensitive** (governance sensitivity label); otherwise off by default with a warning. **Decided 31 Oct 2026: as recommended.** |
 
 ---
 
