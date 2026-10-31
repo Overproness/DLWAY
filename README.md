@@ -36,7 +36,7 @@ The name is short for "Deep Learning, Your Way".
 | **Web Studio** *(this repository)* | Zero-install, browser-based workspace. Python via Pyodide (WebAssembly), training via TensorFlow.js (WebGL/WebGPU), SQL via DuckDB-WASM, project state in the browser (OPFS / IndexedDB). | Live |
 | **Desktop IDE** *(separate `DLWAY-IDE` repository)* | Native Tauri (Rust) application with real Python environments, native PyTorch/TensorFlow with local CUDA, full filesystem access, and a headless/TUI mode for SSH. | In development |
 
-Both share a single UI language and project file format, so a project moves between them without a conversion step.
+Both share a single UI language. A shared project format, so that a project moves between them without a conversion step, is planned but not built yet: see [docs/module-plans/M3-dual-runtime-handoff.md](docs/module-plans/M3-dual-runtime-handoff.md).
 
 ### Why local-first?
 

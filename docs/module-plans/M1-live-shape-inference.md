@@ -186,7 +186,7 @@ Rules mirror `tfLayerCore` *after* Phase 0's fixes. The highlights:
 | Concatenate | equal rank; equal on every axis but the concat axis; output sums that axis | rank differs; another axis differs (E4) |
 | Output | records the final tensor | rank > 1 or size ≠ classes / 1 (E6); this replaces and extends `validation.ts`'s units check |
 | Loss, Optimizer, Comment, Group | `build: "not-a-layer"`, no shape | — |
-| The 17 types of §3.1 | `build: "skipped"`, `output: null` | E8 (error on a branched model, warning on a straight line until Phase 0 makes it an error everywhere) |
+| The 17 types of §3.1 | `build: "skipped"`, `output: null` | E8, an **error** that blocks Train (D2, decided) |
 | Attention placeholders | `build: "placeholder"`, shape of the Dense placeholder | E8 warning: "the browser builds a plain Dense here" |
 
 ### 5.3 Issues and their messages
@@ -296,9 +296,9 @@ The engine can only be honest about a model the code actually builds as drawn, s
 |---|---|---|
 | MaxPool2D honours **Stride**; AvgPool2D gets a Stride field (default = kernel) and honours it; SeparableConv2D honours Stride | `tfCodeGenerator.ts:133, 174-179` | Only designs whose pool stride differs from its kernel (default 2 = 2 is unchanged). Saved trained models are unaffected (their topology is saved with them). |
 | Concatenate: field becomes **Axis** with "Channels / features (last)" as the default (= -1, what TF.js always did); stored `dim` values migrate to -1. The Keras generator reads the same field. | `layerRegistry.ts`; `tfCodeGenerator.ts:205`; `pythonCodeGenerator.ts:160` | Keras image graphs change from height-axis (a likely accident) to channel-axis concatenation, matching the browser. |
-| LSTM/GRU: add **Return sequences** (default off); hide **Num Layers** and **Bidirectional** until they are built (or build them: `tf.layers.bidirectional` exists in TF.js 4.22; stacking is a loop). Decision D3. | `layerRegistry.ts`; `tfCodeGenerator.ts:140-142` | None for current designs (both were ignored). |
+| LSTM/GRU: add **Return sequences** (default off), and **build Num Layers and Bidirectional** (D3, decided): stacking is a loop of `tf.layers.lstm/gru` with `returnSequences: true` on every layer but the last, and Bidirectional wraps each in `tf.layers.bidirectional` (concat merge). The Keras generator does the same with `layers.Bidirectional`. | `layerRegistry.ts`; `tfCodeGenerator.ts:140-142`; `pythonCodeGenerator.ts` | Designs that set Num Layers > 1 or Bidirectional now get the network they asked for: more parameters, and for Bidirectional an output twice as wide (the engine shows it). |
 | BatchNorm momentum: keep the PyTorch convention on the canvas (default 0.1) and pass `1 − momentum` to TF.js and Keras | `tfCodeGenerator.ts:167`; `pythonCodeGenerator.ts:135` | **Yes:** BatchNorm designs train with the intended running-average speed from now on. Decision D4. |
-| The 17 unmapped types: a straight-line model containing one is reported (E8) instead of training without it. Whether it becomes an **error** that blocks Train, or a warning, is decision D2. | `validation.ts` (via the engine) | Designs that trained "successfully" without those layers will now be told so. |
+| The 17 unmapped types: a model containing one is reported as an **error** (E8) that blocks Train, instead of training without it (D2, decided). | `validation.ts` (via the engine) | Designs that trained "successfully" without those layers now cannot be trained until the layer is removed; the message says why and offers Remove. |
 | Export `tfLayerCore` (or a small `buildLayerExpression(node)`) for the tests' TF.js oracle | `tfCodeGenerator.ts` | none |
 
 ---
@@ -313,7 +313,7 @@ Estimates are for one person. The two-person schedule is in §11.
 2. The test oracle (`__tests__/builder/shapes/oracle.ts`): given a layer node and an input shape, build `tf.sequential([inputLayer, <generated layer expression>])` with the real `@tensorflow/tfjs` in Node. Return its output shape and `countParams()`, or the error.
 3. Characterisation tests that pin the new codegen behaviour (strides, axis, return sequences, momentum).
 
-*Done when:* pooling stride, concat axis and BatchNorm momentum are honoured by both generators; each unmapped type in a straight-line model produces an E8 problem; `npm test` passes.
+*Done when:* pooling stride, concat axis and BatchNorm momentum are honoured by both generators; a 2-layer bidirectional LSTM builds in TF.js with the oracle's shape and parameter count; each unmapped type produces an E8 error that blocks Train; `npm test` passes.
 
 ### Phase 1 — The shape engine (≈ 1.5 weeks)
 
@@ -396,9 +396,9 @@ The oracle is the reason this module can be called correct. It turns "we believe
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Dense on a grid (rank > 1): warning or error? | **Warning**, escalated to an error only where that tensor reaches an Output head. Per-position Dense is legal and sometimes intended. |
-| D2 | A layer the browser cannot build (§3.1): error that blocks Train, or warning? | **Error.** Training a model that silently differs from the drawing is the worst outcome for a visual tool. The message offers Remove. |
-| D3 | LSTM/GRU Num Layers and Bidirectional: build them, or hide them? | **Build them.** `tf.layers.bidirectional` exists and stacking is a loop. Return sequences becomes a visible field. About 1 day extra in Phase 0. |
-| D4 | Fix the BatchNorm momentum convention now (changes how BatchNorm designs train)? | **Yes, in Phase 0.** It is a correctness bug in two generators. |
+| D2 | A layer the browser cannot build (§3.1): error that blocks Train, or warning? | **Error.** Training a model that silently differs from the drawing is the worst outcome for a visual tool. The message offers Remove. **Decided 31 Oct 2026: as recommended.** |
+| D3 | LSTM/GRU Num Layers and Bidirectional: build them, or hide them? | **Build them.** `tf.layers.bidirectional` exists and stacking is a loop. Return sequences becomes a visible field. About 1 day extra in Phase 0. **Decided 31 Oct 2026: as recommended.** |
+| D4 | Fix the BatchNorm momentum convention now (changes how BatchNorm designs train)? | **Yes, in Phase 0.** It is a correctness bug in two generators. **Decided 31 Oct 2026: yes — the fix is part of Phase 0 (§5.8).** |
 | D5 | Shapes on connections: always, or on hover? | **On hover and on problem connections**, with a toggle for all. |
 | D6 | Ship a "Broken CNN, fix me" demo template? | **Yes, as a tutorial project, not on the template list**, so new users don't start from a broken model. |
 | D7 | Is tier-2 verification (TF.js build on Train) in v1? | **Yes.** It costs about 3 days and turns "we checked" into "TF.js agreed". |
@@ -420,7 +420,7 @@ The oracle is the reason this module can be called correct. It turns "we believe
 
 | Phase | One person |
 |---|---|
-| 0 Code honours canvas | 3–4 days (+1 day if D3 = build) |
+| 0 Code honours canvas | 4–5 days (includes building LSTM/GRU layers and bidirectional, D3) |
 | 1 Engine + oracle | 1.5 weeks |
 | 2 Issues + fixes | 1 week |
 | 3 Canvas UI | 1 week |

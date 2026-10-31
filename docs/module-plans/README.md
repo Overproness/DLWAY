@@ -10,7 +10,7 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | 2 | M1 Live shape inference | ~60% (shapes shown, but approximate and never checked) | [M1-live-shape-inference.md](M1-live-shape-inference.md) |
 | 3 | ~~M2 "Will it fit?" pre-flight~~ | ~55% | skipped |
 | 4 | M7 Automatic CUDA OOM recovery | 0% (CUDA training exists on kernels: Fine-Tune LoRA, Research native) | [M7-oom-recovery.md](M7-oom-recovery.md) |
-| 5 | M4 Reproducibility capsule + Verify | ~25% | — |
+| 5 | M4 Reproducibility capsule + Verify | ~25% (Research runs are capsules; nothing can re-run and compare) | [M4-reproducibility-capsule.md](M4-reproducibility-capsule.md) |
 | 6 | M8 Leakage & data-health scanner | ~30% | — |
 | 7 | M9 Paper → Baseline scaffold | ~65% | — |
 | 8 | M11 Static web-app export | ~85% | — |
@@ -23,3 +23,5 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | 15 | M22 Basic explainability | ~65% | — |
 
 The "built today" figures are rough judgments from reading the code, not measurements.
+
+Decisions the team has taken are marked **Decided** in each plan's "Decisions needed" table.
