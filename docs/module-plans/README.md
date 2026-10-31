@@ -7,7 +7,7 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | # | Module | Built today (audit of 31 Oct 2026) | Plan |
 |---|---|---|---|
 | 1 | M3 Dual-runtime project handoff | ~25% | [M3-dual-runtime-handoff.md](M3-dual-runtime-handoff.md) |
-| 2 | M1 Live shape inference | ~60% | — |
+| 2 | M1 Live shape inference | ~60% (shapes shown, but approximate and never checked) | [M1-live-shape-inference.md](M1-live-shape-inference.md) |
 | 3 | ~~M2 "Will it fit?" pre-flight~~ | ~55% | skipped |
 | 4 | M7 Automatic CUDA OOM recovery | 0% | — |
 | 5 | M4 Reproducibility capsule + Verify | ~25% | — |

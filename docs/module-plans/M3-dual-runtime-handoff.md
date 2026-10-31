@@ -267,7 +267,7 @@ Of the Builder's nine templates, "Simple CNN (MNIST)" and "ResNet Block" become 
 - **LSTM/GRU:** TF.js defaults `recurrentActivation` to hard-sigmoid. Keras has one bias where PyTorch has two (`b_hh` set to zero). The GRU `reset_after` convention differs.
 - **Multi-head attention:** projection packing differs.
 
-**Builder graph → IR** (`lib/portable/ir/fromBuilderGraph.ts`) is a pure function: `(graph, training, dataBinding) → { ir } | { diagnostics }`. It reuses `topoSort`, `collectOutputHeads`, `fedFeatureColumns` and the shape propagation in `resourceEstimator.ts`. It also cross-checks with the generalised Research `inferShapes`, and if the two disagree on any shape that is a compiler bug and the design is reported not portable.
+**Builder graph → IR** (`lib/portable/ir/fromBuilderGraph.ts`) is a pure function: `(graph, training, dataBinding) → { ir } | { diagnostics }`. It reuses `topoSort`, `collectOutputHeads`, `fedFeatureColumns` and the canvas shape engine of [M1](M1-live-shape-inference.md) (`inferGraphShapes`; `resourceEstimator.ts` if M1 has not landed). It also cross-checks with the generalised Research `inferShapes`, and if the two disagree on any shape that is a compiler bug and the design is reported not portable. BatchNorm `num_features` and LayerNorm `normalized_shape` come from M1's auto fields.
 
 **Multiple Output heads** are out of the v1 subset: one head, one target.
 
