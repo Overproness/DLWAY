@@ -9,7 +9,7 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | 1 | M3 Dual-runtime project handoff | ~25% | [M3-dual-runtime-handoff.md](M3-dual-runtime-handoff.md) |
 | 2 | M1 Live shape inference | ~60% (shapes shown, but approximate and never checked) | [M1-live-shape-inference.md](M1-live-shape-inference.md) |
 | 3 | ~~M2 "Will it fit?" pre-flight~~ | ~55% | skipped |
-| 4 | M7 Automatic CUDA OOM recovery | 0% | — |
+| 4 | M7 Automatic CUDA OOM recovery | 0% (CUDA training exists on kernels: Fine-Tune LoRA, Research native) | [M7-oom-recovery.md](M7-oom-recovery.md) |
 | 5 | M4 Reproducibility capsule + Verify | ~25% | — |
 | 6 | M8 Leakage & data-health scanner | ~30% | — |
 | 7 | M9 Paper → Baseline scaffold | ~65% | — |
