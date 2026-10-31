@@ -11,7 +11,7 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | 3 | ~~M2 "Will it fit?" pre-flight~~ | ~55% | skipped |
 | 4 | M7 Automatic CUDA OOM recovery | 0% (CUDA training exists on kernels: Fine-Tune LoRA, Research native) | [M7-oom-recovery.md](M7-oom-recovery.md) |
 | 5 | M4 Reproducibility capsule + Verify | ~25% (Research runs are capsules; nothing can re-run and compare) | [M4-reproducibility-capsule.md](M4-reproducibility-capsule.md) |
-| 6 | M8 Leakage & data-health scanner | ~30% | — |
+| 6 | M8 Leakage & data-health scanner | ~30% (leakage prevented by grouped/time splits; never detected) | [M8-leakage-and-data-health.md](M8-leakage-and-data-health.md) |
 | 7 | M9 Paper → Baseline scaffold | ~65% | — |
 | 8 | M11 Static web-app export | ~85% | — |
 | 9 | M5 Local tracker + multi-seed statistics | ~45% | — |
