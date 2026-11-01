@@ -383,6 +383,47 @@ def correct_count(ir, output, target):
     return 0
 
 
+def _tf_rmsprop(torch):
+    """RMSProp as TensorFlow.js computes it, which is not torch.optim.RMSprop: the epsilon is added *inside* the square root, the learning rate is applied before the
+    momentum buffer, and a centred variant subtracts the epsilon inside the root too. (`tf.train.rmsprop(lr, decay, momentum, epsilon, centered)`.)"""
+
+    class TfRMSprop(torch.optim.Optimizer):
+        def __init__(self, params, lr, rho, momentum, epsilon, centered):
+            super().__init__(params, {"lr": lr, "rho": rho, "momentum": momentum, "epsilon": epsilon, "centered": centered})
+
+        @torch.no_grad()
+        def step(self, closure=None):
+            loss = None
+            if closure is not None:
+                with torch.enable_grad():
+                    loss = closure()
+            for group in self.param_groups:
+                lr, rho, momentum, epsilon = group["lr"], group["rho"], group["momentum"], group["epsilon"]
+                for p in group["params"]:
+                    if p.grad is None:
+                        continue
+                    g = p.grad
+                    state = self.state[p]
+                    if not state:
+                        state["mean_square"] = torch.zeros_like(p)
+                        state["moment"] = torch.zeros_like(p)
+                        if group["centered"]:
+                            state["mean_grad"] = torch.zeros_like(p)
+                    mean_square, moment = state["mean_square"], state["moment"]
+                    mean_square.mul_(rho).add_(g * g, alpha=1 - rho)
+                    if group["centered"]:
+                        mean_grad = state["mean_grad"]
+                        mean_grad.mul_(rho).add_(g, alpha=1 - rho)
+                        contribution = g * lr / (mean_square - (mean_grad * mean_grad + epsilon)).sqrt()
+                    else:
+                        contribution = g * lr / (mean_square + epsilon).sqrt()
+                    moment.mul_(momentum).add_(contribution)
+                    p.sub_(moment)
+            return loss
+
+    return TfRMSprop
+
+
 def make_optimizer(ir, parameters):
     import torch
 
@@ -394,7 +435,9 @@ def make_optimizer(ir, parameters):
         return torch.optim.AdamW(parameters, lr=spec["lr"], betas=(spec["beta1"], spec["beta2"]), eps=spec["epsilon"], weight_decay=spec.get("weightDecay", 0))
     if kind == "sgd":
         return torch.optim.SGD(parameters, lr=spec["lr"], momentum=spec.get("momentum", 0), nesterov=spec.get("nesterov", False))
-    raise Fail("IR_UNSUPPORTED", "The optimizer %r is not supported by this runner yet" % kind)
+    if kind == "rmsprop":
+        return _tf_rmsprop(torch)(parameters, lr=spec["lr"], rho=spec.get("rho", 0.9), momentum=spec.get("momentum", 0), epsilon=spec.get("epsilon", 1e-7), centered=spec.get("centered", False))
+    raise Fail("IR_UNSUPPORTED", "The optimizer %r is not supported by this runner" % kind)
 
 
 def evaluate(model, ir, x, y, device, batch_size):

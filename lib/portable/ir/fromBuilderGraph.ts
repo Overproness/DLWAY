@@ -513,6 +513,10 @@ export function lowerGraph(graph: ModelGraph): Lowered {
       case "sgd":
         optimizer = { kind: "sgd", lr: setting(c.lr, 0.01), momentum: Number(c.momentum) || 0, nesterov: false };
         break;
+      case "rmsprop":
+        // tf.train.rmsprop(lr, decay, momentum, epsilon, centered): the runner reproduces TensorFlow.js's update, which is not PyTorch's (lib/portable/runner/python/common.py).
+        optimizer = { kind: "rmsprop", lr: setting(c.lr, 0.001), rho: c.decay !== undefined ? Number(c.decay) : 0.9, momentum: Number(c.momentum) || 0, epsilon: setting(c.epsilon, 1e-7), centered: c.centered === "true" };
+        break;
       default:
         break;
     }

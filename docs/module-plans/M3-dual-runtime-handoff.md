@@ -708,7 +708,43 @@ README.md                                   D7
 - Image datasets lose their `media_ref` names on export (files are numbered); the label column is the only link back to a row. Keeping the Data Hub's sample id as a second column would let a prediction be traced to a row.
 - Image channels: a PNG holds at most four, so a model whose Input is a feature map with more channels (the ResNet Block template) cannot be trained from an image dataset in either runtime; the block self-checks, and needs a stem in front of it to be a model.
 
-### Next: Phase 3, weights interchange and parity
+### Phase 3, weights interchange and parity: built (1 November 2026)
 
-`lib/portable/weights/{safetensors,convert}.ts` (TF.js ↔ canonical, driven by the IR's parameters; `weightLayout.ts` already says what each permutation means), browser runs written to `dlway/runs/`, and the parity tests for training: one optimizer step, batch-norm statistics, and both directions of a trained model.
+| Plan item | What was built | Where |
+|---|---|---|
+| 1. safetensors | A full reader that validates its input (header size, offsets inside the data, tensors that tile it, sizes that match shape and dtype, only F32 and I64) and a deterministic writer. Read by Python's `safetensors` and reads what it writes. | `lib/portable/weights/safetensors.ts` |
+| 2. Converters | `tfjsToCanonical` / `canonicalToTfjs`, driven by the IR's `parameters`; they return the problems (naming each weight) instead of throwing, add the integer batch counters on the way to PyTorch and drop them on the way back, and round-trip bit for bit. | `lib/portable/weights/convert.ts` |
+| 3. Browser runs | `buildBrowserRun` (pure) and `keepRunInPortableFolder` (folder, no prompt, silent when there is no portable project): `dlway/runs/<id>/` with `config.json`, `run.json`, `history.json`, `weights.safetensors`, written only when the canvas the run started from lowers to the exported IR with the same settings. Wired into the Code editor's model-saved hook, and the Web's `trainingRun` record gains `runtime`, `seed`, `portableRunPath`. | `lib/portable/browserRun.ts`, `keepRun.ts`; `CodeEditor.tsx` |
+| 4. Parity | See below. | `__tests__/portable/{optimizerParity,trainingParity,weightsParity,weightsConvert,warmStart}.test.ts` |
+
+**What the parity tests found, and what was done.** Comparing the two runtimes' training turned up two real differences, both now matched to the browser:
+- **Batch-norm.** TensorFlow.js updates the running variance with the *biased* batch variance; PyTorch with the *unbiased* one (a factor of n/(n-1) every step). `model.py` now carries `BatchNorm1d`/`BatchNorm2d` subclasses that do the browser's update, with the same `state_dict()` keys.
+- **RMSProp.** TensorFlow.js adds its epsilon inside the square root, applies the learning rate before the momentum buffer, and its centred variant subtracts the epsilon inside the root; `torch.optim.RMSprop` does none of these (a test shows its step differing by more than 10⁻³). The runner has its own optimizer for it, and **RMSProp is now portable** (it was held back until this passed).
+- Adam, AdamW (the browser's own decoupled-decay class), SGD with and without momentum, and the five losses (cross-entropy including its clip and normalisation, binary cross-entropy, MSE, MAE, Huber) already agreed.
+
+**Verified** (the same scratch venv as Phase 2):
+- **One step at a time.** Nine optimizer configurations, each over six steps, from the same weights and gradients: the exact optimizer text the code generator writes (run by TensorFlow.js) against the runner's, agreeing to 2·10⁻⁶ + 10⁻⁵ relative at every step. Three loss tests, including probabilities so sharp that the clip decides.
+- **A whole training.** The same model trained from the same weights on the same rows in the same order in TensorFlow.js (`model.fit`, the generator's optimizer and loss) and in the runner: four cases (an MLP with batch-norm under Adam, under RMSProp with momentum and under AdamW; a CNN with max-pool and batch-norm under SGD with momentum). Per-epoch losses agree within 2·10⁻⁴ (relative) and every weight and batch-norm statistic within 5·10⁻⁴ after four epochs.
+- **Across, both ways.** The trained weights cross over through the converters and a safetensors file and predict the same on 64 rows in the other runtime (`predict.py` for the tables, `evaluate.py` for the CNN). Separately, for all eight graphs of the Phase 1 oracle (every v1 op, the Simple CNN and a scaled ResNet Block among them) random weights cross in both directions with `load_state_dict(strict=True)` and agree within 10⁻⁴ + 10⁻³ relative.
+- **Warm start.** A native run started from a browser run's weights loads every tensor and starts below 0.3 loss where a run from random weights starts above 0.5.
+- **The tests catch the differences:** two deliberate mistakes (RMSProp's epsilon outside the root; batch-norm's unbiased variance, which fails all four training cases at the first epoch) each made them fail.
+- **412 of 412** tests in `__tests__/portable` with Python; 940 pass (76 skipped) in the 73 files touching the builder, Research, the editor, model saving, the shell or the portable code without it. `tsc` shows only the 24 `xlsx` errors; ESLint 0 errors; the bundle, schema and runner checks pass.
+
+**Not verified:**
+- **No run was kept from a real browser run.** Training in the browser needs the TF.js worker, which loads TensorFlow.js from a CDN the sandbox blocks, so the end-of-run hook in the Code editor was typechecked, and `keepRunInPortableFolder` tested on a real model artifact against an in-memory folder, but never fired by an actual run.
+- **CPU only.** The tolerances were set on CPU float32; GPU kernels sum in a different order and have not been compared.
+- **What is not compared:** dropout during training (random), early stopping's decision on the same run, and a final batch smaller than the rest (every batch in the parity runs is full).
+- **The full-size ResNet Block** was converted and checked at 8×8×4; at full size only its weights table and `self_check` were run.
+- Python versions other than 3.13, and torch other than 2.15.
+
+**Changes to the plan:**
+- **RMSProp is portable** (the plan held it until a single-step test passed; the runner has an optimizer of its own for it).
+- **`model.py` has batch-norm classes of its own** when the design has a batch-norm (the plan's `nn.BatchNorm` would have trained differently).
+- **Browser runs are not exported automatically.** A run is kept in the portable layout only when the design and dataset version were already exported and the design has not changed since; otherwise the terminal says why. A project without a folder keeps its runs in the browser only.
+- **Browser runs have no `events.jsonl`** (the browser reports epochs, not timed events), and their `seed` is the design's, not one the run used (the browser does not seed).
+- `tfCodeGenerator.ts` exports `getLossAndOptimizer`, `ADAMW_OPTIMIZER_HELPER` and `HUBER_LOSS_HELPER`, so a test can run the text the browser runs.
+
+### Next: Phase 4, reading runs back into the Web
+
+`lib/portable/read.ts`: walk `dlway/runs/`, validate, and import unknown runs as `trainingRun` and `modelArtifact` assets (weights through `canonicalToTfjs`, which exists; the topology comes from the design's generated TF.js model). Idempotent by run id.
 

@@ -108,6 +108,7 @@ export function lowerToPyTorch(ir: Ir, options: LowerOptions = {}): string {
     "from torch import nn",
     "",
     "",
+    ...(ir.ops.some((op) => op.kind === "batchnorm") ? BATCH_NORM_HELPER : []),
     "class Model(nn.Module):",
     "    def __init__(self):",
     "        super().__init__()",
@@ -128,6 +129,36 @@ export function lowerToPyTorch(ir: Ir, options: LowerOptions = {}): string {
     "",
   ].join("\n");
 }
+
+/**
+ * Batch-norm as TensorFlow.js trains it. The browser updates a batch-norm's running variance with the *biased* batch variance, and PyTorch's own layer with
+ * the *unbiased* one, so a model trained here would end with other statistics than the same model trained there (the difference is a factor of n/(n-1) at
+ * every step: large for a small batch). This is the browser's rule, with the same `state_dict()` keys and the same inference as `torch.nn.BatchNorm`.
+ */
+const BATCH_NORM_HELPER = [
+  "def _batch_norm_forward(self, x):",
+  "    if not self.training:",
+  "        return F.batch_norm(x, self.running_mean, self.running_var, self.weight, self.bias, False, 0.0, self.eps)",
+  "    dims = [0] + list(range(2, x.dim()))",
+  "    mean = x.mean(dim=dims)",
+  "    variance = x.var(dim=dims, correction=0)",
+  "    with torch.no_grad():",
+  "        self.running_mean.mul_(1 - self.momentum).add_(mean, alpha=self.momentum)",
+  "        self.running_var.mul_(1 - self.momentum).add_(variance, alpha=self.momentum)",
+  "        self.num_batches_tracked.add_(1)",
+  "    shape = [1, -1] + [1] * (x.dim() - 2)",
+  "    return (x - mean.view(shape)) / torch.sqrt(variance.view(shape) + self.eps) * self.weight.view(shape) + self.bias.view(shape)",
+  "",
+  "",
+  "class BatchNorm1d(nn.BatchNorm1d):",
+  "    forward = _batch_norm_forward",
+  "",
+  "",
+  "class BatchNorm2d(nn.BatchNorm2d):",
+  "    forward = _batch_norm_forward",
+  "",
+  "",
+];
 
 interface Context {
   source: string;
@@ -194,7 +225,7 @@ function lowerOp(op: IrOp, c: Context): void {
       const features = c.inShape[c.rank === 3 ? imageAxes(c.layout).c : 0];
       const cls = c.rank === 3 ? "BatchNorm2d" : "BatchNorm1d";
       // PyTorch's `momentum` is the weight of the new batch; the IR keeps TensorFlow.js's meaning, the weight of the old average.
-      c.add(`${attr} = nn.${cls}(${features}, eps=${py(op.params.epsilon)}, momentum=1 - ${py(op.params.runningAverageDecay)})`);
+      c.add(`${attr} = ${cls}(${features}, eps=${py(op.params.epsilon)}, momentum=1 - ${py(op.params.runningAverageDecay)})`);
       c.out(`${attr}(${c.source})`);
       return;
     }
