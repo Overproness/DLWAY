@@ -35,6 +35,7 @@ import { useStartingModel } from "./useStartingModel";
 import { TEMPLATES, instantiateTemplate } from "./templates";
 import { generateTFJSCode, type GenerateTFJSCodeOptions } from "./tfCodeGenerator";
 import { DEFAULT_TRAINING, type BuilderNodeData, type ModelGraph, type PersistedModelGraph, type RuntimeTarget, type SharedDataset, type TrainingSettings } from "./types";
+import { portabilityOf, type Portability } from "@/lib/portable/ir/fromBuilderGraph";
 import { validateGraph, type GraphProblem } from "./validation";
 
 const SAVE_DELAY_MS = 350;
@@ -395,6 +396,9 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   }, [generate, graph.nodes.length, pinned, push]);
   const code = !pinned && graph.nodes.length > 0 ? generated : null;
 
+  // Whether the design can be carried to another runtime, and what keeps it from being: worked out again on every edit, beside the problems.
+  const portability = useMemo<Portability>(() => portabilityOf(graph), [graph]);
+
   const problems = useMemo<GraphProblem[]>(() => {
     const found = validateGraph(graph, dataset, { dimension: headDimension, encoder: support === undefined ? undefined : support ? { usable: support.usable, reason: support.reason, kind: support.kind } : null });
     // A Hugging Face graph says what is wrong itself, in the list below.
@@ -701,6 +705,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     applyMemoryFixes,
     reachable,
     problems,
+    portability,
     code,
     training,
     setTraining,

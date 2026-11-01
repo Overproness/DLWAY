@@ -15,11 +15,12 @@
 // editor's terminal has — so it is here whether training was started from this view or not.
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronUp, ExternalLink, Loader2, Lock, Play, Square } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronUp, ExternalLink, Info, Loader2, Lock, Play, Square } from "lucide-react";
 import { useKeptModel, type KeptModel } from "@/lib/ml/modelSaving";
 import { CompareModelsView } from "@/components/studio/ml/CompareModelsDialog";
 import { ExplainView } from "@/components/studio/ml/explain/ExplainView";
 import { TuneView } from "@/components/studio/ml/tune/TuneView";
+import type { Portability } from "@/lib/portable/ir/fromBuilderGraph";
 import { getActiveProjectId, subscribeProject } from "@/lib/project-store";
 import { recordScriptExport } from "@/lib/fineTune/records";
 import { epochsFromLog, type RunEpoch } from "@/lib/studio/runConsole";
@@ -72,6 +73,8 @@ interface DockProps {
   runtimeTarget: RuntimeTarget;
   reachable: ReadonlySet<string>;
   problems: GraphProblem[];
+  /** Whether the design can be carried to another runtime, and what keeps it from being (lib/portable/ir/fromBuilderGraph.ts). */
+  portability?: Portability;
   code: Generated | null;
   /** The Hugging Face graph's summary, when the graph is one: its Code tab is the script's bundle. */
   hub: HubSummary | null;
@@ -324,46 +327,88 @@ function ResourcesPane({ nodes, estimate, warmStart, memory, memoryBudget, runti
 
 // ─── Problems ───────────────────────────────────────────────────────────────
 
-function ProblemsPane({ problems, nodes, canEdit, onSelectNode, onApplyFix }: Pick<DockProps, "problems" | "nodes" | "canEdit" | "onSelectNode" | "onApplyFix">) {
+/** The portability group of the Problems tab: what keeps the design from being carried to another runtime, and the places where the browser does something other than what the canvas shows. */
+function PortabilityGroup({ portability, onSelectNode }: { portability: Portability; onSelectNode: (id: string) => void }) {
+  const { portable, blockers, notes } = portability;
+  return (
+    <section aria-label="Portability" className="border-t border-border/60 py-1">
+      <h3 className="flex items-center gap-2 px-4 pb-0.5 pt-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+        Portability
+        <span className={cn("rounded-[4px] px-1 py-px text-[9.5px] font-semibold", portable ? "bg-hub-success/[0.12] text-hub-success" : "bg-hub-warn/[0.14] text-hub-warn")}>{portable ? "portable" : `browser only · ${blockers.length}`}</span>
+      </h3>
+      <ul>
+        {portable && notes.length === 0 && (
+          <li className="flex items-start gap-2.5 px-4 py-2">
+            <Check aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-success" strokeWidth={2.5} />
+            <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-foreground/90">Every layer and setting is in the portable model format, so this design can be carried to another runtime.</p>
+          </li>
+        )}
+        {[...blockers, ...notes].map((diagnostic) => (
+          <li key={diagnostic.id} className="flex items-start gap-2.5 px-4 py-2 hover:bg-foreground/[0.03]">
+            {diagnostic.severity === "blocker" ? <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-warn" /> : <Info aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+            <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-foreground/90">
+              <span className="sr-only">{diagnostic.severity === "blocker" ? "Browser only: " : "Note: "}</span>
+              {diagnostic.message}
+            </p>
+            {diagnostic.nodeId && (
+              <HubButton size="xs" variant="ghost" onClick={() => onSelectNode(diagnostic.nodeId!)}>
+                Show layer
+              </HubButton>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ProblemsPane({ problems, portability, nodes, canEdit, onSelectNode, onApplyFix }: Pick<DockProps, "problems" | "portability" | "nodes" | "canEdit" | "onSelectNode" | "onApplyFix">) {
   if (nodes.length === 0) return <p className="grid h-full place-items-center px-6 text-center text-[12.5px] text-muted-foreground">Nothing to check yet.</p>;
+  const group = portability ? <PortabilityGroup portability={portability} onSelectNode={onSelectNode} /> : null;
   if (problems.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-        <span className="grid h-8 w-8 place-items-center rounded-full border border-hub-success/45 bg-hub-success/[0.1] text-hub-success">
-          <Check aria-hidden className="h-4 w-4" strokeWidth={2.5} />
-        </span>
-        <p className="text-[12.5px] font-medium text-foreground">No problems found</p>
-        <p className="max-w-[64ch] text-[11.5px] leading-relaxed text-muted-foreground">
-          Checked as you edit: an Input layer exists, every layer has its inputs, the connections form no loop, and code can be generated. With a dataset bound, the Input shape, the target columns and the
-          final layer are checked against it too.
-        </p>
+      <div className="h-full overflow-y-auto">
+        <div className="flex flex-col items-center justify-center gap-2 px-6 py-6 text-center">
+          <span className="grid h-8 w-8 place-items-center rounded-full border border-hub-success/45 bg-hub-success/[0.1] text-hub-success">
+            <Check aria-hidden className="h-4 w-4" strokeWidth={2.5} />
+          </span>
+          <p className="text-[12.5px] font-medium text-foreground">No problems found</p>
+          <p className="max-w-[64ch] text-[11.5px] leading-relaxed text-muted-foreground">
+            Checked as you edit: an Input layer exists, every layer has its inputs, the connections form no loop, and code can be generated. With a dataset bound, the Input shape, the target columns and the
+            final layer are checked against it too.
+          </p>
+        </div>
+        {group}
       </div>
     );
   }
   return (
-    <ul className="h-full overflow-y-auto py-1">
-      {problems.map((problem) => (
-        <li key={problem.id} className="flex items-start gap-2.5 px-4 py-2 hover:bg-foreground/[0.03]">
-          <AlertTriangle aria-hidden className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", problem.severity === "error" ? "text-hub-danger" : "text-hub-warn")} />
-          <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-foreground/90">
-            <span className="sr-only">{problem.severity === "error" ? "Error: " : "Warning: "}</span>
-            {problem.message}
-          </p>
-          <span className="flex shrink-0 items-center gap-1.5">
-            {problem.fix && canEdit && (
-              <HubButton size="xs" variant="outline" onClick={() => onApplyFix(problem)}>
-                {problem.fix.label}
-              </HubButton>
-            )}
-            {problem.nodeId && (
-              <HubButton size="xs" variant="ghost" onClick={() => onSelectNode(problem.nodeId!)}>
-                Show layer
-              </HubButton>
-            )}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <div className="h-full overflow-y-auto">
+      <ul className="py-1">
+        {problems.map((problem) => (
+          <li key={problem.id} className="flex items-start gap-2.5 px-4 py-2 hover:bg-foreground/[0.03]">
+            <AlertTriangle aria-hidden className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", problem.severity === "error" ? "text-hub-danger" : "text-hub-warn")} />
+            <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-foreground/90">
+              <span className="sr-only">{problem.severity === "error" ? "Error: " : "Warning: "}</span>
+              {problem.message}
+            </p>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {problem.fix && canEdit && (
+                <HubButton size="xs" variant="outline" onClick={() => onApplyFix(problem)}>
+                  {problem.fix.label}
+                </HubButton>
+              )}
+              {problem.nodeId && (
+                <HubButton size="xs" variant="ghost" onClick={() => onSelectNode(problem.nodeId!)}>
+                  Show layer
+                </HubButton>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {group}
+    </div>
   );
 }
 
@@ -575,7 +620,7 @@ export function Dock(props: DockProps) {
                 onSelectNode={props.onSelectNode}
               />
             )}
-            {state.tab === "problems" && <ProblemsPane problems={problems} nodes={props.nodes} canEdit={props.canEdit} onSelectNode={props.onSelectNode} onApplyFix={props.onApplyFix} />}
+            {state.tab === "problems" && <ProblemsPane problems={problems} portability={props.portability} nodes={props.nodes} canEdit={props.canEdit} onSelectNode={props.onSelectNode} onApplyFix={props.onApplyFix} />}
             {state.tab === "compare" && <ComparePane active={state.open && state.tab === "compare"} />}
             {state.tab === "explain" && <ExplainPane active={state.open && state.tab === "explain"} dataset={props.dataset} />}
             {state.tab === "tune" && <TunePane active={state.open && state.tab === "tune"} props={props} />}

@@ -45,6 +45,7 @@ import { Suggestions, type CursorSource } from "./Suggestions";
 import { JsonDialog, PreTrainDialog, TrainingDialog, type JsonMode, type MemoryCheckInfo } from "./dialogs";
 import { fixesToFit, memoryWithFixes, suggestMemoryFixes, type MemoryFix } from "./memoryEstimate";
 import type { RemoteRuntimeStatus, RuntimeTarget, SharedDataset } from "./types";
+import { PortabilityBadge } from "./PortabilityBadge";
 import { Floating, MOD_KEY, ToolButton, ToolDivider, readStored, writeStored } from "./ui";
 import { isHubType } from "./hubGraph";
 import { useBuilderGraph, type Generated, type HeadSummary, type HubSummary } from "./useBuilderGraph";
@@ -169,7 +170,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
 
   const remoteUnavailable = runtimeTarget === "remote" && remoteRuntimeStatus !== "ready";
   const empty = b.nodes.length === 0;
-  const { nodes, connections, selected, estimate, reachable, problems, overBudget } = b;
+  const { nodes, connections, selected, estimate, reachable, problems, portability, overBudget } = b;
   const codeFilename = runtimeTarget === "remote" ? "generated_model.py" : "generated_model.js";
   const classical = useMemo(() => {
     const node = nodes.find((candidate) => CLASSICAL_ALGORITHM_TYPES.has(candidate.type));
@@ -183,6 +184,8 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
     for (const problem of problems) {
       if (problem.nodeId && (problem.severity === "error" || !worst.has(problem.nodeId))) worst.set(problem.nodeId, problem.severity);
     }
+    const unportable = new Map<string, string>();
+    for (const blocker of portability.blockers) if (blocker.nodeId && !unportable.has(blocker.nodeId)) unportable.set(blocker.nodeId, blocker.message);
     return nodes.map((node) => {
       const def = getLayerDef(node.type);
       const layer = estimate?.perLayerParams.get(node.id);
@@ -206,6 +209,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           ...(hubData?.band ? { band: hubData.band } : null),
           problem: worst.get(node.id) ?? null,
           ...(isFrozen(node) ? { frozen: true } : null),
+          ...(unportable.has(node.id) ? { unportable: unportable.get(node.id) } : null),
           ...(node.type === "input" ? { dataset } : null),
           ...(kind === "frame"
             ? { width: Math.max(100, Math.min(2000, Number(node.config.width) || 400)), height: Math.max(100, Math.min(2000, Number(node.config.height) || 300)) }
@@ -213,7 +217,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         },
       };
     });
-  }, [b.head, b.hub, dataset, estimate, nodes, problems, reachable, selected]);
+  }, [b.head, b.hub, dataset, estimate, nodes, portability, problems, reachable, selected]);
 
   // ── Selection ─────────────────────────────────────────────────────────────
   const { select, updateConfig } = b;
@@ -509,6 +513,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         <BuilderMark />
         <h1 className="mr-1 shrink-0 font-display text-[14px] font-semibold tracking-tight text-foreground">Model Builder</h1>
         <DesignMenu locked={training.active} />
+        {!empty && <PortabilityBadge portability={portability} onSelectNode={showNode} />}
         <span className="flex-1" />
         {datasetControl}
         <HubButton aria-label="Training" onClick={() => setTrainingOpen(true)} disabled={pinned} title="Epochs, batch size, early stopping and checkpoints">
@@ -841,6 +846,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         runtimeTarget={runtimeTarget}
         reachable={reachable}
         problems={problems}
+        portability={portability}
         code={b.code}
         hub={b.hub}
         dataset={dataset}

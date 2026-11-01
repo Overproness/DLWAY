@@ -6,17 +6,21 @@
 // the canvas does changes what it shows.
 
 import { memo, useMemo, useState, type DragEvent } from "react";
-import { ChevronRight, PanelLeftClose, Plus, Search } from "lucide-react";
+import { Check, ChevronRight, PanelLeftClose, Plus, Search } from "lucide-react";
+import { isPortableLayerType } from "@/lib/portable/ir/layerSupport";
 import { cn } from "@/lib/utils";
 import { Kbd, Segmented } from "../datahub/ui/hub";
 import { CATEGORIES, LAYER_REGISTRY, getLayersByCategory, type LayerDef } from "./layerRegistry";
 import { LAYER_DRAG_TYPE } from "./nodeMeta";
 import { TEMPLATES } from "./templates";
-import { LayerBadge, LayerStrip, MOD_KEY, MicroLabel } from "./ui";
+import { LayerBadge, LayerStrip, MOD_KEY, MicroLabel, readStored, writeStored } from "./ui";
 
 type RailTab = "layers" | "templates";
 
 const DEFAULT_OPEN = ["Input/Output", "Core", "Convolutional"];
+const PORTABLE_ONLY_KEY = "dlway:builder:portable-only";
+const PORTABLE_COUNT = LAYER_REGISTRY.filter((layer) => isPortableLayerType(layer.type)).length;
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 
 interface LayerRailProps {
   /** Layers cannot be added right now (read-only canvas); the rail still lists them. */
@@ -31,11 +35,19 @@ export const LayerRail = memo(function LayerRail({ disabled, onAdd, onLoadTempla
   const [tab, setTab] = useState<RailTab>("layers");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(DEFAULT_OPEN));
+  // Only the layers the portable model format carries: the ones a design can use and still be carried to another runtime.
+  const [portableOnly, setPortableOnly] = useState(() => readStored(PORTABLE_ONLY_KEY, false, isBoolean));
+  const togglePortableOnly = () => {
+    writeStored(PORTABLE_ONLY_KEY, !portableOnly);
+    setPortableOnly(!portableOnly);
+  };
 
   const byCategory = useMemo(() => getLayersByCategory(), []);
   const query = search.trim().toLowerCase();
-  const matches = (layer: LayerDef) => !query || layer.label.toLowerCase().includes(query) || layer.type.toLowerCase().includes(query) || layer.description.toLowerCase().includes(query);
-  const matchCount = query ? LAYER_REGISTRY.filter(matches).length : LAYER_REGISTRY.length;
+  const matches = (layer: LayerDef) =>
+    (!portableOnly || isPortableLayerType(layer.type)) &&
+    (!query || layer.label.toLowerCase().includes(query) || layer.type.toLowerCase().includes(query) || layer.description.toLowerCase().includes(query));
+  const matchCount = query || portableOnly ? LAYER_REGISTRY.filter(matches).length : LAYER_REGISTRY.length;
 
   const toggle = (category: string) =>
     setOpen((current) => {
@@ -88,21 +100,38 @@ export const LayerRail = memo(function LayerRail({ disabled, onAdd, onLoadTempla
                 className="h-8 w-full rounded-lg border border-border bg-background pl-8 pr-2 text-[12px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/60 focus:ring-2 focus:ring-primary/15"
               />
             </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={portableOnly}
+              onClick={togglePortableOnly}
+              title="Show only the layers the portable model format carries, so a design built from them can also be carried to another runtime"
+              className={cn(
+                "mt-2 flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-[11.5px] transition-colors hover:bg-foreground/[0.04]",
+                portableOnly ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <span aria-hidden className={cn("grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[4px] border transition-colors", portableOnly ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background")}>
+                {portableOnly && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+              </span>
+              Portable layers only
+              <span className="ml-auto font-mono text-[10px] text-muted-foreground/70">{PORTABLE_COUNT}</span>
+            </button>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-            {matchCount === 0 && <p className="px-2 py-6 text-center text-[12px] text-muted-foreground">No layer matches “{search.trim()}”.</p>}
+            {matchCount === 0 && <p className="px-2 py-6 text-center text-[12px] text-muted-foreground">{query ? `No layer matches “${search.trim()}”${portableOnly ? " among the portable ones" : ""}.` : "No layer to show."}</p>}
             {CATEGORIES.map((category) => {
               const layers = (byCategory[category] ?? []).filter(matches);
               if (layers.length === 0) return null;
-              const expanded = !!query || open.has(category);
+              const expanded = !!query || portableOnly || open.has(category);
               return (
                 <section key={category} aria-label={category}>
                   <button
                     type="button"
                     aria-expanded={expanded}
                     onClick={() => toggle(category)}
-                    disabled={!!query}
+                    disabled={!!query || portableOnly}
                     className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-[5px] text-left transition-colors hover:bg-foreground/[0.04] disabled:hover:bg-transparent"
                   >
                     <ChevronRight aria-hidden className={cn("h-3 w-3 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />

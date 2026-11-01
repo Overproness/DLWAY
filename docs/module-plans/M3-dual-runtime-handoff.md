@@ -632,7 +632,41 @@ README.md                                   D7
 - The additions listed under "Differences from the plan" in `docs/project-format.md` (`formatVersion` on run/config/manifest, `nodeId` on ops, `error` on a failed run).
 - `.gitignore` gained an exception for the fixtures' `requirements.txt` (the repository ignores `*.txt`).
 
-### Next: Phase 1, the portable IR and the canvas badge
+### Phase 1, the portable IR and the canvas badge: built (1 November 2026)
 
-It depends on [M1](M1-live-shape-inference.md)'s shape engine for sizes, and on Research's `inferShapes` being re-pointed at a shared op table (`lib/portable/ir/core.ts`). The op parameters in `lib/portable/schema.ts` are the starting point for that table.
+| Plan item | What was built | Where |
+|---|---|---|
+| 1. Shared op table | Size arithmetic (`windowCount`, `samePads` with TensorFlow's odd cell *after*, `spatialPads`, `outputSize`) and the one-input/many-input rule. Research's `inferShapes` now takes its `dimension` and its merge-op check from it; nothing else of Research changed. | `lib/portable/ir/core.ts`; `lib/research/generation/shapeInference.ts` |
+| 2. Compiler | `lowerGraph(graph)` (ops, parameters, shapes, optimizer; no dataset), `portabilityOf(graph)` (the badge's answer), `fromBuilderGraph({ graph, designId, graphHash, dataset, training, seed })` (the whole IR, validated against `irSchema` and re-inferred before it is returned). The layer-type table with a reason for each type the IR cannot carry. `weightLayout.ts` says what `perm` and `flattenFrom` mean. | `lib/portable/ir/fromBuilderGraph.ts`, `layerSupport.ts`, `weightLayout.ts` |
+| 3. Shape cross-check | Against **TensorFlow.js itself**, not `resourceEstimator.ts` (which never computes a convolution's or pool's spatial size). Each node is built as the layer the code generator writes (`tfLayer`, now exported), and its shape, its weights and its answer are compared with the IR's. M1's engine has not landed; when it does it should be held to `opOutputShape` the same way. | `__tests__/portable/tfjsOracle.test.ts` |
+| 4. Builder UI | Header pill ("Portable ✓" / "Browser only · N") with a popover that lists each blocker and a Select button; a "browser only" tag on each blocking node; a "Portability" group in the Problems tab (blockers and notes, not counted among the errors and warnings); "Portable layers only" switch on the rail (remembered). Recomputed from the graph on every edit. | `PortabilityBadge.tsx`, `BuilderNode.tsx`, `Dock.tsx`, `LayerRail.tsx`, `BuilderCanvas.tsx`, `useBuilderGraph.ts` |
+| 5. Tests | Every v1 op kind; one diagnostic on its own node for each of the 54 layer types (of the registry's 82) the IR cannot carry; the registry held to the table (a new layer type fails a test until it is classified); the nine templates; the edit sequence through the editor's reducer and undo; the compiler's output equal to the iris fixture's whole `ir.json`, and to the digits fixture's ops and parameter table. | `__tests__/portable/` |
+
+**The nine templates:** Simple CNN, ResNet Block and Autoencoder are portable. LSTM (LSTM and Embedding), Transformer and GPT (attention blocks, positional encoding; the Transformer's `[512, 128]` Input), both Hugging Face templates (the HF blocks) and the GAN (a second Input) are browser-only, each with its reason.
+
+**Verified:**
+- The oracle: 42 tests build real TF.js layers for the Simple CNN template, a small ResNet block, vector layers with every activation, strided and even-kernel "same" convolutions, Concatenate, Add and LayerNorm over channels, and require the shapes after every node, the exact tensors TF.js holds (names, sizes, buffers) and the answer from a plain-loop interpreter that reads the weights through the parameter table to agree to 2·10⁻⁴. Explicit padding is checked on nine size/kernel/stride combinations against `tf.conv2d(..., "same")`.
+- The oracle catches mistakes: four deliberate ones (the odd padding cell put before, `flattenFrom` dropped, a wrong convolution permutation, a batch-norm buffer not marked) each made it fail.
+- 788 tests pass in the 48 files that touch the builder, Research or the portable code (15 skipped, as before); `tsc` shows only the 24 `xlsx` errors, ESLint 0 errors, the bundle-discipline and schema checks pass.
+- **In a browser** (a temporary page that mounted the Builder; not committed): loading Simple CNN gave "Portable", adding an LSTM gave "Browser only · 1" with the tag on the LSTM and its reason in the popover, undo gave "Portable" again, the Problems tab showed the group, and the rail switch narrowed the list to the 28 portable layer types. No console errors.
+
+**Not verified:**
+- Nothing ran on PyTorch (none installed). The interpreter is the executable meaning of the IR in the canonical layout; Phase 2's generator and Phase 3's parity tests are what hold PyTorch to it.
+- Batch-norm and optimizer behaviour *during training* (the running average's update, RMSProp's epsilon) is not compared; only inference with given statistics is. Phase 3.
+- The browser check was on a page without a project or sign-in, so saving, switching designs and the Studio shell were not exercised. The Excel tests still cannot run here.
+
+**Changes to the plan:**
+- `fromBuilderGraph` takes one input object (graph, design id, graph hash, dataset, training settings, seed) rather than three positional arguments, and `portabilityOf(graph)` is the entry the badge uses: it needs no dataset.
+- The IR describes the browser's model (see "From the canvas" in `docs/project-format.md`): ignored canvas fields become notes, not blockers. The browser's own gaps are blockers: a fused LeakyReLU/SiLU cannot be built by TF.js.
+- **Frozen layers and RMSProp are browser-only** for now (the IR has no freeze flag; RMSProp waits for Phase 3's single-step test, so `rmsprop` is not in the portable list).
+- **One fix to existing code:** a Conv2D/Conv1D with Activation "None" threw when the browser built it ("none" is not a TF.js activation; Dense already mapped it to "linear"). The ResNet Block template does this. Fixed in `tfCodeGenerator.ts` (one helper), covered by the oracle.
+
+**Open points for the browser side (not changed here):**
+- A table feeds the model flat vectors only, so a model that reads an 8×8 image from 64 columns (the `digits-cnn` fixture's shape) cannot train in the browser. The compiler says so (`input-data-mismatch`). Either the code generator learns to reshape, or the fixture's pattern is dropped from the format's "tabular" case.
+- The fused LeakyReLU/SiLU choice (the GAN template's discriminator) and SpatialDropout/AlphaDropout (built as plain Dropout), and MultiHeadAttention (built as a plain Dense) are existing browser gaps that now show up as reasons.
+- Pixel scaling of image datasets is decided by the image export (Phase 2); the IR records only the column and the shape.
+
+### Next: Phase 2, writing the portable folder
+
+`lib/portable/lower/pytorch.ts` (IR → `model.py`: Glorot-uniform kernels and zero biases, explicit pads, LayerNorm over the last axis of the IR's layout, BatchNorm with `runningAverageDecay`), the runner, the dataset export with the `__split` column, and `lib/portable/write.ts`.
 
