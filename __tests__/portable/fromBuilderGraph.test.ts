@@ -180,10 +180,13 @@ describe("what keeps a design from being portable", () => {
     expect(portabilityOf(chain(["input", { shape: "4" }], ["dense", { units: 3, activation: "mish" }])).blockers).toMatchObject([{ nodeId: "n1", code: "unsupported-setting" }]);
   });
 
-  it("blocks RMSProp until the single-step comparison passes", () => {
-    const g = withNode(chain(["input", { shape: "4" }], ["dense", { units: 3 }]), { id: "opt", type: "rmsprop", config: {} }, ["n1"]);
-    expect(portabilityOf(g).blockers).toMatchObject([{ nodeId: "opt", code: "unsupported-layer" }]);
-    expect(portabilityOf(g).blockers[0].message).toMatch(/epsilon/);
+  it("carries RMSProp (the runner reproduces TensorFlow.js's update), with the browser's names and defaults", () => {
+    const base = chain(["input", { shape: "4" }], ["dense", { units: 3 }]);
+    const defaults = withNode(base, { id: "opt", type: "rmsprop", config: {} }, ["n1"]);
+    expect(portabilityOf(defaults).portable).toBe(true);
+    expect(lowerGraph(defaults).optimizer).toEqual({ kind: "rmsprop", lr: 0.001, rho: 0.9, momentum: 0, epsilon: 1e-7, centered: false });
+    const set = withNode(base, { id: "opt", type: "rmsprop", config: { lr: 0.002, decay: 0.8, momentum: 0.5, epsilon: 1e-3, centered: "true" } }, ["n1"]);
+    expect(lowerGraph(set).optimizer).toEqual({ kind: "rmsprop", lr: 0.002, rho: 0.8, momentum: 0.5, epsilon: 1e-3, centered: true });
   });
 
   it("blocks a Dense layer that reads a feature map, with the shape in the message", () => {

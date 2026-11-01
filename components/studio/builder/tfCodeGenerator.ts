@@ -237,7 +237,7 @@ export function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: nu
 // compatible with model.compile({ optimizer }) — `tf.Optimizer` is public API, and
 // `tf.engine().registeredVariables` (also public) is how TF.js's own built-in optimizers look up
 // a trainable variable by name inside applyGradients().
-const ADAMW_OPTIMIZER_HELPER = `
+export const ADAMW_OPTIMIZER_HELPER = `
 class AdamW extends tf.Optimizer {
   static get className() { return 'AdamW'; }
   constructor(learningRate, beta1, beta2, epsilon, weightDecay) {
@@ -313,7 +313,7 @@ function parseBetas(raw: unknown): [number, number] {
  *  is on the canvas (last one wins, matching the historical single-optimizer-per-graph
  *  convention), plus whether ADAMW_OPTIMIZER_HELPER needs to be emitted. Also returns the legacy
  *  fallback loss for graphs with no configured Output node (see collectOutputHeads()). */
-function getLossAndOptimizer(nodes: BuilderNodeData[], defaultLearningRate = 0.001): { loss: string; optimizerExpr: string; needsAdamW: boolean } {
+export function getLossAndOptimizer(nodes: BuilderNodeData[], defaultLearningRate = 0.001): { loss: string; optimizerExpr: string; needsAdamW: boolean } {
   let loss = "categoricalCrossentropy";
   let optimizerExpr = `tf.train.adam(${defaultLearningRate}, 0.9, 0.999, 1e-7)`;
   let needsAdamW = false;
@@ -379,7 +379,7 @@ const TFJS_LOSS_NAMES: Record<string, string> = {
   huber: "huberLoss",
 };
 
-const HUBER_LOSS_HELPER = `
+export const HUBER_LOSS_HELPER = `
 // TF.js has no built-in string identifier for Huber loss (unlike Keras), standard smooth-L1
 // formulation (delta=1), referenced by function identity in model.compile() below.
 function huberLoss(yTrue, yPred) {

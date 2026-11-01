@@ -54,8 +54,13 @@ describe("lowering an IR to PyTorch", () => {
 
   it("turns the IR's batch-norm decay into PyTorch's momentum, and picks the 1-d or 2-d layer", () => {
     const bn = (from: string): IrOp => ({ id: "bn", kind: "batchnorm", inputs: [from], params: { epsilon: 0.001, runningAverageDecay: 0.9 } }) as IrOp;
-    expect(lowerToPyTorch(ir([bn("input")], image))).toContain("nn.BatchNorm2d(2, eps=0.001, momentum=1 - 0.9)");
-    expect(lowerToPyTorch(ir([bn("input")], { shape: [5], layout: "NC" }))).toContain("nn.BatchNorm1d(5, eps=0.001, momentum=1 - 0.9)");
+    const two = lowerToPyTorch(ir([bn("input")], image));
+    expect(two).toContain("self.bn = BatchNorm2d(2, eps=0.001, momentum=1 - 0.9)");
+    expect(lowerToPyTorch(ir([bn("input")], { shape: [5], layout: "NC" }))).toContain("self.bn = BatchNorm1d(5, eps=0.001, momentum=1 - 0.9)");
+    // TensorFlow.js updates the running variance with the biased batch variance: the layer says so, and a model without batch-norm carries none of it.
+    expect(two).toContain("class BatchNorm2d(nn.BatchNorm2d):");
+    expect(two).toContain("variance = x.var(dim=dims, correction=0)");
+    expect(lowerToPyTorch(ir([conv("c", "input", [1, 1, 1, 1])], image))).not.toContain("BatchNorm");
   });
 
   it("normalises the channels of a feature map by moving them last and back", () => {

@@ -1532,7 +1532,20 @@ export function CodeEditorView({
           },
           onModelSaved: ({ path, kind, name }) => {
             // A builder run's folder model is linked to the graph it came from, as a browser one is.
-            if (kind === "model") recordFolderModel({ name, path }, { filename, datasetName, context: runContext });
+            if (kind === "model") {
+              const kept = recordFolderModel({ name, path }, { filename, datasetName, context: runContext });
+              // A project whose folder holds a portable project keeps the run beside its design too (lib/portable/keepRun.ts). It says nothing when there is no such project.
+              if (runProjectId && runContext?.source === "builder") {
+                const finished = getRunConsole();
+                void import("@/lib/portable/keepRun")
+                  .then(({ keepRunInPortableFolder }) => keepRunInPortableFolder({ projectId: runProjectId, context: runContext, artifactPath: path, epochs: finished.epochs, startedAt: finished.startedAt, trainingRunId: kept?.id ?? null }))
+                  .then((result) => {
+                    if (result.kind === "kept") appendTerminal(`[info] Kept this run in the portable project: ${result.path}`);
+                    else if (result.kind === "skipped") appendTerminal(`[info] This run was not added to the portable project: ${result.reason}`);
+                  })
+                  .catch(() => undefined);
+              }
+            }
             logActivity(kind === "model" ? `Saved model "${name}" to disk (${path})` : `Saved checkpoint for "${name}" (${path})`);
             toast.success(kind === "model" ? `Model "${name}" saved to disk` : `Checkpoint saved for "${name}"`);
             // Saved models changed: Deployment and the Builder rescan.

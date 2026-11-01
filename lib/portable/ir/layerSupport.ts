@@ -14,7 +14,7 @@ export const PORTABLE_LAYER_TYPES: ReadonlySet<string> = new Set([
   "add", "concatenate",
   // Become the IR's `training` section rather than ops.
   "cross_entropy", "mse_loss", "bce_loss",
-  "adam", "adamw", "sgd",
+  "adam", "adamw", "sgd", "rmsprop",
   // Annotations that are not part of the model.
   "comment", "group_box",
 ]);
@@ -49,7 +49,6 @@ const REASONS: Record<string, string> = {
   average: "Not in the portable subset yet. Add and Concatenate are.",
   subtract: `Not in the portable subset yet. ${NO_BROWSER_LAYER}`,
   split: `Not in the portable subset yet. ${NO_BROWSER_LAYER}`,
-  rmsprop: "Not portable yet: TensorFlow.js adds its epsilon inside the square root and PyTorch outside it, so the two take different steps. It becomes portable once a single-step comparison of the two passes.",
   linear_regression: CLASSICAL, logistic_regression: CLASSICAL, decision_tree: CLASSICAL, random_forest: CLASSICAL, adaboost: CLASSICAL,
   gradient_boosting: CLASSICAL, knn: CLASSICAL, kmeans: CLASSICAL, naive_bayes: CLASSICAL, svm: CLASSICAL, density_estimation: CLASSICAL,
   hf_text: HUB, hf_pretrained: HUB, hf_lora: HUB, hf_head: HUB,
