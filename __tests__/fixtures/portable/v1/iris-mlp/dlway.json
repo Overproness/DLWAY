@@ -43,7 +43,7 @@
     "dlway/datasets/iris/v1/manifest.json": "sha256:1012732094f8a5e71f0b00a345571e6d592086618c44a9e5f9ffed62ed05a7ff",
     "dlway/designs/iris-mlp/graph.json": "sha256:67c7799833decda1cf4e787e5fdde7fbe674b92d30263e42cc30ed6fdcb1174f",
     "dlway/designs/iris-mlp/ir.json": "sha256:5ce4a737c3b6b53347c15dd94aa2d50d2a4d2e1dc1b976cb53c463a0643ffe2c",
-    "dlway/designs/iris-mlp/pytorch/model.py": "sha256:d100eb70af8d13a8fcb66a9386375407ca8f4eb04167ea36466ad710fd1e7947",
+    "dlway/designs/iris-mlp/pytorch/model.py": "sha256:d742220b46ad0b9734c2f04495e9fca56110f1e83fd46d8db2a1c8ff5cbe9910",
     "dlway/designs/iris-mlp/pytorch/requirements.txt": "sha256:9bb1771d9c6af48140b217b99afdb4112e3d9c260b1ef95feb8f9cf495b33efa",
     "dlway/env/environment.json": "sha256:d367ccce55a976891e47837f6eb9ea0d26a8a998a12007e2b4f7a31e5cfde6b0",
     "dlway/runs/run_pending_1/config.json": "sha256:ddc8d08d7f4f1e257675bbb12b7eb587aa77f1cdd6c7dc34c519f46b4f8f2859"

@@ -666,7 +666,49 @@ README.md                                   D7
 - The fused LeakyReLU/SiLU choice (the GAN template's discriminator) and SpatialDropout/AlphaDropout (built as plain Dropout), and MultiHeadAttention (built as a plain Dense) are existing browser gaps that now show up as reasons.
 - Pixel scaling of image datasets is decided by the image export (Phase 2); the IR records only the column and the shape.
 
-### Next: Phase 2, writing the portable folder
+### Phase 2, writing the portable folder: built (1 November 2026)
 
-`lib/portable/lower/pytorch.ts` (IR → `model.py`: Glorot-uniform kernels and zero biases, explicit pads, LayerNorm over the last axis of the IR's layout, BatchNorm with `runningAverageDecay`), the runner, the dataset export with the `__split` column, and `lib/portable/write.ts`.
+| Plan item | What was built | Where |
+|---|---|---|
+| 1. `model.py` | IR → a standalone PyTorch module: a submodule per op named by its id (so `state_dict()` keys are the IR's parameter names), explicit padding (uneven padding with `F.pad`), Glorot-uniform kernels and zero biases, batch-norm's decay turned into PyTorch's momentum, LayerNorm over the channels by moving them last and back. It takes the data's layout and moves a feature map to channel-first itself. | `lib/portable/lower/pytorch.ts` |
+| 2. Runner | `train`, `evaluate`, `predict`, `self_check` as real Python (`common.py` shared): hash checks before training, an event stream, a checkpoint per epoch, stop on SIGINT and `--resume`, `weights.safetensors`, optional `model.onnx`, `run.json` last and atomically, the exit codes of §5.4. Bundled into a TypeScript string table by `npm run build:portable-runner` (`--check` in a test) and written into each design's `pytorch/runner/`. | `lib/portable/runner/python/*.py`; `scripts/build-portable-runner.mjs` |
+| 3. Dataset export | A dependency-free, deterministic Parquet writer; the browser's split rule as one function, held equal by a test to the helper text the generated code carries; a dataset version to `data.parquet` (or `images/` + `labels.parquet`) with per-file hashes, the content hash and `manifest.json`. | `lib/portable/data/{parquet,split,exportVersion}.ts` |
+| 4. Writing | `buildPortableProject` makes every file in memory and the `dlway.json` that indexes them (merging with an existing one, revision +1); `writePortableProject` writes through the acknowledged folder service with Keep / Replace / Keep both for files edited since, refuses an index it cannot trust, detects another writer, and writes the index last. | `lib/portable/export.ts`, `write.ts` |
+| 5. Zip | `<design>.dlway-project.zip` with the §5.5 size policy (a version over 2 GB, or with more than 60,000 files, is left out and marked `storage: "external"`). | `lib/portable/zip.ts` |
+| 6. Command | "Export portable project" in the command palette opens a dialog in the Model Builder (which holds the model as drawn and the dataset it is bound to): what stops an export and why, write to the folder or download a zip, the decision list for edited files, and the commands to run. | `components/studio/portable/ExportPortableDialog.tsx`; `BuilderCanvas.tsx`; `CommandPalette.tsx`; `StudioShell.tsx` |
+
+**Verified** (with a scratch Python 3.13 venv holding torch 2.15 CPU, numpy, pyarrow, safetensors, onnx, Pillow, jsonschema; `DLWAY_PYTHON` points at it):
+- **Cross-runtime parity.** For eight graphs (the Simple CNN template, a scaled ResNet block, every activation, strided and even-kernel "same" convolutions, kernel 4 stride 3, the flatten re-ordering, Concatenate, Add, batch-norm and layer-norm in evaluation mode) the same random weights in a TensorFlow.js model and in the generated `model.py` give the same answers within 10⁻⁴ + 10⁻³ relative, and `state_dict()` has exactly the IR's parameter names.
+- **The runner, on exported projects.** 15 tests: the project validates under the zod schemas and, in Python, the published JSON Schemas; pyarrow reads the Parquet exactly; `self_check` passes and fails with the reason; `train` runs on CPU and leaves events, checkpoint, history, weights (hash recorded), ONNX (checked with `onnx.checker`) and a valid `run.json`; a finished run is not overwritten; `evaluate` reproduces the run's validation loss and accuracy; `predict` returns probabilities that sum to one; changed data, missing data and a changed `ir.json` each fail with the right code and leave a failed `run.json`; a run stopped with SIGINT and resumed ends with weights **identical bit for bit** to an uninterrupted one; an image dataset (the 8×8 digits as PNG files) trains a CNN with batch-norm to over 70% on rows it did not train on; the Simple CNN template, exported with 28×28 images, self-checks and trains an epoch; the full-size ResNet block self-checks.
+- **Images.** The Python resize equals `tf.image.resizeBilinear` on six shapes.
+- **Canonical JSON.** The runner's hash function equals TypeScript's on values including non-BMP keys.
+- **In Chromium** (a temporary page that mounted the Builder with a seeded project, design and dataset; not committed): the open-view request opened the dialog, the project was built in the page, the zip downloaded, and the unzipped project passed `self_check`, trained on CPU, and validated under the JSON Schemas. No console errors.
+- **Writing and the dialog, without a real folder:** against the in-memory folder fake and a jsdom dialog: first write, nothing rewritten the second time, an edited file kept unless Replace or Keep both is chosen, a stale index, a failed or short write, a folder the browser would not open.
+- 863 tests pass in the 62 files that touch the builder, Research, the palette, the shell, zip or the portable code with no Python (40 skipped for lack of it); 328 of 328 in `__tests__/portable` with it. `tsc` shows only the 24 `xlsx` errors; ESLint 0 errors; the bundle-discipline, schema and runner checks pass.
+
+**Not verified:**
+- **No GPU run has been made**, and none on MPS: only CPU. The device selection, `--device cuda`, the CUDA hardware record and the ONNX/CUDA path are written but unexercised.
+- **The real folder picker.** Writing through `showDirectoryPicker` was not run (a browser permission prompt cannot be automated here); the folder service it uses is existing code, and everything above it was tested against a fake. The palette entry itself was not clicked inside the signed-in Studio shell: the request it makes was sent as the event, and the shell code type-checks.
+- **Python 3.10 to 3.12 and other torch versions.** The runner says it needs 3.10+; only 3.13 and torch 2.15 were available.
+- **Training dynamics against the browser.** Only inference is compared (above). Batch-norm's running-variance update (PyTorch uses the unbiased variance, TensorFlow.js the biased one), RMSProp's epsilon and the optimizers' steps are Phase 3.
+- **Scale.** An image dataset is loaded into memory whole (a float32 array); the exporter reads every image through one at a time. Neither has been tried on a large dataset. The zip writer's 4 GB and entry limits are checked by unit tests with small limits, not by a real large archive.
+- The Excel tests still cannot run here.
+
+**Changes to the plan:**
+- **`model.py` takes the data's layout.** The plan's fixtures said the model took NCHW and the runner reshaped; the model now takes the IR's layout and permutes itself, so ONNX export and every caller see the data as stored. The fixtures' `model.py` were regenerated from the generator (and a test requires them to stay equal to it), where they had been hand-written.
+- **The Parquet writer is our own, not DuckDB.** The files are hashed, so their bytes must be a function of the table alone; a general writer puts versions and layout choices in them. It is 250 lines, read by hyparquet and pyarrow.
+- **The split is written twice, once held to the other.** The plan said to extract the generated code's helper so one implementation is shared; that helper is text that runs in a worker, and the page's CSP does not allow eval. `holdOutPositions` is the same algorithm in TypeScript, and a test runs both on many inputs and requires the same rows.
+- **The runner is Python files, not a string template.** They are bundled into a TypeScript table by a build script (like the schema and deploy-runtime ones); the committed source's canonical-JSON function is a placeholder the build fills in from `hash.ts`.
+- **`events.jsonl` `t` is a Unix time in milliseconds** (as the spec says); an image is resized the way the browser resizes it, not the way Pillow does.
+- **Export makes a pending run** (a `config.json`), so the runner can be started at once; every export with "also prepare a run" ticked makes a new one.
+- **The dialog lives in the Model Builder**, not the shell: the command routes to it by the existing open-view request.
+
+**Open points:**
+- The Builder's header and the Projects page get "Open in Desktop" / "Scale to GPU" buttons in Phase 5; today's entry is the command palette.
+- Image datasets lose their `media_ref` names on export (files are numbered); the label column is the only link back to a row. Keeping the Data Hub's sample id as a second column would let a prediction be traced to a row.
+- Image channels: a PNG holds at most four, so a model whose Input is a feature map with more channels (the ResNet Block template) cannot be trained from an image dataset in either runtime; the block self-checks, and needs a stem in front of it to be a model.
+
+### Next: Phase 3, weights interchange and parity
+
+`lib/portable/weights/{safetensors,convert}.ts` (TF.js ↔ canonical, driven by the IR's parameters; `weightLayout.ts` already says what each permutation means), browser runs written to `dlway/runs/`, and the parity tests for training: one optimizer step, batch-norm statistics, and both directions of a trained model.
 
