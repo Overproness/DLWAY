@@ -1,0 +1,156 @@
+{
+  "irVersion": 1,
+  "designId": "mg_iris_mlp",
+  "input": {
+    "shape": [
+      4
+    ],
+    "layout": "NC"
+  },
+  "ops": [
+    {
+      "id": "fc1",
+      "nodeId": "node_2_1761955200000",
+      "kind": "dense",
+      "inputs": [
+        "input"
+      ],
+      "params": {
+        "units": 8,
+        "bias": true
+      }
+    },
+    {
+      "id": "fc1_act",
+      "nodeId": "node_2_1761955200000",
+      "kind": "relu",
+      "inputs": [
+        "fc1"
+      ],
+      "params": {}
+    },
+    {
+      "id": "fc2",
+      "nodeId": "node_3_1761955200000",
+      "kind": "dense",
+      "inputs": [
+        "fc1_act"
+      ],
+      "params": {
+        "units": 3,
+        "bias": true
+      }
+    },
+    {
+      "id": "fc2_act",
+      "nodeId": "node_3_1761955200000",
+      "kind": "softmax",
+      "inputs": [
+        "fc2"
+      ],
+      "params": {}
+    }
+  ],
+  "output": {
+    "id": "fc2_act",
+    "kind": "probabilities"
+  },
+  "parameters": [
+    {
+      "name": "fc1.weight",
+      "shape": [
+        8,
+        4
+      ],
+      "dtype": "float32",
+      "tfjs": {
+        "layer": "L_node_2_1761955200000",
+        "var": "kernel",
+        "perm": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "fc1.bias",
+      "shape": [
+        8
+      ],
+      "dtype": "float32",
+      "tfjs": {
+        "layer": "L_node_2_1761955200000",
+        "var": "bias"
+      }
+    },
+    {
+      "name": "fc2.weight",
+      "shape": [
+        3,
+        8
+      ],
+      "dtype": "float32",
+      "tfjs": {
+        "layer": "L_node_3_1761955200000",
+        "var": "kernel",
+        "perm": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "fc2.bias",
+      "shape": [
+        3
+      ],
+      "dtype": "float32",
+      "tfjs": {
+        "layer": "L_node_3_1761955200000",
+        "var": "bias"
+      }
+    }
+  ],
+  "training": {
+    "loss": {
+      "kind": "cross_entropy",
+      "from": "probabilities",
+      "labelSmoothing": 0
+    },
+    "optimizer": {
+      "kind": "adam",
+      "lr": 0.001,
+      "beta1": 0.9,
+      "beta2": 0.999,
+      "epsilon": 1e-07,
+      "weightDecay": 0
+    },
+    "epochs": 20,
+    "batchSize": 16,
+    "shuffle": true,
+    "seed": 1234,
+    "earlyStopping": null
+  },
+  "data": {
+    "task": "classification",
+    "features": [
+      "sepal_length",
+      "sepal_width",
+      "petal_length",
+      "petal_width"
+    ],
+    "target": "species",
+    "classes": [
+      "setosa",
+      "versicolor",
+      "virginica"
+    ],
+    "split": {
+      "column": "__split"
+    }
+  },
+  "provenance": {
+    "graphHash": "sha256:9a78fb82ce4b6dce4d6335b5f537bbfbfc1a442d51412ab2e810b0018d060cba",
+    "compiler": "portable-ir@1"
+  }
+}

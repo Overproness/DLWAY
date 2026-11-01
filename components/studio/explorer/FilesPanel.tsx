@@ -259,6 +259,11 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
             </>
           )}
           <span className={cn("min-w-0 flex-1 truncate", active && "font-medium")}>{name}</span>
+          {!isFolder && item.note && (
+            <span title="Not loaded into the editor" className="shrink-0 font-mono text-[10px] text-muted-foreground/70">
+              {item.note}
+            </span>
+          )}
           {/* While this row's "more actions" menu is open the pointer is over the menu, not the row, so the buttons
               must stay on screen: the menu is placed beside the button, and a button that is not displayed has no place. */}
           <span className="flex shrink-0 items-center gap-1 group-hover/row:hidden group-focus-within/row:hidden group-has-[[data-state=open]]/row:hidden">

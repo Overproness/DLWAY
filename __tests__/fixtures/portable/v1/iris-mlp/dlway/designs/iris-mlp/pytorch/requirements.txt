@@ -1,0 +1,7 @@
+# torch is a range on purpose: the right CUDA / ROCm / MPS build is the installer's choice (uv pip install torch --torch-backend=auto).
+torch>=2.3,<3
+numpy>=1.26
+pandas>=2.1
+pyarrow>=15
+safetensors>=0.4
+onnx>=1.16

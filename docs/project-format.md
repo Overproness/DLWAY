@@ -1,0 +1,223 @@
+# The portable project format (v1)
+
+A DLWAY project in a folder that **another program can use**: the Web Studio writes it, a Python runner trains from it, the Desktop IDE launches that runner, and the Web Studio reads the result back. This document is the specification. The definition is the zod schemas in [`lib/portable/schema.ts`](../lib/portable/schema.ts); the JSON Schemas generated from them are in [`public/schemas/portable/v1/`](../public/schemas/portable/v1/), and are what Python and Rust validate against.
+
+The design and the reasons for it are in [module-plans/M3-dual-runtime-handoff.md](module-plans/M3-dual-runtime-handoff.md).
+
+## Status
+
+This document describes **version 1 of the format**. What exists today (Phase 0 of the plan):
+
+| Part | State |
+|---|---|
+| The schemas, the JSON Schemas, the canonical-JSON hash shared with Research | **Built and tested** |
+| Two golden fixtures: [`iris-mlp`](../__tests__/fixtures/portable/v1/iris-mlp), [`digits-cnn`](../__tests__/fixtures/portable/v1/digits-cnn) | **Built.** Real Parquet; every hash recomputed by a test. Each holds a design, a dataset version and one *pending* run. There is **no completed run**: its weights and metrics must come from the runner or the browser, and are added when those exist. |
+| Opening a folder no longer reads binary or large files into the editor | **Built, partly verified.** The decision logic ([`lib/studio/folderScan.ts`](../lib/studio/folderScan.ts)) is unit-tested; its wiring into the Code editor is type-checked but **has not been run in a browser**, so the plan's check (a 200 MB Parquet file does not slow opening or grow page memory) is still to do. |
+| Writing a project from the Web Studio, the IR compiler, the PyTorch generator, the runner, weights conversion, reading runs back, "Open in Desktop" | **Specified here, not built yet** (plan phases 1–5). Sections about them say "specified". |
+
+## Layout
+
+```
+<project folder>/
+  dlway.json                                 marker + index
+  dlway/
+    designs/<design-slug>/
+      graph.json                             the canvas graph, as the Builder keeps it
+      ir.json                                the portable model, compiled from graph.json
+      pytorch/
+        model.py                             an nn.Module generated from ir.json
+        runner/                              train / evaluate / predict / self_check   (specified)
+        requirements.txt
+      tfjs/model.json                        the last browser build                    (specified)
+    datasets/<dataset-slug>/v<N>/
+      manifest.json
+      data.parquet                           or  images/…  +  labels.parquet           (images: specified)
+    runs/<run-id>/
+      config.json                            what the runner is asked to do
+      run.json                               what ran. Written last: its presence means the run is over
+      events.jsonl                           progress, appended while the run goes
+      history.json  weights.safetensors  model.onnx  checkpoint.pt                      (written by the runner)
+    env/
+      environment.json
+  .dlway/                                    the Web Studio's own browser-state mirror. Not part of this format.
+```
+
+`dlway/` is visible on purpose: a person should be able to open the folder and read `model.py`. `.dlway/` stays hidden and private to the Web Studio.
+
+## Conventions
+
+**Paths** are relative to the project folder, use `/`, and contain no `..`, `.` or empty segment, no drive letter (`:`), no backslash and no control character. The JSON Schema checks the pattern; the segment rule needs a function ([`isSafeRelativePath`](../lib/portable/schema.ts)), which every reader must apply.
+
+**Hashes** are written `sha256:` followed by 64 lowercase hex digits. Three things are hashed:
+
+| Hash | Of |
+|---|---|
+| a **file** (`files` in `dlway.json`, `sha256` in a manifest or an artifact) | the file's bytes |
+| a **JSON value** (`irHash`, `provenance.graphHash`) | the **canonical JSON** of the parsed value, as UTF-8 |
+| a dataset version's **`contentHash`** | the canonical JSON of the array `[[path, sha256], …]` of its files, sorted by path |
+
+**Canonical JSON**: object keys sorted by UTF-16 code unit at every level, no whitespace, numbers as ECMAScript writes them (`1e-8`, `1e+21`, `0.000001`, `-0` as `0`). It is implemented twice, [`canonicalJson`](../lib/portable/hash.ts) in TypeScript and `PYTHON_CANONICAL` beside it in Python, and a test holds the two to the same bytes, including keys outside the Basic Multilingual Plane. File formatting does not matter to a JSON-value hash; only the parsed value does.
+
+**Objects are open.** A reader keeps a field it does not know and does not refuse the file. A writer never changes the meaning of an existing field in the same `formatVersion`.
+
+**Times** are ISO 8601 UTC (`2026-11-01T10:15:12.000Z`).
+
+## `dlway.json`
+
+The marker and an **index**. The folder is the truth; the index is a convenience either side can rebuild by walking `dlway/`.
+
+| Field | Meaning |
+|---|---|
+| `format` | `"dlway-project"` |
+| `formatVersion` | `1` |
+| `id`, `name` | the Web project's id (the Desktop keys its folder registry on it) and its name |
+| `revision` | integer, bumped by every writer. Two writers that saw the same revision and both wrote have conflicted. |
+| `writer` | `{ app: "web-studio" \| "desktop" \| "runner", version, at }` |
+| `designs[]` | `{ id, slug, path, irHash, portable, notPortable: [{ nodeId, reason }] }`. `portable` is false exactly when `notPortable` lists blockers. |
+| `datasets[]` | `{ id, slug, versions: [{ id, number, path, treeId, contentHash, rows, bytes, storage }] }`. `storage` is `folder` (the files are here) or `external` (too large to copy; the manifest's `source` says where to get them). |
+| `runs[]` | **finished** runs only: `{ id, path, designId, datasetVersionId, runtime, status }`. A folder with `config.json` and no `run.json` is a run in progress elsewhere. |
+| `files` | every file a DLWAY writer produced, with the hash it wrote. A different hash on disk means somebody edited the file; a writer then asks Keep / Replace / Keep both instead of overwriting. `dlway.json` itself is not listed. |
+
+**Version check first.** Before trusting anything else, a reader parses only the header (`projectCompatibility`): `format` is `dlway-project` and `formatVersion` is a positive integer. A version **newer** than the reader understands is read-only for it. The v1 schema itself refuses a version-2 file, so a reader that skips the check fails loudly rather than misreading.
+
+**Consistency** (`projectConsistencyProblems`) is separate from validity, because a stale index must stay readable: duplicate ids or slugs, a run naming a design or dataset version the index lacks, `portable` contradicting `notPortable`. These are reported, not thrown.
+
+## The design
+
+### `graph.json`
+
+The Model Builder's graph, unchanged: `{ nodes: [{ id, type, x, y, config }], connections: [{ id, fromNode, fromPort, toNode, toPort }], viewport, training }`. It is the source; `ir.json` is compiled from it. Node ids look like `node_3_1761955200000`, and the TF.js layer for a weighted node is named `L_<node id>`.
+
+### `ir.json`: the portable model
+
+The IR says **what the model is**, never what a library does when a value is left off. Every default is written out.
+
+| Field | Meaning |
+|---|---|
+| `irVersion` | `1` |
+| `designId` | the design this was compiled from |
+| `input` | `{ shape, layout }`: `shape` excludes the batch axis. `layout` is `NC` (a vector), `NHWC` or `NCHW`, as the data is stored. A tabular feature list is read in order and reshaped **row-major** into `shape`. |
+| `ops[]` | in **topological order**: an op reads `"input"` or an op listed before it |
+| `output` | `{ id, kind }`: the op whose result is the model's answer, and whether that is `logits`, `probabilities` or `values`. A canvas that ends in softmax is `probabilities`; the loss then reads probabilities. |
+| `parameters[]` | the contract between runtimes (below) |
+| `training` | loss, optimizer, epochs, batch size, shuffle, **seed**, early stopping |
+| `data` | task, features, target, **classes in the order the outputs are in**, split |
+| `provenance` | `graphHash` (of `graph.json`) and the compiler's name |
+
+**Ops** (the v1 portable subset). `id` is a Python-style identifier and becomes the PyTorch submodule name; `nodeId` (optional) is the canvas node it came from; a Dense or Conv with an activation becomes **two ops** that share the node.
+
+| `kind` | inputs | `params` |
+|---|---|---|
+| `dense` | 1 | `units`, `bias` |
+| `conv2d` | 1 | `filters`, `kernel` [kh, kw], `stride` [sh, sw], `padding`, `dilation` [dh, dw], `bias` |
+| `maxpool2d` | 1 | `kernel`, `stride`, `padding` |
+| `avgpool2d` | 1 | `kernel`, `stride`, `padding`, `countIncludePad` |
+| `globalavgpool2d`, `flatten` | 1 | — |
+| `batchnorm` | 1 | `epsilon`, `runningAverageDecay` (not either library's `momentum`, which mean opposite things) |
+| `layernorm` | 1 | `epsilon` (over the last axis) |
+| `dropout` | 1 | `rate` |
+| `relu`, `silu`, `sigmoid`, `tanh`, `softmax` | 1 | — (softmax over the last axis) |
+| `leaky_relu` | 1 | `negativeSlope` |
+| `gelu` | 1 | `approximate`: `none` or `tanh` |
+| `add` | ≥ 2 | — |
+| `concat` | ≥ 2 | `axis` (in the IR's layout, batch excluded) |
+
+`padding` is always `{ mode: "explicit", pads: [top, left, bottom, right] }`. TensorFlow's `same` with a stride above 1 pads unevenly and PyTorch's does not allow it, so the amounts are written down.
+
+Everything else (recurrent layers, attention, Conv1D/3D, transposed and separable convolutions, Embedding, Lambda, multiply/average/subtract/split, Hugging Face blocks, classical nodes, **more than one Output head**) is **not portable in v1**. The compiler returns one `{ nodeId, reason }` per such node and `dlway.json` records them.
+
+**Parameters.** One entry per tensor of the model: `name` is `<op id>.<leaf>` with leaf one of `weight`, `bias`, `running_mean`, `running_var`, `num_batches_tracked`, **exactly the key PyTorch's `state_dict()` uses**; `shape` and `dtype` are the **canonical (PyTorch) layout**. `buffer: true` marks a tensor that is kept but not trained. `tfjs` says where the tensor lives in a TF.js model and how to get from there to canonical:
+
+| `tfjs` field | Meaning |
+|---|---|
+| `layer`, `var` | the TF.js layer name and its variable (`kernel`, `bias`, …) |
+| `perm` | the axis permutation that turns the TF.js tensor into the canonical one (a Conv kernel is `[kh, kw, in, out]` in TF.js and `[out, in, kh, kw]` in PyTorch: `[3, 2, 0, 1]`; a Dense kernel is `[in, out]` against `[out, in]`: `[1, 0]`) |
+| `flattenFrom.hwc` | for the first Dense after a Flatten of an NHWC tensor: its input rows are in H·W·C order in TF.js and C·H·W order in PyTorch, and are re-ordered |
+
+**Training.** `loss.kind` is `cross_entropy`, `bce`, `mse`, `mae` or `huber`; `loss.from` says whether the model's output is `logits`, `probabilities` or `values`. `optimizer.kind` is `adam`, `adamw`, `sgd` or `rmsprop`; `epsilon` is written out (TF.js's Adam default is `1e-7`, PyTorch's `1e-8`).
+
+**Data.** `classes` is the class order; it is pinned here so that **no runtime ever derives it** (the browser sorts class names as JavaScript strings, NumPy does not). It is empty for a regression, exactly two for `binary`, at least two for `classification`. `split` is `{ column }` (a column of the data holding `train`, `validation` or `test`) or `{ file }`.
+
+## Datasets
+
+`dlway/datasets/<slug>/v<N>/manifest.json`:
+
+| Field | Meaning |
+|---|---|
+| `datasetId`, `versionId`, `versionNumber` | the Web Studio's ids; versions are immutable |
+| `treeId` | the Web Studio's content id of the version (opaque to every other reader) |
+| `contentHash` | see Conventions |
+| `files[]` | `{ path, sha256, bytes }`; `path` is relative to the **project** folder |
+| `rows`, `schema` | row count and `[{ name, type }]` (Arrow type names) |
+| `roles` | `{ features, target, split }` column names |
+| `classes` | as in the IR |
+| `source` | where the data can be fetched again: `kaggle`, `huggingface`, `url`, `file`, `database` or `derived`, with `ref`, `revision`, `fetchedAt` |
+
+A runner verifies each file's `sha256` before it trains and refuses with `DATA_HASH_MISMATCH` if one differs. **Specified, not built:** a version over 2 GB is copied into a folder but left out of a zip; over 4 GB it is `storage: "external"` (the runner then reports `DATA_NOT_PRESENT` with the `source`). Image datasets keep their files under `images/` with a `labels.parquet` of `path`, `label` and the split.
+
+## Runs
+
+**`config.json`** is written before a run and never changed: `{ formatVersion, id, designId, irHash, datasetVersionId, dataContentHash, training, startFrom, createdBy }`. `startFrom` is the path of an earlier run's `weights.safetensors`, or `null`.
+
+**`run.json`** is written **last, atomically** (a temporary file and a rename), so its presence means the run is over. It holds what was asked (`config`, `seed`), what actually ran (`hardware`, `environment`: the versions that were really in use, which is the reproducibility record), the outcome (`status`: `completed`, `failed` or `stopped`; `metrics`; `error` for a failure), the artifacts (`weights`, `onnx`, each `{ path, sha256 }`, or `null`), and timing. A completed run has weights; a failed run says why; the run cannot finish before it starts.
+
+**`events.jsonl`** is appended while a run goes, one JSON object per line, each with `kind` and `t` (a Unix time in milliseconds). Known kinds: `started`, `epoch` (`epoch`, `totalEpochs`, `loss`, optional `valLoss`, `accuracy`, `valAccuracy`), `checkpoint`, `warning`, `completed`, `failed`. **A reader skips a kind it does not know.**
+
+**Specified, not built: the runner contract.**
+
+```
+python dlway/designs/<slug>/pytorch/runner/train.py    --run dlway/runs/<id> [--device cuda|cpu|mps] [--resume]
+python …/runner/evaluate.py --run … --split validation|test
+python …/runner/predict.py  --run … --input <file.parquet> --output <file.parquet>
+python …/runner/self_check.py --design dlway/designs/<slug>
+```
+
+Exit codes: `0` completed, `2` configuration or data error, `3` out of memory (reserved for automatic recovery), `1` anything else.
+
+## Environment
+
+`dlway/env/environment.json`: the Python range, a torch **range** (the right CUDA, ROCm or MPS build is the installer's choice; `torchBackend: "auto"` lets it read the driver), the other packages' ranges, the TF.js version the browser side uses, and `runnerTemplate`. A `requirements.lock.txt` of the exact versions a runner was tested with is written once a runner exists; the fixtures do not have one because no runner has been tested yet.
+
+## Versioning
+
+`formatVersion` (this document), `irVersion` (the model) and `runnerTemplate` (the runner's code) are independent, and each changes only for an incompatible change. Additive fields keep the version. A writer never rewrites a file written by a newer major version. Migrations are pure functions with golden fixtures per version (specified: `lib/portable/migrate.ts`, not built; v1 has nothing to migrate from).
+
+## What JSON Schema cannot say
+
+Readers in other languages must apply these themselves; the zod schemas apply them in TypeScript.
+
+- A path has no `.`, `..` or empty segment.
+- In `ir.json`: op ids are unique and are not `input`; every op reads `input` or an earlier op; `output.id` is an op; every parameter belongs to an op, and none is listed twice; the class count fits the task.
+- In `run.json`: it does not finish before it starts; a completed run has weights; a failed run has an `error`.
+- In `dlway.json`: consistency of the index (above).
+
+## Validating a document
+
+```bash
+npm run build:portable-schema     # regenerate public/schemas/portable/v1/ from lib/portable/schema.ts
+npm run check:portable-schema     # fail if the committed files are out of date
+```
+
+```python
+import json
+from jsonschema import Draft202012Validator
+schema = json.load(open("public/schemas/portable/v1/ir.schema.json"))
+Draft202012Validator(schema).validate(json.load(open("dlway/designs/my-design/ir.json")))
+```
+
+## Differences from the plan
+
+The plan ([M3 §5](module-plans/M3-dual-runtime-handoff.md)) is the intent; where this document and the plan disagree, this document is what was built. So far:
+
+- `run.json`, `config.json` and `manifest.json` carry `formatVersion` (the plan's examples did not), so a run folder or a dataset folder copied out of its project still says what it is.
+- An op carries an optional `nodeId`, the canvas node it came from, for diagnostics and for mapping findings back to the canvas.
+- `run.json` has an optional `error` (`code`, `message`), required when `status` is `failed`.
+- `events.jsonl` lines are validated only as `{ kind, t }`, plus a stricter schema for `epoch`; later modules add kinds.
+
+## Fixtures
+
+`__tests__/fixtures/portable/v1/` is written by [`scripts/make-portable-fixtures.py`](../scripts/make-portable-fixtures.py) (needs `pyarrow`, `numpy`, `scikit-learn`) and checked by `__tests__/portable/`. The tests recompute every hash from the committed bytes in TypeScript, read the Parquet back with `hyparquet`, validate with zod, and (with `DLWAY_PYTHON` set to a Python that has `jsonschema`) validate the documents against the published JSON Schemas with Python's validator. The hand-written `model.py` files are compiled (not run: no PyTorch was available when they were written); the generator that replaces them in Phase 2 must produce them byte for byte.
+
+## Checklist for the reference laptop (run in Phase 5)
+
+Not yet run. To be done on the RTX 3050 6 GB laptop when "Open in Desktop" exists: a CUDA run; cancel and resume; a run while the Web Studio has the folder open; a stale `dlway.json`; a run killed mid-write; a file edited outside DLWAY.
