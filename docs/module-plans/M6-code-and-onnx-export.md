@@ -256,14 +256,14 @@ Docs page "Taking your model and code with you", README section, the coverage ta
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | One PyTorch lowering for M6 and M3, built by M6 first | **Yes.** M3 Phase 2 then reuses it. |
-| D2 | Export layers the browser can't train (attention, transformer blocks, GroupNorm, RMSNorm) | **Yes, with the header note.** It turns M1's "can't build in the browser" into a path forward. |
-| D3 | Default format | **PyTorch `.py`** (single file), with notebook and zip as choices. |
-| D4 | Include the data file by default | **Yes when ≤ 100 MB and not labelled sensitive**; otherwise off, with instructions. |
-| D5 | Pins | **Exact pins for small packages; a tested range for torch; a `requirements.lock.txt` of the tested set.** |
-| D6 | Standalone TF.js (Node) export | **v1.1.** |
-| D7 | Remove the dead `generatePyTorchCode` | **Yes, in Phase 0.** |
-| D8 | Keep the Keras export | **Yes**, labelled as maintenance-mode TensorFlow, with PyTorch recommended. |
+| D1 | One PyTorch lowering for M6 and M3, built by M6 first | **Yes.** M3 Phase 2 then reuses it. **Decided 1 Nov 2026: as recommended.** |
+| D2 | Export layers the browser can't train (attention, transformer blocks, GroupNorm, RMSNorm) | **Yes, with the header note.** It turns M1's "can't build in the browser" into a path forward. **Decided 1 Nov 2026: as recommended.** |
+| D3 | Default format | **PyTorch `.py`** (single file), with notebook and zip as choices. **Decided 1 Nov 2026: as recommended.** |
+| D4 | Include the data file by default | **Yes when ≤ 100 MB and not labelled sensitive**; otherwise off, with instructions. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Pins | **Exact pins for small packages; a tested range for torch; a `requirements.lock.txt` of the tested set.** **Decided 1 Nov 2026: as recommended.** |
+| D6 | Standalone TF.js (Node) export | **v1.1.** **Decided 1 Nov 2026: as recommended.** |
+| D7 | Remove the dead `generatePyTorchCode` | **Yes, in Phase 0.** **Decided 1 Nov 2026: as recommended.** |
+| D8 | Keep the Keras export | **Yes**, labelled as maintenance-mode TensorFlow, with PyTorch recommended. **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
