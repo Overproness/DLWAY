@@ -1,0 +1,606 @@
+# M3 — One project, two runtimes ("Open in Desktop" / "Scale to GPU")
+
+**Status:** Proposed plan. No application code is changed by this document.
+
+**Written:** 31 October 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository. The Desktop IDE (`DLWAY-IDE`) could not be opened from this session, so every claim about it comes from this repository's own notes about it ([docs/backlog.md](../backlog.md), [pipelines_next_phases_plan.md](../../pipelines_next_phases_plan.md) §5.1, [explorer_gpu_training_plan.md](../../explorer_gpu_training_plan.md) §2) and is marked **(Desktop, unverified)**.
+
+**Source:** module M3 of *DLWAY Competitive Landscape & Module Roadmap* (11 October 2026): "One manifest holds the canvas graph, generated code, dataset manifest with hashes, a pinned env spec and safetensors/ONNX weights. It opens unchanged in Web Studio and Desktop. 'Scale to GPU' simply means 'open in Desktop and run on CUDA'. Do not attempt a multi-target compiler." Priority P0, effort L, risk High.
+
+**Navigation:** [Summary](#1-summary) · [Where we are](#2-where-we-are) · [Constraints](#3-constraints-that-shape-the-design) · [Options](#4-options-considered) · [Design](#5-design) · [Phases](#6-phases) · [Testing](#7-testing) · [Risks](#8-risks) · [Decisions](#9-decisions-needed) · [Out of scope](#10-out-of-scope) · [Effort](#11-effort) · [Claims](#12-what-can-be-claimed-after-each-phase) · [Files](#13-file-map)
+
+---
+
+## 1. Summary
+
+**The claim this module has to make true:** a project made in the Web Studio opens in the Desktop IDE without conversion, trains there on the user's own CUDA GPU, and comes back to the Web Studio with its runs and its trained model.
+
+**Today that claim is false.** The README says the two products "share a single UI language and project file format, so a project moves between them without a conversion step" ([README.md](../../README.md) line 39). The repository's own survey of the Desktop app says the opposite: "No shared code or format with the Web Studio" ([pipelines_next_phases_plan.md](../../pipelines_next_phases_plan.md) §5.1). Every piece of the Web project lives in IndexedDB and OPFS. The folder copy (`.dlway/project.json`) is a dump of browser state. It refers to models as `browser:<assetId>` and to data by OPFS hash, so nothing outside a browser can use it.
+
+**The plan, in one paragraph.** Define a small, documented, versioned **portable project format**: a `dlway.json` marker and index at the folder root, plus a `dlway/` folder holding everything another program needs. For each model design that format holds:
+- the canvas graph;
+- a **portable model IR** compiled from it;
+- generated **PyTorch** code;
+- the exact **dataset version** it trains on, as Parquet with hashes and the split pinned;
+- a pinned **environment** spec.
+
+Trained weights travel as **safetensors** in PyTorch's layout, with **ONNX** as an inference copy. A **Python runner** written into the project trains, evaluates and predicts with plain `python`, needing only `torch`, `pandas`, `pyarrow` and `safetensors`. It writes each run as a self-describing folder. The Desktop's only required job is to launch that runner on CUDA and watch its event file. The Web Studio's job is to write the format, read runs back from it, and turn their weights into TF.js models it can evaluate and deploy.
+
+**What makes this feasible now:**
+- **The Research module already does most of the hard part, for a small layer set.** It has a strict IR (`architectureSchema`), shape inference that rejects incompatible shapes, and a PyTorch lowering plus a TF.js lowering of that IR. It also has canonical JSON hashing implemented identically in TypeScript and Python, and a deterministic native training runtime. M3 generalises that machinery from "a paper's experiment" to "any canvas design inside the portable subset". It does not build a second compiler.
+- **Weights can be matched by name.** Every weighted TF.js layer the Builder generates is already named after its canvas node (`layerName(node)` → `L_<nodeId>`, [startingWeights.ts](../../components/studio/builder/startingWeights.ts)). The IR keeps that node id, so a TF.js weight, an IR parameter and a PyTorch `state_dict` key can be mapped one-to-one.
+- **Desktop can start small.** It needs to launch a Python process and tail a file. Its job runner already does that **(Desktop, unverified:** `module_jobs.rs` start/cancel/status/tail; `pytorch_detect`/`pytorch_install`/`pytorch_verify`). It does **not** need a canvas port (backlog E3 Desktop, 13 points, Not Started) for the handoff to be real.
+
+**What is deliberately restricted.** Only a **portable subset** of layers round-trips: Dense, Conv2D, Max/Avg/Global-avg pooling, Flatten, BatchNorm, LayerNorm, Dropout, ReLU/LeakyReLU/GELU/SiLU/Sigmoid/Tanh/Softmax, Add, Concatenate. That is the report's own Release-1 subset plus three activations and LayerNorm. A design outside it still trains in the browser exactly as today. The canvas then says *which* nodes keep it browser-only, and "Open in Desktop" explains why instead of producing something that will not run.
+
+---
+
+## 2. Where we are
+
+Read from the code on 31 October 2026.
+
+### 2.1 Web Studio
+
+| Area | Today | Evidence |
+|---|---|---|
+| Where a project lives | IndexedDB (`projects`, `assets`), datasets in `datasets`/`versions`/`trees`, bytes in per-project OPFS. In Chromium with a folder open, also mirrored to `.dlway/project.json`, `.dlway/visualizations/dashboard.json`, `models/`, `.dlway/datasets/<projectId>/`, `.dlway/pipelines/`. Firefox/Safari: browser storage only. | [docs/project-persistence-and-training-plan.md](../project-persistence-and-training-plan.md) §2; [lib/project-store.ts](../../lib/project-store.ts); [lib/dataHub/materialize.ts](../../lib/dataHub/materialize.ts); [lib/pipelines/portability/folderMirror.ts](../../lib/pipelines/portability/folderMirror.ts) |
+| The folder "manifest" | `exportProjectManifest` is `JSON.stringify(StudioProject)`: every asset with browser-specific metadata (`storage: "browser"`, OPFS `hash`, `browser:<assetId>` model paths). Opening a folder merges it back into IndexedDB. No schema, no version beyond `schemaVersion: 1`. | `lib/project-store.ts:915-944`; `components/studio/CodeEditor.tsx:785-790` |
+| Model designs | `modelGraph` assets: `{ nodes, connections, viewport, training }` with free-form string/number `config` per node. 82 node types in the registry. | [types.ts](../../components/studio/builder/types.ts); [layerRegistry.ts](../../components/studio/builder/layerRegistry.ts); [lib/ml/modelDesigns.ts](../../lib/ml/modelDesigns.ts) |
+| Browser training | `tfCodeGenerator.ts` lowers the graph to TF.js. Weighted layers are named `L_<nodeId>`. Train/validation split is stratified with a fixed in-code seed (42). Per-epoch shuffling uses `Math.random`. Class order is `[...new Set(values)].sort()` (JavaScript string order). | `tfCodeGenerator.ts:417-460, 562, 804-806`; `startingWeights.ts:19-21` |
+| "Python" training | The Builder's "Jupyter · Python" target generates **TensorFlow/Keras or scikit-learn**, not PyTorch. Data is embedded as JSON (`hubData`). A PyTorch generator exists (`generatePyTorchCode`) but **nothing calls it**. It is linear only: Add/Multiply merges are emitted as a comment (`x = x  # add merge`), so a residual graph comes out wrong. It has no data loading or training loop. | [pythonCodeGenerator.ts](../../components/studio/builder/pythonCodeGenerator.ts); [codeGenerator.ts](../../components/studio/builder/codeGenerator.ts) lines 135-257 |
+| Trained model format | One JSON file per model: TF.js topology plus `weightDataBase64` (TF.js layout, base64). Chosen because folder scanning reads every file as UTF-8 text. | [lib/ml/modelArtifact.ts](../../lib/ml/modelArtifact.ts) header comment, lines 98-121 |
+| Folder scanning | Opening a folder reads **every non-dot file** with `file.text()` into editor state, binary or not, whatever its size. | `CodeEditor.tsx:735-753` (`scanDirectory`) |
+| Run records | `trainingRun` assets with design snapshot, dataset id/version id/version number, epoch history, duration, model path. No seed, no environment, no hardware, no runtime field. | [lib/ml/runHistory.ts](../../lib/ml/runHistory.ts); [lib/ml/modelSaving.ts](../../lib/ml/modelSaving.ts) |
+| Dataset identity | Immutable `DatasetVersion` with `treeId` = hash of the sorted (path, blobHash) list; blobs content-addressed in OPFS. `.dlway` bundle exports datasets, versions, recipes and blobs as a zip with a hashed manifest (fflate, classic zip, 4 GB cap). | `lib/dataHub/model/types.ts:93-123, 326`; [lib/dataHub/bundle/format.ts](../../lib/dataHub/bundle/format.ts) |
+| Image dataset loaders | `generatePyTorchLoader` / `generateTfDataLoader` emit loaders for a structured image dataset. | [lib/dataHub/structure/loaderCodegen.ts](../../lib/dataHub/structure/loaderCodegen.ts) |
+| ONNX | TF.js → ONNX exporter with a per-layer converter table and a parity check against TF.js (abs + rel tolerance) in a sandboxed ORT Web frame. ONNX import for deployment. | [lib/deploy/onnx/](../../lib/deploy/onnx/) (`export.ts`, `layers.ts`, `parity.ts`) |
+| safetensors | A reader only (header + tensor listing for the Data Hub viewer). No writer. | [lib/dataHub/parse/safetensors.ts](../../lib/dataHub/parse/safetensors.ts) |
+| Remote compute | An attached Jupyter server (local, Kaggle). Project sync: text only, ≤ 4 MB and ≤ 300 file changes per run, into `.dlway/<project-name>` on the server. | [lib/runtime/remoteRuntimeStore.ts](../../lib/runtime/remoteRuntimeStore.ts) lines 29-30, 176, 215, 245; [docs/remote-compute.md](../remote-compute.md) |
+
+### 2.2 The Research module: the closest thing to M3 that exists
+
+| Piece | What it does | Evidence |
+|---|---|---|
+| IR | `architectureSchema`: `inputShape`, `layout` (`NC`/`NCHW`/`NHWC`), up to 200 `operations` `{ id, kind, inputs, params }`, `outputId`, `output` (`logits`/`probabilities`/`values`). | [lib/research/schemas.ts](../../lib/research/schemas.ts) lines 72-76 |
+| Shape inference | Deterministic topological order; rejects unknown ops, unmapped params, missing inputs, wrong arity, incompatible shapes. Ops: dense, conv2d, maxpool2d, avgpool2d, flatten, relu, tanh, sigmoid, softmax, dropout, batchnorm, add, concat, globalavgpool2d. | [lib/research/generation/shapeInference.ts](../../lib/research/generation/shapeInference.ts) |
+| Lowerings | PyTorch `nn.Module` (layout-aware, rejects unverified mappings such as same-padding pooling), TF.js CPU program, scikit-learn logistic regression. | [compile.ts](../../lib/research/generation/compile.ts) `nativeModel`; [templates/native.ts](../../lib/research/generation/templates/native.ts); [templates/browser.ts](../../lib/research/generation/templates/browser.ts) |
+| Native runtime | Seeds Python/NumPy/torch/CUDA, atomic checkpoints with RNG state, resumable, `runs/<id>/run.json` with hashes, environment, metrics and predictions, JSON event stream. | `templates/native.ts` lines 37-224 |
+| Hashing | `canonicalJson` + `sha256` in TS, and `PYTHON_CANONICAL` producing the same bytes in Python. | [lib/research/hash.ts](../../lib/research/hash.ts); [templates/canonical.ts](../../lib/research/generation/templates/canonical.ts) |
+| IR → canvas | `researchGraph` draws the IR as a Builder graph (one direction only; marked "pinned", code authoritative). | [lib/research/generation/graph.ts](../../lib/research/generation/graph.ts) |
+| Folder publication | Writes generated files with a journal, backups, and Keep/Replace on files changed outside DLWAY. | [lib/research/generation/publish.ts](../../lib/research/generation/publish.ts) |
+| Python-gated tests | `it.skipIf(!process.env.RESEARCH_PYTHON)` runs the generated native project for real. | `__tests__/research/nativeSnapshot.test.ts`, `full.test.ts` |
+
+### 2.3 Desktop IDE (unverified, from this repository's notes)
+
+- Tauri (Rust) shell, Monaco, PTY terminal, LSP. Native PyTorch training studio with run/cancel/list, live metrics, HPO and LR-finder, as code-first panels (`src-tauri/src/*/ml_studio.rs`, `scripts/ml/*.py`). GPU detection and pip-index selection (`pytorch.rs`). A generic child-process job runner (`module_jobs.rs`).
+- **No visual model builder** (backlog E3 Desktop: Not Started). Its own "MLOps Pipelines" format lives under `.dlway/modules/mlops-pipelines/`. Its formats do not overlap with the Web's.
+
+### 2.4 What this means
+
+Nothing today can carry a Web design to a native PyTorch run and back. The pieces that would make it work exist, scattered across Research, Data Hub, Deployment and the Builder. M3 is mostly **assembly, a format, and two converters**, not new modelling capability.
+
+---
+
+## 3. Constraints that shape the design
+
+| # | Constraint | Consequence |
+|---|---|---|
+| C1 | **Pyodide cannot run PyTorch**, and the browser trains with TF.js (frozen at 4.22.0 since Oct 2024). | The same *code* cannot run in both places. The same *graph* can, lowered twice. The browser lowering stays TF.js. |
+| C2 | **The File System Access API exposes no absolute path** and exists only in Chromium. | A deep link from the Web cannot tell the Desktop where the folder is. Firefox/Safari need a zip. |
+| C3 | **Folder scanning reads every file as text** (`scanDirectory`). | Weights and Parquet in a visible folder would be pulled into editor memory as garbage text. This must be fixed before binaries go in visible folders (Phase 0). |
+| C4 | **TF.js and PyTorch disagree on layout and defaults.** Conv kernels: TF.js `[kh, kw, in, out]`, PyTorch `[out, in, kh, kw]`. Dense: `[in, out]` vs `[out, in]`. Flatten after a conv flattens H·W·C (NHWC) vs C·H·W (NCHW). BatchNorm: Keras `momentum=0.99` means PyTorch `momentum=0.01`, and epsilon defaults are `1e-3` vs `1e-5`. Adam epsilon: TF.js `1e-7`, PyTorch `1e-8`. TF "same" padding with stride > 1 pads asymmetrically; PyTorch `padding="same"` refuses stride > 1. | The IR stores **meanings, never library defaults**: explicit epsilon, decay, padding amounts. The weight converter owns every transpose, including the first Dense after a Flatten. |
+| C5 | **GPU training is not bit-exact** across devices or libraries. | Parity is defined with a tolerance (forward pass on fixed weights), never as identical training curves. |
+| C6 | **Class order and split must be pinned**, or the two runtimes train different tasks. Today the class order is computed from the data in JavaScript string order, and the split from an in-code seed. | The exported run config carries the class list and a written split assignment. Python never recomputes them. |
+| C7 | **Both apps may have the folder open at once.** | Run folders are append-only and uniquely named. `dlway.json` is an index either side can rebuild. Design files use hash-checked last-writer-wins with a conflict prompt. |
+| C8 | **The fflate bundle path caps a zip at about 4 GB** (no Zip64). | Datasets over the cap travel as files in a folder (Chromium) or by source reference (Kaggle/HF), not inside a zip. |
+
+---
+
+## 4. Options considered
+
+### 4.1 How the same design runs in both places
+
+| Option | What it is | Verdict |
+|---|---|---|
+| **A. One IR, two lowerings (TF.js in browser, PyTorch native)** | Compile the canvas graph to a strict IR; generate PyTorch from the IR; keep the existing TF.js generator for browser training and check that its parameter table matches the IR. | **Recommended.** Reuses Research's compiler, and leaves the working browser trainer alone. |
+| B. Browser trains via ONNX Runtime Web training APIs | One ONNX training graph for both. | No. ORT Web training is experimental, and the report says to evaluate it later. |
+| C. Run the PyTorch code in the browser | Pyodide + torch. | Impossible (C1). |
+| D. Replace tfCodeGenerator with an IR-based TF.js lowering for portable graphs | One code path from IR to both libraries. | **Later**, not now. It would regress multi-head outputs, image manifests, warm-starts and early stopping that tfCodeGenerator already handles. Revisit once the IR covers them. |
+
+### 4.2 How Desktop takes part
+
+| Option | Desktop work | Verdict |
+|---|---|---|
+| **R. Run-only** | Recognise a `dlway.json` folder, launch the project's Python runner on CUDA through the existing job runner, show its events, register the `dlway://` scheme. | **Recommended for the FYP.** Small, and it makes the claim true. |
+| W. Host the Web Studio UI in the Tauri webview | Embed the Studio build with a Tauri bridge for files and processes. Same canvas on both sides. | Good long-term direction (it matches option A of `pipelines_next_phases_plan.md` §5.2). The webview's own IndexedDB/OPFS means the folder must become the source of truth first. That is exactly what this plan's format does, so W stays open. |
+| P. Port the canvas to Desktop natively | Rebuild the Builder in the Desktop codebase. | No. It duplicates the Web canvas and its validation, and the two would drift. |
+
+### 4.3 How Desktop is reached when it isn't installed
+
+The Python runner is plain Python, so the same run folder can be trained:
+1. by the Desktop app (recommended path);
+2. by hand: `python dlway/designs/<slug>/pytorch/train.py --run dlway/runs/<id>`, printed in the UI as a fallback;
+3. later, on an attached Jupyter kernel. This needs binary sync, which today's 4 MB text-only sync cannot do, so it is out of v1.
+
+---
+
+## 5. Design
+
+### 5.1 The portable project folder
+
+```
+<project folder>/
+  dlway.json                              ← marker + index (text, small, diff-friendly)
+  dlway/
+    designs/<design-slug>/
+      graph.json                          ← the canvas graph (nodes, connections, layout, training settings)
+      ir.json                             ← portable IR, compiled from graph.json (generated)
+      pytorch/
+        model.py                          ← explicit nn.Module (generated, readable)
+        runner/                           ← train/evaluate/predict runner (versioned template)
+        requirements.txt                  ← pinned (generated from env/)
+      tfjs/
+        model.json                        ← TF.js topology of the last browser build (generated)
+    datasets/<dataset-slug>/v<N>/
+      manifest.json                       ← files, sha256 per file, treeId, rows, schema, roles
+      data.parquet | images/…             ← the version's content
+    runs/<run-id>/
+      run.json                            ← what ran: design ir hash, dataset version + hash, config, seed,
+                                             runtime, hardware, environment, status, metrics
+      config.json                         ← the exact training configuration handed to the runner
+      split.json | (split column in data) ← pinned train/validation/test assignment
+      events.jsonl                        ← append-only progress events (epoch metrics, checkpoints, errors)
+      history.json                        ← per-epoch metrics (final)
+      weights.safetensors                 ← trained weights, canonical (PyTorch) layout
+      model.onnx                          ← optional inference copy
+      checkpoint.pt                       ← optional, native resume only
+    env/
+      environment.json                    ← python, torch range, torch backend hint, tfjs version, format version
+      requirements.lock.txt               ← pinned wheel versions for the runner
+  .dlway/                                 ← unchanged: the Web Studio's own browser-state mirror
+```
+
+**Why visible `dlway/` and not inside `.dlway/`.** The report's lock-in argument depends on a person being able to open the folder and read `model.py`. `.dlway/` stays the Web's private mirror (hidden, skipped by scanning, browser-specific). Binaries in `dlway/` need the Phase 0 scanning fix (C3).
+
+**Why runs are folders and `dlway.json` is only an index.** Each side can write a run without touching anything the other side writes (C7). If `dlway.json` is lost or stale, either app rebuilds it by walking `dlway/`.
+
+### 5.2 `dlway.json`
+
+```jsonc
+{
+  "format": "dlway-project",
+  "formatVersion": 1,
+  "id": "proj_…",                  // the Web project id; Desktop keys its folder registry on it (C2)
+  "name": "Fashion CNN",
+  "revision": 17,                  // bumped by every writer; used for conflict detection
+  "writer": { "app": "web-studio" | "desktop" | "runner", "version": "1.x.y", "at": "2026-…Z" },
+  "designs": [
+    { "id": "mg_…", "slug": "fashion-cnn", "path": "dlway/designs/fashion-cnn",
+      "irHash": "sha256:…", "portable": true, "notPortable": [] }
+  ],
+  "datasets": [
+    { "id": "ds_…", "slug": "fashion-mnist", "versions": [
+      { "id": "dsv_…", "number": 3, "path": "dlway/datasets/fashion-mnist/v3", "treeId": "…",
+        "contentHash": "sha256:…", "rows": 70000, "bytes": 54800000, "storage": "folder" | "external" } ] }
+  ],
+  "runs": [ { "id": "run_…", "path": "dlway/runs/run_…", "designId": "mg_…", "datasetVersionId": "dsv_…",
+              "runtime": "browser-tfjs" | "native-pytorch", "status": "completed" } ],
+  "files": { "dlway/designs/fashion-cnn/pytorch/model.py": "sha256:…" }   // every file a DLWAY writer wrote
+}
+```
+
+- `files` lists every file a DLWAY writer produced, with its hash. A generated file whose on-disk hash differs was edited by a person. The writer then asks Keep / Replace / Keep both instead of overwriting, using the same rule Research's `publish.ts` uses. M4 (Capsule + Verify) reuses this map.
+- `formatVersion` is checked on read. A newer major version is read-only with a message, and older versions are migrated by pure functions (see §5.11).
+- Validation: zod schemas in TS (`lib/portable/schema.ts`), plus a JSON Schema generated from them and shipped in the folder so Python and Rust can validate the same thing.
+
+### 5.3 The portable IR (`ir.json`)
+
+The IR generalises Research's `architectureSchema`. It does not replace it: Research keeps its own schema, and both use a shared core (`lib/portable/ir/core.ts`), so the two cannot drift.
+
+```jsonc
+{
+  "irVersion": 1,
+  "designId": "mg_…",
+  "input":  { "shape": [28, 28, 1], "layout": "NHWC" },   // logical layout of the data as stored
+  "ops": [
+    { "id": "n_conv1", "kind": "conv2d", "inputs": ["input"],
+      "params": { "filters": 32, "kernel": [3,3], "stride": [1,1], "padding": { "mode": "explicit", "pads": [1,1,1,1] },
+                  "dilation": [1,1], "bias": true } },
+    { "id": "n_conv1_act", "kind": "relu", "inputs": ["n_conv1"], "params": {} },
+    { "id": "n_flat", "kind": "flatten", "inputs": ["n_pool"], "params": {} },
+    { "id": "n_fc", "kind": "dense", "inputs": ["n_flat"], "params": { "units": 10, "bias": true } }
+  ],
+  "output": { "id": "n_fc", "kind": "logits" },
+  "parameters": [                                            // the contract both runtimes are checked against
+    { "name": "n_conv1.weight", "shape": [32, 1, 3, 3], "dtype": "float32", "tfjs": { "layer": "L_conv1", "var": "kernel", "perm": [3,2,0,1] } },
+    { "name": "n_conv1.bias",   "shape": [32], "dtype": "float32", "tfjs": { "layer": "L_conv1", "var": "bias" } },
+    { "name": "n_fc.weight",    "shape": [10, 5408], "dtype": "float32",
+      "tfjs": { "layer": "L_fc", "var": "kernel", "perm": [1,0], "flattenFrom": { "hwc": [13,13,32] } } }
+  ],
+  "training": {
+    "loss": { "kind": "cross_entropy", "from": "logits", "labelSmoothing": 0 },
+    "optimizer": { "kind": "adam", "lr": 0.001, "beta1": 0.9, "beta2": 0.999, "epsilon": 1e-7, "weightDecay": 0 },
+    "epochs": 10, "batchSize": 32, "shuffle": true, "seed": 1234,
+    "earlyStopping": { "monitor": "val_loss", "patience": 3 } | null
+  },
+  "data": {
+    "task": "classification" | "binary" | "regression",
+    "features": ["pixel_0", "…"] | { "image": { "column": "media_ref", "shape": [28,28,1] } },
+    "target": "label",
+    "classes": ["Ankle boot", "Bag", "…"],                 // pinned order (C6)
+    "split": { "column": "__split" } | { "file": "split.json" }
+  },
+  "provenance": { "graphHash": "sha256:…", "compiler": "portable-ir@1" }
+}
+```
+
+**Rules the IR enforces:**
+1. **Fused activations become separate ops.** Builder Dense/Conv nodes carry an `activation` field; the IR splits it out (`n_conv1` + `n_conv1_act`). Weight names stay on the weighted op.
+2. **Every default is written out:** padding as explicit pads (TF "same" with stride > 1 becomes asymmetric `[top, left, bottom, right]`, applied as `F.pad` in PyTorch), BatchNorm as `{ "epsilon", "runningAverageDecay" }` rather than either library's `momentum`, and optimizer epsilon.
+3. **`parameters` is the contract.** It lists every weight's canonical name, canonical (PyTorch) shape and the TF.js variable it maps to, with the permutation. The `flattenFrom` hint covers the first Dense after a NHWC Flatten: its input rows are re-ordered from H·W·C to C·H·W.
+4. **The softmax at the end is never fused into the loss silently.** If the canvas ends in softmax and the loss is cross-entropy, the IR records `output.kind: "probabilities"` and PyTorch uses `NLLLoss(log(p))` (as Research does), or the user removes the softmax. The canvas validation (§5.9) offers that fix.
+
+**Portable subset v1** (op → builder node types):
+
+| IR op | Builder node(s) | Notes |
+|---|---|---|
+| `dense` | `dense` | activation split out; `use_bias` |
+| `conv2d` | `conv2d` | builder fields `out_channels`, `kernel_size`, `stride`, `padding` (same/valid) |
+| `maxpool2d`, `avgpool2d` | `max_pool2d`, `avg_pool2d` | explicit pads; `count_include_pad=False` to match TF |
+| `globalavgpool2d` | `global_avg_pool2d` | |
+| `flatten` | `flatten` | |
+| `batchnorm` | `batch_norm` | explicit epsilon and decay; `num_batches_tracked` created on load |
+| `layernorm` | `layer_norm` | normalised over the last axis only in v1 |
+| `dropout` | `dropout` | |
+| `relu`, `leaky_relu`, `gelu`, `silu`, `sigmoid`, `tanh`, `softmax` | same, `tanh_act` | GELU: the IR records `approximate: "none" \| "tanh"`, set to whichever formula TF.js 4.22's `'gelu'` activation (used at `tfCodeGenerator.ts:191`) computes; the Phase 3 parity test settles it, and PyTorch gets the matching `approximate=` |
+| `add`, `concat` | `add`, `concatenate` | shapes checked; concat axis translated by layout |
+| — | `input`, `output` | become `input` and the `output`/`data` sections |
+| — | `cross_entropy`, `mse_loss`, `bce_loss` | become `training.loss` |
+| — | `adam`, `adamw`, `sgd`, `rmsprop` | become `training.optimizer`. RMSProp: TF.js `tf.train.rmsprop(lr, decay, momentum, epsilon, centered)` (`tfCodeGenerator.ts:344-350`) maps `decay` → PyTorch `alpha`, with `epsilon` and `centered` explicit; where the two libraries add epsilon differs, so RMSProp is portable only once the Phase 3 single-step optimizer test passes |
+
+Everything else is **not portable in v1**: LSTM/GRU/RNN, attention and transformer blocks, Conv1D/3D, transposed and separable convs, Embedding, Lambda, multiply/average/subtract/split, the Hugging Face blocks and the classical-ML nodes. The compiler returns one diagnostic per such node (`{ nodeId, reason }`), and the canvas shows it (§5.9).
+
+Of the Builder's nine templates, "Simple CNN (MNIST)" and "ResNet Block" become portable once their nodes map. The tests in §7 assert this. "Autoencoder" is portable only if it avoids transposed convs. The LSTM, Transformer, GPT, GAN and Hugging Face templates are browser-only in v1.
+
+**v2 candidates, each with its known trap:**
+- **Embedding:** easy.
+- **Conv1D:** layout only.
+- **LSTM/GRU:** TF.js defaults `recurrentActivation` to hard-sigmoid. Keras has one bias where PyTorch has two (`b_hh` set to zero). The GRU `reset_after` convention differs.
+- **Multi-head attention:** projection packing differs.
+
+**Builder graph → IR** (`lib/portable/ir/fromBuilderGraph.ts`) is a pure function: `(graph, training, dataBinding) → { ir } | { diagnostics }`. It reuses `topoSort`, `collectOutputHeads`, `fedFeatureColumns` and the canvas shape engine of [M1](M1-live-shape-inference.md) (`inferGraphShapes`; `resourceEstimator.ts` if M1 has not landed). It also cross-checks with the generalised Research `inferShapes`, and if the two disagree on any shape that is a compiler bug and the design is reported not portable. BatchNorm `num_features` and LayerNorm `normalized_shape` come from M1's auto fields.
+
+**Multiple Output heads** are out of the v1 subset: one head, one target.
+
+### 5.4 Code generation from the IR
+
+| File | Generator | Basis |
+|---|---|---|
+| `pytorch/model.py` | `lib/portable/lower/pytorch.ts` | Research `nativeModel()` (`compile.ts`), generalised to the v1 op table and explicit pads. Emits a module whose `state_dict()` keys are exactly the IR `parameters` names (submodules named by op id). |
+| `pytorch/runner/` | static, versioned template `lib/portable/runner/` | Research `NATIVE_RUNTIME` (`templates/native.ts`), generalised from "research experiment" to "IR + dataset version + run config". Keeps its seeding, atomic checkpoints, RNG-state resume and event stream. |
+| `pytorch/requirements.txt` | from `env/` | `torch` (range, not pinned to a CUDA build: Desktop/`uv --torch-backend=auto` chooses), `numpy`, `pandas`, `pyarrow`, `safetensors`, optional `onnx`. |
+| `tfjs/model.json` | existing `tfCodeGenerator` path, unchanged | The browser trainer stays the source of browser runs. After a browser build, its parameter table (`model.weights`: name and shape) is checked against IR `parameters` through the permutations, and a mismatch marks the design not portable with the reason. |
+
+**The runner's contract**, which is all the Desktop needs to know:
+
+```
+python dlway/designs/<slug>/pytorch/runner/train.py --run dlway/runs/<run-id> [--device cuda|cpu|mps] [--resume]
+python …/runner/evaluate.py --run … --split validation|test
+python …/runner/predict.py  --run … --input <file.parquet> --output <file.parquet>
+python …/runner/self_check.py --design dlway/designs/<slug>        # model.py vs ir.json parameter table, one forward pass
+```
+
+- Reads `config.json` and `ir.json` from the paths named in the run, and the dataset files listed in its `manifest.json`. It verifies each file's sha256 before training and fails with `DATA_HASH_MISMATCH` if one differs.
+- Writes `events.jsonl` (one JSON object per line: `started`, `epoch`, `checkpoint`, `warning`, `completed`, `failed`) as it goes, then `history.json`, `weights.safetensors`, optional `model.onnx`, and `run.json` last, atomically (temporary file and rename).
+- Exit codes: 0 completed, 2 configuration or data error, 3 out of memory (reserved for M7, which hooks in here), 1 anything else.
+- Records hardware (`torch.cuda.get_device_name`, memory, CUDA and driver version), `torch`/`numpy`/`python` versions, seed and duration in `run.json`.
+
+### 5.5 Data
+
+**What is exported for a design:** the dataset version its next run binds to, as a folder `dlway/datasets/<slug>/v<N>/`:
+- **Tabular:** one `data.parquet`. The Data Hub already writes Parquet (`lib/dataHub/engine/dataFrameToParquet.ts`, `engine/convert.ts`). The columns are the feature and target columns the IR names, plus a `__split` column holding `train`/`validation`/`test`, computed **by the same JS split code the browser trainer uses** (C6). Python never re-derives the split.
+- **Images:** the version's files under `images/…`, with a `labels.parquet` (`path`, `label`, `__split`) built from the structure mapping. The PyTorch `Dataset` comes from `generatePyTorchLoader` ([loaderCodegen.ts](../../lib/dataHub/structure/loaderCodegen.ts)), with resizing fixed to the IR input shape and no silent resizing (same rule as Research).
+- `manifest.json`: `{ datasetId, versionId, versionNumber, treeId, contentHash, files: [{ path, sha256, bytes }], rows, schema, roles: { features, target, split }, classes, source }`. `source` repeats the Kaggle/HF reference when the version came from one.
+
+**Preprocessing.** In v1, preprocessing that happens *before* the Builder (PrepFlow, Transform) is already baked into the dataset version, so it travels as data. Preprocessing that happens *inside* the generated TF.js training (one-hot of the target, label indexing) is captured in the IR `data` section. A design whose browser training applies fitted preprocessing the IR does not describe is reported not portable: there must be no hidden normalisation. Fitted-preprocessing portability (`lib/ml/fittedPreprocessing.ts`) is a v2 item.
+
+**Size policy:**
+
+| Version size | Chromium with folder | Firefox/Safari (zip) |
+|---|---|---|
+| ≤ 2 GB | copied into `dlway/datasets/…` | included in the zip |
+| 2 GB – 4 GB | copied | excluded from the zip, with a message; `storage: "external"` with its `source` |
+| > 4 GB | copied (no zip cap applies) | `storage: "external"` |
+
+`storage: "external"` means the runner reports `DATA_NOT_PRESENT` with the source reference. Desktop can fetch Kaggle/HF sources itself later (M14 overlaps).
+
+### 5.6 Weights
+
+- **Canonical format:** safetensors with PyTorch-layout tensors named by IR `parameters`. It is chosen because Python reads it with no pickle risk (`torch.load` of a `.pt` would need `weights_only=True` discipline), because the Hugging Face ecosystem uses it, and because the Web already parses its header.
+- **New TS pieces:**
+  - `lib/portable/weights/safetensors.ts`: a writer, and a full reader that extends the existing header parser to tensor data. Little-endian float32 only in v1.
+  - `lib/portable/weights/convert.ts`: `tfjsToCanonical(modelArtifact, ir) → Map<name, Float32Array>` and `canonicalToTfjs(tensors, ir) → weightSpecs + weightData`. All the permutations of C4 live here and nowhere else, driven by IR `parameters`.
+- **BatchNorm:** TF.js `gamma/beta/moving_mean/moving_variance` ↔ `weight/bias/running_mean/running_var`. `num_batches_tracked` is created as int64 0 on the way to PyTorch and dropped on the way back.
+- **Browser → native warm start:** a browser run's weights can seed a native run (`config.json` `startFrom: "runs/<id>/weights.safetensors"`), mirroring today's in-browser warm start.
+- **Native → browser:** an imported native run gets a TF.js `modelArtifact` built by `canonicalToTfjs`. It can then be evaluated, explained and deployed in the browser exactly like a browser-trained model.
+- **ONNX:** the runner also exports `model.onnx` (`torch.onnx.export`, opset pinned) when `onnx` is installed. This gives Deployment an inference path that does not depend on the TF.js conversion. Deployment already imports ONNX ([lib/deploy/import/](../../lib/deploy/import/)).
+
+### 5.7 Environment
+
+`env/environment.json`:
+
+```jsonc
+{ "python": ">=3.10,<3.14", "torch": ">=2.3,<3", "torchBackend": "auto",
+  "packages": { "numpy": ">=1.26", "pandas": ">=2.1", "pyarrow": ">=15", "safetensors": ">=0.4", "onnx": ">=1.16 (optional)" },
+  "tfjs": "4.22.0", "runnerTemplate": "portable-runner@1", "formatVersion": 1 }
+```
+
+`requirements.lock.txt` is written from a tested set, the way Research records `environment-tested.json`. Each run's `run.json` records what it **actually** ran with. That run record, not the spec, is the reproducibility record M4 builds on. Torch is a range because the right CUDA/ROCm/MPS build is the installer's choice. The Desktop's `pytorch_install` and uv's `--torch-backend=auto` both resolve it **(Desktop, unverified)**.
+
+### 5.8 Runs
+
+`run.json` (one schema for both runtimes; `lib/portable/schema.ts` → `runSchema`):
+
+```jsonc
+{ "id": "run_…", "designId": "mg_…", "irHash": "sha256:…", "datasetVersionId": "dsv_…", "dataContentHash": "sha256:…",
+  "runtime": "browser-tfjs" | "native-pytorch", "status": "completed" | "failed" | "stopped",
+  "config": { … the IR training block, as run … }, "seed": 1234,
+  "hardware": { "device": "cuda", "name": "NVIDIA GeForce RTX 3050 Laptop GPU", "memoryGB": 6, "cuda": "13.2" },
+  "environment": { "python": "3.11.9", "torch": "2.14.1+cu132", "numpy": "…" },
+  "startedAt": "…", "finishedAt": "…", "durationMs": 912345,
+  "metrics": { "loss": …, "accuracy": …, "valLoss": …, "valAccuracy": … },
+  "artifacts": { "weights": { "path": "weights.safetensors", "sha256": "…" }, "onnx": { … } | null },
+  "writer": { "app": "runner", "version": "portable-runner@1" } }
+```
+
+**Browser runs are written too.** When a project has a folder, a finished browser run also writes `dlway/runs/<id>/` (weights converted to canonical safetensors). Either app can then list, compare and warm-start from any run. The existing `trainingRun` asset gains `runtime`, `seed` and `portableRunPath` fields. Old records read as `runtime: "browser-tfjs"`.
+
+**Import into the Web.** On folder open, and on a "Check for new runs" action, the Web walks `dlway/runs/`. For each run folder it does not know, with a valid `run.json`, it creates a `trainingRun` asset (and a `modelArtifact` once the weights are converted). The Runs tab then shows it with a runtime badge ("RTX 3050 · Desktop"). Invalid or partial run folders (no `run.json` yet) show as "in progress elsewhere" if `events.jsonl` was touched within the last few minutes, otherwise as "incomplete".
+
+### 5.9 The Web Studio experience
+
+1. **Portability badge in the Builder header:** "Runs in browser and on GPU ✓", or "Browser only: 2 layers ⓘ". The popover lists each blocking node with its reason and a "Select" button. Each blocking node gets a small badge on the canvas. `LayerRail` gets a "Portable layers only" filter. All of this is driven by `fromBuilderGraph` diagnostics, recomputed on edit next to `validateGraph` and shown as a separate group in the Problems tab.
+2. **"Open in Desktop" / "Scale to GPU"** (Builder header, the Projects page, the command palette, and a "Train on this computer's GPU" option in the Train dialog):
+   1. If the design is not portable, the dialog lists the blockers and stops.
+   2. If the project has no folder (Chromium): "Choose a folder for this project". This uses the existing `getProjectFolder({ prompt: true })` inside the click.
+   3. It writes or refreshes `dlway.json`, the design folder, the bound dataset version and `env/`, and creates a **pending run folder** with `config.json` and `split`. Progress shows per file, through the acknowledged folder service `lib/pipelines/portability/projectFolder.ts`, so a failed write is shown, not lost.
+   4. It launches `dlway://open?project=<id>&run=<run-id>`. Because of C2 the link carries ids, not paths. The Desktop resolves the id from its own folder registry, or asks the person to pick the folder once and remembers it.
+   5. If nothing answers the link (focus is not lost within about 2 s), the dialog switches to: "DLWAY Desktop didn't open. Install it, or run this yourself:" followed by the exact `pip install -r …` and `python …/train.py --run …` commands, copyable.
+   6. **Firefox/Safari:** step 3 produces `<project>.dlway-project.zip` (a portable folder, not the existing datasets-only `.dlway` bundle) for download. Desktop opens zips by extracting them.
+3. **Coming back:** reopening the folder, or "Check for new runs", imports native runs (§5.8). The Runs tab, Compare, Explain and Deployment work on them unchanged, because they are ordinary `trainingRun` + `modelArtifact` assets.
+4. **Editing generated code:** `model.py` is marked `# Generated by DLWAY from ir.json — edits are kept but detach this design from the canvas.` If its hash no longer matches `files`, the design shows "Code edited outside the canvas". The next "Open in Desktop" then asks Keep (run the edited code; the canvas becomes read-only for that design, like Research's pinned graphs) or Replace.
+
+### 5.10 What the Desktop implements (contract for `DLWAY-IDE`)
+
+Owned by the Desktop repository. Listed here so both sides build the same thing.
+
+| # | Capability | Detail |
+|---|---|---|
+| D-1 | Recognise a portable project | A folder or zip whose root has `dlway.json` with `format: "dlway-project"`. Validate against the shipped JSON Schema. Refuse a newer major `formatVersion` with a message. |
+| D-2 | Folder registry | Map `dlway.json.id` → absolute path. Updated whenever a project folder is opened. |
+| D-3 | `dlway://` URL scheme | `dlway://open?project=<id>[&run=<run-id>]`. Tauri's deep-link plugin. Unknown id → folder picker, then remember. |
+| D-4 | Environment | Ensure a Python with the runner's requirements; reuse `pytorch_detect`/`pytorch_install`/`pytorch_verify` **(Desktop, unverified)**. Show the chosen device ("RTX 3050 6 GB, CUDA 13.2") before starting. |
+| D-5 | Run | Start `runner/train.py --run <dir> --device cuda` via `module_jobs` **(Desktop, unverified)**. Tail `events.jsonl` for live loss/accuracy. Cancel = SIGINT, then the runner checkpoints and writes `status: "stopped"`. |
+| D-6 | Results | List `dlway/runs/*` with the same columns as the Web Runs tab. "Open in Web Studio" = `https://<studio>/studio?openProject=<id>` (the Web asks for the folder if it doesn't hold its handle). |
+| D-7 | Never rewrite Web-owned files | The Desktop writes only inside `dlway/runs/<its run ids>/` and bumps `dlway.json` `revision` with `writer.app: "desktop"`. |
+
+### 5.11 Format versioning
+
+- `formatVersion` (project), `irVersion` (model IR) and `runnerTemplate` (runner code) are independent. Each is bumped only for incompatible changes. Additive fields keep the version.
+- Migrations are pure functions `migrateProject_v1_v2(json)` in `lib/portable/migrate.ts`, with golden fixtures per version in `__tests__/fixtures/portable/v1/…`.
+- A reader that meets an unknown **minor** field ignores it. A writer always writes the newest version it knows, and never downgrades a file written by a newer writer: that file becomes read-only for it.
+- The specification itself lives in `docs/project-format.md` and is written in Phase 0, before code.
+
+---
+
+## 6. Phases
+
+Each phase ends in something that can be demonstrated. Estimates are for one person. The two-person schedule is in §11.
+
+### Phase 0 — Groundwork (≈ 1 week)
+
+1. **Folder scanning stops reading binaries** (C3). `scanDirectory` reads only files with a text extension or a UTF-8 sniff of the first 8 KB, under 2 MB. Other files appear in the tree with a "binary · 54 MB" label and are read on demand. This also fixes today's bug where opening a folder with a large CSV, Parquet or image set pulls all of it into memory.
+2. **Shared hashing:** move `canonicalJson`/`sha256`/`fingerprint` and `PYTHON_CANONICAL` to `lib/portable/hash.ts`, re-exported from `lib/research/hash.ts` so Research is unchanged.
+3. **Write `docs/project-format.md`:** §5.1–§5.8 as a specification, with zod schemas (`lib/portable/schema.ts`) for `dlway.json`, `ir.json`, `run.json` and the dataset `manifest.json`, plus a script `scripts/build-portable-schema.mjs` that emits the JSON Schemas into `public/schemas/portable/v1/`.
+4. **Golden fixtures:** a hand-written v1 portable folder (a 2-layer MLP on Iris, a small CNN on 8×8 digits) in `__tests__/fixtures/portable/v1/`, used by every later phase.
+5. **Fix the README claim now** (D7): "Both share a single UI language; a shared project format is in progress (docs/module-plans/M3-dual-runtime-handoff.md)."
+
+*Done when:* opening a folder containing a 200 MB Parquet file takes the same time as without it and doesn't grow page memory by 200 MB; schemas validate the fixtures; `npm test` passes.
+
+### Phase 1 — Portable IR and the canvas badge (≈ 2 weeks)
+
+1. `lib/portable/ir/core.ts`: the op table shared with Research. Research's `shapeInference.ts` is re-pointed at it, and its tests must stay green.
+2. `lib/portable/ir/fromBuilderGraph.ts`: graph → IR or diagnostics. This covers activation splitting, explicit padding, BN and optimizer normalisation, the `parameters` table with TF.js mappings and permutations, `data` and `training` sections, class pinning and split reference.
+3. Shape cross-check between `resourceEstimator.ts` propagation and IR `inferShapes`.
+4. Builder UI: header badge, node badges, Problems-tab group, `LayerRail` filter.
+5. Unit tests: every v1 op; every non-portable node type yields exactly one diagnostic; the "Simple CNN (MNIST)" and "ResNet Block" templates compile; an LSTM template yields a diagnostic on the LSTM node.
+
+*Done when:* the badge is correct for all nine templates, and editing a portable design into a non-portable one (adding an LSTM) flips the badge within one edit, with the reason.
+
+### Phase 2 — Writing the portable folder (≈ 2 weeks)
+
+1. `lib/portable/lower/pytorch.ts`: IR → `model.py`, generalised from Research `nativeModel()`, including explicit pads, LayerNorm, GELU-tanh, LeakyReLU and SiLU.
+2. `lib/portable/runner/`: the runner template generalised from `NATIVE_RUNTIME`, with `train`, `evaluate`, `predict` and `self_check`, plus the event and exit-code contract of §5.4.
+3. `lib/portable/data/exportVersion.ts`: dataset version → `data.parquet` (DuckDB) or `images/` + `labels.parquet`, `manifest.json` with per-file sha256, and the `__split` column from the browser's own split function (extracted from `tfCodeGenerator.ts` into a shared module so both use one implementation).
+4. `lib/portable/write.ts`: writes the whole tree through the acknowledged folder service, with the `files` hash map and Keep/Replace/Keep-both on edited files (reusing the decision UI from Research publication).
+5. Zip export for non-Chromium browsers (`lib/dataHub/bundle/zip.ts`), with the §5.5 size policy.
+6. Command palette: "Export portable project" (the button-free entry point; §5.9's buttons come in Phase 5).
+
+*Done when:* for the fixtures and the two portable templates, the exported folder passes schema validation and `python …/runner/self_check.py` passes (Python-gated test); `python …/runner/train.py --run …` completes on CPU in CI-like conditions and writes a valid `run.json`.
+
+### Phase 3 — Weights interchange and parity (≈ 2 weeks)
+
+1. `lib/portable/weights/safetensors.ts` (writer + full reader).
+2. `lib/portable/weights/convert.ts` (`tfjsToCanonical`, `canonicalToTfjs`), driven by IR `parameters`.
+3. Browser runs, when a folder is attached, also write `dlway/runs/<id>/` with canonical weights.
+4. **Parity tests** (Python-gated, `DLWAY_PYTHON` with torch):
+   - Per op: random weights → TF.js forward (Node, `@tensorflow/tfjs` CPU) and PyTorch forward on the same input agree within abs `1e-4` + rel `1e-3`.
+   - Whole model: a TF.js-trained fixture is converted, loaded in PyTorch, and gives the same predictions on 64 rows within tolerance; and the reverse.
+   - The flatten permutation case, BatchNorm in eval mode, asymmetric "same" padding with stride 2.
+   - Optimizers: one step of Adam, AdamW, SGD (with and without momentum) and RMSProp from the same weights, gradients and hyperparameters gives the same updated weights within tolerance. An optimizer that fails is reported as not portable, not silently swapped.
+
+*Done when:* every v1 op and both portable templates pass both directions of the parity tests.
+
+### Phase 4 — Reading runs back into the Web (≈ 1.5 weeks)
+
+1. `lib/portable/read.ts`: walk `dlway/runs/`, validate, and import unknown runs as `trainingRun` + `modelArtifact` assets (weights via `canonicalToTfjs`). Idempotent by run id.
+2. Runs tab: runtime and hardware badge, "in progress elsewhere" and "incomplete" states, and "Check for new runs".
+3. `trainingRun` gains `runtime`, `seed`, `hardware`, `portableRunPath`, read compatibly by `runHistory.ts`.
+4. Compare, Explain, Evaluate and Deployment are verified to work on an imported native run (a smoke script, `scripts/portable-roundtrip-smoke.mjs`, in the repo's CDP-smoke style).
+
+*Done when:* a run trained by the Python runner outside the browser appears in the Runs tab after "Check for new runs", and can be evaluated and deployed as a web page whose answers match the runner's `predict.py` on the same rows within tolerance.
+
+### Phase 5 — Handoff experience and Desktop integration (≈ 2–3 weeks, with the Desktop repository)
+
+1. Web: the "Open in Desktop" / "Scale to GPU" flow of §5.9, the pending run folder, the `dlway://` launch with the not-installed fallback, and the Firefox/Safari zip path.
+2. Desktop (in `DLWAY-IDE`): D-1 … D-7. **This work starts with a half-day audit of `DLWAY-IDE`** (its job runner, Python/env handling and Tauri plugins), because every Desktop detail in this plan is unverified.
+3. End-to-end on the reference laptop (RTX 3050 6 GB): Web canvas → Open in Desktop → CUDA training with live metrics in Desktop → back in the Web, with the run listed, evaluated and deployed.
+
+*Done when:* the five-step demo of §12 runs on the reference laptop without a terminal.
+
+### Phase 6 — Hardening (≈ 1 week)
+
+1. Concurrent-open behaviour (C7): two writers, stale `dlway.json`, a run killed mid-write, edited generated code.
+2. The `formatVersion` migration skeleton with a v1 → v1.1 additive test.
+3. User documentation (a Docs page and a Tutorials page via `lib/content/`) and the README update (D7).
+4. Remove or rewire the dead `generatePyTorchCode` so there is one PyTorch generator.
+
+*Done when:* the §7 matrix passes and the docs describe exactly what the badge allows.
+
+---
+
+## 7. Testing
+
+| Level | What | Where |
+|---|---|---|
+| Unit | Graph → IR for every op and every non-portable type; IR → `model.py` text snapshots; schema validation of fixtures; `files` hash-map conflict logic; size policy; split function shared and stable | `__tests__/portable/*.test.ts` (vitest) |
+| Golden fixtures | v1 folders read, written and migrated; byte-identical rewrite of an unchanged project (no spurious diffs) | `__tests__/fixtures/portable/v1/` |
+| Python-gated | `self_check.py`, CPU `train.py` on fixtures, both parity directions per op and per template | `it.skipIf(!process.env.DLWAY_PYTHON)`, following `__tests__/research/nativeSnapshot.test.ts` |
+| Round trip | Web export → runner train → Web import → evaluate/deploy agrees with `predict.py` | `scripts/portable-roundtrip-smoke.mjs` (CDP, like `scripts/research-ui-smoke.mjs`) |
+| Desktop | D-1 … D-7 against the golden fixtures | in `DLWAY-IDE` |
+| Manual, reference hardware | RTX 3050 6 GB laptop: CUDA run, cancel and resume, run while the Web has the folder open | checklist in `docs/project-format.md` |
+
+There is no CI workflow that runs tests today (`.github/workflows/vercel-deploy.yml` only versions). This plan does not add one. Adding `npm test` plus a Python-gated job would protect the format, and is decision D8.
+
+---
+
+## 8. Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| TF.js ↔ PyTorch numeric mismatch beyond tolerance for some op | Medium | High: weights come back wrong | The per-op parity tests gate the subset. An op that fails is not in v1. |
+| Flatten/layout permutation bug corrupts the first Dense layer silently | Medium | High | Dedicated parity case; the IR `flattenFrom` is the only place the permutation exists. |
+| Desktop repository differs from this repo's notes | Medium | Medium: Phase 5 Desktop part re-planned | Phase 5 starts with an audit. The runner works without the Desktop (§4.3), so the claim degrades to "run this one command" rather than failing. |
+| `dlway://` not registered, or blocked by the browser | Medium | Low | Not-installed fallback with copyable commands. |
+| Large datasets (> 4 GB) on Firefox/Safari | High for big data | Medium | `storage: "external"` + source reference. Recommend Chromium in the UI. |
+| People edit generated `model.py` and expect the canvas to follow | Medium | Medium | Hash detection, "detached" state, Keep/Replace (§5.9 item 4). |
+| Scope creep into LSTM/attention in v1 | High | High: schedule | v1 subset is fixed by D3. v2 list with known traps (§5.3). |
+| Two apps writing at once | Low | Medium | Append-only runs, rebuildable index, `revision` check. |
+| The browser split and class order drift from what was exported | Low | High | One shared split function, explicit `classes` in IR, and the runner refuses data whose hash differs. |
+
+---
+
+## 9. Decisions needed
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | Folder layout: visible `dlway/` (needs the scanning fix) or hidden inside `.dlway/` | **Visible `dlway/`.** Readable code is the anti-lock-in argument, and the scanning fix is needed anyway. **Decided 31 Oct 2026: as recommended.** |
+| D2 | Canonical weight layout | **PyTorch layout in safetensors.** The heavy training runs there, and Hugging Face uses it. **Decided 1 Nov 2026: as recommended.** |
+| D3 | Portable subset v1 | **As in §5.3**, fixed for the FYP. Embedding/Conv1D are v1.1 if time allows. LSTM/attention are v2. **Decided 31 Oct 2026: as recommended.** |
+| D4 | Desktop depth | **Run-only (R)** for the FYP. Keep "host the Web UI in Tauri" (W) as the stated direction. **Decided 31 Oct 2026: as recommended.** |
+| D5 | Should browser runs also be written to `dlway/runs/` when a folder is open? | **Yes.** One run history across both runtimes. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Is a seed added to the Builder's training settings (today the split seed is hard-coded at 42 and shuffles use `Math.random`)? | **Yes:** a `seed` field in `TrainingSettings`, used for the split and recorded in every run. Browser shuffles stay non-deterministic, and the run says so. **Decided 1 Nov 2026: as recommended.** |
+| D7 | The README sentence claiming a shared format | **Change it in Phase 0**, and restore the claim when Phase 5 is done. **Decided 31 Oct 2026: done now** — README line 39 changed in the same commit as the M4 plan. |
+| D8 | Add a CI job running `npm test` (and the Python-gated tests) | **Yes, separately from this plan.** Small, and it protects the format. **Decided 1 Nov 2026: as recommended.** |
+| D9 | Access to `DLWAY-IDE` for Phase 5 | Needed. This session could not open it. **Decided 1 Nov 2026: access is needed; the team grants it (not yet available to this session).** |
+
+---
+
+## 10. Out of scope
+
+- A multi-target compiler beyond TF.js (browser) and PyTorch (native), as the report says.
+- Training PyTorch in the browser (impossible), and ONNX Runtime Web training (experimental).
+- Real-time sync between the two apps. Handoff is through files; live collaboration is P3 future work in the report.
+- Keras/TensorFlow as a native backend (the report cuts it; TF is maintenance-only).
+- Classical-ML (scikit-learn) graphs. They have their own Python generator and are a natural v1.1, but are not needed for the claim.
+- Hugging Face fine-tune graphs (`hf_*`), which already have their own script and kernel path in Fine-Tune.
+- Running the portable runner on an attached Jupyter kernel (needs binary sync; later).
+- Multi-GPU and distributed training (backlog E11).
+
+---
+
+## 11. Effort
+
+| Phase | One person | Notes |
+|---|---|---|
+| 0 Groundwork | 1 week | |
+| 1 IR + badge | 2 weeks | |
+| 2 Writer | 2 weeks | |
+| 3 Weights + parity | 2 weeks | needs a machine with PyTorch |
+| 4 Reader | 1.5 weeks | |
+| 5 Handoff + Desktop | 2–3 weeks | half Web, half Desktop; starts with the Desktop audit |
+| 6 Hardening | 1 week | |
+| **Total** | **11.5–12.5 weeks** | **About 6–7 weeks with two people.** Phases 2 and 3 can run in parallel once Phase 1's IR is fixed, and Phase 5's Desktop half can start after Phase 2. |
+
+This is consistent with the report's "L (1–2 months)" for two people. It is the largest module in the plan set, and it is the one the thesis rests on.
+
+---
+
+## 12. What can be claimed after each phase
+
+| After | Safe claim |
+|---|---|
+| Phase 2 | "Any canvas design in the portable subset exports to readable PyTorch code, its pinned dataset and a runner that trains it with plain Python." |
+| Phase 3 | "Weights move between the browser (TF.js) and PyTorch with forward-pass agreement within 1e-4, tested per layer." |
+| Phase 4 | "A model trained natively comes back into the Web Studio and is evaluated and deployed like any other." |
+| Phase 5 | "To our knowledge, DLWAY is the only workspace whose same project folder runs client-side in the browser and natively on local CUDA." (The report's §10.3 safe claim, now true.) |
+
+**The one-minute demo (report §7.2 step 3), as this plan delivers it:**
+1. Chrome, nothing installed: build the Simple CNN on the canvas and train two epochs in the browser.
+2. The badge says "Runs in browser and on GPU ✓". Click "Scale to GPU".
+3. DLWAY Desktop opens on the project and shows "RTX 3050 6 GB · CUDA". Click Run, and loss curves stream.
+4. Back in Chrome: "Check for new runs". The CUDA run appears beside the browser run in Runs/Compare.
+5. Deploy the CUDA-trained model as a static page and open it on a phone (M11).
+
+---
+
+## 13. File map
+
+New:
+
+```
+lib/portable/
+  hash.ts                      shared canonical JSON + sha256 (moved from lib/research/hash.ts, re-exported there)
+  schema.ts                    zod: dlway.json, ir.json, run.json, dataset manifest
+  ir/core.ts                   op table shared with Research
+  ir/fromBuilderGraph.ts       canvas graph → IR | diagnostics
+  ir/shapes.ts                 generalised inferShapes
+  lower/pytorch.ts             IR → model.py
+  runner/                      runner template files (train/evaluate/predict/self_check)
+  data/exportVersion.ts        dataset version → Parquet/images + manifest + split
+  data/split.ts                the one split function (extracted from tfCodeGenerator.ts)
+  weights/safetensors.ts       writer + full reader
+  weights/convert.ts           TF.js ⇄ canonical
+  write.ts / read.ts           folder writer (via acknowledged folder service) / run importer
+  migrate.ts                   format migrations
+docs/project-format.md         the specification
+scripts/build-portable-schema.mjs
+scripts/portable-roundtrip-smoke.mjs
+__tests__/portable/…           unit, golden, Python-gated parity
+__tests__/fixtures/portable/v1/…
+public/schemas/portable/v1/*.schema.json
+```
+
+Changed:
+
+```
+components/studio/CodeEditor.tsx            scanDirectory: binary/size-aware (Phase 0)
+components/studio/builder/BuilderCanvas.tsx portability badge, node badges
+components/studio/builder/LayerRail.tsx     portable-only filter
+components/studio/builder/Dock.tsx          Problems group; Runs tab runtime badge, "Check for new runs"
+components/studio/builder/dialogs.tsx       "Train on this computer's GPU"; Open in Desktop dialog
+components/studio/builder/types.ts          TrainingSettings.seed (D6)
+components/studio/builder/tfCodeGenerator.ts  use lib/portable/data/split.ts; seed from settings
+lib/research/hash.ts, generation/shapeInference.ts  re-pointed at lib/portable (behaviour unchanged)
+lib/ml/runHistory.ts, lib/ml/modelSaving.ts runtime/seed/hardware/portableRunPath
+README.md                                   D7
+```
