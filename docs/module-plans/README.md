@@ -17,7 +17,7 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | 9 | M5 Local tracker + multi-seed statistics | ~45% (run lists in six places; full stats library never applied to runs) | [M5-experiment-tracker.md](M5-experiment-tracker.md) |
 | 10 | M6 .py/.ipynb + ONNX export | ~50% (Keras/sklearn and fine-tune exports work; the PyTorch generator is unused and can't run; ONNX only via Deployment) | [M6-code-and-onnx-export.md](M6-code-and-onnx-export.md) |
 | 11 | M10 Training X-ray | 0% (metrics channel, node-named layers and canvas badges to build on) | [M10-training-xray.md](M10-training-xray.md) |
-| 12 | M12 Offline canvas copilot | ~35% | — |
+| 12 | M12 Offline canvas copilot | ~35% (mature agents and policy; no offline model route; can't edit the open canvas) | [M12-offline-canvas-copilot.md](M12-offline-canvas-copilot.md) |
 | 13 | M13 Automatic error analysis | ~30% | — |
 | 14 | M14 Low-resource / low-bandwidth mode | ~25% | — |
 | 15 | M22 Basic explainability | ~65% | — |
