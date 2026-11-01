@@ -111,6 +111,12 @@ function initArgs(c: Record<string, string | number>, pairs: [string, string, st
   return pairs.map(([key, prop, fallback]) => `, ${prop}: '${initField(c[key], fallback)}'`).join("");
 }
 
+/** The activation a Conv layer is built with. The registry's "none" is TensorFlow.js's "linear"; passing "none" through makes the layer throw when the model is built. */
+function fusedActivation(value: unknown): string {
+  const chosen = String(value || "relu");
+  return chosen === "none" ? "linear" : chosen;
+}
+
 function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
   const c = node.config;
   const shapeStr = isFirst && inputShape ? `, inputShape: [${inputShape.join(", ")}]` : "";
@@ -123,11 +129,11 @@ function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: numbe
 
     // ── Convolutional ────────────────────────────────────────────────────────
     case "conv2d":
-      return `tf.layers.conv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr}${kernelBias} })`;
+      return `tf.layers.conv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${fusedActivation(c.activation)}'${shapeStr}${kernelBias} })`;
     case "conv3d":
       return `tf.layers.conv3d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr}${kernelBias} })`;
     case "conv1d":
-      return `tf.layers.conv1d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${c.activation || "relu"}'${shapeStr}${kernelBias} })`;
+      return `tf.layers.conv1d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}', activation: '${fusedActivation(c.activation)}'${shapeStr}${kernelBias} })`;
     case "conv2d_transpose":
       return `tf.layers.conv2dTranspose({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 2}, padding: '${c.padding || "same"}'${shapeStr}${kernelBias} })`;
     case "depthwise_conv2d":
@@ -216,7 +222,7 @@ function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: numbe
 
 /** A layer as written in the code. A layer with weights is given its node's name — what a later run
  *  matches saved weights by — and `trainable: false` when it is frozen. */
-function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
+export function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
   const layer = tfLayerCore(node, isFirst, inputShape);
   if (!WEIGHTED_LAYER_TYPES.has(node.type)) return layer;
   const extra = `name: ${JSON.stringify(layerName(node))}${isFrozen(node) ? ", trainable: false" : ""}`;
@@ -231,7 +237,7 @@ function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[])
 // compatible with model.compile({ optimizer }) — `tf.Optimizer` is public API, and
 // `tf.engine().registeredVariables` (also public) is how TF.js's own built-in optimizers look up
 // a trainable variable by name inside applyGradients().
-const ADAMW_OPTIMIZER_HELPER = `
+export const ADAMW_OPTIMIZER_HELPER = `
 class AdamW extends tf.Optimizer {
   static get className() { return 'AdamW'; }
   constructor(learningRate, beta1, beta2, epsilon, weightDecay) {
@@ -307,7 +313,7 @@ function parseBetas(raw: unknown): [number, number] {
  *  is on the canvas (last one wins, matching the historical single-optimizer-per-graph
  *  convention), plus whether ADAMW_OPTIMIZER_HELPER needs to be emitted. Also returns the legacy
  *  fallback loss for graphs with no configured Output node (see collectOutputHeads()). */
-function getLossAndOptimizer(nodes: BuilderNodeData[], defaultLearningRate = 0.001): { loss: string; optimizerExpr: string; needsAdamW: boolean } {
+export function getLossAndOptimizer(nodes: BuilderNodeData[], defaultLearningRate = 0.001): { loss: string; optimizerExpr: string; needsAdamW: boolean } {
   let loss = "categoricalCrossentropy";
   let optimizerExpr = `tf.train.adam(${defaultLearningRate}, 0.9, 0.999, 1e-7)`;
   let needsAdamW = false;
@@ -373,7 +379,7 @@ const TFJS_LOSS_NAMES: Record<string, string> = {
   huber: "huberLoss",
 };
 
-const HUBER_LOSS_HELPER = `
+export const HUBER_LOSS_HELPER = `
 // TF.js has no built-in string identifier for Huber loss (unlike Keras), standard smooth-L1
 // formulation (delta=1), referenced by function identity in model.compile() below.
 function huberLoss(yTrue, yPred) {

@@ -1,0 +1,15 @@
+{
+  "formatVersion": 1,
+  "python": ">=3.10,<3.14",
+  "torch": ">=2.3,<3",
+  "torchBackend": "auto",
+  "packages": {
+    "numpy": ">=1.26",
+    "pandas": ">=2.1",
+    "pyarrow": ">=15",
+    "safetensors": ">=0.4",
+    "onnx": ">=1.16"
+  },
+  "tfjs": "4.22.0",
+  "runnerTemplate": "portable-runner@1"
+}

@@ -284,6 +284,169 @@ describe("RunsPane, the runs a project has kept and the ones waiting", () => {
     expect(text()).not.toContain("second on v1");
   });
 
+  it("says where a run read from the project folder ran, what it ran on and how it ended", async () => {
+    const { projectStore } = await setup();
+    const base = { kind: "train", epochsCompleted: 4, totalEpochs: 10, metrics: { loss: 0.3 }, history: [{ epoch: 1, loss: 1 }, { epoch: 2, loss: 0.5 }] };
+    projectStore.upsertAsset({ type: "trainingRun", name: "gpu run", status: "ready", module: "modelBuilder", inputs: [], metadata: { ...base, modelName: "gpu-net", ranAt: Date.now(), runtime: "native-pytorch", seed: 7, hardware: { device: "cuda", name: "NVIDIA GeForce RTX 3050 Laptop GPU", memoryGB: 6, cuda: "13.2" }, runner: { app: "desktop", version: "1" }, portableRunPath: "dlway/runs/run_a" } }, "proj-1");
+    projectStore.upsertAsset({ type: "trainingRun", name: "broken run", status: "failed", module: "modelBuilder", inputs: [], metadata: { ...base, modelName: "broken-net", ranAt: Date.now() - 5000, runtime: "native-pytorch", hardware: { device: "cpu" }, runner: { app: "runner", version: "1" }, runStatus: "failed", runError: { code: "OUT_OF_MEMORY", message: "CUDA out of memory" }, modelNote: "the run failed (OUT_OF_MEMORY)" } }, "proj-1");
+    await mount(render());
+
+    // The newest is selected: its place, in words, and the card that says what it ran on.
+    expect(text()).toContain("RTX 3050 Laptop GPU · Desktop");
+    expect(text()).toContain("CUDA");
+    const badge = Array.from(document.body.querySelectorAll("span[title]")).find((el) => el.textContent === "RTX 3050 Laptop GPU · Desktop");
+    expect(badge?.getAttribute("title")).toBe("Trained with PyTorch · NVIDIA GeForce RTX 3050 Laptop GPU, 6 GB · CUDA 13.2 · seed 7 · dlway/runs/run_a");
+    // The failed run is marked in the list, and says why it has no model when it is selected.
+    expect(text()).toContain("failed");
+    await click(Array.from(document.body.querySelectorAll("li button")).find((b) => b.textContent?.includes("broken-net")) as HTMLElement);
+    expect(text()).toContain("This run failed (OUT_OF_MEMORY): CUDA out of memory");
+    expect(text()).toContain("CPU · Python runner");
+    expect(document.body.textContent).not.toContain("Deploy");
+  });
+
+  it("looks in the project folder when it opens, and again when asked, and lists the runs that are not finished", async () => {
+    await setup();
+    const asked: { projectId: string; prompt: boolean }[] = [];
+    vi.doMock("../../../lib/portable/importRuns", async () => {
+      const folders = await import("../../../lib/portable/runFolders");
+      return {
+        checkForNewRuns: async (projectId: string, options: { prompt: boolean }) => {
+          asked.push({ projectId, prompt: options.prompt });
+          const waiting = [
+            { state: "running", id: "run_going", path: "dlway/runs/run_going", progress: { epoch: 3, totalEpochs: 10, updatedAt: Date.now() } },
+            { state: "incomplete", id: "run_dead", path: "dlway/runs/run_dead", progress: { epoch: 4, totalEpochs: 10, updatedAt: 1 }, hasCheckpoint: true },
+            { state: "prepared", id: "run_new", path: "dlway/runs/run_new" },
+            { state: "invalid", id: "run_bad", path: "dlway/runs/run_bad", reason: "run.json is not valid JSON" },
+          ];
+          folders.setRunFolders(projectId, { checking: false, checkedAt: Date.now(), waiting: waiting as never, message: null });
+          return { ok: true, imported: [], waiting, known: 0 };
+        },
+      };
+    });
+    await mount(render());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    // Opening the tab looks quietly (a browser only asks for permission inside a click).
+    expect(asked).toEqual([{ projectId: "proj-1", prompt: false }]);
+    expect(text()).toContain("4 runs not finished");
+    expect(text()).toContain("run_going");
+    expect(text()).toContain("in progress elsewhere");
+    expect(text()).toContain("epoch 3 of 10");
+    expect(text()).toContain("incomplete");
+    expect(text()).toContain("its checkpoint is kept");
+    expect(text()).toContain("not started");
+    expect(text()).toContain("run.json is not valid JSON");
+
+    await click(button(/Check for new runs/));
+    expect(asked[asked.length - 1]).toEqual({ projectId: "proj-1", prompt: true });
+    vi.doUnmock("../../../lib/portable/importRuns");
+  });
+
+  it("says a run was added once, though the tab looks again when the person comes back and the answer still lists it", async () => {
+    await setup();
+    const toasts: string[] = [];
+    vi.doMock("sonner", () => ({ toast: Object.assign(() => {}, { success: (message: string) => toasts.push(message), error: () => {}, message: () => {}, info: () => {} }) }));
+    let looks = 0;
+    vi.doMock("../../../lib/portable/importRuns", () => {
+      // Two looks that share one in-flight answer both report what it imported, as the real one does.
+      const answer = { ok: true, imported: [{ runId: "run_x", name: "gpu-net", hasModel: true, note: null, status: "completed" }], waiting: [], known: 0 };
+      return { checkForNewRuns: async () => { looks++; return answer; } };
+    });
+    await mount(render());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(looks).toBe(1);
+    // Back in the browser a minute later: the tab looks again, and is given the same answer.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    clock.mockRestore();
+    expect(looks).toBe(2);
+    expect(toasts).toEqual(["Added 1 run from the project folder."]);
+    vi.doUnmock("sonner");
+    vi.doUnmock("../../../lib/portable/importRuns");
+  });
+
+  it("removes a run that came from the project folder after a second click, and remembers it so it is not added again", async () => {
+    const { projectStore } = await setup();
+    projectStore.upsertAsset({ type: "trainingRun", name: "gpu run", status: "ready", module: "modelBuilder", inputs: [], metadata: { kind: "train", modelName: "gpu-net", ranAt: Date.now(), epochsCompleted: 2, totalEpochs: 2, history: [{ epoch: 1, loss: 1 }], runtime: "native-pytorch", hardware: { device: "cpu" }, portableRunId: "run_a", portableRunPath: "dlway/runs/run_a" } }, "proj-1");
+    await mount(render());
+    expect(text()).toContain("gpu-net");
+
+    // One click asks; Keep puts it back; the second click removes.
+    await click(button("Remove"));
+    expect(button("Remove it")).toBeTruthy();
+    await click(button("Keep"));
+    expect(button("Remove it")).toBeUndefined();
+    expect(projectStore.getProjectAssets("proj-1").filter((a) => a.type === "trainingRun")).toHaveLength(1);
+    await click(button("Remove"));
+    await click(button("Remove it"));
+    expect(projectStore.getProjectAssets("proj-1").filter((a) => a.type === "trainingRun")).toHaveLength(0);
+    expect(text()).toContain("No runs kept yet");
+    const { dismissedRunIds } = await import("../../../lib/portable/dismissed");
+    expect([...dismissedRunIds("proj-1")]).toEqual(["run_a"]);
+  });
+
+  it("offers no Remove for a run trained here, whose only home is the Studio", async () => {
+    const { v1, train } = await setup();
+    await train(v1, 2, "iris-net");
+    await mount(render());
+    expect(button("Remove")).toBeUndefined();
+  });
+
+  it("says how many removed runs are still in the folder, and brings them back on request", async () => {
+    await setup();
+    const { dismissRun, dismissedRunIds } = await import("../../../lib/portable/dismissed");
+    dismissRun("proj-1", "run_a");
+    dismissRun("proj-1", "run_b");
+    let asked: boolean[] = [];
+    vi.doMock("../../../lib/portable/importRuns", async () => {
+      const folders = await import("../../../lib/portable/runFolders");
+      return {
+        checkForNewRuns: async (projectId: string, options: { prompt: boolean }) => {
+          asked = [...asked, options.prompt];
+          folders.setRunFolders(projectId, { checking: false, checkedAt: Date.now(), waiting: [], dismissed: dismissedRunIds(projectId).size, message: null });
+          return { ok: true, imported: [], waiting: [], known: 0, dismissed: dismissedRunIds(projectId).size };
+        },
+      };
+    });
+    await mount(render());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(text()).toContain("2 runs you removed are still in the project folder.");
+    await click(button(/bring them back/));
+    expect(dismissedRunIds("proj-1").size).toBe(0);
+    expect(asked).toEqual([false, true]);
+    expect(text()).not.toContain("you removed");
+    vi.doUnmock("../../../lib/portable/importRuns");
+  });
+
+  it("shows the reason when the project's dlway.json cannot be read", async () => {
+    await setup();
+    vi.doMock("../../../lib/portable/importRuns", async () => {
+      const folders = await import("../../../lib/portable/runFolders");
+      return {
+        checkForNewRuns: async (projectId: string) => {
+          folders.setRunFolders(projectId, { checking: false, checkedAt: Date.now(), waiting: [], message: "dlway.json is in the project folder, but it is not valid JSON, so it was left alone." });
+          return { ok: false, reason: "x", quiet: false };
+        },
+      };
+    });
+    await mount(render());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(document.body.querySelector("[role=status]")?.textContent).toContain("not valid JSON");
+    vi.doUnmock("../../../lib/portable/importRuns");
+  });
+
   it("asks for a project when none is open", async () => {
     const { projectStore } = await freshEnv();
     projectStore.setActiveProjectId(null);

@@ -63,6 +63,7 @@ import {
 import { PROJECT_REQUEST_EVENT, takeProjectRequest } from "@/lib/studio/projectRequests";
 import { PROJECT_FOLDER_MISSING_EVENT } from "@/lib/studio/folderWatch";
 import { NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
+import { readFileForEditor, skippedLabel, skippedNotice, type SkippedFile } from "@/lib/studio/folderScan";
 import { useExplorerAppearance } from "@/lib/studio/explorerAppearance";
 import { resolveExplorerTheme } from "@/lib/studio/explorerThemes";
 import { requestOpenView } from "@/lib/studioNavigation";
@@ -340,6 +341,11 @@ export function CodeEditorView({
   const [originalContents, setOriginalContentsState] = useState<FileContentsMap>(initialContents);
   const fileContentsRef = useRef<FileContentsMap>(initialContents);
   const originalContentsRef = useRef<FileContentsMap>(initialContents);
+  // Files of the open project that were left out of the text map because they are binary or too large (lib/studio/folderScan.ts). They are in
+  // the tree, never in the contents, shown read-only, and Save cannot reach them.
+  const skippedFilesRef = useRef<Map<string, SkippedFile>>(new Map());
+  // The same map as state, because rendering may not read a ref. Set only by showProject, so every project that is opened starts with the right one.
+  const [skippedFiles, setSkippedFiles] = useState<Map<string, SkippedFile>>(() => new Map());
   const fileContentsSyncTimerRef = useRef<number | null>(null);
   const [modifiedFiles, setModifiedFiles] = useState<Set<string>>(() => buildModifiedFileSet(initialContents, initialContents));
 
@@ -495,6 +501,7 @@ export function CodeEditorView({
   // keystroke would redraw the whole Explorer.
   const updateEditorBuffer = useCallback(
     (fileName: string, value: string) => {
+      if (skippedFilesRef.current.has(fileName)) return; // a file the editor never loaded is not edited
       fileContentsRef.current = { ...fileContentsRef.current, [fileName]: value };
       const isNowModified = value !== originalContentsRef.current[fileName];
       setModifiedFiles((prev) => {
@@ -737,17 +744,23 @@ export function CodeEditorView({
     dirHandle: any,
     basePath: string,
     contents: Record<string, string>,
+    skipped: Map<string, SkippedFile>,
   ): Promise<FileItem[]> => {
     const items: FileItem[] = [];
     for await (const [name, handle] of dirHandle.entries()) {
       if (name.startsWith(".") || name === "node_modules" || name === "__pycache__") continue;
       const fullPath = basePath ? `${basePath}/${name}` : name;
       if (handle.kind === "file") {
-        const file = await handle.getFile();
-        contents[fullPath] = await file.text().catch(() => "");
-        items.push({ name: fullPath, type: "file", language: guessLanguage(name) });
+        const read = await readFileForEditor(await handle.getFile());
+        if (read.kind === "text") {
+          contents[fullPath] = read.text;
+          items.push({ name: fullPath, type: "file", language: guessLanguage(name) });
+        } else {
+          skipped.set(fullPath, read.skipped);
+          items.push({ name: fullPath, type: "file", language: guessLanguage(name), note: skippedLabel(read.skipped) });
+        }
       } else {
-        items.push({ name: fullPath, type: "folder", children: await scanDirectory(handle, fullPath, contents) });
+        items.push({ name: fullPath, type: "folder", children: await scanDirectory(handle, fullPath, contents, skipped) });
       }
     }
     return sortTreeItems(items);
@@ -755,7 +768,10 @@ export function CodeEditorView({
 
   /** Puts a project into the editor: its files, tabs and folders. */
   const showProject = useCallback(
-    (project: { id: string; name: string; tree: FileItem[]; contents: FileContentsMap; originals: FileContentsMap; activeFile: string; openTabs: string[]; expanded: string[] }) => {
+    (project: { id: string; name: string; tree: FileItem[]; contents: FileContentsMap; originals: FileContentsMap; activeFile: string; openTabs: string[]; expanded: string[]; skipped?: Map<string, SkippedFile> }) => {
+      const skipped = project.skipped ?? new Map<string, SkippedFile>();
+      skippedFilesRef.current = skipped;
+      setSkippedFiles(skipped);
       setCurrentProjectId(project.id);
       setActiveProjectId(project.id);
       setProjectName(project.name);
@@ -790,14 +806,15 @@ export function CodeEditorView({
       } catch {
         // A folder may have no DLWAY metadata yet.
       }
-      const tree = await scanDirectory(dir, "", contents);
+      const skipped = new Map<string, SkippedFile>();
+      const tree = await scanDirectory(dir, "", contents, skipped);
       const projectId = manifestProjectId || createProjectId(dir.name);
       attachFolder(dir);
       // Lets a later session reconnect without picking the folder again (see the reconnect effect).
       void putDiskHandle(projectId, dir).catch(() => {});
       if (Object.keys(contents).length > 0) {
         const firstFile = Object.entries(contents).find(([, text]) => text.trim().length > 0)?.[0] ?? Object.keys(contents)[0] ?? "";
-        showProject({ id: projectId, name: dir.name, tree, contents, originals: { ...contents }, activeFile: firstFile, openTabs: firstFile ? [firstFile] : [], expanded: tree.filter((f) => f.type === "folder").map((f) => f.name) });
+        showProject({ id: projectId, name: dir.name, tree, skipped, contents, originals: { ...contents }, activeFile: firstFile, openTabs: firstFile ? [firstFile] : [], expanded: tree.filter((f) => f.type === "folder").map((f) => f.name) });
         toast.success(`Opened folder: ${dir.name} (${Object.keys(contents).length} files)`);
       } else {
         // An empty folder gets starter files, shown as unsaved.
@@ -828,13 +845,16 @@ export function CodeEditorView({
     // The tree is built from each file's webkitRelativePath, without the picked folder's own name.
     const rootChildren: FileItem[] = [];
     const folderMap = new Map<string, FileItem>();
+    const skipped = new Map<string, SkippedFile>();
     for (const file of Array.from(fileList)) {
       const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
       const parts = relativePath.split("/");
       const pathParts = parts.length > 1 ? parts.slice(1) : parts;
       const filePath = pathParts.join("/");
       if (filePath.startsWith(".") || filePath.includes("node_modules") || filePath.includes("__pycache__")) continue;
-      contents[filePath] = await file.text().catch(() => "");
+      const read = await readFileForEditor(file);
+      if (read.kind === "text") contents[filePath] = read.text;
+      else skipped.set(filePath, read.skipped);
       let currentChildren = rootChildren;
       for (let i = 0; i < pathParts.length - 1; i++) {
         const folderPath = pathParts.slice(0, i + 1).join("/");
@@ -846,12 +866,12 @@ export function CodeEditorView({
         }
         currentChildren = folder.children!;
       }
-      currentChildren.push({ name: filePath, type: "file", language: guessLanguage(file.name) });
+      currentChildren.push({ name: filePath, type: "file", language: guessLanguage(file.name), ...(read.kind === "skipped" ? { note: skippedLabel(read.skipped) } : null) });
     }
 
     if (Object.keys(contents).length > 0) {
       const firstFile = Object.keys(contents)[0] || "";
-      showProject({ id: projectId, name: uploadedRootName, tree: rootChildren, contents, originals: { ...contents }, activeFile: firstFile, openTabs: firstFile ? [firstFile] : [], expanded: rootChildren.filter((f) => f.type === "folder").map((f) => f.name) });
+      showProject({ id: projectId, name: uploadedRootName, tree: rootChildren, skipped, contents, originals: { ...contents }, activeFile: firstFile, openTabs: firstFile ? [firstFile] : [], expanded: rootChildren.filter((f) => f.type === "folder").map((f) => f.name) });
       toast.success(`Opened ${Object.keys(contents).length} file(s)`);
     } else {
       showProject({ id: projectId, name: uploadedRootName, tree: EMPTY_BOILERPLATE_TREE, contents: EMPTY_BOILERPLATE_CONTENTS, originals: {}, activeFile: "index.js", openTabs: ["index.js"], expanded: [] });
@@ -868,12 +888,15 @@ export function CodeEditorView({
     detachFolder();
     const contents: Record<string, string> = {};
     const items: FileItem[] = [];
+    const skipped = new Map<string, SkippedFile>();
     for (const file of Array.from(fileList)) {
-      contents[file.name] = await file.text().catch(() => "");
-      items.push({ name: file.name, type: "file", language: guessLanguage(file.name) });
+      const read = await readFileForEditor(file);
+      if (read.kind === "text") contents[file.name] = read.text;
+      else skipped.set(file.name, read.skipped);
+      items.push({ name: file.name, type: "file", language: guessLanguage(file.name), ...(read.kind === "skipped" ? { note: skippedLabel(read.skipped) } : null) });
     }
     const tabs = Object.keys(contents);
-    showProject({ id: projectId, name: "selected-files", tree: items, contents, originals: { ...contents }, activeFile: tabs[0], openTabs: tabs, expanded: [] });
+    showProject({ id: projectId, name: "selected-files", tree: items, skipped, contents, originals: { ...contents }, activeFile: tabs[0], openTabs: tabs, expanded: [] });
     saveRecentProject("files", "selected-files", projectId);
     toast.success(`Opened ${items.length} file(s)`);
     event.target.value = "";
@@ -1509,7 +1532,20 @@ export function CodeEditorView({
           },
           onModelSaved: ({ path, kind, name }) => {
             // A builder run's folder model is linked to the graph it came from, as a browser one is.
-            if (kind === "model") recordFolderModel({ name, path }, { filename, datasetName, context: runContext });
+            if (kind === "model") {
+              const kept = recordFolderModel({ name, path }, { filename, datasetName, context: runContext });
+              // A project whose folder holds a portable project keeps the run beside its design too (lib/portable/keepRun.ts). It says nothing when there is no such project.
+              if (runProjectId && runContext?.source === "builder") {
+                const finished = getRunConsole();
+                void import("@/lib/portable/keepRun")
+                  .then(({ keepRunInPortableFolder }) => keepRunInPortableFolder({ projectId: runProjectId, context: runContext, artifactPath: path, epochs: finished.epochs, startedAt: finished.startedAt, trainingRunId: kept?.id ?? null }))
+                  .then((result) => {
+                    if (result.kind === "kept") appendTerminal(`[info] Kept this run in the portable project: ${result.path}`);
+                    else if (result.kind === "skipped") appendTerminal(`[info] This run was not added to the portable project: ${result.reason}`);
+                  })
+                  .catch(() => undefined);
+              }
+            }
             logActivity(kind === "model" ? `Saved model "${name}" to disk (${path})` : `Saved checkpoint for "${name}" (${path})`);
             toast.success(kind === "model" ? `Model "${name}" saved to disk` : `Checkpoint saved for "${name}"`);
             // Saved models changed: Deployment and the Builder rescan.
@@ -2534,7 +2570,9 @@ export function CodeEditorView({
   }
 
   const storage: StorageState = hasDiskAccess ? { kind: "disk", folder: diskFolder ?? projectName } : pendingHandle ? { kind: "reconnect", folder: pendingHandle.name } : { kind: "browser" };
-  const activeCode = fileContents[activeFile] ?? "";
+  const activeSkipped = skippedFiles.get(activeFile);
+  const splitSkipped = splitFile ? skippedFiles.get(splitFile) : undefined;
+  const activeCode = activeSkipped ? skippedNotice(activeFile, activeSkipped) : (fileContents[activeFile] ?? "");
   const runner = activeFile ? runnerFor(activeFile, activeUsesTF) : null;
   const runtimeInfo: RuntimeInfo = {
     runner,
@@ -2584,9 +2622,9 @@ export function CodeEditorView({
       projectName={projectName}
       modified={modifiedFiles}
       value={activeCode}
-      language={languageOf(activeFile)}
+      language={activeSkipped ? "plaintext" : languageOf(activeFile)}
       theme={monacoTheme}
-      options={monacoOptions}
+      options={activeSkipped ? { ...monacoOptions, readOnly: true } : monacoOptions}
       focused={focusedPane === "primary"}
       split={splitMode}
       tabSize={tabSize}
@@ -2619,10 +2657,10 @@ export function CodeEditorView({
           tabs={openTabs}
           projectName={projectName}
           modified={modifiedFiles}
-          value={fileContents[splitFile] ?? ""}
-          language={languageOf(splitFile)}
+          value={splitSkipped ? skippedNotice(splitFile, splitSkipped) : (fileContents[splitFile] ?? "")}
+          language={splitSkipped ? "plaintext" : languageOf(splitFile)}
           theme={monacoTheme}
-          options={monacoOptions}
+          options={splitSkipped ? { ...monacoOptions, readOnly: true } : monacoOptions}
           focused={focusedPane === "split"}
           split
           tabSize={tabSize}

@@ -1,3 +1,4 @@
+import { isMergeOp, outputSize } from "@/lib/portable/ir/core";
 import type { ArchitectureSpec, GenerationTarget, Operation } from "../types";
 
 export interface CompiledOperation { operation: Operation; inputShapes: number[][]; shape: number[]; }
@@ -14,9 +15,8 @@ function count(op: Operation, key: string, fallback?: number): number {
   if (!Number.isInteger(value) || value <= 0) throw new Error(`${op.id}.${key}: a positive integer is required.`);
   return value;
 }
-function dimension(size: number, kernel: number, stride: number, padding: number | string): number {
-  return padding === "same" ? Math.ceil(size / stride) : Math.floor((size + 2 * Number(padding) - kernel) / stride) + 1;
-}
+// The size arithmetic is the portable IR's (lib/portable/ir/core.ts), so Research and the Builder cannot disagree about it.
+const dimension = outputSize;
 
 /** Shapes exclude the batch dimension. Operation order is a deterministic topological sort. */
 export function inferShapes(architecture: ArchitectureSpec, target: GenerationTarget): CompiledArchitecture {
@@ -35,7 +35,7 @@ export function inferShapes(architecture: ArchitectureSpec, target: GenerationTa
     const unknown = Object.keys(op.params).filter(key => !(fields[op.kind] ?? []).includes(key));
     if (unknown.length) throw new Error(`${op.id}: parameters have no verified mapping: ${unknown.join(', ')}.`);
     if (op.inputs.length === 0 || op.inputs.some(input => !["input", ...architecture.operations.map(o => o.id)].includes(input))) throw new Error(`${op.id}: missing input port.`);
-    if (!["add", "concat"].includes(op.kind) && op.inputs.length !== 1) throw new Error(`${op.id}: requires exactly one input.`);
+    if (!isMergeOp(op.kind) && op.inputs.length !== 1) throw new Error(`${op.id}: requires exactly one input.`);
   }
   const image = architecture.inputShape.length === 3;
   if (image && architecture.layout === "NC") throw new Error("Image input requires NCHW or NHWC layout.");

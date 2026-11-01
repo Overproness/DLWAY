@@ -124,6 +124,8 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
     { id: "nav.dataHub", label: "Go to Data Hub", icon: <Database className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dataHub") },
     { id: "nav.dashboard", label: "Go to Dashboard", icon: <BarChart3 className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dashboard") },
     { id: "nav.deploy", label: "Go to Deployment", icon: <Rocket className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.deploy") },
+
+    { id: "portable.export", label: "Export portable project", description: "Write the open model, its dataset and a Python runner to the project folder, to train with PyTorch outside the browser", icon: <Boxes className="h-4 w-4" />, group: "Model", action: () => trigger("portable.export") },
     // Deployment
     { id: "deploy.import", label: "Deployment: bring in a model file", description: "An ONNX file, a TensorFlow.js model or a Teachable Machine download", icon: <Rocket className="h-4 w-4" />, group: "Deployment", action: () => trigger("deploy.import") },
     { id: "deploy.targets", label: "Deployment: how the model runs and what to build", description: "TensorFlow.js or ONNX Runtime, the weights' precision, the targets", icon: <Rocket className="h-4 w-4" />, group: "Deployment", action: () => trigger("deploy.targets") },

@@ -21,7 +21,7 @@ import { readSavedModel } from "@/lib/ml/readSavedModel";
 import { builderRunContext, modelNameForVersion } from "@/lib/ml/runContext";
 import { enqueueTraining } from "@/lib/studio/trainingQueue";
 import { getActiveProject } from "@/lib/project-store";
-import { requestOpenView } from "@/lib/studioNavigation";
+import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest, requestOpenView, type OpenViewRequest } from "@/lib/studioNavigation";
 import { cn } from "@/lib/utils";
 import { applyFileChanges, requestSavedModels } from "@/lib/workspace-store";
 import { useCanvasToolShortcuts } from "../canvas/canvasTool";
@@ -45,6 +45,9 @@ import { Suggestions, type CursorSource } from "./Suggestions";
 import { JsonDialog, PreTrainDialog, TrainingDialog, type JsonMode, type MemoryCheckInfo } from "./dialogs";
 import { fixesToFit, memoryWithFixes, suggestMemoryFixes, type MemoryFix } from "./memoryEstimate";
 import type { RemoteRuntimeStatus, RuntimeTarget, SharedDataset } from "./types";
+import { ExportPortableDialog } from "@/components/studio/portable/ExportPortableDialog";
+import { PortabilityBadge } from "./PortabilityBadge";
+import { useActiveDesign } from "./useActiveDesign";
 import { Floating, MOD_KEY, ToolButton, ToolDivider, readStored, writeStored } from "./ui";
 import { isHubType } from "./hubGraph";
 import { useBuilderGraph, type Generated, type HeadSummary, type HubSummary } from "./useBuilderGraph";
@@ -128,6 +131,21 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const root = useRef<HTMLDivElement>(null);
   useCanvasToolShortcuts(canvas);
 
+  // "Export portable project" from the command palette: this view opens the dialog, since it holds the model as drawn and the dataset it is bound to.
+  const { graphId } = useActiveDesign();
+  const [exportOpen, setExportOpen] = useState(() => peekOpenViewRequest("model")?.tab === "portable-export");
+  useEffect(() => {
+    if (peekOpenViewRequest("model")?.tab === "portable-export") consumeOpenViewRequest("model");
+    const onRequest = (event: Event) => {
+      const request = (event as CustomEvent<OpenViewRequest>).detail;
+      if (request?.view !== "model" || request.tab !== "portable-export") return;
+      consumeOpenViewRequest("model");
+      setExportOpen(true);
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onRequest);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onRequest);
+  }, []);
+
   const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, true, isBoolean));
   const [showMinimap, setShowMinimap] = useState(() => readStored(MINIMAP_KEY, false, isBoolean));
   const [dock, setDockState] = useState<DockState>(() => {
@@ -169,7 +187,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
 
   const remoteUnavailable = runtimeTarget === "remote" && remoteRuntimeStatus !== "ready";
   const empty = b.nodes.length === 0;
-  const { nodes, connections, selected, estimate, reachable, problems, overBudget } = b;
+  const { nodes, connections, selected, estimate, reachable, problems, portability, overBudget } = b;
   const codeFilename = runtimeTarget === "remote" ? "generated_model.py" : "generated_model.js";
   const classical = useMemo(() => {
     const node = nodes.find((candidate) => CLASSICAL_ALGORITHM_TYPES.has(candidate.type));
@@ -183,6 +201,8 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
     for (const problem of problems) {
       if (problem.nodeId && (problem.severity === "error" || !worst.has(problem.nodeId))) worst.set(problem.nodeId, problem.severity);
     }
+    const unportable = new Map<string, string>();
+    for (const blocker of portability.blockers) if (blocker.nodeId && !unportable.has(blocker.nodeId)) unportable.set(blocker.nodeId, blocker.message);
     return nodes.map((node) => {
       const def = getLayerDef(node.type);
       const layer = estimate?.perLayerParams.get(node.id);
@@ -206,6 +226,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           ...(hubData?.band ? { band: hubData.band } : null),
           problem: worst.get(node.id) ?? null,
           ...(isFrozen(node) ? { frozen: true } : null),
+          ...(unportable.has(node.id) ? { unportable: unportable.get(node.id) } : null),
           ...(node.type === "input" ? { dataset } : null),
           ...(kind === "frame"
             ? { width: Math.max(100, Math.min(2000, Number(node.config.width) || 400)), height: Math.max(100, Math.min(2000, Number(node.config.height) || 300)) }
@@ -213,7 +234,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         },
       };
     });
-  }, [b.head, b.hub, dataset, estimate, nodes, problems, reachable, selected]);
+  }, [b.head, b.hub, dataset, estimate, nodes, portability, problems, reachable, selected]);
 
   // ── Selection ─────────────────────────────────────────────────────────────
   const { select, updateConfig } = b;
@@ -509,6 +530,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         <BuilderMark />
         <h1 className="mr-1 shrink-0 font-display text-[14px] font-semibold tracking-tight text-foreground">Model Builder</h1>
         <DesignMenu locked={training.active} />
+        {!empty && <PortabilityBadge portability={portability} onSelectNode={showNode} />}
         <span className="flex-1" />
         {datasetControl}
         <HubButton aria-label="Training" onClick={() => setTrainingOpen(true)} disabled={pinned} title="Epochs, batch size, early stopping and checkpoints">
@@ -841,6 +863,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         runtimeTarget={runtimeTarget}
         reachable={reachable}
         problems={problems}
+        portability={portability}
         code={b.code}
         hub={b.hub}
         dataset={dataset}
@@ -903,6 +926,20 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         onTrain={() => void train(true)}
         onApplyAndTrain={applyAndTrain}
       />
+      {exportOpen && (
+        <ExportPortableDialog
+          open
+          onOpenChange={setExportOpen}
+          design={
+            graphId && !pinned && nodes.length > 0
+              ? { id: graphId, name: b.training.modelName.trim() || "Untitled model graph", graph: { nodes, connections }, training: b.training }
+              : null
+          }
+          designNote={pinned ? "This model is a Research architecture, written as code in Research. Export it from there." : !graphId ? "The model is saved as you draw it. Add a layer, then export." : "The canvas has no layers yet."}
+          dataset={dataset && dataset.records.length > 0 && !cursorSource ? dataset : null}
+          datasetNote={cursorSource ? "This dataset is read in pages from a database, so its rows are not all here. Bring it in as a table first (Data Hub)." : "Choose a dataset in the Model Builder: the exported project carries the data the model trains on."}
+        />
+      )}
     </div>
   );
 }

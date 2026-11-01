@@ -1078,6 +1078,11 @@ export function Studio() {
         case "nav.deploy":
           setActiveView("deploy");
           break;
+        case "portable.export":
+          // The Model Builder owns the export: it has the open design as it is on the canvas and the dataset it is bound to.
+          setActiveView("model");
+          requestOpenView({ view: "model", tab: "portable-export" });
+          break;
         case "deploy.import":
         case "deploy.targets":
         case "deploy.checks":
