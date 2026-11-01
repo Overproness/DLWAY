@@ -1,12 +1,78 @@
 # M3 — One project, two runtimes ("Open in Desktop" / "Scale to GPU")
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Being implemented. Phases 0 to 4 are built and pushed; Phase 5 is next. See [Progress and how to resume](#progress-and-how-to-resume). The rest of this document is the plan as written; §14 says what was built and how it differs.
 
 **Written:** 31 October 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository. The Desktop IDE (`DLWAY-IDE`) could not be opened from this session, so every claim about it comes from this repository's own notes about it ([docs/backlog.md](../backlog.md), [pipelines_next_phases_plan.md](../../pipelines_next_phases_plan.md) §5.1, [explorer_gpu_training_plan.md](../../explorer_gpu_training_plan.md) §2) and is marked **(Desktop, unverified)**.
 
 **Source:** module M3 of *DLWAY Competitive Landscape & Module Roadmap* (11 October 2026): "One manifest holds the canvas graph, generated code, dataset manifest with hashes, a pinned env spec and safetensors/ONNX weights. It opens unchanged in Web Studio and Desktop. 'Scale to GPU' simply means 'open in Desktop and run on CUDA'. Do not attempt a multi-target compiler." Priority P0, effort L, risk High.
 
-**Navigation:** [Summary](#1-summary) · [Where we are](#2-where-we-are) · [Constraints](#3-constraints-that-shape-the-design) · [Options](#4-options-considered) · [Design](#5-design) · [Phases](#6-phases) · [Testing](#7-testing) · [Risks](#8-risks) · [Decisions](#9-decisions-needed) · [Out of scope](#10-out-of-scope) · [Effort](#11-effort) · [Claims](#12-what-can-be-claimed-after-each-phase) · [Files](#13-file-map)
+**Navigation:** [Progress and how to resume](#progress-and-how-to-resume) · [Summary](#1-summary) · [Where we are](#2-where-we-are) · [Constraints](#3-constraints-that-shape-the-design) · [Options](#4-options-considered) · [Design](#5-design) · [Phases](#6-phases) · [Testing](#7-testing) · [Risks](#8-risks) · [Decisions](#9-decisions-needed) · [Out of scope](#10-out-of-scope) · [Effort](#11-effort) · [Claims](#12-what-can-be-claimed-after-each-phase) · [Files](#13-file-map)
+
+---
+
+## Progress and how to resume
+
+**Read this first when picking the work up again.** Last updated 1 November 2026, after Phase 4 and its follow-ups. §14 has the detail of each phase (what was built, how it was verified, what was not, how it differs from this plan).
+
+### Where it stands
+
+Branch `claude/jolly-goldberg-qz7b6w`. Phases 0 to 4 are built, tested and pushed. **Phase 5 is next and has not been started.** Phase 6 follows it.
+
+| Phase | State | Commit(s) | Its "done when" |
+|---|---|---|---|
+| 0 Groundwork | **Built** | f76c40b | Met: schemas, golden fixtures, shared hashing, binary-safe folder scan. |
+| 1 Portable IR and the canvas badge | **Built** | 66c9fa4 | Met: every v1 op and both portable templates agree with TensorFlow.js. |
+| 2 Writing the portable folder | **Built** | 4d80013 | Met on CPU: exported folder passes schema validation, `self_check.py` and `train.py` complete. |
+| 3 Weights interchange and parity | **Built** | 3b8536c | Met: every v1 op and both portable templates pass both directions of the parity tests. |
+| 4 Reading runs back into the Web | **Built** | 5dfa2e3, ca2436f, 3d12814 | Met: a run trained by the Python runner comes back; its model, a deployed page and Evaluate agree with `predict.py` / `evaluate.py`. |
+| 5 Handoff experience and Desktop | **Not started** | | The five-step demo of §12 runs on the reference laptop without a terminal. |
+| 6 Hardening | **Not started** | | The §7 matrix passes and the docs describe exactly what the badge allows. |
+
+Latest verification (after 3d12814): 647 of 647 tests in `__tests__/portable` (with Python), `__tests__/components` and `__tests__/lib/ml`; 2888 passed and 30 skipped in the rest of `__tests__/lib`, `__tests__/deploy` and the lineage test; `tsc` shows exactly 24 errors, all `xlsx`-related; the browser smoke passes.
+
+**Never run, anywhere:** a GPU (CUDA or MPS) run; the DLWAY Desktop app (`DLWAY-IDE` has not been opened by any session); the browser's own folder picker and its permission prompt; a real browser *training* run being kept in the portable layout (the end-of-run hook in `CodeEditor.tsx` is typechecked and unit-tested, never fired by an actual run); Python other than 3.13 or torch other than 2.15.
+
+### Next steps, in order (Phase 5)
+
+1. **Audit `DLWAY-IDE` first** (half a day, as §6 says). The repository is listed for this account and can be attached with `add_repo` (`Overproness/DLWAY-IDE`). Find out, and write into §14 as "Desktop audit": its job runner and how it starts a Python process, how it finds or installs Python and torch (the plan assumes `pytorch_detect` / `pytorch_install` / `pytorch_verify` exist: unverified), whether Tauri's deep-link plugin is present, how it keeps a folder registry, and how it would tail `events.jsonl`. Every "(Desktop, unverified)" in §5 is waiting on this.
+2. **Web side of §5.9:** "Open in Desktop" / "Scale to GPU" buttons (Builder header, Projects page, command palette, a "Train on this computer's GPU" option in the Train dialog); the pending run folder (an export already writes a `config.json` run when "also prepare a run" is ticked: `lib/portable/export.ts`); the `dlway://open?project=<id>&run=<run-id>` launch with the not-installed fallback (copyable `pip install` and `train.py` commands); the Firefox/Safari path (the zip writer and dialog exist: `lib/portable/zip.ts`, `components/studio/portable/ExportPortableDialog.tsx`). Today's only entry point is the command palette item "Export portable project" (`components/studio/editor/CommandPalette.tsx`, id `portable.export`).
+3. **Desktop side, D-1 to D-7 of §5.10** in `DLWAY-IDE`: recognise a portable project, folder registry, the URL scheme, environment, run, results, never rewrite Web-owned files.
+4. **End to end on the reference laptop (RTX 3050 6 GB)** and fill in the checklist at the end of `docs/project-format.md` ("Checklist for the reference laptop"). Then restore the README claim about a shared project format (D7), which was weakened in Phase 0 until this is true.
+
+### Phase 6 and carried-over debt
+
+- Phase 6 as written in §6: concurrent open (two writers, stale `dlway.json`, a run killed mid-write, edited generated code), the `formatVersion` migration skeleton (`lib/portable/migrate.ts`, not built), the Docs and Tutorials pages, remove or rewire the dead `generatePyTorchCode`.
+- **Decided but not built:** D6 (a `seed` field in `TrainingSettings`; today the seed is the compiler's `DEFAULT_SEED = 1234` or `ExportInput.seed`, and a browser run records it with `environment.seeded: "false"`), D8 (a CI job running `npm test` and the Python-gated tests; `.github/workflows/` has only `vercel-deploy.yml`). D9: the team granted access to `DLWAY-IDE`; it is reachable, not yet attached.
+- Browser-side gaps the compiler already reports (see the Phase 1 and Phase 2 open points in §14): a table feeds the model flat vectors only, so a model reading an 8×8 image from 64 columns cannot train in the browser; fused LeakyReLU/SiLU, SpatialDropout/AlphaDropout (built as plain Dropout) and MultiHeadAttention (built as a plain Dense) are existing browser limits; a PNG holds at most four channels, so the ResNet Block template cannot be trained from image data in either runtime.
+- Phase 4 open points: Compare's charts were not seen rendering an imported model's scores (CDN-blocked in the sandbox); an imported image model is not scored on import (an Evaluate step does it); a GPU or Desktop run has never been read back.
+
+### Standing instructions from the person doing this work
+
+- Develop, commit and push **only on `claude/jolly-goldberg-qz7b6w`**. Push with `git push -u origin claude/jolly-goldberg-qz7b6w`; a bot adds `chore: update version` commits, so `git pull --rebase origin claude/jolly-goldberg-qz7b6w` first. Never force-push (a force-push was denied once; ask before trying again).
+- **Do not open a PR** unless asked. If the branch's PR has been merged, restart the branch from the default branch rather than stacking commits on merged history (that needs a force-push, so ask).
+- Work one phase at a time, on the instruction "go ahead with Phase N". For decisions, "do whatever's recommended" means take the recommendation in this plan.
+- Commit messages end with the `Co-Authored-By` and `Claude-Session` trailers the session gives. No model identifier in anything committed.
+- `AGENTS.md` says this is not the Next.js you know: read `node_modules/next/dist/docs/` before writing Next-specific code.
+
+### Environment, and what to know before running anything
+
+- **Python for the gated tests.** A venv with Python 3.13 and `torch` 2.15 (the CPU build is enough), `numpy` 2.5, `pyarrow` 26, `safetensors` 0.8, `onnx` 1.23, `pillow` 13, `jsonschema` 4.26 (and `scikit-learn` only for `scripts/make-portable-fixtures.py`). Point `DLWAY_PYTHON` at its `python`. Without it the Python-gated tests skip, they do not fail.
+- **Commands.**
+  ```bash
+  DLWAY_PYTHON=<venv>/bin/python npx vitest run __tests__/portable --testTimeout=120000
+  NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit -p .    # needs the large heap
+  node scripts/check-bundle-discipline.mjs
+  node scripts/build-portable-runner.mjs --check                  # rebuild without --check after editing lib/portable/runner/python/*.py
+  node scripts/build-portable-schema.mjs --check                  # or: npm run build:portable-schema after editing lib/portable/schema.ts
+  ```
+- **Baselines that are not regressions.** `tsc`: exactly 24 errors, all about `xlsx` (`lib/dataHub/parse/xlsx.ts`, `importWorkbook.ts`, `lib/export/formats.ts`, `__tests__/parity/p16-output.test.ts`), because `cdn.sheetjs.com` is not reachable from the sandbox. ESLint: 3 `react/display-name` errors in `__tests__/components/builder/builderUi.test.ts`, in the committed file. `__tests__/dataHub/xlsx.test.ts` and `profile/session.test.ts` load no tests for the same reason. Under heavy load a few tests time out at 5 s; pass `--testTimeout=120000`.
+- **Line endings.** Many files are CRLF (check with `file`; among them `Dock.tsx`, `useBuilderGraph.ts`, `CodeEditor.tsx`, `CommandPalette.tsx`, `RunsPane.tsx`, `tfCodeGenerator.ts`, `projectFolder.ts`, `project-store.ts`, `runHistory.ts`, `runEvaluation.ts`, `package.json`, and two test files). Edit them with something that keeps their endings, or a whole-file diff appears.
+- **Things that bit before.** `hyparquet` and its compressors may only be reached by dynamic `import()` outside `lib/dataHub/` (`check-bundle-discipline.mjs`). The page's content security policy does not allow eval, so nothing in the app may run text from a project folder (`lib/portable/weights/tfModel.ts` reads layer text with a parser for this reason). jsdom and Node have different `Uint8Array` realms; wrap a `TextEncoder` in jsdom tests. `pkill -f <pattern>` kills the shell that runs it when the pattern is in the command line: kill by PID.
+- **The browser smoke** (`scripts/portable-roundtrip-smoke.mjs`), which needs a running Studio and a Chromium: (1) make the folder with `DLWAY_PYTHON=… DLWAY_ROUNDTRIP_KEEP=.research-validation/portable-roundtrip npx vitest run __tests__/portable/roundTrip.test.ts -t "a table model"`; (2) `scripts/smoke-helpers.mjs` imports Playwright from `.research-validation/browser/node_modules/playwright`, so link an installed Playwright there; (3) in a sandbox without the `xlsx` package put a stub in `node_modules/xlsx` so `next dev` compiles, `rm -rf .next`, run `npx next dev -p 3000`, and warm `/studio/projects` with `curl` (the first compile takes about a minute); (4) `RESEARCH_BROWSER_PATH=<chromium> node scripts/portable-roundtrip-smoke.mjs`. Remove the stub afterwards. The script blocks non-local requests and hands the page a live private-file-system handle in place of the folder picker (see its header for why).
+
+### Where the code is (as built)
+
+Section 13 is the map as planned. As built, `lib/portable/` holds: `schema.ts`, `hash.ts`, `export.ts`, `write.ts`, `zip.ts`, `browserRun.ts`, `keepRun.ts` (writing), `read.ts`, `importRuns.ts`, `runFolders.ts`, `scoreImport.ts`, `removeRun.ts`, `dismissed.ts`, `place.ts` (reading back); `ir/` (`core`, `shapes`, `fromBuilderGraph`, `layerSupport`, `weightLayout`); `lower/pytorch.ts`; `runner/python/*.py` bundled into `runner/files.generated.ts`; `data/` (`exportVersion`, `readVersion`, `parquet`, `split`); `weights/` (`safetensors`, `convert`, `tfModel`). Tests are in `__tests__/portable/` (helpers: `graphs.ts`, `oracle.ts`, `runWorld.ts`, `projectOnDisk.ts`, `referenceInterpreter.ts`); the format specification is `docs/project-format.md`.
 
 ---
 
@@ -508,10 +574,10 @@ There is no CI workflow that runs tests today (`.github/workflows/vercel-deploy.
 | D3 | Portable subset v1 | **As in §5.3**, fixed for the FYP. Embedding/Conv1D are v1.1 if time allows. LSTM/attention are v2. **Decided 31 Oct 2026: as recommended.** |
 | D4 | Desktop depth | **Run-only (R)** for the FYP. Keep "host the Web UI in Tauri" (W) as the stated direction. **Decided 31 Oct 2026: as recommended.** |
 | D5 | Should browser runs also be written to `dlway/runs/` when a folder is open? | **Yes.** One run history across both runtimes. **Decided 1 Nov 2026: as recommended.** |
-| D6 | Is a seed added to the Builder's training settings (today the split seed is hard-coded at 42 and shuffles use `Math.random`)? | **Yes:** a `seed` field in `TrainingSettings`, used for the split and recorded in every run. Browser shuffles stay non-deterministic, and the run says so. **Decided 1 Nov 2026: as recommended.** |
-| D7 | The README sentence claiming a shared format | **Change it in Phase 0**, and restore the claim when Phase 5 is done. **Decided 31 Oct 2026: done now** — README line 39 changed in the same commit as the M4 plan. |
-| D8 | Add a CI job running `npm test` (and the Python-gated tests) | **Yes, separately from this plan.** Small, and it protects the format. **Decided 1 Nov 2026: as recommended.** |
-| D9 | Access to `DLWAY-IDE` for Phase 5 | Needed. This session could not open it. **Decided 1 Nov 2026: access is needed; the team grants it (not yet available to this session).** |
+| D6 | Is a seed added to the Builder's training settings (today the split seed is hard-coded at 42 and shuffles use `Math.random`)? | **Yes:** a `seed` field in `TrainingSettings`, used for the split and recorded in every run. Browser shuffles stay non-deterministic, and the run says so. **Decided 1 Nov 2026: as recommended.** *Build state (1 Nov 2026): not built. The seed is the compiler's `DEFAULT_SEED` or `ExportInput.seed`; browser runs record it with `environment.seeded: "false"`.* |
+| D7 | The README sentence claiming a shared format | **Change it in Phase 0**, and restore the claim when Phase 5 is done. **Decided 31 Oct 2026: done now** — README line 39 changed in the same commit as the M4 plan. *Build state: README line 39 already says the shared format "is planned but not built yet" and links here (changed in 0a9f28e); restoring the claim waits for Phase 5.* |
+| D8 | Add a CI job running `npm test` (and the Python-gated tests) | **Yes, separately from this plan.** Small, and it protects the format. **Decided 1 Nov 2026: as recommended.** *Build state: not built; `.github/workflows/` has only `vercel-deploy.yml`.* |
+| D9 | Access to `DLWAY-IDE` for Phase 5 | Needed. This session could not open it. **Decided 1 Nov 2026: access is needed; the team grants it (not yet available to this session).** *Build state (1 Nov 2026): `Overproness/DLWAY-IDE` is now listed for this account and can be attached with `add_repo`; not yet opened or audited.* |
 
 ---
 
@@ -604,6 +670,10 @@ lib/research/hash.ts, generation/shapeInference.ts  re-pointed at lib/portable (
 lib/ml/runHistory.ts, lib/ml/modelSaving.ts runtime/seed/hardware/portableRunPath
 README.md                                   D7
 ```
+
+### 13.1 As built, against this map
+
+`lib/portable/` is as listed, plus the reading-back files (`importRuns.ts`, `runFolders.ts`, `scoreImport.ts`, `removeRun.ts`, `dismissed.ts`, `place.ts`), `keepRun.ts`, `browserRun.ts`, `zip.ts`, `data/readVersion.ts`, `data/parquet.ts` and `weights/tfModel.ts`. Not built from the "Changed" list: `TrainingSettings.seed` (D6), the "Train on this computer's GPU" option and the Open in Desktop dialog (Phase 5), `lib/portable/migrate.ts` (Phase 6). Built differently: the portability UI is in `PortabilityBadge.tsx`, `LayerRail.tsx`, `BuilderCanvas.tsx` and the Problems group; the export dialog is `components/studio/portable/ExportPortableDialog.tsx`, opened from the command palette; the Runs tab is `RunsPane.tsx`, not `Dock.tsx`; the split lives in `lib/portable/data/split.ts` and is held equal to the generated code's text by a test rather than shared with it.
 
 ---
 
