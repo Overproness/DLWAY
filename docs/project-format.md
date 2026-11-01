@@ -138,6 +138,21 @@ Everything else (recurrent layers, attention, Conv1D/3D, transposed and separabl
 
 **Data.** `classes` is the class order; it is pinned here so that **no runtime ever derives it** (the browser sorts class names as JavaScript strings, NumPy does not). It is empty for a regression, exactly two for `binary`, at least two for `classification`. `split` is `{ column }` (a column of the data holding `train`, `validation` or `test`) or `{ file }`.
 
+**From the canvas.** The compiler (`lib/portable/ir/fromBuilderGraph.ts`) writes the IR of the model **the browser builds**, because the browser stays the source of browser runs. Where a canvas field is ignored by the code generator, the IR follows the generator, and the design carries a *note* (a notice that never makes it browser-only):
+
+| Canvas says | The browser does | The IR has |
+|---|---|---|
+| MaxPool2D `Stride` ≠ `Kernel` | builds the pool without a stride, so it moves by its size | `stride` = `kernel` |
+| Concatenate `Dim` | always joins on the last axis | `axis` = last axis |
+| BatchNorm `Momentum` (default 0.1) | passes it to TF.js, where it weights the *old* average; `0` becomes 0.99 | `runningAverageDecay` = that number; `epsilon` 0.001 |
+| BatchNorm `Num Features`, LayerNorm `Norm Shape` | take the size from the layer before | that size |
+| Adam `Weight Decay`, CrossEntropy `Label Smoothing` | ignored | `0` |
+| Weight initializers | each layer's own | **Glorot-uniform kernels, zero biases** for every layer, whatever the canvas says; a note when it says otherwise. A runtime lowers to exactly that. |
+
+A design is **browser-only** (a blocker, one per node) when the IR cannot carry it (a layer type outside the v1 list, a frozen layer, an unsupported activation or axis, a second Input or Output head, a sequence-shaped Input, RMSProp until its single-step comparison passes) or when the browser cannot build what the canvas asks for (a fused LeakyReLU or SiLU on a Dense or Conv2D layer, which TensorFlow.js does not have). A Flatten of a feature map is tracked as *H·W·C-ordered* until a Dense layer reads it (`flattenFrom`); Add, Concatenate or a normalisation layer that would mix or reorder it is blocked, because the two libraries would pair different elements. Op ids are the canvas node ids made into identifiers (`n_…` when one starts with a digit), so a layer keeps its `state_dict` key under unrelated edits.
+
+Compiling to a whole IR also needs a dataset: one Output head names the target; a table is fed to the model as flat vectors (an Input of `[n]` over `n` feature columns), an image-folder dataset as images; `classes` are pinned in the browser's string order; `split` is always `{ column: "__split" }`, a column the data export (Phase 2) writes from the browser's own split.
+
 ## Datasets
 
 `dlway/datasets/<slug>/v<N>/manifest.json`:

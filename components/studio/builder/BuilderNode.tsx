@@ -25,6 +25,8 @@ export interface BuilderNodeFlowData extends Record<string, unknown> {
   problem: "error" | "warning" | null;
   /** The layer is frozen: its weights are kept as they are while the model trains. */
   frozen?: boolean;
+  /** Why this layer keeps the design from being carried to another runtime; unset when it does not. */
+  unportable?: string;
   /** A Hugging Face model whose weights are not trained, drawn with a band: "FROZEN BACKBONE". */
   band?: string;
   /** A line under the shape where a layer has no parameter count to show (an adapter's share of its model). */
@@ -83,6 +85,15 @@ export const LayerNode = memo(function LayerNode({ data, selected }: BuilderNode
           <div className="flex items-center gap-1.5">
             <span className="truncate text-[12.5px] font-semibold leading-[1.25]">{data.title}</span>
             {data.frozen && <Lock aria-label="Frozen" className="h-3 w-3 shrink-0 text-primary" />}
+            {data.unportable && (
+              <span
+                title={data.unportable}
+                aria-label={`Browser only: ${data.unportable}`}
+                className="shrink-0 rounded-[4px] border border-hub-warn/45 bg-hub-warn/[0.1] px-1 font-mono text-[8.5px] font-semibold uppercase leading-[14px] tracking-[0.06em] text-hub-warn"
+              >
+                browser only
+              </span>
+            )}
             {data.problem && (
               <AlertTriangle aria-label={data.problem === "error" ? "Has an error" : "Has a warning"} className={cn("h-3 w-3 shrink-0", data.problem === "error" ? "text-hub-danger" : "text-hub-warn")} />
             )}
