@@ -13,7 +13,7 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | 5 | M4 Reproducibility capsule + Verify | ~25% (Research runs are capsules; nothing can re-run and compare) | [M4-reproducibility-capsule.md](M4-reproducibility-capsule.md) |
 | 6 | M8 Leakage & data-health scanner | ~30% (leakage prevented by grouped/time splits; never detected) | [M8-leakage-and-data-health.md](M8-leakage-and-data-health.md) |
 | 7 | M9 Paper → Baseline scaffold | ~65% (Research module built; no paper-vs-ours table, no image data path) | [M9-paper-to-baseline.md](M9-paper-to-baseline.md) |
-| 8 | M11 Static web-app export | ~85% | — |
+| 8 | M11 Static web-app export | ~85% (built; never tried on real accounts or phones; classical/native models excluded) | [M11-static-web-app-export.md](M11-static-web-app-export.md) |
 | 9 | M5 Local tracker + multi-seed statistics | ~45% | — |
 | 10 | M6 .py/.ipynb + ONNX export | ~50% | — |
 | 11 | M10 Training X-ray | 0% | — |
