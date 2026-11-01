@@ -317,14 +317,14 @@ Estimates are for one person. The two-person schedule is in §10.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Block training on blocking findings? | **No:** a strong warning with "Train anyway", recorded in the run. Unlike M1's unbuildable layers, the model *can* train; only the evaluation is unreliable. Pipelines stop by default, because nobody is there to read a warning. |
-| D2 | When scans run | **Cheap scan automatically** when a version with a target is opened or created. **Deep scan** automatically under 100,000 rows, on request above. |
-| D3 | Add a `split` ML role, and stop guessing `split`-named columns as `group` | **Yes.** |
-| D4 | Score shape | **One number plus four subscores; any blocking finding caps at 49**; weights set by Phase 5 calibration. |
-| D5 | Near-duplicate defaults | Text cosine ≥ 0.95, image dHash ≤ 4 of 64 bits, numbers equal to 6 significant digits; **replaced by Phase 5's measured values**. |
-| D6 | Label suspects | **Flags only**, never automatic relabelling or removal. |
-| D7 | Deepchecks/Cleanlab on a kernel as an optional deep check | **v2.** Used in v1 only to validate DLWAY's own checks (Phase 5). |
-| D8 | Dismissing a finding | **Per version, with a reason**, shown struck-through in the report and recorded in the capsule. |
+| D1 | Block training on blocking findings? | **No:** a strong warning with "Train anyway", recorded in the run. Unlike M1's unbuildable layers, the model *can* train; only the evaluation is unreliable. Pipelines stop by default, because nobody is there to read a warning. **Decided 1 Nov 2026: as recommended.** |
+| D2 | When scans run | **Cheap scan automatically** when a version with a target is opened or created. **Deep scan** automatically under 100,000 rows, on request above. **Decided 1 Nov 2026: as recommended.** |
+| D3 | Add a `split` ML role, and stop guessing `split`-named columns as `group` | **Yes.** **Decided 1 Nov 2026: as recommended.** |
+| D4 | Score shape | **One number plus four subscores; any blocking finding caps at 49**; weights set by Phase 5 calibration. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Near-duplicate defaults | Text cosine ≥ 0.95, image dHash ≤ 4 of 64 bits, numbers equal to 6 significant digits; **replaced by Phase 5's measured values**. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Label suspects | **Flags only**, never automatic relabelling or removal. **Decided 1 Nov 2026: as recommended.** |
+| D7 | Deepchecks/Cleanlab on a kernel as an optional deep check | **v2.** Used in v1 only to validate DLWAY's own checks (Phase 5). **Decided 1 Nov 2026: as recommended.** |
+| D8 | Dismissing a finding | **Per version, with a reason**, shown struck-through in the report and recorded in the capsule. **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
