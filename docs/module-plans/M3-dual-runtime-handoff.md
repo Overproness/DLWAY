@@ -744,7 +744,37 @@ README.md                                   D7
 - **Browser runs have no `events.jsonl`** (the browser reports epochs, not timed events), and their `seed` is the design's, not one the run used (the browser does not seed).
 - `tfCodeGenerator.ts` exports `getLossAndOptimizer`, `ADAMW_OPTIMIZER_HELPER` and `HUBER_LOSS_HELPER`, so a test can run the text the browser runs.
 
-### Next: Phase 4, reading runs back into the Web
+### Phase 4, reading runs back into the Web: built (1 November 2026)
 
-`lib/portable/read.ts`: walk `dlway/runs/`, validate, and import unknown runs as `trainingRun` and `modelArtifact` assets (weights through `canonicalToTfjs`, which exists; the topology comes from the design's generated TF.js model). Idempotent by run id.
+| Plan item | What was built | Where |
+|---|---|---|
+| 1. Walk `dlway/runs/`, validate, import | `scanRuns` classifies every run folder from what is in it (finished, prepared, running elsewhere, incomplete, unreadable). `readFinishedRun` imports a finished run only after it checks the run against the project: the design is listed and was not exported again, `ir.json` hashes to what the run hashed, `graph.json` still lowers to it, `weights.safetensors` is the file `run.json` hashed and is exactly the IR's parameters. A run that fails a check is still recorded, without a model, with the reason. Idempotent by run id. | `lib/portable/read.ts`, `importRuns.ts` |
+| the model | A TF.js model for the design built the way the browser builds it (Sequential for a chain, functional for a branch, weighted layers named after their nodes) without running any text: the generator's own layer text is read by a small parser that understands only what the generator writes. The weights go in, the model is saved with `serializeModelArtifact` like any browser run's, and its weights are read back through the converter and required to equal the file's. | `lib/portable/weights/tfModel.ts` |
+| 2. Runs tab | A place badge on every run ("Browser", "RTX 3050 Laptop GPU · Desktop", "CPU · Python runner") with the device, memory, CUDA version, seed and folder in its tooltip; *failed* and *stopped* marks; the reason a run has no model; a "In the project folder" list of runs that are *in progress elsewhere*, *incomplete* (with its last epoch and whether it can be resumed), *not started* or *unreadable*; **Check for new runs**, also done quietly when the tab opens and when the person returns to the browser tab. | `components/studio/builder/RunsPane.tsx`, `lib/portable/runFolders.ts` |
+| 3. `trainingRun` fields | `runtime`, `seed`, `hardware`, `portableRunPath` (and `runner`, `runEnvironment`, `runStatus`, `runError`, `modelNote`), read by `runHistory.ts`. A record from before reads as a browser run. | `lib/ml/runHistory.ts`, `lib/portable/place.ts` |
+| 4. Compare, Explain, Evaluate, Deployment | Verified in Node on a run trained by the Python runner (below). The CDP smoke script is described under "Not verified". | `__tests__/portable/roundTrip.test.ts` |
 
+**Verified** (the same scratch venv as before):
+- **The done-when, end to end.** A design is exported, **trained by `train.py` on the CPU**, and the folder is read back. The imported record is a native run with its hardware, its environment, its six epochs and the dataset version. The imported model predicts the same on 64 rows as the runner's own `predict.py` (every probability within 10⁻⁴ + 10⁻³ relative); **a deployed page built from it** (signature, bundle and the shipped runtime, loaded in Node) answers the same for all 64 rows and picks the same class; and **Evaluate's loss and accuracy on the held-out rows** are `evaluate.py`'s (loss within 10⁻⁴, accuracy exactly). For a CNN with max-pool and batch-norm the held-out loss and accuracy agree as well.
+- **The topology is the browser's.** For all eight oracle graphs (every v1 op, Sequential and branched) the model built here has the same topology as the model the code generator's real script builds, and the parser reads every layer text exactly as evaluating it would. Making every model functional makes five of them fail.
+- **Every refusal.** Damaged, missing, substituted and malformed weights; an edited `ir.json` or `graph.json`; a design exported again since; a design the project does not list; an artifact path outside the run's folder; a weights file with the right hash that is not safetensors; weights of another design with the right hash. Each leaves a record and a reason, and none a model. Skipping the weights hash check makes its test fail.
+- **The Runs tab** renders a native run with its badge and tooltip, a failed run with its reason, the unfinished runs of the folder, and asks the folder quietly when it opens and with permission when the button is pressed (jsdom, against the real project store).
+- **483 of 483** tests in `__tests__/portable` with Python (71 new); the neighbouring suites (ML, Builder, Deployment, pipelines, Studio, Data Hub, fine-tune) pass; `tsc` shows only the 24 `xlsx` errors; ESLint 0 errors on what changed; the bundle, schema and runner checks pass.
+
+**Not verified:**
+- **No browser has read a folder.** The folder service's reads were tested against an in-memory folder and the same `ProjectFiles` interface over real files; `showDirectoryPicker`, its permission prompt, and TF.js on the page's WebGL backend were not exercised by this phase's tests. The Runs tab is rendered in jsdom, not in a browser.
+- **`scripts/portable-roundtrip-smoke.mjs`** (the plan's CDP smoke) is not part of this phase's verification, see "Changes to the plan".
+- Compare and Explain were not driven: they read the same `trainingRun` and `modelArtifact` records as Evaluate and Deployment, and the imported ones are indistinguishable from a browser run's in everything those read (a test checks the fields), but a person has not clicked through them.
+- **A GPU run, a run from the Desktop app, or a run on another machine** (only a CPU run on this one was read back); an image model through a *deployed page* (the held-out numbers match, the page itself was checked for the table model only); a model whose layers the browser would have built differently from the text the generator writes today (an old project).
+- Python versions other than 3.13, torch other than 2.15 (as before).
+
+**Changes to the plan:**
+- **The topology comes from `graph.json`, not `ir.json`.** The IR is split into finer ops than the browser's layers (a Dense with an activation is two), so a topology built from it would differ from a browser-trained model's, and Explain and warm start match layers by name and class. The IR still decides which weights belong where.
+- **A run folder with only `config.json` is *not started*,** not incomplete: every export prepares one, and the plan's two states would have shown each as a broken run.
+- **A failed run is imported as a record** (without a model) so the history shows it; a stopped run is imported with its model, marked *stopped*.
+- **A bug found and fixed on the way:** `inferModality` counted the Adam, loss and note nodes on the canvas as layers, so any design with an optimizer node was saved as an "unknown" input and Deployment refused to build a form for it. It now ignores them (`lib/ml/modalityHeuristics.ts`). This changes what browser runs record too, for the better.
+- **Removing an imported run from the Web does not remove it from the folder,** so "Check for new runs" will bring it back. There is no "dismissed" list yet.
+
+### Next: Phase 5, the handoff experience and the Desktop
+
+The "Open in Desktop" / "Scale to GPU" flow (the Builder header, Projects page, palette and Train dialog), the `dlway://` launch with the not-installed fallback, the Firefox/Safari zip path, and the Desktop's side (D-1 to D-7), which starts with the half-day audit of `DLWAY-IDE` the plan asks for.

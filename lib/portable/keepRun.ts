@@ -82,7 +82,7 @@ export async function keepRunInPortableFolder(input: KeepRunInput): Promise<Keep
 
     if (input.trainingRunId && getAsset(input.trainingRunId, input.projectId)) {
       const existing = getAsset(input.trainingRunId, input.projectId)!;
-      upsertAsset({ ...existing, metadata: { runtime: "browser-tfjs", seed: readSeed(built.files), portableRunPath: built.path } }, input.projectId);
+      upsertAsset({ ...existing, metadata: { runtime: "browser-tfjs", seed: readSeed(built.files), portableRunId: built.runId, portableRunPath: built.path } }, input.projectId);
     }
     return { kind: "kept", runId: built.runId, path: built.path };
   } catch (error) {

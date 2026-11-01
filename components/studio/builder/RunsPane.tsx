@@ -7,14 +7,16 @@
 // they are here after a reload and after the person has been in another project and returned. Waiting
 // runs are the training queue (lib/studio/trainingQueue.ts), shown above them.
 
-import { useMemo, useState } from "react";
-import { Loader2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { openDeploymentWith, openFineTuneWith } from "@/lib/ml/modelSaving";
 import { browserModelAssetId, isBrowserModelPath } from "@/lib/ml/browserModels";
 import { openModelDesignById } from "@/lib/ml/modelDesigns";
 import { listTrainingRuns, restoreDesignFromRun, type RunSummary } from "@/lib/ml/runHistory";
 import { getAsset } from "@/lib/project-store";
+import type { WaitingRun } from "@/lib/portable/read";
+import { useRunFolders } from "@/lib/portable/runFolders";
 import { cancelQueuedTraining, clearTrainingQueue, dismissQueuedTraining, useTrainingQueue, type QueuedTraining } from "@/lib/studio/trainingQueue";
 import { cn } from "@/lib/utils";
 import { formatDuration, formatRelativeTime, plural } from "../datahub/ui/format";
@@ -38,6 +40,29 @@ function figure(run: RunSummary): string {
 
 const versionLabel = (run: { datasetName: string | null; datasetVersionNumber: number | null }) =>
   run.datasetName ? `${run.datasetName}${run.datasetVersionNumber ? ` · v${run.datasetVersionNumber}` : ""}` : "no dataset recorded";
+
+/** The runs in the project folder that are not finished, as a line each: what state they are in, and what is known about them. */
+function folderRunLine(folder: WaitingRun): { word: string; tone: "neutral" | "accent" | "danger"; detail: string } {
+  if (folder.state === "prepared") return { word: "not started", tone: "neutral", detail: "Prepared by an export. Run it with the runner or the Desktop app." };
+  if (folder.state === "invalid") return { word: "unreadable", tone: "danger", detail: folder.reason };
+  const progress = folder.progress.epoch === null ? "no epoch yet" : `epoch ${folder.progress.epoch}${folder.progress.totalEpochs ? ` of ${folder.progress.totalEpochs}` : ""}`;
+  if (folder.state === "running") return { word: "in progress elsewhere", tone: "accent", detail: `${progress}. It is being written to, so it will be added when it finishes.` };
+  return { word: "incomplete", tone: "danger", detail: `Stopped writing at ${progress}${folder.hasCheckpoint ? "; its checkpoint is kept, so the runner can resume it with --resume" : ""}. There is no result to add.` };
+}
+
+function FolderRunRow({ folder }: { folder: WaitingRun }) {
+  const line = folderRunLine(folder);
+  return (
+    <li className="flex items-start gap-2.5 rounded-lg px-2 py-1.5">
+      <span aria-hidden className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", line.tone === "accent" ? "bg-primary" : line.tone === "danger" ? "bg-hub-danger" : "bg-muted-foreground/50")} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-mono text-[12px] text-foreground">{folder.id}</span>
+        <span className={cn("block text-[11px] leading-snug", line.tone === "danger" ? "text-hub-danger" : "text-muted-foreground")}>{line.detail}</span>
+      </span>
+      <Tag tone={line.tone}>{line.word}</Tag>
+    </li>
+  );
+}
 
 function QueueRow({ entry, here }: { entry: QueuedTraining; here: boolean }) {
   const tone = entry.status === "failed" ? "danger" : entry.status === "running" || entry.status === "starting" ? "accent" : "neutral";
@@ -64,6 +89,18 @@ function QueueRow({ entry, here }: { entry: QueuedTraining; here: boolean }) {
   );
 }
 
+/** What a run's place badge says on hover: the device and memory, the CUDA version, the seed and where its files are. */
+function placeDetail(run: RunSummary): string {
+  const h = run.hardware;
+  return [
+    run.runtime === "native-pytorch" ? "Trained with PyTorch" : "Trained in the browser with TensorFlow.js",
+    h?.name ? `${h.name}${h.memoryGB ? `, ${h.memoryGB} GB` : ""}` : h?.device ? h.device : null,
+    h?.cuda ? `CUDA ${h.cuda}` : null,
+    run.seed !== null ? `seed ${run.seed}` : null,
+    run.portableRunPath,
+  ].filter(Boolean).join(" · ");
+}
+
 function RunDetail({ run, projectId, canEdit, height }: { run: RunSummary; projectId: string; canEdit: boolean; height: number }) {
   const m = run.metrics;
   const modelStillThere = !!run.modelPath && (!isBrowserModelPath(run.modelPath) || !!getAsset(browserModelAssetId(run.modelPath), projectId));
@@ -78,6 +115,8 @@ function RunDetail({ run, projectId, canEdit, height }: { run: RunSummary; proje
         <span className="min-w-0 text-[13px] font-semibold text-foreground">{run.modelName ?? run.name}</span>
         <span className="font-mono text-[10.5px] text-muted-foreground">{versionLabel(run)}</span>
         {run.source === "pipeline" && <Tag tone="neutral" title="Trained by a pipeline step">pipeline</Tag>}
+        <Tag tone={run.runtime === "native-pytorch" ? "accent" : "neutral"} title={placeDetail(run)}>{run.ranOn}</Tag>
+        {run.runStatus !== "completed" && <Tag tone={run.runStatus === "failed" ? "danger" : "warn"}>{run.runStatus}</Tag>}
         <span className="flex-1" />
         {modelStillThere && run.modelPath && (
           <>
@@ -114,6 +153,11 @@ function RunDetail({ run, projectId, canEdit, height }: { run: RunSummary; proje
         {m?.valAccuracy !== undefined && <StatBox label="val accuracy" value={formatMetric(m.valAccuracy)} className="px-2.5 py-1.5" />}
         {run.durationMs !== null && <StatBox label="took" value={formatDuration(run.durationMs)} className="px-2.5 py-1.5" />}
       </div>
+      {!run.modelPath && (run.failure || run.modelNote) && (
+        <p className={cn("shrink-0 px-4 pb-2 text-[11.5px] leading-snug", run.failure ? "text-hub-danger" : "text-muted-foreground")}>
+          {run.failure ? `This run failed (${run.failure.code}): ${run.failure.message || "no message"}` : `No model was added from this run: ${run.modelNote}.`}
+        </p>
+      )}
       {hasLoss || hasAccuracy ? (
         <div className="flex min-h-0 flex-1 divide-x divide-border/70 overflow-x-auto">
           {hasLoss && <ChartPane title="Loss" series={loss} height={chartHeight} />}
@@ -135,8 +179,43 @@ interface RunsPaneProps {
 export function RunsPane({ height, canEdit }: RunsPaneProps) {
   const { projectId, graphId, stamp } = useActiveDesign();
   const queue = useTrainingQueue();
+  const folder = useRunFolders(projectId);
   const [scope, setScope] = useState<Scope>("model");
   const [chosenId, setChosenId] = useState<string | null>(null);
+  const lastLook = useRef(0);
+
+  // Runs made somewhere else (the Python runner, the Desktop app) are in the project folder. They are looked for when the tab opens, when the person comes
+  // back to the browser (the likely moment a run finished), and when asked. Only a click may ask the browser for permission to read the folder again.
+  const look = useCallback(
+    async (prompt: boolean) => {
+      if (!projectId) return;
+      lastLook.current = Date.now();
+      try {
+        const { checkForNewRuns } = await import("@/lib/portable/importRuns");
+        const result = await checkForNewRuns(projectId, { prompt });
+        if (!result.ok) {
+          if (prompt) toast.error(result.reason);
+          return;
+        }
+        const bare = result.imported.filter((run) => !run.hasModel).length;
+        if (result.imported.length > 0) toast.success(`Added ${plural(result.imported.length, "run")} from the project folder${bare > 0 ? `; ${bare} without a model (select it to see why)` : ""}.`);
+        else if (prompt) toast.message(result.waiting.length > 0 ? "No new finished runs. Some are still going or incomplete (see the project folder list)." : "No new runs in the project folder.");
+      } catch (error) {
+        if (prompt) toast.error(error instanceof Error ? error.message : "Could not look in the project folder.");
+      }
+    },
+    [projectId],
+  );
+  useEffect(() => {
+    void look(false);
+  }, [look]);
+  useEffect(() => {
+    const back = () => {
+      if (Date.now() - lastLook.current > 20_000) void look(false);
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [look]);
 
   // Read again whenever the project changes: a run being kept is a change to it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,6 +242,10 @@ export function RunsPane({ height, canEdit }: RunsPaneProps) {
           <MicroLabel>Runs</MicroLabel>
           <span className="font-mono text-[10.5px] text-muted-foreground">{plural(shown.length, "kept run")}</span>
           <span className="flex-1" />
+          <HubButton size="xs" variant="outline" disabled={folder.checking} onClick={() => void look(true)} title="Look in the project folder for runs made elsewhere (the Python runner, the DLWAY Desktop app) and add the finished ones">
+            <RefreshCw aria-hidden className={cn("h-3 w-3", folder.checking && "animate-spin")} />
+            Check for new runs
+          </HubButton>
           {ofModel.length > 0 && all.length > ofModel.length && (
             <div role="tablist" aria-label="Which runs" className="flex gap-0.5 rounded-md border border-border bg-foreground/[0.03] p-0.5">
               {(["model", "all"] as const).map((option) => (
@@ -174,6 +257,22 @@ export function RunsPane({ height, canEdit }: RunsPaneProps) {
           )}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {folder.message && (
+            <p role="status" className="mx-2 mb-2 rounded-lg border border-hub-danger/30 bg-hub-danger/[0.06] px-3 py-2 text-[11.5px] leading-snug text-hub-danger">{folder.message}</p>
+          )}
+          {folder.waiting.length > 0 && (
+            <section aria-label="Runs in the project folder that are not finished" className="mb-2 border-b border-border/60 pb-1.5">
+              <div className="flex items-center gap-2 px-2 py-1">
+                <MicroLabel>In the project folder</MicroLabel>
+                <span className="font-mono text-[10.5px] text-muted-foreground">{plural(folder.waiting.length, "run")} not finished</span>
+              </div>
+              <ul>
+                {folder.waiting.map((entry) => (
+                  <FolderRunRow key={entry.id} folder={entry} />
+                ))}
+              </ul>
+            </section>
+          )}
           {(mine.length > 0 || elsewhere > 0) && (
             <section aria-label="Queue" className="mb-2 border-b border-border/60 pb-1.5">
               <div className="flex items-center gap-2 px-2 py-1">
@@ -205,7 +304,11 @@ export function RunsPane({ height, canEdit }: RunsPaneProps) {
                   <li key={run.id}>
                     <button type="button" aria-current={on} onClick={() => setChosenId(run.id)} className={cn("flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-foreground/[0.05]", on && "bg-primary/[0.09]")}>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-medium text-foreground">{run.modelName ?? run.name}</span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">{run.modelName ?? run.name}</span>
+                          {run.runtime === "native-pytorch" && <Tag tone="accent" title={placeDetail(run)}>{run.hardware?.device ? run.hardware.device.toUpperCase() : "native"}</Tag>}
+                          {run.runStatus !== "completed" && <Tag tone={run.runStatus === "failed" ? "danger" : "warn"}>{run.runStatus}</Tag>}
+                        </span>
                         <span className="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground">
                           {versionLabel(run)} · {formatRelativeTime(run.ranAt)}
                           {effectiveScope === "all" && run.designName && run.designName !== run.modelName ? ` · ${run.designName}` : ""}

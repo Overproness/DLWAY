@@ -76,13 +76,20 @@ function topoOrder(
   return order.map((id) => map.get(id)!).filter(Boolean);
 }
 
+/** Canvas nodes that are not layers of the model: its input and output, the loss and optimizer it trains with, and notes. A graph with an Adam node is
+ *  still the same network; counting the optimizer as a layer made every model drawn with one "unknown", and Deployment could not build a form for it. */
+const NOT_LAYERS = new Set([
+  "input", "output",
+  "cross_entropy", "mse_loss", "bce_loss",
+  "adam", "adamw", "sgd", "rmsprop",
+  "comment", "group_box",
+]);
+
 function bodyNodes(
   nodes: BuilderNodeData[],
   connections: Connection[],
 ): BuilderNodeData[] {
-  return topoOrder(nodes, connections).filter(
-    (n) => n.type !== "input" && n.type !== "output",
-  );
+  return topoOrder(nodes, connections).filter((n) => !NOT_LAYERS.has(n.type));
 }
 
 /** Best-effort guess at the model's input modality from its layer graph. */

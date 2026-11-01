@@ -137,4 +137,20 @@ describe("lib/ml/runHistory.ts", () => {
     expect(history.designOfRun("proj-1", bare.id)).toBeNull();
     expect(history.restoreDesignFromRun("proj-1", bare.id)).toBeNull();
   });
+
+  it("reads a run from before runs said where they ran as a browser run", async () => {
+    const { history, v1, train } = await freshEnv();
+    await train(v1, 2);
+    expect(history.listTrainingRuns("proj-1")[0]).toMatchObject({ runtime: "browser-tfjs", seed: null, hardware: null, ranOn: "Browser", portableRunPath: null, runStatus: "completed", failure: null, modelNote: null });
+  });
+
+  it("reads where a run read from the project folder ran, what it ran with and how it ended", async () => {
+    const { projectStore, history } = await freshEnv();
+    const base = { kind: "train", epochsCompleted: 4, totalEpochs: 10, ranAt: 5000, metrics: { loss: 0.3 }, history: [{ epoch: 1, loss: 1 }] };
+    projectStore.upsertAsset({ type: "trainingRun", name: "gpu run", status: "ready", module: "modelBuilder", inputs: [], metadata: { ...base, runtime: "native-pytorch", seed: 7, hardware: { device: "cuda", name: "NVIDIA GeForce RTX 3050 Laptop GPU", memoryGB: 6, cuda: "13.2" }, runner: { app: "desktop", version: "1" }, portableRunPath: "dlway/runs/run_a", runStatus: "stopped" } }, "proj-1");
+    projectStore.upsertAsset({ type: "trainingRun", name: "broken run", status: "failed", module: "modelBuilder", inputs: [], metadata: { ...base, ranAt: 4000, runtime: "native-pytorch", hardware: { device: "cpu" }, runner: { app: "runner", version: "1" }, runStatus: "failed", runError: { code: "OUT_OF_MEMORY", message: "CUDA out of memory" }, modelNote: "the run failed (OUT_OF_MEMORY)" } }, "proj-1");
+    const [gpu, broken] = history.listTrainingRuns("proj-1");
+    expect(gpu).toMatchObject({ runtime: "native-pytorch", seed: 7, hardware: { device: "cuda", name: "NVIDIA GeForce RTX 3050 Laptop GPU", memoryGB: 6, cuda: "13.2" }, ranOn: "RTX 3050 Laptop GPU · Desktop", portableRunPath: "dlway/runs/run_a", runStatus: "stopped" });
+    expect(broken).toMatchObject({ ranOn: "CPU · Python runner", runStatus: "failed", failure: { code: "OUT_OF_MEMORY", message: "CUDA out of memory" }, modelNote: "the run failed (OUT_OF_MEMORY)", modelPath: null });
+  });
 });

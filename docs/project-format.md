@@ -6,7 +6,7 @@ The design and the reasons for it are in [module-plans/M3-dual-runtime-handoff.m
 
 ## Status
 
-This document describes **version 1 of the format**. What exists today (Phases 0 to 3 of the plan):
+This document describes **version 1 of the format**. What exists today (Phases 0 to 4 of the plan):
 
 | Part | State |
 |---|---|
@@ -16,7 +16,8 @@ This document describes **version 1 of the format**. What exists today (Phases 0
 | The IR compiler and the canvas's portability badge ([`lib/portable/ir/`](../lib/portable/ir)) | **Built and tested** (Phase 1), including against TensorFlow.js. |
 | The PyTorch generator ([`lib/portable/lower/pytorch.ts`](../lib/portable/lower/pytorch.ts)), the Python runner ([`lib/portable/runner/python/`](../lib/portable/runner/python)), the dataset export and Parquet writer ([`lib/portable/data/`](../lib/portable/data)), writing the whole project to a folder or a zip ([`export.ts`](../lib/portable/export.ts), [`write.ts`](../lib/portable/write.ts), [`zip.ts`](../lib/portable/zip.ts)), the "Export portable project" command | **Built and tested** (Phase 2). The runner has been run on CPU only; no GPU run has been made. |
 | Weights between TF.js and the canonical layout, `weights.safetensors` ([`lib/portable/weights/`](../lib/portable/weights)), the browser's and the runner's training held equal (batch-norm, losses, Adam, AdamW, SGD, RMSProp), browser runs written to `dlway/runs/` ([`browserRun.ts`](../lib/portable/browserRun.ts), [`keepRun.ts`](../lib/portable/keepRun.ts)), a native run warm-started from one | **Built and tested** (Phase 3). Writing a browser run at the end of a real run is wired but **has not been run in a browser** (see the plan's status). |
-| Reading runs back into the Web, "Open in Desktop" | **Specified here, not built yet** (plan phases 4–5). Sections about them say "specified". |
+| Reading runs back into the Web ([`read.ts`](../lib/portable/read.ts), [`importRuns.ts`](../lib/portable/importRuns.ts), [`weights/tfModel.ts`](../lib/portable/weights/tfModel.ts)), the Runs tab's "Check for new runs" | **Built and tested** (Phase 4), including a run trained by the Python runner whose model, deployed page and Evaluate numbers match the runner's. Not yet run against a real browser folder picker (see the plan's status). |
+| "Open in Desktop" | **Specified here, not built yet** (plan phase 5). Sections about it say "specified". |
 
 ## Layout
 
@@ -221,6 +222,27 @@ Exit codes: `0` completed or stopped, `2` configuration or data error, `3` out o
 
 **Warm start.** `config.json`'s `startFrom` (`dlway/runs/<id>/weights.safetensors`, a browser run's or a native one's) makes a native run start from those weights. The runner loads them with `strict=False` and reports, in a `warning` event, which tensors the file lacked or the model does not have.
 
+## Reading runs back
+
+The Web Studio looks in `dlway/runs/` when the Runs tab opens, when the person comes back to the browser tab (at most every 20 seconds), and when they press **Check for new runs**. Only the button may ask the browser for permission to read the folder again; the other two look quietly and say nothing if they may not. Nothing is written to the folder.
+
+**What each run folder is** (`lib/portable/read.ts`, `scanRuns`):
+
+| In the folder | The run is | The Runs tab |
+|---|---|---|
+| a valid `run.json` whose `id` is the folder's name | finished (`completed`, `stopped` or `failed`) | imported, see below |
+| `run.json` that is not JSON, does not match the schema, or names another id | broken | listed as *unreadable*, with the reason |
+| `config.json` only | prepared by an export, never started | listed as *not started* |
+| `events.jsonl` written to in the last 5 minutes, no `run.json` | running somewhere else | *in progress elsewhere*, with its epoch |
+| `events.jsonl` older than that, no `run.json` | stopped without finishing | *incomplete*, with its last epoch and whether a `checkpoint.pt` is there to `--resume` from |
+| nothing a run has | broken | *unreadable* |
+
+**Importing a finished run.** The run becomes a `trainingRun` record (`trainingRun_portable_<run id>`) and, when its weights can be used, a `modelArtifact` (`modelArtifact_portable_<run id>`) in the browser's model store: the same two kinds of record a browser run leaves, so the model pickers, Compare, Explain, Evaluate and Deployment use them unchanged. A run is imported once: an id the project already has a record of (imported before, or a browser run kept in the folder, which carries `portableRunId`/`portableRunPath`) is skipped without being read again. The record carries the epochs (from `history.json`, else the event log), metrics, duration, the dataset version, the canvas the run used (so "Restore the design it used" works), and where it ran: `runtime`, `seed`, `hardware`, `runner` (the writer), `runEnvironment`, `runStatus`, `runError`, `portableRunId`, `portableRunPath`. A record made before these existed reads as a browser run.
+
+**Nothing is trusted.** The model is built only if: the project lists the run's design; that design's `irHash` is the one the run hashed (the project was not exported again since); `ir.json` is valid and hashes to it; `graph.json` still lowers to exactly that IR; `weights.safetensors` is inside the run's own folder and is the file `run.json` hashed; it is a valid safetensors file; and its tensors are exactly the IR's `parameters` (names and shapes). After the model is saved the converter reads its weights back and requires them to be the file's. A run that fails any of these is still recorded, without a model, with the reason (`modelNote`), shown in the Runs tab; it is not retried until the record is removed. A failed run is recorded as failed, with its error.
+
+**The model's topology** is the one the browser would have built from the same canvas (`lib/portable/weights/tfModel.ts`): a Sequential model for a chain of layers, a functional model when layers join or split, each weighted layer named after its node. The browser builds its layers by running the text the code generator writes (`tf.layers.dense({ ... })`); the page's content security policy does not allow that, so the same text is read by a small parser that understands only a factory name and an object of numbers, strings, booleans and arrays, and the factory is called directly. Nothing from the folder is evaluated. A test builds every oracle graph this way and from the script the generator really writes, and requires the same topology.
+
 ## Environment
 
 `dlway/env/environment.json`: the Python range, a torch **range** (the right CUDA, ROCm or MPS build is the installer's choice; `torchBackend: "auto"` lets it read the driver), the other packages' ranges, the TF.js version the browser side uses, and `runnerTemplate`. A `requirements.lock.txt` of the exact versions a runner was tested with is written once a runner exists; the fixtures do not have one because no runner has been tested yet.
@@ -264,6 +286,9 @@ The plan ([M3 §5](module-plans/M3-dual-runtime-handoff.md)) is the intent; wher
 - A `stopped` run has a `run.json` and its weights (the plan said a stopped run is "checkpointed"); `--resume` accepts a `stopped` or `failed` run and refuses a `completed` one.
 - A dataset's `__split` may also be `excluded`; a classification's target column is stored as strings; an image dataset's `roles.features` is `["path"]`.
 - Initial weights: every layer starts from Glorot-uniform weights and zero biases (the browser's defaults), whatever initializer the canvas names; see "From the canvas".
+- Reading runs back adds a state the plan did not name: a run folder with only `config.json` is *not started* (every export prepares one), shown quietly, not as an incomplete run. A failed run is imported as a record (so the history shows it), without a model.
+- The imported model's topology comes from the design's `graph.json` (the canvas as exported), not from `ir.json`: the IR is split into finer ops than the browser's layers (a Dense with an activation is two), and a topology built from it would differ from a browser-trained model's. The IR still decides which weights belong where.
+- The Web Studio no longer counts an optimizer, loss or note on the canvas as a layer when it guesses a model's input modality. Before, a design with an Adam node was saved as "unknown" and Deployment could not build a form for it (`lib/ml/modalityHeuristics.ts`).
 
 ## Fixtures
 
