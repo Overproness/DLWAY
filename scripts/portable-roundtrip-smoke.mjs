@@ -7,9 +7,9 @@
 //   node scripts/portable-roundtrip-smoke.mjs
 //
 // A headless browser cannot answer showDirectoryPicker, so the folder is put in the page's own private file system (OPFS), whose handle is a
-// FileSystemDirectoryHandle like the one a picker returns, and stored as the project's folder the way the Code editor stores a picked one. From there
-// everything is the Studio's own code: the folder service reads it, the run is imported, the model is built with TensorFlow.js on the page's backend and
-// kept in the page's model store.
+// FileSystemDirectoryHandle like the one a picker returns, and given to the project as its folder (see the shim below for how). From there everything
+// is the Studio's own code: the folder service reads it, the run is imported, the model is built with TensorFlow.js on the page's backend and kept in the
+// page's model store.
 //
 // RESEARCH_TEST_URL / RESEARCH_BROWSER_PATH override the Studio URL and the browser; DLWAY_ROUNDTRIP_PROJECT the folder; screenshots land in
 // .research-validation/.
@@ -30,9 +30,30 @@ async function collect(dir, prefix = '') {
   return out;
 }
 
-const smoke = await openSmoke({ prefix: 'portable-roundtrip', signedIn: true });
+// Nothing here needs the network (no model is trained in the page), so everything that is not the Studio itself is refused at once: a page that waits for
+// a font or a CDN script to answer does not finish loading where those are unreachable.
+const offline = async page => { await page.route(url => !['localhost', '127.0.0.1'].includes(url.hostname) && url.protocol.startsWith('http'), route => route.abort()); };
+const smoke = await openSmoke({ prefix: 'portable-roundtrip', signedIn: true, routes: offline });
 const { page, shot, expectThat } = smoke;
+// The first visit to a screen compiles it under `next dev`, which can take a minute.
+page.setDefaultTimeout(Number(process.env.SMOKE_TIMEOUT ?? 150000));
 const dockTab = name => page.getByRole('tablist', { name: 'Dock' }).getByRole('tab', { name });
+
+// A private-file-system handle cannot be kept in IndexedDB: some Chromium builds crash their whole browser process the moment one that was read back is
+// used, and a headless browser has no folder picker to give a real one. So the Studio is handed the live handle in the one place it reads it from: the
+// folder is stored as a plain marker, and the marker is read back as the handle held in the page. Everything above that, the folder service, the import,
+// TensorFlow.js and the model store, is the Studio's own code. (A live handle is granted, so the permission question is answered by the browser itself.)
+await page.addInitScript(() => {
+  window.__heldHandles = new Map();
+  const result = Object.getOwnPropertyDescriptor(IDBRequest.prototype, 'result');
+  Object.defineProperty(IDBRequest.prototype, 'result', {
+    ...result,
+    get() {
+      const row = result.get.call(this);
+      return row && typeof row === 'object' && row.value && row.value.heldHandle ? { ...row, value: window.__heldHandles.get(row.value.heldHandle) } : row;
+    },
+  });
+});
 
 await smoke.run(async () => {
   const files = await collect(projectDir);
@@ -56,8 +77,9 @@ await smoke.run(async () => {
       await writable.close();
     }
     const id = localStorage.getItem('studio:activeProjectId');
+    window.__heldHandles.set('portable-roundtrip', folder);
     const db = await new Promise((resolve, reject) => { const open = indexedDB.open('dlway-studio', 4); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
-    await new Promise((resolve, reject) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put({ key: `diskHandle:${id}`, value: folder }); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
+    await new Promise((resolve, reject) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put({ key: `diskHandle:${id}`, value: { heldHandle: 'portable-roundtrip' } }); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
     db.close();
     return id;
   }, files);
@@ -79,6 +101,17 @@ await smoke.run(async () => {
   await page.getByRole('button', { name: /Check for new runs/ }).click();
   await page.getByText('No new runs in the project folder.').first().waitFor({ timeout: 30000 });
   expectThat((await row.count()) === 1, 'Looking again added the run a second time.');
+
+  // Compare lists what has been scored (the Evaluate step's records), so an imported run is not there until it is scored. Explain offers every model of the
+  // project, the imported one included.
+  await dockTab(/Compare/).click();
+  await page.waitForTimeout(1000);
+  await shot('compare');
+  await dockTab(/Explain/).click();
+  await page.waitForTimeout(1500);
+  await shot('explain');
+  expectThat((await page.locator('select option', { hasText: 'native-model' }).count()) > 0, 'Explain does not offer the imported model.');
+  await dockTab(/Runs/).click();
 
   // The model it made is the model Deployment offers.
   await page.getByRole('button', { name: 'Deploy', exact: true }).click();

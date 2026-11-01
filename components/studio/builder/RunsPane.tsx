@@ -28,6 +28,9 @@ import { useActiveDesign } from "./useActiveDesign";
 
 type Scope = "model" | "all";
 
+/** Runs the person has been told were added, so two looks that share one answer (React runs an effect twice in development; the tab can be opened and focused in the same moment) say it once. */
+const announced = new Set<string>();
+
 function figure(run: RunSummary): string {
   const m = run.metrics;
   if (!m) return "—";
@@ -197,9 +200,11 @@ export function RunsPane({ height, canEdit }: RunsPaneProps) {
           if (prompt) toast.error(result.reason);
           return;
         }
-        const bare = result.imported.filter((run) => !run.hasModel).length;
-        if (result.imported.length > 0) toast.success(`Added ${plural(result.imported.length, "run")} from the project folder${bare > 0 ? `; ${bare} without a model (select it to see why)` : ""}.`);
-        else if (prompt) toast.message(result.waiting.length > 0 ? "No new finished runs. Some are still going or incomplete (see the project folder list)." : "No new runs in the project folder.");
+        const fresh = result.imported.filter((run) => !announced.has(`${projectId}/${run.runId}`));
+        fresh.forEach((run) => announced.add(`${projectId}/${run.runId}`));
+        const bare = fresh.filter((run) => !run.hasModel).length;
+        if (fresh.length > 0) toast.success(`Added ${plural(fresh.length, "run")} from the project folder${bare > 0 ? `; ${bare} without a model (select it to see why)` : ""}.`);
+        else if (prompt && result.imported.length === 0) toast.message(result.waiting.length > 0 ? "No new finished runs. Some are still going or incomplete (see the project folder list)." : "No new runs in the project folder.");
       } catch (error) {
         if (prompt) toast.error(error instanceof Error ? error.message : "Could not look in the project folder.");
       }

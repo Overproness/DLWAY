@@ -194,6 +194,7 @@ describe("where a run was made", () => {
     [{ runtime: "browser-tfjs", hardware: { device: "browser" }, writerApp: "web-studio" }, "Browser"],
     [{ runtime: "native-pytorch", hardware: { device: "cuda", name: "NVIDIA GeForce RTX 3050 Laptop GPU" }, writerApp: "desktop" }, "RTX 3050 Laptop GPU · Desktop"],
     [{ runtime: "native-pytorch", hardware: { device: "cpu" }, writerApp: "runner" }, "CPU · Python runner"],
+    [{ runtime: "native-pytorch", hardware: { device: "cpu", name: "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel" }, writerApp: "runner" }, "CPU · Python runner"],
     [{ runtime: "native-pytorch", hardware: { device: "mps" }, writerApp: null }, "MPS"],
     [{ runtime: "native-pytorch", hardware: null, writerApp: null }, "native"],
   ])("%j is %s", (place, label) => {

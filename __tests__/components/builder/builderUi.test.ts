@@ -344,6 +344,35 @@ describe("RunsPane, the runs a project has kept and the ones waiting", () => {
     vi.doUnmock("../../../lib/portable/importRuns");
   });
 
+  it("says a run was added once, though the tab looks again when the person comes back and the answer still lists it", async () => {
+    await setup();
+    const toasts: string[] = [];
+    vi.doMock("sonner", () => ({ toast: Object.assign(() => {}, { success: (message: string) => toasts.push(message), error: () => {}, message: () => {}, info: () => {} }) }));
+    let looks = 0;
+    vi.doMock("../../../lib/portable/importRuns", () => {
+      // Two looks that share one in-flight answer both report what it imported, as the real one does.
+      const answer = { ok: true, imported: [{ runId: "run_x", name: "gpu-net", hasModel: true, note: null, status: "completed" }], waiting: [], known: 0 };
+      return { checkForNewRuns: async () => { looks++; return answer; } };
+    });
+    await mount(render());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(looks).toBe(1);
+    // Back in the browser a minute later: the tab looks again, and is given the same answer.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    clock.mockRestore();
+    expect(looks).toBe(2);
+    expect(toasts).toEqual(["Added 1 run from the project folder."]);
+    vi.doUnmock("sonner");
+    vi.doUnmock("../../../lib/portable/importRuns");
+  });
+
   it("shows the reason when the project's dlway.json cannot be read", async () => {
     await setup();
     vi.doMock("../../../lib/portable/importRuns", async () => {
