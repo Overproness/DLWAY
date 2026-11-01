@@ -270,14 +270,14 @@ The suite; runs per model; tiers; recommended defaults; the published results do
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Where the canvas copilot lives | **Inside the Studio Agent** (capabilities, approvals, undo, policy) plus a canvas command bar. No third agent. |
-| D2 | Edits: proposed or applied directly | **Proposed** (ghost preview, one Apply, one undo step). |
-| D3 | Offline routes and order | **Route 1 (model server on this computer, browser-direct) first; Route 2 (WebLLM) after its spike**; the cloud unchanged. |
-| D4 | Analytics while Offline AI is on | **Paused entirely** (all events), regardless of trust plan D12. |
-| D5 | Deterministic command layer | **Yes.** It works with no model and makes small models usable. |
-| D6 | Default local models | **Chosen from Phase 5's measurements**, recorded with versions. No default is named before then. |
-| D7 | In-browser weights source | **The library's CDN on first use (size shown), with a mirror setting** for air-gapped installs (the transformers.js pattern). |
-| D8 | Claims about quality | **Only from the published evaluation**, per model and route. |
+| D1 | Where the canvas copilot lives | **Inside the Studio Agent** (capabilities, approvals, undo, policy) plus a canvas command bar. No third agent. **Decided 1 Nov 2026: as recommended.** |
+| D2 | Edits: proposed or applied directly | **Proposed** (ghost preview, one Apply, one undo step). **Decided 1 Nov 2026: as recommended.** |
+| D3 | Offline routes and order | **Route 1 (model server on this computer, browser-direct) first; Route 2 (WebLLM) after its spike**; the cloud unchanged. **Decided 1 Nov 2026: as recommended.** |
+| D4 | Analytics while Offline AI is on | **Paused entirely** (all events), regardless of trust plan D12. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Deterministic command layer | **Yes.** It works with no model and makes small models usable. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Default local models | **Chosen from Phase 5's measurements**, recorded with versions. No default is named before then. **Decided 1 Nov 2026: as recommended.** |
+| D7 | In-browser weights source | **The library's CDN on first use (size shown), with a mirror setting** for air-gapped installs (the transformers.js pattern). **Decided 1 Nov 2026: as recommended.** |
+| D8 | Claims about quality | **Only from the published evaluation**, per model and route. **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
