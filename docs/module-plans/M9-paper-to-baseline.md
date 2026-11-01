@@ -347,16 +347,16 @@ The battery of §4.7 on the bound split; a table section; a majority-class sanit
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | When protocols differ, show anything? | **Side by side without a difference or verdict, labelled "not comparable" with the reason** (Research_Plan §13.2). |
-| D2 | Default run-group size for a comparison | **3 seeds**; 1 allowed, labelled "1 run: variation unknown". |
-| D3 | Demo papers | **ResNet-20/CIFAR-10 as the flagship, plus one tabular and one small-CNN paper**, all confirmed in Phase 0; fetched from arXiv at use, never shipped. |
-| D4 | Augmentation v1 | **Flip, pad-and-crop, per-channel normalisation**; anything else recorded as "other", which makes the comparison *Differs*. |
-| D5 | Add `pad_channels` (ResNet option-A shortcuts) | **Yes.** Otherwise the flagship is a different model. |
-| D6 | Browser full image runs on WebGL/WebGPU | **Yes for full runs** (CPU stays for smoke), with the backend recorded (M4). |
-| D7 | Simple-baselines battery in v1 | **Yes**, tabular and image as in §4.7. |
-| D8 | Editable variants before M3's shared core | **No:** schedule after M3 Phase 1; until then, configuration-only variants. |
-| D9 | Update the stale backlog E13 rows | **Yes, in Phase 0.** |
-| D10 | Extraction-accuracy claims | **Only from the published corpus evaluation, per provider and model.** |
+| D1 | When protocols differ, show anything? | **Side by side without a difference or verdict, labelled "not comparable" with the reason** (Research_Plan §13.2). **Decided 1 Nov 2026: as recommended.** |
+| D2 | Default run-group size for a comparison | **3 seeds**; 1 allowed, labelled "1 run: variation unknown". **Decided 1 Nov 2026: as recommended.** |
+| D3 | Demo papers | **ResNet-20/CIFAR-10 as the flagship, plus one tabular and one small-CNN paper**, all confirmed in Phase 0; fetched from arXiv at use, never shipped. **Decided 1 Nov 2026: as recommended.** |
+| D4 | Augmentation v1 | **Flip, pad-and-crop, per-channel normalisation**; anything else recorded as "other", which makes the comparison *Differs*. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Add `pad_channels` (ResNet option-A shortcuts) | **Yes.** Otherwise the flagship is a different model. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Browser full image runs on WebGL/WebGPU | **Yes for full runs** (CPU stays for smoke), with the backend recorded (M4). **Decided 1 Nov 2026: as recommended.** |
+| D7 | Simple-baselines battery in v1 | **Yes**, tabular and image as in §4.7. **Decided 1 Nov 2026: as recommended.** |
+| D8 | Editable variants before M3's shared core | **No:** schedule after M3 Phase 1; until then, configuration-only variants. **Decided 1 Nov 2026: as recommended.** |
+| D9 | Update the stale backlog E13 rows | **Yes, in Phase 0.** **Decided 1 Nov 2026: as recommended.** |
+| D10 | Extraction-accuracy claims | **Only from the published corpus evaluation, per provider and model.** **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
