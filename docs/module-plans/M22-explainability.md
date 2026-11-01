@@ -234,13 +234,13 @@ A Docs page "Explaining a model: what each method shows and when not to trust it
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Image methods in v1 | **Grad-CAM (conv models) and Integrated Gradients (all differentiable models); plain saliency as a preview.** SmoothGrad in v1.1. |
-| D2 | Integrated Gradients baseline | **Black image by default; blurred image on request**; 50 steps, doubled once when completeness error > 5 %. |
-| D3 | Sanity check | **Model-randomisation test run automatically on each model's first image explanation**, with the result as a badge. |
-| D4 | Text in v1 | **Encoder-head models: word occlusion by default, Kernel SHAP over words on request.** Token-id Builder models only with a recorded tokeniser. |
-| D5 | Published-page explanations | **Optional per deployment, off by default; a summary baseline only, never training rows.** |
-| D6 | Explanations from M13 selections | **Yes.** |
-| D7 | PyTorch/Captum | **After M3's runner and M6's script**, with parity tests. |
+| D1 | Image methods in v1 | **Grad-CAM (conv models) and Integrated Gradients (all differentiable models); plain saliency as a preview.** SmoothGrad in v1.1. **Decided 1 Nov 2026: as recommended.** |
+| D2 | Integrated Gradients baseline | **Black image by default; blurred image on request**; 50 steps, doubled once when completeness error > 5 %. **Decided 1 Nov 2026: as recommended.** |
+| D3 | Sanity check | **Model-randomisation test run automatically on each model's first image explanation**, with the result as a badge. **Decided 1 Nov 2026: as recommended.** |
+| D4 | Text in v1 | **Encoder-head models: word occlusion by default, Kernel SHAP over words on request.** Token-id Builder models only with a recorded tokeniser. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Published-page explanations | **Optional per deployment, off by default; a summary baseline only, never training rows.** **Decided 1 Nov 2026: as recommended.** |
+| D6 | Explanations from M13 selections | **Yes.** **Decided 1 Nov 2026: as recommended.** |
+| D7 | PyTorch/Captum | **After M3's runner and M6's script**, with parity tests. **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
