@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { getLossAndOptimizer, ADAMW_OPTIMIZER_HELPER } from "@/components/studio/builder/tfCodeGenerator";
 import type { ModelGraph, SharedDataset } from "@/components/studio/builder/types";
 import { writeParquet } from "@/lib/portable/data/parquet";
-import { buildPortableProject, type BuiltProject } from "@/lib/portable/export";
+import { buildPortableProject } from "@/lib/portable/export";
 import { serializeModelArtifact } from "@/lib/ml/modelArtifact";
 import { canonicalToTfjs, tfjsToCanonical, weightsOfArtifact } from "@/lib/portable/weights/convert";
 import { readSafetensors, toFloat32, writeSafetensors } from "@/lib/portable/weights/safetensors";
