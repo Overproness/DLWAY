@@ -47,6 +47,9 @@ def predict(args):
             outputs.append(model(torch.from_numpy(x[start : start + ir["training"]["batchSize"]]).to(device)).cpu().numpy())
     y = np.concatenate(outputs)
     columns = {}
+    # A row's own id (an image dataset's `sample_id`) leads the output, so a prediction can be traced to the sample it is for.
+    if "sample_id" in table.column_names:
+        columns["sample_id"] = table["sample_id"]
     if data["task"] == "regression":
         columns["prediction"] = y.reshape(-1).astype("float64")
     elif data["task"] == "binary":

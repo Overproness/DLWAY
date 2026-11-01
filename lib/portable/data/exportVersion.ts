@@ -67,6 +67,9 @@ function imageExtension(bytes: Uint8Array): string | null {
 /** The number a browser-trained model reads from a cell: `Number(value) || 0`. */
 const asNumber = (value: unknown) => Number(value) || 0;
 
+/** The column an image dataset from the Data Hub names each picture by. */
+const SAMPLE_ID = "sample_id";
+
 export async function exportDatasetVersion(input: ExportDatasetInput): Promise<ExportedDataset> {
   const { ir, dataset, slug } = input;
   const data = ir.data;
@@ -104,7 +107,9 @@ export async function exportDatasetVersion(input: ExportDatasetInput): Promise<E
       files.push({ path: `${folder}/${relative}`, bytes });
       input.onProgress?.(i + 1, records.length);
     }
-    files.push({ path: `${folder}/labels.parquet`, bytes: writeParquet([{ name: "path", type: "string", values: paths }, target, splitColumn]) });
+    // The Data Hub's own id for each picture travels with its row, so a prediction (the runner copies it into its output) can be traced back to the sample.
+    const sampleIds: ParquetColumn[] = dataset.headers.includes(SAMPLE_ID) ? [{ name: SAMPLE_ID, type: "string", values: records.map((r) => String(r[SAMPLE_ID] ?? "")) }] : [];
+    files.push({ path: `${folder}/labels.parquet`, bytes: writeParquet([{ name: "path", type: "string", values: paths }, ...sampleIds, target, splitColumn]) });
   }
 
   const hashed = await Promise.all(files.map(async (file) => ({ path: file.path, sha256: hashRef(await sha256(file.bytes)), bytes: file.bytes.byteLength })));
@@ -123,7 +128,7 @@ export async function exportDatasetVersion(input: ExportDatasetInput): Promise<E
     contentHash,
     files: hashed,
     rows: records.length,
-    schema: [...featureNames.map((name) => ({ name, type: imageData ? "string" : "double" })), { name: data.target, type: data.task === "regression" ? "double" : "string" }, { name: "__split", type: "string" }],
+    schema: [...featureNames.map((name) => ({ name, type: imageData ? "string" : "double" })), ...(imageData && dataset.headers.includes(SAMPLE_ID) ? [{ name: SAMPLE_ID, type: "string" }] : []), { name: data.target, type: data.task === "regression" ? "double" : "string" }, { name: "__split", type: "string" }],
     roles: { features: featureNames, target: data.target, split: "__split" },
     classes: data.classes,
     source: null,

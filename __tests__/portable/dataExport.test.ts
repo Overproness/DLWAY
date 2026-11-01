@@ -125,6 +125,13 @@ describe("exporting an image dataset version", () => {
   if (!result.ok) throw new Error(result.diagnostics.map((d) => d.message).join("; "));
   const ir = result.ir;
 
+  it("writes no sample_id column for pictures that have none", async () => {
+    const bare = { ...dataset, headers: dataset.headers.filter((h) => h !== "sample_id") };
+    const out = await exportDatasetVersion({ ir, dataset: bare, slug: "digits", readImage: async (ref) => png(Number(ref.slice(1))) });
+    expect(Object.keys((await read(out.files.at(-1)!.bytes))[0])).toEqual(["path", "label", "__split"]);
+    expect(out.manifest.schema.map((c) => c.name)).toEqual(["path", "label", "__split"]);
+  });
+
   it("copies the images untouched under images/ and writes labels.parquet with their paths", async () => {
     const seen: string[] = [];
     const out = await exportDatasetVersion({
@@ -138,7 +145,11 @@ describe("exporting an image dataset version", () => {
     expect(out.files.map((f) => f.path)).toEqual([...Array.from({ length: 6 }, (_, i) => `dlway/datasets/digits/v1/images/00000${i}.png`), "dlway/datasets/digits/v1/labels.parquet"]);
     expect(Array.from(out.files[3].bytes)).toEqual(Array.from(png(3)));
     const rows = await read(out.files.at(-1)!.bytes);
-    expect(rows[0]).toEqual({ path: "images/000000.png", label: "0", __split: "train" });
+    // The Data Hub's sample id travels with each picture's row, between the path and the label.
+    expect(Object.keys(rows[0])).toEqual(["path", "sample_id", "label", "__split"]);
+    expect(rows[0]).toEqual({ path: "images/000000.png", sample_id: "s0", label: "0", __split: "train" });
+    expect(rows.map((r) => r.sample_id)).toEqual(["s0", "s1", "s2", "s3", "s4", "s5"]);
+    expect(out.manifest.schema.map((c) => c.name)).toEqual(["path", "sample_id", "label", "__split"]);
     expect(datasetManifestSchema.safeParse(out.manifest).success).toBe(true);
     expect(out.manifest.roles.features).toEqual(["path"]);
     expect(out.manifest.files).toHaveLength(7);

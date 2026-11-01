@@ -373,6 +373,61 @@ describe("RunsPane, the runs a project has kept and the ones waiting", () => {
     vi.doUnmock("../../../lib/portable/importRuns");
   });
 
+  it("removes a run that came from the project folder after a second click, and remembers it so it is not added again", async () => {
+    const { projectStore } = await setup();
+    projectStore.upsertAsset({ type: "trainingRun", name: "gpu run", status: "ready", module: "modelBuilder", inputs: [], metadata: { kind: "train", modelName: "gpu-net", ranAt: Date.now(), epochsCompleted: 2, totalEpochs: 2, history: [{ epoch: 1, loss: 1 }], runtime: "native-pytorch", hardware: { device: "cpu" }, portableRunId: "run_a", portableRunPath: "dlway/runs/run_a" } }, "proj-1");
+    await mount(render());
+    expect(text()).toContain("gpu-net");
+
+    // One click asks; Keep puts it back; the second click removes.
+    await click(button("Remove"));
+    expect(button("Remove it")).toBeTruthy();
+    await click(button("Keep"));
+    expect(button("Remove it")).toBeUndefined();
+    expect(projectStore.getProjectAssets("proj-1").filter((a) => a.type === "trainingRun")).toHaveLength(1);
+    await click(button("Remove"));
+    await click(button("Remove it"));
+    expect(projectStore.getProjectAssets("proj-1").filter((a) => a.type === "trainingRun")).toHaveLength(0);
+    expect(text()).toContain("No runs kept yet");
+    const { dismissedRunIds } = await import("../../../lib/portable/dismissed");
+    expect([...dismissedRunIds("proj-1")]).toEqual(["run_a"]);
+  });
+
+  it("offers no Remove for a run trained here, whose only home is the Studio", async () => {
+    const { v1, train } = await setup();
+    await train(v1, 2, "iris-net");
+    await mount(render());
+    expect(button("Remove")).toBeUndefined();
+  });
+
+  it("says how many removed runs are still in the folder, and brings them back on request", async () => {
+    await setup();
+    const { dismissRun, dismissedRunIds } = await import("../../../lib/portable/dismissed");
+    dismissRun("proj-1", "run_a");
+    dismissRun("proj-1", "run_b");
+    let asked: boolean[] = [];
+    vi.doMock("../../../lib/portable/importRuns", async () => {
+      const folders = await import("../../../lib/portable/runFolders");
+      return {
+        checkForNewRuns: async (projectId: string, options: { prompt: boolean }) => {
+          asked = [...asked, options.prompt];
+          folders.setRunFolders(projectId, { checking: false, checkedAt: Date.now(), waiting: [], dismissed: dismissedRunIds(projectId).size, message: null });
+          return { ok: true, imported: [], waiting: [], known: 0, dismissed: dismissedRunIds(projectId).size };
+        },
+      };
+    });
+    await mount(render());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(text()).toContain("2 runs you removed are still in the project folder.");
+    await click(button(/bring them back/));
+    expect(dismissedRunIds("proj-1").size).toBe(0);
+    expect(asked).toEqual([false, true]);
+    expect(text()).not.toContain("you removed");
+    vi.doUnmock("../../../lib/portable/importRuns");
+  });
+
   it("shows the reason when the project's dlway.json cannot be read", async () => {
     await setup();
     vi.doMock("../../../lib/portable/importRuns", async () => {

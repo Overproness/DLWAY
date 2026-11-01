@@ -22,6 +22,7 @@ import { migrateProjectsFromLocalStorage } from "@/lib/idb/migrateProjectsFromLo
 import { acquireProjectLock, type ProjectLockHandle, type ProjectLockState } from "@/lib/tabLock";
 import { deleteDiskHandle } from "@/lib/idb/diskHandles";
 import { unlinkAllDatasetSources } from "@/lib/dataHub/sourceLinks";
+import { dismissRun, portableRunIdOf } from "@/lib/portable/dismissed";
 
 export interface SavedSession {
   id?: string;
@@ -810,6 +811,9 @@ export function removeAsset(assetId: string, projectId?: string): boolean {
   mutateProject(projectId, (project) => {
     const asset = project.assets[assetId];
     if (!asset) return;
+    // A run that came from the project folder would be imported again by the next look at the folder; remember that it was removed.
+    const fromFolder = asset.type === "trainingRun" ? portableRunIdOf(asset.metadata) : null;
+    if (fromFolder) dismissRun(project.id, fromFolder);
     Object.values(project.assets).forEach((candidate) => {
       candidate.inputs = candidate.inputs.filter((id) => id !== assetId);
       candidate.outputs = candidate.outputs.filter((id) => id !== assetId);

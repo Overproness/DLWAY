@@ -16,6 +16,8 @@ import { openModelDesignById } from "@/lib/ml/modelDesigns";
 import { listTrainingRuns, restoreDesignFromRun, type RunSummary } from "@/lib/ml/runHistory";
 import { getAsset } from "@/lib/project-store";
 import type { WaitingRun } from "@/lib/portable/read";
+import { undismissRuns } from "@/lib/portable/dismissed";
+import { removeFolderRun } from "@/lib/portable/removeRun";
 import { useRunFolders } from "@/lib/portable/runFolders";
 import { cancelQueuedTraining, clearTrainingQueue, dismissQueuedTraining, useTrainingQueue, type QueuedTraining } from "@/lib/studio/trainingQueue";
 import { cn } from "@/lib/utils";
@@ -105,6 +107,7 @@ function placeDetail(run: RunSummary): string {
 }
 
 function RunDetail({ run, projectId, canEdit, height }: { run: RunSummary; projectId: string; canEdit: boolean; height: number }) {
+  const [confirming, setConfirming] = useState(false);
   const m = run.metrics;
   const modelStillThere = !!run.modelPath && (!isBrowserModelPath(run.modelPath) || !!getAsset(browserModelAssetId(run.modelPath), projectId));
   const loss = seriesOf(run.history, "loss", "valLoss");
@@ -132,6 +135,26 @@ function RunDetail({ run, projectId, canEdit, height }: { run: RunSummary; proje
             Open model{run.designChangedSince ? " (edited since)" : ""}
           </HubButton>
         )}
+        {run.portableRunPath &&
+          (confirming ? (
+            <>
+              <HubButton
+                size="xs"
+                variant="outline"
+                title="Remove this run, its model and its scores from the Studio. Its files stay in the project folder."
+                onClick={async () => {
+                  const removed = await removeFolderRun(projectId, run.id);
+                  if (removed) toast.success(`Removed “${run.modelName ?? run.name}”. Its files are still in the project folder, and it will not be added again.`);
+                  else toast.error("This run could not be removed.");
+                }}
+              >
+                Remove it
+              </HubButton>
+              <HubButton size="xs" variant="outline" onClick={() => setConfirming(false)}>Keep</HubButton>
+            </>
+          ) : (
+            <HubButton size="xs" variant="outline" onClick={() => setConfirming(true)} title="Remove this run from the Studio. Its files stay in the project folder, and it is not added again.">Remove</HubButton>
+          ))}
         {run.hasDesignSnapshot && (run.designChangedSince || !run.designName) && (
           <HubButton
             size="xs"
@@ -203,7 +226,8 @@ export function RunsPane({ height, canEdit }: RunsPaneProps) {
         const fresh = result.imported.filter((run) => !announced.has(`${projectId}/${run.runId}`));
         fresh.forEach((run) => announced.add(`${projectId}/${run.runId}`));
         const bare = fresh.filter((run) => !run.hasModel).length;
-        if (fresh.length > 0) toast.success(`Added ${plural(fresh.length, "run")} from the project folder${bare > 0 ? `; ${bare} without a model (select it to see why)` : ""}.`);
+        const scored = fresh.filter((run) => run.scoring?.ok).length;
+        if (fresh.length > 0) toast.success(`Added ${plural(fresh.length, "run")} from the project folder${bare > 0 ? `; ${bare} without a model (select it to see why)` : ""}${scored > 0 ? `; ${scored === 1 ? "its model is" : "their models are"} scored on the folder's data, see Compare` : ""}.`);
         else if (prompt && result.imported.length === 0) toast.message(result.waiting.length > 0 ? "No new finished runs. Some are still going or incomplete (see the project folder list)." : "No new runs in the project folder.");
       } catch (error) {
         if (prompt) toast.error(error instanceof Error ? error.message : "Could not look in the project folder.");
@@ -264,6 +288,21 @@ export function RunsPane({ height, canEdit }: RunsPaneProps) {
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {folder.message && (
             <p role="status" className="mx-2 mb-2 rounded-lg border border-hub-danger/30 bg-hub-danger/[0.06] px-3 py-2 text-[11.5px] leading-snug text-hub-danger">{folder.message}</p>
+          )}
+          {folder.dismissed > 0 && (
+            <p className="mx-2 mb-2 flex items-center gap-2 rounded-lg bg-foreground/[0.04] px-3 py-1.5 text-[11.5px] leading-snug text-muted-foreground">
+              <span className="min-w-0 flex-1">{plural(folder.dismissed, "run")} you removed {folder.dismissed === 1 ? "is" : "are"} still in the project folder.</span>
+              <button
+                type="button"
+                className="shrink-0 font-mono text-[10.5px] text-primary hover:underline"
+                onClick={() => {
+                  if (projectId) undismissRuns(projectId);
+                  void look(true);
+                }}
+              >
+                bring {folder.dismissed === 1 ? "it" : "them"} back
+              </button>
+            </p>
           )}
           {folder.waiting.length > 0 && (
             <section aria-label="Runs in the project folder that are not finished" className="mb-2 border-b border-border/60 pb-1.5">

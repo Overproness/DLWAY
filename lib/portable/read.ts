@@ -174,6 +174,8 @@ export interface ImportedRun {
   designSnapshot: { nodes: BuilderNodeData[]; connections: Connection[]; training: Partial<TrainingSettings> } | null;
   datasetVersionId: string;
   datasetVersionNumber: number | null;
+  /** The hash of the data the run read, which the dataset version in the folder must still have. */
+  dataContentHash: string;
   modelName: string;
   weightsPath: string | null;
   onnxPath: string | null;
@@ -304,6 +306,7 @@ export async function readFinishedRun(input: ReadRunInput): Promise<{ imported: 
     designSnapshot: snapshot,
     datasetVersionId: run.datasetVersionId,
     datasetVersionNumber: version?.number ?? null,
+    dataContentHash: run.dataContentHash,
     modelName,
     weightsPath: run.artifacts.weights?.path ?? null,
     onnxPath: run.artifacts.onnx?.path ?? null,

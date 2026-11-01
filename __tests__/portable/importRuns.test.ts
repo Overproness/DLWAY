@@ -48,7 +48,7 @@ describe("looking at a project folder for runs", () => {
     const result = await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
     expect(result).toMatchObject({ ok: true, known: 0 });
     if (!result.ok) return;
-    expect(result.imported).toEqual([{ runId: "run_done", name: "net-model", hasModel: true, note: null, status: "completed" }]);
+    expect(result.imported).toEqual([{ runId: "run_done", name: "net-model", hasModel: true, note: null, status: "completed", scoring: { ok: true, message: expect.stringMatching(/^Scored on /) } }]);
 
     const run = store.getAsset("trainingRun_portable_run_done", "proj")!;
     expect(run).toMatchObject({ type: "trainingRun", module: "modelBuilder", status: "ready", name: "net-model, training" });
@@ -70,6 +70,57 @@ describe("looking at a project folder for runs", () => {
     // And the Runs tab's reader sees it as a run with a model.
     const [summary] = history.listTrainingRuns("proj");
     expect(summary).toMatchObject({ id: "trainingRun_portable_run_done", modelPath: "browser:modelArtifact_portable_run_done", epochsCompleted: 3, designName: "Net", datasetName: "table", datasetVersionNumber: 1, hasDesignSnapshot: true });
+  });
+
+  it("scores the imported model on the folder's own rows and split, so Compare lists it, and the numbers are the model's own", async () => {
+    const w = await world();
+    const { store, imports } = await env(w.files);
+    await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    const evaluations = store.getProjectAssets("proj").filter((a) => a.type === "evaluationRun");
+    expect(evaluations.length, "train and validation at least").toBeGreaterThanOrEqual(2);
+
+    // The rows and the split as the folder holds them, read here independently of the code under test.
+    const { parquetReadObjects } = await import("hyparquet");
+    const bytes = w.files.get("dlway/datasets/table/v1/data.parquet")!;
+    const rows = (await parquetReadObjects({ file: { byteLength: bytes.byteLength, slice: (a: number, b?: number) => bytes.buffer.slice(bytes.byteOffset + a, bytes.byteOffset + (b ?? bytes.byteLength)) as ArrayBuffer } })) as Record<string, unknown>[];
+    const tf = await import("@tensorflow/tfjs");
+    const { deserializeModelArtifact } = await import("@/lib/ml/modelArtifact");
+    const model = await deserializeModelArtifact(w.artifact);
+    const classes = ["a", "b"];
+    const names: Record<string, string> = { train: "train", validation: "val", test: "test" };
+    for (const part of ["train", "val", "test"]) {
+      const mine = rows.filter((r) => names[String(r.__split)] === part);
+      const asset = evaluations.find((a) => a.metadata.partition === part);
+      if (mine.length === 0) {
+        expect(asset, `no ${part} rows, so no ${part} evaluation`).toBeUndefined();
+        continue;
+      }
+      expect(asset, `${part} evaluation`).toBeDefined();
+      const out = (model.predict(tf.tensor2d(mine.map((r) => [r.f0, r.f1, r.f2] as number[]))) as import("@tensorflow/tfjs").Tensor).arraySync() as number[][];
+      const correct = mine.filter((r, i) => classes[out[i].indexOf(Math.max(...out[i]))] === r.label).length;
+      expect(asset!.metadata).toMatchObject({ source: "modelBuilder", partition: part, taskType: "classification", targetColumn: "label", modelAssetId: "modelArtifact_portable_run_done", partitionBasis: "split column", rows: { scored: mine.length } });
+      expect((asset!.metadata.metrics as { accuracy: number }).accuracy).toBeCloseTo(correct / mine.length, 12);
+      expect(asset!.inputs).toContain("modelArtifact_portable_run_done");
+    }
+
+    // Compare builds its tables from exactly these records, and lists the imported model among the others, by name.
+    const { buildModelTables } = await import("@/lib/ml/modelResults");
+    const tables = buildModelTables(store.getAssetsByType("evaluationRun", "proj"), store.getAssetsByType("modelArtifact", "proj"));
+    expect([...new Set(tables.results.map((r) => r.model))]).toEqual(["net-model"]);
+    const validation = evaluations.find((a) => a.metadata.partition === "val")!;
+    expect(tables.results.find((r) => r.split === "validation" && r.class === "all" && r.metric === "Accuracy")?.value).toBe((validation.metadata.metrics as { accuracy: number }).accuracy);
+  });
+
+  it("leaves an import unscored, with the reason, when the data cannot be read: the run stays imported", async () => {
+    const w = await world();
+    const bytes = w.files.get("dlway/datasets/table/v1/data.parquet")!;
+    w.files.set("dlway/datasets/table/v1/data.parquet", bytes.map((b, i) => (i === 20 ? b ^ 1 : b)));
+    const { store, imports } = await env(w.files);
+    const result = await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.imported[0]).toMatchObject({ hasModel: true, scoring: { ok: false, message: expect.stringContaining("changed or damaged") } });
+    expect(store.getProjectAssets("proj").filter((a) => a.type === "evaluationRun")).toEqual([]);
+    expect(store.getAsset("modelArtifact_portable_run_done", "proj")).not.toBeNull();
   });
 
   it("does nothing the second time, and does not read the run again", async () => {
@@ -151,5 +202,65 @@ describe("looking at a project folder for runs", () => {
     const [a, b] = await Promise.all([imports.checkForNewRuns("proj", { prompt: false, now: NOW }), imports.checkForNewRuns("proj", { prompt: false, now: NOW })]);
     expect(a).toBe(b);
     expect(store.getProjectAssets("proj").filter((x) => x.type === "modelArtifact")).toHaveLength(1);
+  });
+});
+
+describe("removing a run that came from the folder", () => {
+  it("removes its record, its model and its scores, and looking again does not bring it back", async () => {
+    const w = await world();
+    const { store, imports, folders, models } = await env(w.files);
+    const { removeFolderRun } = await import("@/lib/portable/removeRun");
+    await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    expect(store.getProjectAssets("proj").filter((a) => a.type === "evaluationRun").length).toBeGreaterThan(0);
+
+    expect(await removeFolderRun("proj", "trainingRun_portable_run_done")).toBe(true);
+    expect(store.getAsset("trainingRun_portable_run_done", "proj")).toBeNull();
+    expect(store.getAsset("modelArtifact_portable_run_done", "proj")).toBeNull();
+    expect(store.getProjectAssets("proj").filter((a) => a.type === "evaluationRun")).toEqual([]);
+    expect(models.listBrowserModels("proj")).toEqual([]);
+
+    const again = await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    expect(again).toMatchObject({ ok: true, imported: [], known: 0, dismissed: 1 });
+    expect(folders.getRunFolders("proj").dismissed).toBe(1);
+    expect(store.getProjectAssets("proj").filter((a) => a.type === "trainingRun")).toEqual([]);
+  });
+
+  it("brings the runs back when asked: they are imported and scored again", async () => {
+    const w = await world();
+    const { store, imports } = await env(w.files);
+    const { removeFolderRun } = await import("@/lib/portable/removeRun");
+    const { undismissRuns, dismissedRunIds } = await import("@/lib/portable/dismissed");
+    await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    await removeFolderRun("proj", "trainingRun_portable_run_done");
+    expect([...dismissedRunIds("proj")]).toEqual(["run_done"]);
+    expect(undismissRuns("proj")).toBe(1);
+    expect(dismissedRunIds("proj").size).toBe(0);
+    const result = await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    expect(result).toMatchObject({ ok: true, dismissed: 0, imported: [{ runId: "run_done", hasModel: true, scoring: { ok: true } }] });
+    expect(store.getAsset("modelArtifact_portable_run_done", "proj")).not.toBeNull();
+  });
+
+  it("remembers a run removed any other way too (the Storage view's delete), including a record kept before runs had an id", async () => {
+    const w = await world();
+    const { store, imports } = await env(w.files);
+    const { dismissedRunIds } = await import("@/lib/portable/dismissed");
+    await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    expect(store.removeAsset("trainingRun_portable_run_done", "proj")).toBe(true);
+    expect([...dismissedRunIds("proj")]).toEqual(["run_done"]);
+
+    const old = store.upsertAsset({ type: "trainingRun", name: "old, training", status: "ready", module: "modelBuilder", inputs: [], metadata: { kind: "train", portableRunPath: "dlway/runs/run_older" } }, "proj")!;
+    store.removeAsset(old.id, "proj");
+    expect([...dismissedRunIds("proj")].sort()).toEqual(["run_done", "run_older"]);
+  });
+
+  it("leaves a run that was not read from a folder alone", async () => {
+    const { store } = await env();
+    const { removeFolderRun } = await import("@/lib/portable/removeRun");
+    const { dismissedRunIds } = await import("@/lib/portable/dismissed");
+    const mine = store.upsertAsset({ type: "trainingRun", name: "mine, training", status: "ready", module: "modelBuilder", inputs: [], metadata: { kind: "train" } }, "proj")!;
+    expect(await removeFolderRun("proj", mine.id)).toBe(false);
+    expect(store.getAsset(mine.id, "proj")).not.toBeNull();
+    store.removeAsset(mine.id, "proj");
+    expect(dismissedRunIds("proj").size).toBe(0);
   });
 });
