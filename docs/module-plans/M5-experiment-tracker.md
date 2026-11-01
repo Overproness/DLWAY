@@ -299,14 +299,14 @@ DuckDB registration; Experiments Dashboard page; Docs page "Comparing runs hones
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Storage: SQLite as the report says, or the existing records | **Existing records + an in-memory index + an on-request DuckDB view.** No third database. |
-| D2 | Where the tracker lives | **A new project-level Experiments view**; the Builder's Runs tab stays and links to it. |
-| D3 | Default number of seeds when repeating | **3**; the dialog suggests 5 for results that will be reported. |
-| D4 | Default tests | **Across seeds:** paired t when seeds and split match, else Welch, each with its rank-test check. **Rows:** paired bootstrap CI + McNemar (classification) or Wilcoxon (regression). 95 %, Holm when more than one comparison. |
-| D5 | Keep per-row held-out predictions for every evaluation | **Yes, capped at 200,000 rows** (stratified sample above). |
-| D6 | Verdict wording | **Difference and interval first, p-value second**; "better" only when both analyses agree (or the only possible one does, labelled). |
-| D7 | Which run kinds in v1 | **Builder (incl. pipeline training steps), Research, tuning trials, Fine-Tune kernel and head runs.** Whole pipeline runs stay in the pipeline's own Compare dialog. |
-| D8 | Export to MLflow/W&B formats | **v1.1:** an MLflow-style folder export is cheap once the index exists. |
+| D1 | Storage: SQLite as the report says, or the existing records | **Existing records + an in-memory index + an on-request DuckDB view.** No third database. **Decided 1 Nov 2026: as recommended.** |
+| D2 | Where the tracker lives | **A new project-level Experiments view**; the Builder's Runs tab stays and links to it. **Decided 1 Nov 2026: as recommended.** |
+| D3 | Default number of seeds when repeating | **3**; the dialog suggests 5 for results that will be reported. **Decided 1 Nov 2026: as recommended.** |
+| D4 | Default tests | **Across seeds:** paired t when seeds and split match, else Welch, each with its rank-test check. **Rows:** paired bootstrap CI + McNemar (classification) or Wilcoxon (regression). 95 %, Holm when more than one comparison. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Keep per-row held-out predictions for every evaluation | **Yes, capped at 200,000 rows** (stratified sample above). **Decided 1 Nov 2026: as recommended.** |
+| D6 | Verdict wording | **Difference and interval first, p-value second**; "better" only when both analyses agree (or the only possible one does, labelled). **Decided 1 Nov 2026: as recommended.** |
+| D7 | Which run kinds in v1 | **Builder (incl. pipeline training steps), Research, tuning trials, Fine-Tune kernel and head runs.** Whole pipeline runs stay in the pipeline's own Compare dialog. **Decided 1 Nov 2026: as recommended.** |
+| D8 | Export to MLflow/W&B formats | **v1.1:** an MLflow-style folder export is cheap once the index exists. **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
