@@ -356,11 +356,11 @@ The injection hook is what makes this testable without a GPU in the test environ
 |---|---|---|
 | D1 | Default recovery policy | **Fine-Tune:** recover by splitting and checkpointing; half precision is already on with CUDA. **Research:** `same-numbers` (no precision change) because results are reproduction claims. **M3:** `same-numbers`. **Decided 31 Oct 2026: as recommended.** |
 | D2 | Remember "what fitted" per (model, GPU, length) and offer it next time | **Yes.** It turns one OOM into zero next time, without M2's calibration. **Decided 31 Oct 2026: as recommended.** |
-| D3 | Process restart on a broken CUDA context | **Yes, at most 2 restarts per run.** |
-| D4 | Data-off-device as a recovery step for Research | **Yes.** It doesn't change numbers, only speed. |
+| D3 | Process restart on a broken CUDA context | **Yes, at most 2 restarts per run.** **Decided 1 Nov 2026: as recommended.** |
+| D4 | Data-off-device as a recovery step for Research | **Yes.** It doesn't change numbers, only speed. **Decided 1 Nov 2026: as recommended.** |
 | D5 | Raise the kernel's minimum to `transformers>=4.46` | **Yes.** One loss convention less to support. Kaggle's image is newer already. **Decided 31 Oct 2026: as recommended.** |
 | D6 | Browser spike (Phase 5) | **Do it only if time allows after Phase 4.** The report scopes M7 to native, and the Builder has no accumulation to keep the batch exact. **Decided 31 Oct 2026: as recommended.** |
-| D7 | Access to `DLWAY-IDE` | Needed for the Desktop half of Phase 3 (as for M3). |
+| D7 | Access to `DLWAY-IDE` | Needed for the Desktop half of Phase 3 (as for M3). **Decided 1 Nov 2026: access is needed; the team grants it (not yet available to this session).** |
 
 ---
 

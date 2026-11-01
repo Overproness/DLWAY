@@ -395,13 +395,13 @@ The oracle is the reason this module can be called correct. It turns "we believe
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Dense on a grid (rank > 1): warning or error? | **Warning**, escalated to an error only where that tensor reaches an Output head. Per-position Dense is legal and sometimes intended. |
+| D1 | Dense on a grid (rank > 1): warning or error? | **Warning**, escalated to an error only where that tensor reaches an Output head. Per-position Dense is legal and sometimes intended. **Decided 1 Nov 2026: as recommended.** |
 | D2 | A layer the browser cannot build (§3.1): error that blocks Train, or warning? | **Error.** Training a model that silently differs from the drawing is the worst outcome for a visual tool. The message offers Remove. **Decided 31 Oct 2026: as recommended.** |
 | D3 | LSTM/GRU Num Layers and Bidirectional: build them, or hide them? | **Build them.** `tf.layers.bidirectional` exists and stacking is a loop. Return sequences becomes a visible field. About 1 day extra in Phase 0. **Decided 31 Oct 2026: as recommended.** |
 | D4 | Fix the BatchNorm momentum convention now (changes how BatchNorm designs train)? | **Yes, in Phase 0.** It is a correctness bug in two generators. **Decided 31 Oct 2026: yes — the fix is part of Phase 0 (§5.8).** |
-| D5 | Shapes on connections: always, or on hover? | **On hover and on problem connections**, with a toggle for all. |
-| D6 | Ship a "Broken CNN, fix me" demo template? | **Yes, as a tutorial project, not on the template list**, so new users don't start from a broken model. |
-| D7 | Is tier-2 verification (TF.js build on Train) in v1? | **Yes.** It costs about 3 days and turns "we checked" into "TF.js agreed". |
+| D5 | Shapes on connections: always, or on hover? | **On hover and on problem connections**, with a toggle for all. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Ship a "Broken CNN, fix me" demo template? | **Yes, as a tutorial project, not on the template list**, so new users don't start from a broken model. **Decided 1 Nov 2026: as recommended.** |
+| D7 | Is tier-2 verification (TF.js build on Train) in v1? | **Yes.** It costs about 3 days and turns "we checked" into "TF.js agreed". **Decided 1 Nov 2026: as recommended.** |
 
 ---
 

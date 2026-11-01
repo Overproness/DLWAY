@@ -504,14 +504,14 @@ There is no CI workflow that runs tests today (`.github/workflows/vercel-deploy.
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Folder layout: visible `dlway/` (needs the scanning fix) or hidden inside `.dlway/` | **Visible `dlway/`.** Readable code is the anti-lock-in argument, and the scanning fix is needed anyway. **Decided 31 Oct 2026: as recommended.** |
-| D2 | Canonical weight layout | **PyTorch layout in safetensors.** The heavy training runs there, and Hugging Face uses it. |
+| D2 | Canonical weight layout | **PyTorch layout in safetensors.** The heavy training runs there, and Hugging Face uses it. **Decided 1 Nov 2026: as recommended.** |
 | D3 | Portable subset v1 | **As in §5.3**, fixed for the FYP. Embedding/Conv1D are v1.1 if time allows. LSTM/attention are v2. **Decided 31 Oct 2026: as recommended.** |
 | D4 | Desktop depth | **Run-only (R)** for the FYP. Keep "host the Web UI in Tauri" (W) as the stated direction. **Decided 31 Oct 2026: as recommended.** |
-| D5 | Should browser runs also be written to `dlway/runs/` when a folder is open? | **Yes.** One run history across both runtimes. |
-| D6 | Is a seed added to the Builder's training settings (today the split seed is hard-coded at 42 and shuffles use `Math.random`)? | **Yes:** a `seed` field in `TrainingSettings`, used for the split and recorded in every run. Browser shuffles stay non-deterministic, and the run says so. |
+| D5 | Should browser runs also be written to `dlway/runs/` when a folder is open? | **Yes.** One run history across both runtimes. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Is a seed added to the Builder's training settings (today the split seed is hard-coded at 42 and shuffles use `Math.random`)? | **Yes:** a `seed` field in `TrainingSettings`, used for the split and recorded in every run. Browser shuffles stay non-deterministic, and the run says so. **Decided 1 Nov 2026: as recommended.** |
 | D7 | The README sentence claiming a shared format | **Change it in Phase 0**, and restore the claim when Phase 5 is done. **Decided 31 Oct 2026: done now** — README line 39 changed in the same commit as the M4 plan. |
-| D8 | Add a CI job running `npm test` (and the Python-gated tests) | **Yes, separately from this plan.** Small, and it protects the format. |
-| D9 | Access to `DLWAY-IDE` for Phase 5 | Needed. This session could not open it. |
+| D8 | Add a CI job running `npm test` (and the Python-gated tests) | **Yes, separately from this plan.** Small, and it protects the format. **Decided 1 Nov 2026: as recommended.** |
+| D9 | Access to `DLWAY-IDE` for Phase 5 | Needed. This session could not open it. **Decided 1 Nov 2026: access is needed; the team grants it (not yet available to this session).** |
 
 ---
 
