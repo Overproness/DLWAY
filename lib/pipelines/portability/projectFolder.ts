@@ -157,6 +157,17 @@ export async function listFilesIn(root: FileSystemDirectoryHandle, segments: str
   return names.sort();
 }
 
+/** When a file in the folder was last written, in milliseconds since 1970, or null when it isn't there. */
+export async function modifiedAtIn(root: FileSystemDirectoryHandle, segments: string[], fileName: string): Promise<number | null> {
+  try {
+    const dir = await directoryAt(root, segments, false);
+    return (await (await dir.getFileHandle(fileName)).getFile()).lastModified;
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === "NotFoundError" || err.name === "TypeMismatchError")) return null;
+    throw err;
+  }
+}
+
 /** Removes a folder and what is in it. A folder that isn't there is already gone, which is fine. */
 export async function removeFolderIn(root: FileSystemDirectoryHandle, parentSegments: string[], name: string): Promise<void> {
   try {

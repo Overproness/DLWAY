@@ -104,3 +104,25 @@ export function pngGray(width: number, height: number, pixels: ArrayLike<number>
   }
   return out;
 }
+
+// ─── A project folder on disk, read the way the Web Studio reads the folder it was given ─────────
+
+import { existsSync, readdirSync, statSync } from "node:fs";
+import type { ProjectFiles } from "@/lib/portable/read";
+
+export function diskFiles(root: string): ProjectFiles {
+  return {
+    folders: async (dir) => {
+      const path = join(root, dir);
+      return existsSync(path) ? readdirSync(path, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort() : [];
+    },
+    bytes: async (path) => {
+      const full = join(root, path);
+      return existsSync(full) && statSync(full).isFile() ? new Uint8Array(readFileSync(full)) : null;
+    },
+    modifiedAt: async (path) => {
+      const full = join(root, path);
+      return existsSync(full) ? statSync(full).mtimeMs : null;
+    },
+  };
+}

@@ -10,6 +10,7 @@
 import { createModelDesign } from "./modelDesigns";
 import { getAsset, getProjectAssets, peekProject, type ProjectAsset } from "@/lib/project-store";
 import { browserModelPath } from "./browserModels";
+import { describeRunPlace } from "@/lib/portable/place";
 import type { ModelGraph, TrainingSettings } from "@/components/studio/builder/types";
 
 export interface RunEpochRecord {
@@ -48,6 +49,21 @@ export interface RunSummary {
   /** `browser:<assetId>` or `models/<name>.json`; where the model pickers find what it made. */
   modelPath: string | null;
   location: "browser" | "folder" | null;
+  /** Where it ran: the browser's TensorFlow.js, or the PyTorch runner, on this computer's GPU or another machine. A record made before this was kept reads as the browser. */
+  runtime: "browser-tfjs" | "native-pytorch";
+  /** The seed the run was started with. Null when the run did not record one (the browser does not seed). */
+  seed: number | null;
+  hardware: { device: string; name?: string; memoryGB?: number; cuda?: string } | null;
+  /** The run's place in words: "Browser", "RTX 3050 Laptop GPU · Desktop", "CPU · Python runner". */
+  ranOn: string;
+  /** The run's folder in the project (`dlway/runs/<id>`), when it has one: a native run always does; a browser run has one when the project was exported. */
+  portableRunPath: string | null;
+  /** How it ended. A run without a record of this completed. */
+  runStatus: "completed" | "stopped" | "failed";
+  /** Why a run that failed failed. */
+  failure: { code: string; message: string } | null;
+  /** Why a run read from the project folder has no model, when it has none. */
+  modelNote: string | null;
 }
 
 const num = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
@@ -74,6 +90,14 @@ function isBuilderTraining(asset: ProjectAsset): boolean {
   return asset.type === "trainingRun" && asset.module === "modelBuilder" && (asset.metadata.kind === "train" || asset.metadata.source === "pipeline");
 }
 
+function hardwareOf(raw: unknown): RunSummary["hardware"] {
+  if (!raw || typeof raw !== "object") return null;
+  const h = raw as Record<string, unknown>;
+  const device = str(h.device);
+  if (!device) return null;
+  return { device, ...(str(h.name) ? { name: str(h.name)! } : {}), ...(num(h.memoryGB) !== undefined ? { memoryGB: num(h.memoryGB) } : {}), ...(str(h.cuda) ? { cuda: str(h.cuda)! } : {}) };
+}
+
 function summarize(projectId: string, asset: ProjectAsset): RunSummary {
   const m = asset.metadata;
   const graphId = str(m.modelGraphId) ?? str(m.modelGraphAssetId);
@@ -86,6 +110,10 @@ function summarize(projectId: string, asset: ProjectAsset): RunSummary {
   const history = historyOf(m.history);
   const epochsCompleted = num(m.epochsCompleted) ?? history[history.length - 1]?.epoch ?? 0;
   const modelPath = str(m.modelPath) ?? (str(m.modelAssetId) ? browserModelPath(str(m.modelAssetId)!) : null);
+  const runtime = m.runtime === "native-pytorch" ? "native-pytorch" : "browser-tfjs";
+  const hardware = hardwareOf(m.hardware);
+  const runner = m.runner && typeof m.runner === "object" ? str((m.runner as Record<string, unknown>).app) : null;
+  const failure = m.runError && typeof m.runError === "object" ? { code: str((m.runError as Record<string, unknown>).code) ?? "ERROR", message: str((m.runError as Record<string, unknown>).message) ?? "" } : null;
   return {
     id: asset.id,
     name: asset.name,
@@ -106,6 +134,14 @@ function summarize(projectId: string, asset: ProjectAsset): RunSummary {
     durationMs: num(m.durationMs) ?? null,
     modelPath,
     location: m.location === "folder" ? "folder" : m.location === "browser" || modelPath?.startsWith("browser:") ? "browser" : null,
+    runtime,
+    seed: num(m.seed) ?? null,
+    hardware,
+    ranOn: describeRunPlace({ runtime, hardware, writerApp: runner }),
+    portableRunPath: str(m.portableRunPath),
+    runStatus: m.runStatus === "failed" || m.runStatus === "stopped" ? m.runStatus : "completed",
+    failure,
+    modelNote: str(m.modelNote),
   };
 }
 
