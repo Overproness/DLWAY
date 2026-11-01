@@ -7,6 +7,8 @@ export interface FileItem {
   type: "file" | "folder";
   children?: FileItem[];
   language?: string;
+  /** A short label shown after the name for a file the editor does not load ("binary · 54 MB"); see lib/studio/folderScan.ts. */
+  note?: string;
 }
 
 export type FileContentsMap = Record<string, string>;

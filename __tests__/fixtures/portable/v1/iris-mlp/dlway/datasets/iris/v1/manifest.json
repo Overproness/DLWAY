@@ -1,0 +1,61 @@
+{
+  "formatVersion": 1,
+  "datasetId": "ds_iris",
+  "versionId": "dsv_iris_1",
+  "versionNumber": 1,
+  "treeId": "tree-2cc09004abcd5bef80cf7ae02132896a",
+  "contentHash": "sha256:2cc09004abcd5bef80cf7ae02132896ad164a113b1cb822445baa8dbed5a50af",
+  "files": [
+    {
+      "path": "dlway/datasets/iris/v1/data.parquet",
+      "sha256": "sha256:0cae9754ed24c2f0c187cc6abe9db517d1efa357ede2b391b6c873876eb45b8a",
+      "bytes": 3027
+    }
+  ],
+  "rows": 150,
+  "schema": [
+    {
+      "name": "sepal_length",
+      "type": "double"
+    },
+    {
+      "name": "sepal_width",
+      "type": "double"
+    },
+    {
+      "name": "petal_length",
+      "type": "double"
+    },
+    {
+      "name": "petal_width",
+      "type": "double"
+    },
+    {
+      "name": "species",
+      "type": "string"
+    },
+    {
+      "name": "__split",
+      "type": "string"
+    }
+  ],
+  "roles": {
+    "features": [
+      "sepal_length",
+      "sepal_width",
+      "petal_length",
+      "petal_width"
+    ],
+    "target": "species",
+    "split": "__split"
+  },
+  "classes": [
+    "setosa",
+    "versicolor",
+    "virginica"
+  ],
+  "source": {
+    "kind": "file",
+    "ref": "public/samples/iris.csv"
+  }
+}

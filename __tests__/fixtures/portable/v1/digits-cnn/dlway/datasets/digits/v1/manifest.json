@@ -1,0 +1,368 @@
+{
+  "formatVersion": 1,
+  "datasetId": "ds_digits",
+  "versionId": "dsv_digits_1",
+  "versionNumber": 1,
+  "treeId": "tree-8fe1a95e66568af46da7672f56368024",
+  "contentHash": "sha256:8fe1a95e66568af46da7672f563680247159faadb1a4bc80da0060ca5d614eea",
+  "files": [
+    {
+      "path": "dlway/datasets/digits/v1/data.parquet",
+      "sha256": "sha256:8ee6f183f227a44253b5e8fdd4870699a4dcf837b430cb3ec1954d0d752cf094",
+      "bytes": 28893
+    }
+  ],
+  "rows": 300,
+  "schema": [
+    {
+      "name": "p00",
+      "type": "int8"
+    },
+    {
+      "name": "p01",
+      "type": "int8"
+    },
+    {
+      "name": "p02",
+      "type": "int8"
+    },
+    {
+      "name": "p03",
+      "type": "int8"
+    },
+    {
+      "name": "p04",
+      "type": "int8"
+    },
+    {
+      "name": "p05",
+      "type": "int8"
+    },
+    {
+      "name": "p06",
+      "type": "int8"
+    },
+    {
+      "name": "p07",
+      "type": "int8"
+    },
+    {
+      "name": "p08",
+      "type": "int8"
+    },
+    {
+      "name": "p09",
+      "type": "int8"
+    },
+    {
+      "name": "p10",
+      "type": "int8"
+    },
+    {
+      "name": "p11",
+      "type": "int8"
+    },
+    {
+      "name": "p12",
+      "type": "int8"
+    },
+    {
+      "name": "p13",
+      "type": "int8"
+    },
+    {
+      "name": "p14",
+      "type": "int8"
+    },
+    {
+      "name": "p15",
+      "type": "int8"
+    },
+    {
+      "name": "p16",
+      "type": "int8"
+    },
+    {
+      "name": "p17",
+      "type": "int8"
+    },
+    {
+      "name": "p18",
+      "type": "int8"
+    },
+    {
+      "name": "p19",
+      "type": "int8"
+    },
+    {
+      "name": "p20",
+      "type": "int8"
+    },
+    {
+      "name": "p21",
+      "type": "int8"
+    },
+    {
+      "name": "p22",
+      "type": "int8"
+    },
+    {
+      "name": "p23",
+      "type": "int8"
+    },
+    {
+      "name": "p24",
+      "type": "int8"
+    },
+    {
+      "name": "p25",
+      "type": "int8"
+    },
+    {
+      "name": "p26",
+      "type": "int8"
+    },
+    {
+      "name": "p27",
+      "type": "int8"
+    },
+    {
+      "name": "p28",
+      "type": "int8"
+    },
+    {
+      "name": "p29",
+      "type": "int8"
+    },
+    {
+      "name": "p30",
+      "type": "int8"
+    },
+    {
+      "name": "p31",
+      "type": "int8"
+    },
+    {
+      "name": "p32",
+      "type": "int8"
+    },
+    {
+      "name": "p33",
+      "type": "int8"
+    },
+    {
+      "name": "p34",
+      "type": "int8"
+    },
+    {
+      "name": "p35",
+      "type": "int8"
+    },
+    {
+      "name": "p36",
+      "type": "int8"
+    },
+    {
+      "name": "p37",
+      "type": "int8"
+    },
+    {
+      "name": "p38",
+      "type": "int8"
+    },
+    {
+      "name": "p39",
+      "type": "int8"
+    },
+    {
+      "name": "p40",
+      "type": "int8"
+    },
+    {
+      "name": "p41",
+      "type": "int8"
+    },
+    {
+      "name": "p42",
+      "type": "int8"
+    },
+    {
+      "name": "p43",
+      "type": "int8"
+    },
+    {
+      "name": "p44",
+      "type": "int8"
+    },
+    {
+      "name": "p45",
+      "type": "int8"
+    },
+    {
+      "name": "p46",
+      "type": "int8"
+    },
+    {
+      "name": "p47",
+      "type": "int8"
+    },
+    {
+      "name": "p48",
+      "type": "int8"
+    },
+    {
+      "name": "p49",
+      "type": "int8"
+    },
+    {
+      "name": "p50",
+      "type": "int8"
+    },
+    {
+      "name": "p51",
+      "type": "int8"
+    },
+    {
+      "name": "p52",
+      "type": "int8"
+    },
+    {
+      "name": "p53",
+      "type": "int8"
+    },
+    {
+      "name": "p54",
+      "type": "int8"
+    },
+    {
+      "name": "p55",
+      "type": "int8"
+    },
+    {
+      "name": "p56",
+      "type": "int8"
+    },
+    {
+      "name": "p57",
+      "type": "int8"
+    },
+    {
+      "name": "p58",
+      "type": "int8"
+    },
+    {
+      "name": "p59",
+      "type": "int8"
+    },
+    {
+      "name": "p60",
+      "type": "int8"
+    },
+    {
+      "name": "p61",
+      "type": "int8"
+    },
+    {
+      "name": "p62",
+      "type": "int8"
+    },
+    {
+      "name": "p63",
+      "type": "int8"
+    },
+    {
+      "name": "digit",
+      "type": "int64"
+    },
+    {
+      "name": "__split",
+      "type": "string"
+    }
+  ],
+  "roles": {
+    "features": [
+      "p00",
+      "p01",
+      "p02",
+      "p03",
+      "p04",
+      "p05",
+      "p06",
+      "p07",
+      "p08",
+      "p09",
+      "p10",
+      "p11",
+      "p12",
+      "p13",
+      "p14",
+      "p15",
+      "p16",
+      "p17",
+      "p18",
+      "p19",
+      "p20",
+      "p21",
+      "p22",
+      "p23",
+      "p24",
+      "p25",
+      "p26",
+      "p27",
+      "p28",
+      "p29",
+      "p30",
+      "p31",
+      "p32",
+      "p33",
+      "p34",
+      "p35",
+      "p36",
+      "p37",
+      "p38",
+      "p39",
+      "p40",
+      "p41",
+      "p42",
+      "p43",
+      "p44",
+      "p45",
+      "p46",
+      "p47",
+      "p48",
+      "p49",
+      "p50",
+      "p51",
+      "p52",
+      "p53",
+      "p54",
+      "p55",
+      "p56",
+      "p57",
+      "p58",
+      "p59",
+      "p60",
+      "p61",
+      "p62",
+      "p63"
+    ],
+    "target": "digit",
+    "split": "__split"
+  },
+  "classes": [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9"
+  ],
+  "source": {
+    "kind": "derived",
+    "ref": "sklearn.datasets.load_digits, first 300 rows"
+  }
+}

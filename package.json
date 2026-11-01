@@ -19,7 +19,9 @@
     "build:search-catalog": "node scripts/build-search-catalog.mjs",
     "check:search-catalog": "node scripts/build-search-catalog.mjs --check",
     "build:deploy-runtime": "node scripts/build-deploy-runtime.mjs",
-    "check:deploy-runtime": "node scripts/build-deploy-runtime.mjs --check"
+    "check:deploy-runtime": "node scripts/build-deploy-runtime.mjs --check",
+    "build:portable-schema": "node scripts/build-portable-schema.mjs",
+    "check:portable-schema": "node scripts/build-portable-schema.mjs --check"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",

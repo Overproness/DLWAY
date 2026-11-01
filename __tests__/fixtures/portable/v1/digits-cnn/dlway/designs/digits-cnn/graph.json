@@ -1,0 +1,149 @@
+{
+  "nodes": [
+    {
+      "id": "node_1_1761955200000",
+      "type": "input",
+      "x": 400,
+      "y": 40,
+      "config": {
+        "shape": "8,8,1"
+      }
+    },
+    {
+      "id": "node_2_1761955200000",
+      "type": "conv2d",
+      "x": 400,
+      "y": 160,
+      "config": {
+        "out_channels": 4,
+        "kernel_size": 3,
+        "stride": 1,
+        "padding": "same",
+        "activation": "relu",
+        "kernelInitializer": "glorotUniform",
+        "biasInitializer": "zeros"
+      }
+    },
+    {
+      "id": "node_3_1761955200000",
+      "type": "max_pool2d",
+      "x": 400,
+      "y": 280,
+      "config": {
+        "kernel_size": 2,
+        "stride": 2
+      }
+    },
+    {
+      "id": "node_4_1761955200000",
+      "type": "flatten",
+      "x": 400,
+      "y": 400,
+      "config": {}
+    },
+    {
+      "id": "node_5_1761955200000",
+      "type": "dense",
+      "x": 400,
+      "y": 520,
+      "config": {
+        "units": 10,
+        "activation": "softmax",
+        "use_bias": "true",
+        "kernelInitializer": "glorotUniform",
+        "biasInitializer": "zeros"
+      }
+    },
+    {
+      "id": "node_6_1761955200000",
+      "type": "output",
+      "x": 400,
+      "y": 640,
+      "config": {
+        "name": "digit",
+        "targetColumn": "digit",
+        "taskType": "classification",
+        "lossFn": "categorical_crossentropy",
+        "lossWeight": 1
+      }
+    },
+    {
+      "id": "node_7_1761955200000",
+      "type": "cross_entropy",
+      "x": 640,
+      "y": 160,
+      "config": {
+        "label_smoothing": 0
+      }
+    },
+    {
+      "id": "node_8_1761955200000",
+      "type": "adam",
+      "x": 640,
+      "y": 280,
+      "config": {
+        "lr": 0.001,
+        "betas": "0.9,0.999",
+        "epsilon": 1e-07,
+        "weight_decay": 0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "id": "conn_node_1_1761955200000_node_2_1761955200000",
+      "fromNode": "node_1_1761955200000",
+      "fromPort": 0,
+      "toNode": "node_2_1761955200000",
+      "toPort": 0
+    },
+    {
+      "id": "conn_node_2_1761955200000_node_3_1761955200000",
+      "fromNode": "node_2_1761955200000",
+      "fromPort": 0,
+      "toNode": "node_3_1761955200000",
+      "toPort": 0
+    },
+    {
+      "id": "conn_node_3_1761955200000_node_4_1761955200000",
+      "fromNode": "node_3_1761955200000",
+      "fromPort": 0,
+      "toNode": "node_4_1761955200000",
+      "toPort": 0
+    },
+    {
+      "id": "conn_node_4_1761955200000_node_5_1761955200000",
+      "fromNode": "node_4_1761955200000",
+      "fromPort": 0,
+      "toNode": "node_5_1761955200000",
+      "toPort": 0
+    },
+    {
+      "id": "conn_node_5_1761955200000_node_6_1761955200000",
+      "fromNode": "node_5_1761955200000",
+      "fromPort": 0,
+      "toNode": "node_6_1761955200000",
+      "toPort": 0
+    }
+  ],
+  "viewport": {
+    "pan": {
+      "x": 0,
+      "y": 0
+    },
+    "zoom": 0.8,
+    "gridSnap": true
+  },
+  "training": {
+    "modelName": "digits-cnn",
+    "checkpointFrequency": 1,
+    "resume": false,
+    "epochs": 20,
+    "batchSize": 16,
+    "shuffle": true,
+    "earlyStoppingEnabled": false,
+    "earlyStoppingPatience": 3,
+    "startFrom": null,
+    "seed": 1234
+  }
+}

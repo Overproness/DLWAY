@@ -54,6 +54,8 @@ yarn-error.log*
 # These two folders are routes, named after the files they answer with (see app/llms.txt/route.ts).
 !/app/llms.txt/
 !/app/llms-full.txt/
+# The portable-format fixtures list a requirements.txt in their dlway.json; it must be committed with them.
+!/__tests__/fixtures/portable/**/requirements.txt
 
 # vercel
 .vercel

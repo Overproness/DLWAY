@@ -604,3 +604,35 @@ lib/research/hash.ts, generation/shapeInference.ts  re-pointed at lib/portable (
 lib/ml/runHistory.ts, lib/ml/modelSaving.ts runtime/seed/hardware/portableRunPath
 README.md                                   D7
 ```
+
+---
+
+## 14. Implementation status
+
+### Phase 0, groundwork: built (1 November 2026)
+
+| Plan item | What was built | Where |
+|---|---|---|
+| 1. Folder scanning stops reading binaries | `readFileForEditor` decides from the name, the size (2 MB) and the first 8 KB whether a file is text. A file left out is listed in the tree with a label ("binary · 54 MB"), is never in the text map (so Save cannot touch it), and opens read-only with a notice. The map is passed through `showProject`, so it cannot leak into the next project opened. | `lib/studio/folderScan.ts`; `components/studio/CodeEditor.tsx`; `explorer/FilesPanel.tsx`, `explorer/files.ts` |
+| 2. Shared hashing | `canonicalJson`, `sha256`, `fingerprint`, `newId` and `PYTHON_CANONICAL` moved; the Research files re-export them, so Research is unchanged | `lib/portable/hash.ts` |
+| 3. Specification and schemas | `docs/project-format.md`; zod schemas for `dlway.json`, `ir.json`, `config.json`, `run.json`, the dataset manifest, `environment.json` and event lines; seven JSON Schemas generated into `public/schemas/portable/v1/`; `npm run build:portable-schema` / `check:portable-schema` | `lib/portable/schema.ts`; `scripts/build-portable-schema.mjs` |
+| 4. Golden fixtures | `iris-mlp` and `digits-cnn`: real Parquet, hashes recomputed by tests. **A pending run, not a completed one** (see below). | `scripts/make-portable-fixtures.py`; `__tests__/fixtures/portable/v1/` |
+| 5. README claim | Done earlier (D7) | `README.md` |
+
+**Verified:** 68 tests in `__tests__/portable/` (with Python enabled: the TypeScript/Python hash parity on three values including keys outside the BMP, `jsonschema` accepting all ten fixture documents against the published schemas, and the fixtures' `model.py` compiling); the Research suite (233 tests, unchanged); the editor, builder, component and explorer suites (677 tests); `tsc` and ESLint show nothing new (the only `tsc` errors are the 24 caused by the `xlsx` package being unreachable in the sandbox); the bundle-discipline check passes. The published JSON Schemas were also mutation-checked: twelve corruptions of a fixture, each accepted or rejected as it should be.
+
+**Not verified:**
+- *In a browser.* The plan's check for item 1 (a 200 MB Parquet file does not slow opening or grow page memory) has not been run; the helper is unit-tested and the wiring type-checked and linted only.
+- *The whole test suite.* An unfiltered `vitest run` did not complete in this sandbox (a worker ran out of memory), so no whole-suite figure exists. The `xlsx` package is hosted on `cdn.sheetjs.com`, which the sandbox blocks, so the Excel tests could not be run at all.
+- *The hand-written `model.py` files were compiled, not run.* No PyTorch was installed; Phase 2's generator, and Phase 3's parity tests, are what will run them.
+
+**Changes to the plan:**
+- The fixtures carry **no completed run**. A completed run needs real weights and metrics from the runner or the browser, and writing them by hand would be inventing numbers. Phases 2 to 4 add a real one.
+- `requirements.lock.txt` is not in the fixtures: it is written from a set a runner was tested with, and none has been.
+- The additions listed under "Differences from the plan" in `docs/project-format.md` (`formatVersion` on run/config/manifest, `nodeId` on ops, `error` on a failed run).
+- `.gitignore` gained an exception for the fixtures' `requirements.txt` (the repository ignores `*.txt`).
+
+### Next: Phase 1, the portable IR and the canvas badge
+
+It depends on [M1](M1-live-shape-inference.md)'s shape engine for sizes, and on Research's `inferShapes` being re-pointed at a shared op table (`lib/portable/ir/core.ts`). The op parameters in `lib/portable/schema.ts` are the starting point for that table.
+
