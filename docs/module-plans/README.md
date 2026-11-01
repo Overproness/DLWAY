@@ -19,7 +19,7 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | 11 | M10 Training X-ray | 0% (metrics channel, node-named layers and canvas badges to build on) | [M10-training-xray.md](M10-training-xray.md) |
 | 12 | M12 Offline canvas copilot | ~35% (mature agents and policy; no offline model route; can't edit the open canvas) | [M12-offline-canvas-copilot.md](M12-offline-canvas-copilot.md) |
 | 13 | M13 Automatic error analysis | ~30% (calibration, lift, threshold and fairness functions written and tested, used by no screen; no per-row predictions) | [M13-error-analysis.md](M13-error-analysis.md) |
-| 14 | M14 Low-resource / low-bandwidth mode | ~25% | — |
+| 14 | M14 Low-resource / low-bandwidth mode | ~25% (offline Python cache exists; no resumable downloads; Kaggle capped at 150 MB; no checkpoints without a folder) | [M14-low-resource-mode.md](M14-low-resource-mode.md) |
 | 15 | M22 Basic explainability | ~65% | — |
 
 The "built today" figures are rough judgments from reading the code, not measurements.

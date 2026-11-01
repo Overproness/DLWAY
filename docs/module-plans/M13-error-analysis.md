@@ -216,14 +216,14 @@ Docs page "Finding where a model fails"; tutorial; README line restored with a l
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Per-row predictions | **Shared with M5 §4.7**; built here if M5 hasn't landed. |
-| D2 | When it runs | **Light analysis automatically after every evaluation; clusters automatically under 20,000 rows**, on request above. |
-| D3 | Slice finding v1 | **One- and two-feature slices; support ≥ max(30, 1 %); Holm-adjusted p < 0.05; ranked by lift × √support**; parents-beaten dedupe. |
-| D4 | Clusters | **k-means on penultimate embeddings, k = 2…10 by silhouette**, seeded; UMAP only for display. Classical: standardised features. |
-| D5 | Multi-class calibration | **Top-label reliability**, per-class on request. |
-| D6 | Sensitive and group columns | **Only when policy allows; neutral wording; fairness report opt-in.** |
-| D7 | Disagreements between two models in v1 | **Yes.** It is cheap once both have per-row predictions. |
-| D8 | README "prediction-error views" | **Corrected in Phase 0, restored with a link when Phase 1 ships.** |
+| D1 | Per-row predictions | **Shared with M5 §4.7**; built here if M5 hasn't landed. **Decided 1 Nov 2026: as recommended.** |
+| D2 | When it runs | **Light analysis automatically after every evaluation; clusters automatically under 20,000 rows**, on request above. **Decided 1 Nov 2026: as recommended.** |
+| D3 | Slice finding v1 | **One- and two-feature slices; support ≥ max(30, 1 %); Holm-adjusted p < 0.05; ranked by lift × √support**; parents-beaten dedupe. **Decided 1 Nov 2026: as recommended.** |
+| D4 | Clusters | **k-means on penultimate embeddings, k = 2…10 by silhouette**, seeded; UMAP only for display. Classical: standardised features. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Multi-class calibration | **Top-label reliability**, per-class on request. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Sensitive and group columns | **Only when policy allows; neutral wording; fairness report opt-in.** **Decided 1 Nov 2026: as recommended.** |
+| D7 | Disagreements between two models in v1 | **Yes.** It is cheap once both have per-row predictions. **Decided 1 Nov 2026: as recommended.** |
+| D8 | README "prediction-error views" | **Corrected in Phase 0, restored with a link when Phase 1 ships.** **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
