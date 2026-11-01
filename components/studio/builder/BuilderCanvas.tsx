@@ -21,7 +21,7 @@ import { readSavedModel } from "@/lib/ml/readSavedModel";
 import { builderRunContext, modelNameForVersion } from "@/lib/ml/runContext";
 import { enqueueTraining } from "@/lib/studio/trainingQueue";
 import { getActiveProject } from "@/lib/project-store";
-import { requestOpenView } from "@/lib/studioNavigation";
+import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest, requestOpenView, type OpenViewRequest } from "@/lib/studioNavigation";
 import { cn } from "@/lib/utils";
 import { applyFileChanges, requestSavedModels } from "@/lib/workspace-store";
 import { useCanvasToolShortcuts } from "../canvas/canvasTool";
@@ -45,7 +45,9 @@ import { Suggestions, type CursorSource } from "./Suggestions";
 import { JsonDialog, PreTrainDialog, TrainingDialog, type JsonMode, type MemoryCheckInfo } from "./dialogs";
 import { fixesToFit, memoryWithFixes, suggestMemoryFixes, type MemoryFix } from "./memoryEstimate";
 import type { RemoteRuntimeStatus, RuntimeTarget, SharedDataset } from "./types";
+import { ExportPortableDialog } from "@/components/studio/portable/ExportPortableDialog";
 import { PortabilityBadge } from "./PortabilityBadge";
+import { useActiveDesign } from "./useActiveDesign";
 import { Floating, MOD_KEY, ToolButton, ToolDivider, readStored, writeStored } from "./ui";
 import { isHubType } from "./hubGraph";
 import { useBuilderGraph, type Generated, type HeadSummary, type HubSummary } from "./useBuilderGraph";
@@ -128,6 +130,21 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const b = useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLocked: training.active, canvas });
   const root = useRef<HTMLDivElement>(null);
   useCanvasToolShortcuts(canvas);
+
+  // "Export portable project" from the command palette: this view opens the dialog, since it holds the model as drawn and the dataset it is bound to.
+  const { graphId } = useActiveDesign();
+  const [exportOpen, setExportOpen] = useState(() => peekOpenViewRequest("model")?.tab === "portable-export");
+  useEffect(() => {
+    if (peekOpenViewRequest("model")?.tab === "portable-export") consumeOpenViewRequest("model");
+    const onRequest = (event: Event) => {
+      const request = (event as CustomEvent<OpenViewRequest>).detail;
+      if (request?.view !== "model" || request.tab !== "portable-export") return;
+      consumeOpenViewRequest("model");
+      setExportOpen(true);
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onRequest);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onRequest);
+  }, []);
 
   const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, true, isBoolean));
   const [showMinimap, setShowMinimap] = useState(() => readStored(MINIMAP_KEY, false, isBoolean));
@@ -909,6 +926,20 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         onTrain={() => void train(true)}
         onApplyAndTrain={applyAndTrain}
       />
+      {exportOpen && (
+        <ExportPortableDialog
+          open
+          onOpenChange={setExportOpen}
+          design={
+            graphId && !pinned && nodes.length > 0
+              ? { id: graphId, name: b.training.modelName.trim() || "Untitled model graph", graph: { nodes, connections }, training: b.training }
+              : null
+          }
+          designNote={pinned ? "This model is a Research architecture, written as code in Research. Export it from there." : !graphId ? "The model is saved as you draw it. Add a layer, then export." : "The canvas has no layers yet."}
+          dataset={dataset && dataset.records.length > 0 && !cursorSource ? dataset : null}
+          datasetNote={cursorSource ? "This dataset is read in pages from a database, so its rows are not all here. Bring it in as a table first (Data Hub)." : "Choose a dataset in the Model Builder: the exported project carries the data the model trains on."}
+        />
+      )}
     </div>
   );
 }

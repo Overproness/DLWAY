@@ -6,14 +6,16 @@ The design and the reasons for it are in [module-plans/M3-dual-runtime-handoff.m
 
 ## Status
 
-This document describes **version 1 of the format**. What exists today (Phase 0 of the plan):
+This document describes **version 1 of the format**. What exists today (Phases 0 to 2 of the plan):
 
 | Part | State |
 |---|---|
 | The schemas, the JSON Schemas, the canonical-JSON hash shared with Research | **Built and tested** |
 | Two golden fixtures: [`iris-mlp`](../__tests__/fixtures/portable/v1/iris-mlp), [`digits-cnn`](../__tests__/fixtures/portable/v1/digits-cnn) | **Built.** Real Parquet; every hash recomputed by a test. Each holds a design, a dataset version and one *pending* run. There is **no completed run**: its weights and metrics must come from the runner or the browser, and are added when those exist. |
 | Opening a folder no longer reads binary or large files into the editor | **Built, partly verified.** The decision logic ([`lib/studio/folderScan.ts`](../lib/studio/folderScan.ts)) is unit-tested; its wiring into the Code editor is type-checked but **has not been run in a browser**, so the plan's check (a 200 MB Parquet file does not slow opening or grow page memory) is still to do. |
-| Writing a project from the Web Studio, the IR compiler, the PyTorch generator, the runner, weights conversion, reading runs back, "Open in Desktop" | **Specified here, not built yet** (plan phases 1–5). Sections about them say "specified". |
+| The IR compiler and the canvas's portability badge ([`lib/portable/ir/`](../lib/portable/ir)) | **Built and tested** (Phase 1), including against TensorFlow.js. |
+| The PyTorch generator ([`lib/portable/lower/pytorch.ts`](../lib/portable/lower/pytorch.ts)), the Python runner ([`lib/portable/runner/python/`](../lib/portable/runner/python)), the dataset export and Parquet writer ([`lib/portable/data/`](../lib/portable/data)), writing the whole project to a folder or a zip ([`export.ts`](../lib/portable/export.ts), [`write.ts`](../lib/portable/write.ts), [`zip.ts`](../lib/portable/zip.ts)), the "Export portable project" command | **Built and tested** (Phase 2). The runner has been run on CPU only; no GPU run has been made. |
+| Weights conversion between TF.js and safetensors, reading runs back into the Web, "Open in Desktop" | **Specified here, not built yet** (plan phases 3–5). Sections about them say "specified". |
 
 ## Layout
 
@@ -168,7 +170,13 @@ Compiling to a whole IR also needs a dataset: one Output head names the target; 
 | `classes` | as in the IR |
 | `source` | where the data can be fetched again: `kaggle`, `huggingface`, `url`, `file`, `database` or `derived`, with `ref`, `revision`, `fetchedAt` |
 
-A runner verifies each file's `sha256` before it trains and refuses with `DATA_HASH_MISMATCH` if one differs. **Specified, not built:** a version over 2 GB is copied into a folder but left out of a zip; over 4 GB it is `storage: "external"` (the runner then reports `DATA_NOT_PRESENT` with the `source`). Image datasets keep their files under `images/` with a `labels.parquet` of `path`, `label` and the split.
+A runner verifies each file's `sha256` before it trains and refuses with `DATA_HASH_MISMATCH` if one differs. A version over 2 GB, or with more files than a zip can hold (60,000), is left out of a **zip** (the folder export copies it): the zip's `dlway.json` then lists the version as `storage: "external"` without its files, and the runner reports `DATA_NOT_PRESENT` (with the manifest's `source`) instead of failing on files it does not know about. Over 4 GB a zip cannot hold the project at all.
+
+**What the exporter writes** (`lib/portable/data/exportVersion.ts`). A table is **`data.parquet`**: the feature columns the IR names, in that order, as `double` (`Number(cell) || 0`, which is what the browser's generated code does to a cell), the target column, and `__split`. A classification's target is written as the **strings** the browser compares (`String(cell)`, so `1.0` is `"1.0"` exactly when the browser says so, and no runtime parses a class name); a regression's as `double`. An image dataset is **`images/<n>.<ext>`** (the bytes the Data Hub holds, untouched) and **`labels.parquet`** with `path` (relative to the version folder), the target and `__split`. `roles.features` is `["path"]` for images. The Parquet files are written by a small dependency-free writer (`lib/portable/data/parquet.ts`: PLAIN, uncompressed, no nulls, a fixed row-group size) because their bytes are hashed: the same table always makes the same bytes. `pyarrow` and `hyparquet` read them.
+
+**`__split`** holds `train`, `validation`, `test`, or `excluded` (a row the browser would not use). It is the browser's own rule, computed once here and never re-derived: a `split` column of the dataset says which rows train (`train`), validate (`val`, written as `validation`) and test (`test`); other values are `excluded`; with no validation rows, 20% of the training rows are held out at random, drawn from every class (the label column), by a generator seeded with 42. An **image dataset holds nothing out by itself** (the browser's image loop has no validation), so with no `split` column every row trains. The algorithm is `lib/portable/data/split.ts`, held equal by a test to `HOLD_OUT_HELPER`, the text the generated training code carries.
+
+**Images.** The runner fits an image to the model's input exactly as the browser does: the first `channels` colour channels of the decoded RGBA image (so one channel is the red channel), `tf.image.resizeBilinear` with TensorFlow.js's defaults (no align-corners, no half-pixel centres, which is neither Pillow's nor torch's resize), then divided by 255. A test holds the Python function to TensorFlow.js on six shapes. Image datasets keep their files under `images/` with a `labels.parquet` of `path`, `label` and the split.
 
 ## Runs
 
@@ -178,16 +186,29 @@ A runner verifies each file's `sha256` before it trains and refuses with `DATA_H
 
 **`events.jsonl`** is appended while a run goes, one JSON object per line, each with `kind` and `t` (a Unix time in milliseconds). Known kinds: `started`, `epoch` (`epoch`, `totalEpochs`, `loss`, optional `valLoss`, `accuracy`, `valAccuracy`), `checkpoint`, `warning`, `completed`, `failed`. **A reader skips a kind it does not know.**
 
-**Specified, not built: the runner contract.**
+**The runner contract** (built: `lib/portable/runner/python/`, bundled by `npm run build:portable-runner` into `lib/portable/runner/files.generated.ts` and written to each design's `pytorch/runner/`).
 
 ```
-python dlway/designs/<slug>/pytorch/runner/train.py    --run dlway/runs/<id> [--device cuda|cpu|mps] [--resume]
-python …/runner/evaluate.py --run … --split validation|test
-python …/runner/predict.py  --run … --input <file.parquet> --output <file.parquet>
+python dlway/designs/<slug>/pytorch/runner/train.py    --run dlway/runs/<id> [--device auto|cuda|cpu|mps] [--resume]
+python …/runner/evaluate.py --run … --split validation|test [--device …]
+python …/runner/predict.py  --run … --input <file.parquet> --output <file.parquet> [--device …]
 python …/runner/self_check.py --design dlway/designs/<slug>
 ```
 
-Exit codes: `0` completed, `2` configuration or data error, `3` out of memory (reserved for automatic recovery), `1` anything else.
+Run from the project folder (the one that holds `dlway.json`); the runner finds everything else through it.
+
+- **Before it trains** it checks, and fails with a stable `code` and exit 2: `IR_HASH_MISMATCH` (ir.json is not the one the run was configured for), `DATA_HASH_MISMATCH` (a file, or the content hash, differs from the manifest), `DATA_NOT_PRESENT`, `DATA_INVALID` (a class the IR does not list, no training rows), `DEVICE_UNAVAILABLE`, `RUN_EXISTS` (a finished run is never overwritten), `FORMAT_TOO_NEW`.
+- **While it trains** it writes `events.jsonl` (`started` with the device and hardware, an `epoch` and a `checkpoint` per epoch, `warning`s, `completed` or `failed`) and `checkpoint.pt` after each epoch (tensors and numbers only, so it loads with `weights_only=True`).
+- **When it ends** it writes `history.json`, `weights.safetensors` (PyTorch layout, named by the IR's `parameters`, with PyTorch's integer `num_batches_tracked` for each batch-norm), `model.onnx` when the `onnx` package is installed (opset 17; its failure is a `warning`, never a failure of the run), and **`run.json` last**, atomically. A run that fails still leaves a `run.json` (`status: "failed"`, with `error`) and a `failed` event.
+- **Stop and resume.** SIGINT (or SIGTERM) stops it at the next batch: an epoch cut short is discarded, the weights are those after the last whole epoch, and `run.json` says `status: "stopped"`. `--resume` continues from `checkpoint.pt` (weights, optimizer state, and both random generators), and a run stopped and resumed ends with the **same weights, bit for bit,** as one that was never stopped (on CPU). A `completed` run cannot be resumed.
+- **What it trains is what the browser trains:** the loss reads probabilities and clips them to `[1e-7, 1 - 1e-7]` as TensorFlow.js does; Adam's epsilon is the IR's; AdamW's weight decay is decoupled; accuracy of a binary head is `p > 0.5`; early stopping stops when the monitored value has not improved for `patience` epochs and does not restore the best weights. Test rows, if any, are evaluated once at the end (`testLoss`, `testAccuracy` in `metrics`).
+- **Seeds.** One seed seeds Python, NumPy and PyTorch, and the shuffle has a generator of its own. Deterministic algorithms are requested; an operation that has none warns. The same seed does not give the same weights on the browser and on PyTorch: the two have different random generators. It gives the same weights on the same machine.
+
+Exit codes: `0` completed or stopped, `2` configuration or data error, `3` out of memory (reserved for automatic recovery), `1` anything else (a loss that went non-finite is `NON_FINITE_LOSS`, exit 1).
+
+**`self_check.py`** loads `model.py`, requires its `state_dict()` to have exactly the IR's `parameters` (names and shapes; PyTorch's `num_batches_tracked` is allowed), requires the `ir.json:` hash in `model.py`'s header to be the hash of the `ir.json` beside it, and runs one forward pass of zeros. Exit 0 when the two agree, 2 (`MODEL_MISMATCH`) with each disagreement when they do not.
+
+**`model.py`** takes a batch in the IR's layout (`[N, H, W, C]` for an image, `[N, F]` for a vector) and moves a feature map to channel-first itself, so a caller never has to know PyTorch's layout; a feature-map output is returned in the layout the data is stored in. Explicit padding is reproduced exactly (an uneven one with `F.pad`). A layer is a submodule named by its op id, so a layer whose id `torch.nn.Module` already uses (`forward`, `train`, …) is refused with its name.
 
 ## Environment
 
@@ -228,10 +249,13 @@ The plan ([M3 §5](module-plans/M3-dual-runtime-handoff.md)) is the intent; wher
 - An op carries an optional `nodeId`, the canvas node it came from, for diagnostics and for mapping findings back to the canvas.
 - `run.json` has an optional `error` (`code`, `message`), required when `status` is `failed`.
 - `events.jsonl` lines are validated only as `{ kind, t }`, plus a stricter schema for `epoch`; later modules add kinds.
+- A `stopped` run has a `run.json` and its weights (the plan said a stopped run is "checkpointed"); `--resume` accepts a `stopped` or `failed` run and refuses a `completed` one.
+- A dataset's `__split` may also be `excluded`; a classification's target column is stored as strings; an image dataset's `roles.features` is `["path"]`.
+- Initial weights: every layer starts from Glorot-uniform weights and zero biases (the browser's defaults), whatever initializer the canvas names; see "From the canvas".
 
 ## Fixtures
 
-`__tests__/fixtures/portable/v1/` is written by [`scripts/make-portable-fixtures.py`](../scripts/make-portable-fixtures.py) (needs `pyarrow`, `numpy`, `scikit-learn`) and checked by `__tests__/portable/`. The tests recompute every hash from the committed bytes in TypeScript, read the Parquet back with `hyparquet`, validate with zod, and (with `DLWAY_PYTHON` set to a Python that has `jsonschema`) validate the documents against the published JSON Schemas with Python's validator. The hand-written `model.py` files are compiled (not run: no PyTorch was available when they were written); the generator that replaces them in Phase 2 must produce them byte for byte.
+`__tests__/fixtures/portable/v1/` is written by [`scripts/make-portable-fixtures.py`](../scripts/make-portable-fixtures.py) (needs `pyarrow`, `numpy`, `scikit-learn`) and checked by `__tests__/portable/`. The tests recompute every hash from the committed bytes in TypeScript, read the Parquet back with `hyparquet`, validate with zod, and (with `DLWAY_PYTHON` set to a Python that has `jsonschema`) validate the documents against the published JSON Schemas with Python's validator. Each fixture's `model.py` is the generator's output for its `ir.json`, byte for byte (`__tests__/portable/fixtureModels.test.ts`). `make-portable-fixtures.py` keeps the committed one when it rebuilds the folder; to refresh it after a generator change, regenerate it from `ir.json` and update its hash in `dlway.json`.
 
 ## Checklist for the reference laptop (run in Phase 5)
 

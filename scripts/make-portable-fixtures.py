@@ -9,7 +9,8 @@ Two projects, each a complete v1 folder as the Web Studio writes one before a ru
     iris-mlp     a two-layer MLP on Iris (the repository's own public/samples/iris.csv): tabular features, three classes
     digits-cnn   a small CNN on 300 rows of scikit-learn's 8x8 digits: 64 columns reshaped to [8, 8, 1], ten classes, a Flatten and a Dense after it
 
-Each holds a design (graph.json, ir.json, a hand-written model.py), a dataset version as real Parquet with a manifest, an environment, and ONE PENDING
+Each holds a design (graph.json, ir.json, and a model.py that is the output of lib/portable/lower/pytorch.ts: this script keeps the one that is committed, and
+__tests__/portable/fixtureModels.test.ts requires it to equal what the generator writes from ir.json), a dataset version as real Parquet with a manifest, an environment, and ONE PENDING
 RUN (config.json only: the state "Open in Desktop" leaves for the runner). There is no completed run. A completed run's weights and metrics must come
 from the portable runner or the browser, and until those exist writing them here would be inventing numbers; the phases that build them add the run.
 
@@ -62,7 +63,11 @@ class Project:
     def __init__(self, slug: str):
         self.root = OUT / slug
         self.files: dict[str, str] = {}
+        # The generated model.py of an earlier run survives the rebuild (the TypeScript generator, not this script, writes it).
+        self.kept: dict[str, bytes] = {}
         if self.root.exists():
+            for kept in self.root.rglob("model.py"):
+                self.kept[kept.relative_to(self.root).as_posix()] = kept.read_bytes()
             shutil.rmtree(self.root)
         self.root.mkdir(parents=True)
 
@@ -149,7 +154,8 @@ def finish(project: Project, *, project_id: str, name: str, design: dict, datase
     project.write_json(f"{base}/graph.json", graph)
     ir_bytes = project.write_json(f"{base}/ir.json", ir)
     assert json.loads(ir_bytes) == ir
-    project.write(f"{base}/pytorch/model.py", model_py)
+    model_path = f"{base}/pytorch/model.py"
+    project.write(model_path, project.kept.get(model_path, model_py))
     project.write(f"{base}/pytorch/requirements.txt", REQUIREMENTS)
     project.write_json("dlway/env/environment.json", ENVIRONMENT)
     ir_hash = sha_json(ir)

@@ -43,7 +43,7 @@
     "dlway/datasets/digits/v1/manifest.json": "sha256:9d9da326d708b05c11e1abb17b1f6cce28bc6af6b4ed13b7d7df9433728ee3d7",
     "dlway/designs/digits-cnn/graph.json": "sha256:3ce05b438dd4d7c3dc8f2d9cf771150e05b734580888ccf16d90b2fbd3630cb9",
     "dlway/designs/digits-cnn/ir.json": "sha256:9cefbbdf8bbeb99a69e7f7f5803b7199dc746dee9d16bedaa2d58b45aeb64627",
-    "dlway/designs/digits-cnn/pytorch/model.py": "sha256:8c737812c937310cbaf0e1a2a28b607938930c22dbcf6ad41863a7ba2243e669",
+    "dlway/designs/digits-cnn/pytorch/model.py": "sha256:0484b3ac072d699439aa0c80f10213ee62485653717886084c6f59158c808d98",
     "dlway/designs/digits-cnn/pytorch/requirements.txt": "sha256:9bb1771d9c6af48140b217b99afdb4112e3d9c260b1ef95feb8f9cf495b33efa",
     "dlway/env/environment.json": "sha256:d367ccce55a976891e47837f6eb9ea0d26a8a998a12007e2b4f7a31e5cfde6b0",
     "dlway/runs/run_pending_1/config.json": "sha256:5ae4a7dc6cea493e428fcaff9330e1c52e27702396e852abf6a62f7fd4d57df1"
