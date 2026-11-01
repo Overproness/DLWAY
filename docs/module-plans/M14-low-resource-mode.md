@@ -237,14 +237,14 @@ Run the §5 field checklist on the reference laptop with throttled and dropping 
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Checkpoints in browser storage for projects without a folder | **Yes, explicit and on by default for folder-less projects**, shown in the Train dialog with size; one slot per run. |
-| D2 | Kaggle 150 MB cap | **Remove it**; replace with a size and storage confirmation; direct ranged download if the spike allows, proxied ranges otherwise. |
-| D3 | Data saver activation | **Automatic on Save-Data / 2G; a manual switch for everyone else** (desktop browsers rarely report metered connections). |
-| D4 | Battery pause | **On by default at 20 % when unplugged** (Chromium); adjustable; hidden where unsupported. |
-| D5 | Pack format | **Zip + `pack.json` with SHA-256 per file**, following the `.dlway` bundle conventions; every hash verified on import. |
-| D6 | Data-cost estimate | **Optional price per GB, off by default.** |
-| D7 | Off-peak start time for downloads | **Yes** (while the tab is open; stated). |
-| D8 | Offline Studio itself | **Not re-planned: trust plan W4.** Runtime packs wait for it. |
+| D1 | Checkpoints in browser storage for projects without a folder | **Yes, explicit and on by default for folder-less projects**, shown in the Train dialog with size; one slot per run. **Decided 1 Nov 2026: as recommended.** |
+| D2 | Kaggle 150 MB cap | **Remove it**; replace with a size and storage confirmation; direct ranged download if the spike allows, proxied ranges otherwise. **Decided 1 Nov 2026: as recommended.** |
+| D3 | Data saver activation | **Automatic on Save-Data / 2G; a manual switch for everyone else** (desktop browsers rarely report metered connections). **Decided 1 Nov 2026: as recommended.** |
+| D4 | Battery pause | **On by default at 20 % when unplugged** (Chromium); adjustable; hidden where unsupported. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Pack format | **Zip + `pack.json` with SHA-256 per file**, following the `.dlway` bundle conventions; every hash verified on import. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Data-cost estimate | **Optional price per GB, off by default.** **Decided 1 Nov 2026: as recommended.** |
+| D7 | Off-peak start time for downloads | **Yes** (while the tab is open; stated). **Decided 1 Nov 2026: as recommended.** |
+| D8 | Offline Studio itself | **Not re-planned: trust plan W4.** Runtime packs wait for it. **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
