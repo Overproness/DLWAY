@@ -245,14 +245,14 @@ A Docs page "Reading the X-ray" (what each rule means and why the suggestions he
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Probe pass vs custom training loop | **Probe** (§3). |
-| D2 | X-ray on by default? | **Yes, "light"** (one probe per epoch); "detailed" opt-in. |
-| D3 | Rules in v1 | **X1–X7** as in §4.2 (the report's 4–5 plus unscaled inputs and not learning, which are cheap and common). |
-| D4 | Stop the run on NaN loss | **Yes, automatically**, naming the last good checkpoint. Nothing useful can follow a NaN. |
-| D5 | "Apply and compare" default | **One run of the variant** with the original's seed and data, then M5's comparison; "Repeat both with 3 seeds" offered. |
-| D6 | Canvas colouring | **Gradient norm, log scale, single hue**, with values on hover. |
-| D7 | PyTorch frames | **After M3's runner / M6's script exist** (Phase 5). |
-| D8 | TensorBoard export | **v1.1.** |
+| D1 | Probe pass vs custom training loop | **Probe** (§3). **Decided 1 Nov 2026: as recommended.** |
+| D2 | X-ray on by default? | **Yes, "light"** (one probe per epoch); "detailed" opt-in. **Decided 1 Nov 2026: as recommended.** |
+| D3 | Rules in v1 | **X1–X7** as in §4.2 (the report's 4–5 plus unscaled inputs and not learning, which are cheap and common). **Decided 1 Nov 2026: as recommended.** |
+| D4 | Stop the run on NaN loss | **Yes, automatically**, naming the last good checkpoint. Nothing useful can follow a NaN. **Decided 1 Nov 2026: as recommended.** |
+| D5 | "Apply and compare" default | **One run of the variant** with the original's seed and data, then M5's comparison; "Repeat both with 3 seeds" offered. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Canvas colouring | **Gradient norm, log scale, single hue**, with values on hover. **Decided 1 Nov 2026: as recommended.** |
+| D7 | PyTorch frames | **After M3's runner / M6's script exist** (Phase 5). **Decided 1 Nov 2026: as recommended.** |
+| D8 | TensorBoard export | **v1.1.** **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
