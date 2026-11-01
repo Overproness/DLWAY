@@ -14,7 +14,7 @@ The list is the report's P0 and P1 modules plus M22, in the report's own order (
 | 6 | M8 Leakage & data-health scanner | ~30% (leakage prevented by grouped/time splits; never detected) | [M8-leakage-and-data-health.md](M8-leakage-and-data-health.md) |
 | 7 | M9 Paper → Baseline scaffold | ~65% (Research module built; no paper-vs-ours table, no image data path) | [M9-paper-to-baseline.md](M9-paper-to-baseline.md) |
 | 8 | M11 Static web-app export | ~85% (built; never tried on real accounts or phones; classical/native models excluded) | [M11-static-web-app-export.md](M11-static-web-app-export.md) |
-| 9 | M5 Local tracker + multi-seed statistics | ~45% | — |
+| 9 | M5 Local tracker + multi-seed statistics | ~45% (run lists in six places; full stats library never applied to runs) | [M5-experiment-tracker.md](M5-experiment-tracker.md) |
 | 10 | M6 .py/.ipynb + ONNX export | ~50% | — |
 | 11 | M10 Training X-ray | 0% | — |
 | 12 | M12 Offline canvas copilot | ~35% | — |
