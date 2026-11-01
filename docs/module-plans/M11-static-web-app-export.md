@@ -247,13 +247,13 @@ Deployment routes for an imported native run (TF.js conversion or ONNX), signatu
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | QR and Share panel only for published URLs | **Yes.** DLWAY hosts nothing (decided 10 October); a preview can't be reached from another device. |
-| D2 | "Speed on this device" in published pages | **Off by default; the author turns it on per deployment.** It never sends anything. |
-| D3 | ONNX Runtime WebGPU | **Spike first; offer only where measured ≥ 1.5× faster than both WASM and TF.js WebGL**, capability-gated loading, WASM fallback. |
-| D4 | Classical models in the page | **A small `classical` engine using the Studio's own scoring code**, not ONNX Runtime (13 MB) in the browser; ONNX for Python apps. |
-| D5 | Accounts for the campaign | **Team-owned Hugging Face and GitHub test accounts**, never personal ones. |
-| D6 | Devices for the campaign | **One mid-range Android phone (Chrome) and one iPhone (Safari)**, plus Firefox and Safari desktop. |
-| D7 | Precision suggestion and int8 ONNX | **Suggest, never auto-select; no int8 (QDQ) ONNX in v1.** TF.js 8-bit weights already give the size win, and the ONNX file stays full precision. |
+| D1 | QR and Share panel only for published URLs | **Yes.** DLWAY hosts nothing (decided 10 October); a preview can't be reached from another device. **Decided 1 Nov 2026: as recommended.** |
+| D2 | "Speed on this device" in published pages | **Off by default; the author turns it on per deployment.** It never sends anything. **Decided 1 Nov 2026: as recommended.** |
+| D3 | ONNX Runtime WebGPU | **Spike first; offer only where measured ≥ 1.5× faster than both WASM and TF.js WebGL**, capability-gated loading, WASM fallback. **Decided 1 Nov 2026: as recommended.** |
+| D4 | Classical models in the page | **A small `classical` engine using the Studio's own scoring code**, not ONNX Runtime (13 MB) in the browser; ONNX for Python apps. **Decided 1 Nov 2026: as recommended.** |
+| D5 | Accounts for the campaign | **Team-owned Hugging Face and GitHub test accounts**, never personal ones. **Decided 1 Nov 2026: as recommended.** |
+| D6 | Devices for the campaign | **One mid-range Android phone (Chrome) and one iPhone (Safari)**, plus Firefox and Safari desktop. **Decided 1 Nov 2026: as recommended.** |
+| D7 | Precision suggestion and int8 ONNX | **Suggest, never auto-select; no int8 (QDQ) ONNX in v1.** TF.js 8-bit weights already give the size win, and the ONNX file stays full precision. **Decided 1 Nov 2026: as recommended.** |
 
 ---
 
