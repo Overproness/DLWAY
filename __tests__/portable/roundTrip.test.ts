@@ -18,6 +18,7 @@ import { resolveSignature } from "@/lib/deploy/signature/resolve";
 import { deserializeModelArtifact, serializeModelArtifact } from "@/lib/ml/modelArtifact";
 import { writeParquet } from "@/lib/portable/data/parquet";
 import { buildPortableProject } from "@/lib/portable/export";
+import { readTabularVersion } from "@/lib/portable/data/readVersion";
 import { readFinishedRun, scanRuns } from "@/lib/portable/read";
 import { projectSchema } from "@/lib/portable/schema";
 import { runtimeFromDisk } from "../deploy/helpers";
@@ -146,6 +147,17 @@ describe.skipIf(!pythonCanRun())("a design trained by the Python runner comes ba
     const [loss, accuracy] = (loaded.evaluate(heldX, heldY, { batchSize: 16 }) as tf.Tensor[]).map((t) => t.dataSync()[0]);
     expect(Math.abs(loss - theirs.loss), `loss: Web ${loss}, runner ${theirs.loss}`).toBeLessThan(1e-4 + 1e-4 * theirs.loss);
     expect(Math.abs(accuracy - theirs.accuracy), `accuracy: Web ${accuracy}, runner ${theirs.accuracy}`).toBeLessThan(1e-9);
+
+    // ── scoring an import reads the rows and the split from the folder: its validation rows are the ones the runner evaluated ──
+    const version = built.project.datasets[0].versions[0];
+    const table = await readTabularVersion(diskFiles(dir), version, imported.ir!, imported.dataContentHash);
+    if (!table.ok) throw new Error(table.note);
+    expect(table.headers).toEqual(["f0", "f1", "f2", "f3", "f4", "f5", "label", "split"]);
+    const fromFolder = table.records.filter((r) => r.split === "val");
+    expect(fromFolder.map((r) => r.label)).toEqual(held.map((r) => r.label));
+    const out = (loaded.predict(tf.tensor2d(fromFolder.map((r) => Array.from({ length: 6 }, (_, i) => r[`f${i}`] as number)))) as tf.Tensor).arraySync() as number[][];
+    const right = fromFolder.filter((r, i) => CLASSES[out[i].indexOf(Math.max(...out[i]))] === r.label).length / fromFolder.length;
+    expect(Math.abs(right - theirs.accuracy)).toBeLessThan(1e-9);
   }, 400000);
 
   it("an image model: the imported CNN scores the held-out pictures as the runner does", async () => {
@@ -168,6 +180,17 @@ describe.skipIf(!pythonCanRun())("a design trained by the Python runner comes ba
     const [loss, accuracy] = (loaded.evaluate(heldX, heldY, { batchSize: 16 }) as tf.Tensor[]).map((t) => t.dataSync()[0]);
     expect(Math.abs(loss - theirs.loss), `loss: Web ${loss}, runner ${theirs.loss}`).toBeLessThan(1e-4 + 1e-4 * theirs.loss);
     expect(Math.abs(accuracy - theirs.accuracy)).toBeLessThan(1e-9);
+
+    // ── a prediction is traced to its picture: predict.py carries the Data Hub's sample id into its output, and says what the imported model says ──
+    const version = built.project.datasets[0].versions[0];
+    const predicted = await runPython([join(dir, "dlway/designs/native/pytorch/runner/predict.py"), "--run", "dlway/runs/run_native", "--input", join(dir, version.path, "labels.parquet"), "--output", join(dir, "pictures-out.parquet"), "--device", "cpu"], dir);
+    expect(predicted.code, predicted.stderr).toBe(0);
+    const answers = await readParquet(join(dir, "pictures-out.parquet"));
+    expect(answers.map((r) => r.sample_id)).toEqual(Array.from({ length: ROWS }, (_, i) => `s${i}`));
+    expect(Object.keys(answers[0])[0]).toBe("sample_id");
+    const all = tf.tensor(Float32Array.from(pixels.flatMap((row) => row.map((v) => v / 255))), [ROWS, 8, 8, 1]);
+    const asked = (loaded.predict(all) as tf.Tensor).arraySync() as number[][];
+    answers.forEach((row, i) => expect(row.prediction, `${row.sample_id}`).toBe(CLASSES[asked[i].indexOf(Math.max(...asked[i]))]));
   }, 400000);
 
   it("reads a run the runner was stopped in the middle of as incomplete, with its checkpoint, and imports nothing from it", async () => {

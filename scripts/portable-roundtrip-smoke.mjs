@@ -102,16 +102,30 @@ await smoke.run(async () => {
   await page.getByText('No new runs in the project folder.').first().waitFor({ timeout: 30000 });
   expectThat((await row.count()) === 1, 'Looking again added the run a second time.');
 
-  // Compare lists what has been scored (the Evaluate step's records), so an imported run is not there until it is scored. Explain offers every model of the
-  // project, the imported one included.
+  // Compare lists what has been scored: the import scored its model on the folder's own data and split, so it is there with the models trained here.
   await dockTab(/Compare/).click();
-  await page.waitForTimeout(1000);
+  await smoke.visibleText('native-model').waitFor({ timeout: 60000 });
+  await page.waitForTimeout(2500); // the charts animate in
   await shot('compare');
+  // Explain offers every model of the project, the imported one included.
   await dockTab(/Explain/).click();
   await page.waitForTimeout(1500);
   await shot('explain');
   expectThat((await page.locator('select option', { hasText: 'native-model' }).count()) > 0, 'Explain does not offer the imported model.');
   await dockTab(/Runs/).click();
+
+  // Removing the run removes it, and looking again does not bring it back; the tab says so and offers to.
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove it', exact: true }).click();
+  await page.getByText('No runs kept yet').first().waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: /Check for new runs/ }).click();
+  await page.getByText(/1 run you removed is still in the project folder/).first().waitFor({ timeout: 30000 });
+  expectThat((await row.count()) === 0, 'Looking again brought the removed run back.');
+  await shot('removed');
+  await page.getByRole('button', { name: /bring it back/ }).click();
+  await row.first().waitFor({ timeout: 60000 });
+  expectThat((await row.count()) === 1, `Expected the run to come back once, found ${await row.count()}.`);
+  await shot('brought-back');
 
   // The model it made is the model Deployment offers.
   await page.getByRole('button', { name: 'Deploy', exact: true }).click();

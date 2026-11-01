@@ -11,11 +11,13 @@ export interface RunFoldersState {
   checking: boolean;
   /** Runs that are not finished: prepared, running somewhere, incomplete, or broken. */
   waiting: WaitingRun[];
+  /** Finished runs in the folder that were removed from the project, and so were not imported again. */
+  dismissed: number;
   /** Why the last look found nothing to read, when it did not. */
   message: string | null;
 }
 
-const EMPTY: RunFoldersState = { checkedAt: null, checking: false, waiting: [], message: null };
+const EMPTY: RunFoldersState = { checkedAt: null, checking: false, waiting: [], dismissed: 0, message: null };
 const states = new Map<string, RunFoldersState>();
 const listeners = new Set<() => void>();
 

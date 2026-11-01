@@ -15,7 +15,9 @@ import { accessProjectFolder, listFolders, modifiedAtIn, readBytesFrom } from "@
 import { getAsset, getProjectAssets, upsertAsset } from "@/lib/project-store";
 import type { ImportedRun, ModelOutcome, ProjectFiles, WaitingRun } from "./read";
 import { readFinishedRun, scanRuns } from "./read";
+import { dismissedRunIds, portableRunIdOf } from "./dismissed";
 import { setRunFolders } from "./runFolders";
+import { scoreImportedRun } from "./scoreImport";
 import { PortableWriteError, readProjectIndex } from "./write";
 
 /** The project's folder as `ProjectFiles` reads it. */
@@ -46,10 +48,8 @@ export function knownRunIds(projectId: string): Set<string> {
   const known = new Set<string>();
   for (const asset of getProjectAssets(projectId)) {
     if (asset.type !== "trainingRun") continue;
-    const id = asset.metadata.portableRunId;
-    const path = asset.metadata.portableRunPath;
-    if (typeof id === "string") known.add(id);
-    else if (typeof path === "string") known.add(path.split("/").filter(Boolean).pop() ?? path);
+    const id = portableRunIdOf(asset.metadata);
+    if (id) known.add(id);
   }
   return known;
 }
@@ -62,10 +62,12 @@ export interface ImportedSummary {
   /** Why it has none (or what is worth knowing), when it has none. */
   note: string | null;
   status: ImportedRun["status"];
+  /** Whether the imported model was scored on the folder's own data, so Compare lists it, and what was said. Null when there is no model to score. */
+  scoring: { ok: boolean; message: string } | null;
 }
 
 export type CheckResult =
-  | { ok: true; imported: ImportedSummary[]; waiting: WaitingRun[]; known: number }
+  | { ok: true; imported: ImportedSummary[]; waiting: WaitingRun[]; known: number; /** Finished runs in the folder that were removed from the project and so were left alone. */ dismissed: number }
   | { ok: false; reason: string; /** Nothing to report: the project has no portable folder. */ quiet: boolean };
 
 // ── Recording a run ─────────────────────────────────────────────────────────
@@ -125,7 +127,7 @@ export async function recordImportedRun(projectId: string, imported: ImportedRun
     projectId,
   );
 
-  if (!model.ok) return { runId: imported.runId, name: imported.modelName, hasModel: false, note: model.note, status: imported.status };
+  if (!model.ok) return { runId: imported.runId, name: imported.modelName, hasModel: false, note: model.note, status: imported.status, scoring: null };
 
   const artifact = model.artifact;
   const registered = await registerBrowserModel(projectId, artifact, {
@@ -147,11 +149,11 @@ export async function recordImportedRun(projectId: string, imported: ImportedRun
   });
   if (!registered) {
     upsertAsset({ ...(getAsset(id, projectId) as NonNullable<ReturnType<typeof getAsset>>), metadata: { importState: "record", modelNote: "the model could not be stored in this browser" } }, projectId);
-    return { runId: imported.runId, name: imported.modelName, hasModel: false, note: "the model could not be stored in this browser", status: imported.status };
+    return { runId: imported.runId, name: imported.modelName, hasModel: false, note: "the model could not be stored in this browser", status: imported.status, scoring: null };
   }
   const path = browserModelPath(registered.asset.id);
   upsertAsset({ ...(getAsset(id, projectId) as NonNullable<ReturnType<typeof getAsset>>), metadata: { modelPath: path, modelAssetId: registered.asset.id, location: "browser" } }, projectId);
-  return { runId: imported.runId, name: imported.modelName, hasModel: true, note: null, status: imported.status };
+  return { runId: imported.runId, name: imported.modelName, hasModel: true, note: null, status: imported.status, scoring: null };
 }
 
 async function modelTools() {
@@ -191,19 +193,31 @@ async function look(projectId: string, options: { prompt: boolean; now?: number 
     const files = folderFiles(access.root);
     const folders = await scanRuns(files, options.now ?? Date.now());
     const known = knownRunIds(projectId);
+    const removed = dismissedRunIds(projectId);
     const imported: ImportedSummary[] = [];
     let skipped = 0;
+    let dismissed = 0;
     for (const folder of folders) {
       if (folder.state !== "finished") continue;
       if (known.has(folder.id)) {
         skipped++;
         continue;
       }
+      if (removed.has(folder.id)) {
+        dismissed++;
+        continue;
+      }
       const read = await readFinishedRun({ files, index, run: folder.run, runPath: folder.path, tools: modelTools });
-      imported.push(await recordImportedRun(projectId, read.imported, read.model));
+      const summary = await recordImportedRun(projectId, read.imported, read.model);
+      // Scored on the folder's own data and split, so Compare lists it. An extra: whatever happens, the run is imported.
+      if (summary.hasModel && read.model.ok) {
+        const trainingRun = getAsset(runAssetId(read.imported.runId), projectId);
+        summary.scoring = await scoreImportedRun({ projectId, files, index, imported: read.imported, artifact: read.model.artifact, modelAssetId: modelAssetId(read.imported.runId), inputs: trainingRun?.inputs ?? [] });
+      }
+      imported.push(summary);
     }
     const waiting = folders.filter((folder): folder is WaitingRun => folder.state !== "finished");
-    return finish(projectId, { ok: true, imported, waiting, known: skipped });
+    return finish(projectId, { ok: true, imported, waiting, known: skipped, dismissed });
   } catch (error) {
     return finish(projectId, { ok: false, reason: error instanceof Error ? error.message : String(error), quiet: false });
   }
@@ -211,6 +225,6 @@ async function look(projectId: string, options: { prompt: boolean; now?: number 
 
 function finish(projectId: string, result: CheckResult): CheckResult {
   // A project with no folder or no portable project in it has nothing to say; a dlway.json that cannot be read does.
-  setRunFolders(projectId, { checking: false, checkedAt: Date.now(), waiting: result.ok ? result.waiting : [], message: result.ok || result.quiet ? null : result.reason });
+  setRunFolders(projectId, { checking: false, checkedAt: Date.now(), waiting: result.ok ? result.waiting : [], dismissed: result.ok ? result.dismissed : 0, message: result.ok || result.quiet ? null : result.reason });
   return result;
 }

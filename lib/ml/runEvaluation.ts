@@ -208,6 +208,9 @@ export interface NeuralRunInput {
   inputs?: string[];
   signal?: AbortSignal;
   workerFactory?: () => TfjsWorkerLike;
+  /** Predicts on this thread instead of in a worker, for a caller that already holds the model (a run read back from the project folder). The rows are
+   *  the feature rows in order; the result is the model's output row for each. */
+  predict?: (features: number[][], headIndex: number) => Promise<number[][]>;
   onProgress?: (message: string) => void;
 }
 
@@ -246,14 +249,10 @@ export async function recordNeuralRunEvaluations(input: NeuralRunInput): Promise
     input.onProgress?.(`Scoring the ${partition} rows…`);
     let outputs: number[][];
     try {
-      outputs = await predictRows({
-        artifact,
-        headIndex: head.index,
-        signal: input.signal,
-        workerFactory: input.workerFactory,
-        label: "Scoring a trained model",
-        features: kept.map((k) => featureNames.map((h) => Number(k.row[h]) || 0)),
-      });
+      const features = kept.map((k) => featureNames.map((h) => Number(k.row[h]) || 0));
+      outputs = input.predict
+        ? await input.predict(features, head.index)
+        : await predictRows({ artifact, headIndex: head.index, signal: input.signal, workerFactory: input.workerFactory, label: "Scoring a trained model", features });
     } catch (err) {
       return none(`Scoring the ${partition} rows failed: ${err instanceof Error ? err.message : String(err)}`);
     }
