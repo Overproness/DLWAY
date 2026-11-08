@@ -238,6 +238,7 @@ describe("datasetToDataSource", () => {
     projectStore.setActiveProjectId("proj-1");
     await useDatasetStore.getState().load("proj-1");
 
+    await storage.storeBlob("blob-huge", new File(["x,y\n1,2\n"], "huge.csv"));
     await storage.storeBlob(
       "rowindex-1",
       new File([JSON.stringify({ offsets: [0, 10, 20], totalRows: 2 })], "x", { type: "application/json" }),
@@ -271,6 +272,8 @@ describe("datasetToDataSource", () => {
       expect(source!.rowIndex).toEqual({ offsets: [0, 10, 20], totalRows: 1, headerRows: 1, delimiter: "," });
       expect(source!.totalRows).toBe(1);
     }
+    await storage.deleteBlob("blob-huge");
+    expect(await datasetToDataSource(updated, version)).toBeNull();
   });
 
   it("carries modelMeta, kaggleRef, and diskPath through to the reconstructed DataSource", async () => {

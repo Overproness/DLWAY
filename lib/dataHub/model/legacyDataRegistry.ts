@@ -67,11 +67,12 @@ function startSync(project: StudioProject): Promise<DataRegistry> {
 
 async function readRegistry(project: StudioProject): Promise<DataRegistry> {
   await useDatasetStore.getState().load(project.id);
-  const { datasets, datasetOrder, versions } = useDatasetStore.getState();
+  const { datasets, datasetOrder, versions, projectId: loadedFor } = useDatasetStore.getState();
+  if (loadedFor !== project.id) return { sources: [], activeId: null };
 
   // Matches the old dataSourceFromAsset/dataRegistryFromProject's own archived-status filter —
   // Dataset.id === ProjectAsset.id by construction (see migrate.ts), so this is the same check.
-  const visibleIds = datasetOrder.filter((id) => project.assets[id]?.status !== "archived");
+  const visibleIds = datasetOrder.filter((id) => datasets[id] && !datasets[id].deletedAt && !datasets[id].archive && project.assets[id]?.status !== "archived");
 
   // Lazily created, and only once per call: most projects today have zero real (non-legacy)
   // blobs, so most calls to legacyDataRegistryFromProject should never pay DuckDB's boot cost.

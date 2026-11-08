@@ -24,6 +24,7 @@ vi.mock("@/lib/db-helpers", () => ({
   enableTwoFactor: vi.fn(),
   disableTwoFactor: vi.fn(),
 }));
+vi.mock("@/lib/refresh-rotation", () => ({ rotateRefresh: vi.fn(async (_token: string, claims: { sub: string; email: string; name: string }) => (await import("@/app/api/auth/_lib")).signTokens(claims)) }));
 vi.mock("@/lib/logger", () => ({ logger: { info() {}, warn() {}, error() {}, debug() {} } }));
 
 beforeAll(() => {
@@ -108,7 +109,7 @@ describe("POST /api/auth/refresh", () => {
     expect(next).toBeTruthy();
     expect(next).not.toBe("cleared");
     expect(next).not.toBe(old);
-    expect(db.deleteRefreshToken).toHaveBeenCalledOnce();
+    expect(db.deleteRefreshToken).not.toHaveBeenCalled();
   });
 });
 

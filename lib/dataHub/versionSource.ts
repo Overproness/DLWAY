@@ -55,7 +55,7 @@ export async function readDatasetVersionSource(projectId: string, datasetId: str
   const store = useDatasetStore.getState();
   if (store.projectId !== projectId) return null;
   const dataset = store.datasets[datasetId];
-  if (!dataset) return null;
+  if (!dataset || dataset.deletedAt || dataset.archive) return null;
   const version = (await store.loadVersionHistory(datasetId)).find((candidate) => candidate.id === versionId);
   if (!version || version.status !== "ready") return null;
 

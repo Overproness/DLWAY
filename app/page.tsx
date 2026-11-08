@@ -25,7 +25,7 @@ export default async function Home() {
       <main>
         {/* The 3D journey: six short chapters over a WebGL scene, rendered on the server as ordinary
             headings and paragraphs that the scene then animates. */}
-        <ForwardPassLanding crawler={crawler} />
+        <ForwardPassLanding crawler={crawler} enhanced={process.env.NEXT_PUBLIC_LANDING_REFINEMENTS !== "false"} />
         {/* The same product in plain sections, for readers and crawlers that will not fly through it. */}
         <LandingOverview />
       </main>

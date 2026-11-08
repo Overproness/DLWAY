@@ -23,10 +23,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const rehydrate = useAccountStore((s) => s.rehydrate);
 
   useEffect(() => {
-    // rehydrate() now calls fetchProfile() internally after a successful
-    // token refresh, so no extra .then() chaining is needed here.
-    rehydrate();
-  }, []);
+    void rehydrate();
+    const retry = () => { void rehydrate(); };
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [rehydrate]);
 
   return <>{children}</>;
 }

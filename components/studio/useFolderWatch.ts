@@ -12,7 +12,7 @@
 import { useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import { getDiskHandle } from "@/lib/idb/diskHandles";
-import { loadSavedProjects, setActiveProjectId, setProjectFolderMissing } from "@/lib/project-store";
+import { getActiveProjectId, loadSavedProjects, setActiveProjectId, setProjectFolderMissing } from "@/lib/project-store";
 import { PROJECT_FOLDER_MISSING_EVENT, probeDirectory, watchHandle, type FolderWatch } from "@/lib/studio/folderWatch";
 import { trashDatasetsWithMissingFiles, watchDatasetFiles } from "@/lib/dataHub/sourceWatch";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
@@ -21,6 +21,7 @@ import type { StudioView } from "@/lib/studio/views";
 
 /** Closes a project whose folder is gone and says why. The project stays listed, marked, so nothing is lost. */
 function closeProjectWithMissingFolder(projectId: string) {
+  if (getActiveProjectId() !== projectId) return;
   const name = loadSavedProjects().find((project) => project.id === projectId)?.projectName ?? "This project";
   setProjectFolderMissing(projectId, true);
   // The editor resets like it does for a deleted project; then the project is no longer the open one,
@@ -44,11 +45,11 @@ function announceTrashedDatasets(names: string[]) {
 
 /** One pass at a time; a change that arrives during one asks for another when it ends. */
 let passRunning = false;
-let passQueued = false;
+let queuedProjectId: string | null = null;
 
 async function checkFolders(projectId: string): Promise<void> {
   if (passRunning) {
-    passQueued = true;
+    queuedProjectId = projectId;
     return;
   }
   passRunning = true;
@@ -64,9 +65,10 @@ async function checkFolders(projectId: string): Promise<void> {
     console.warn("Folder check failed:", error);
   } finally {
     passRunning = false;
-    if (passQueued) {
-      passQueued = false;
-      void checkFolders(projectId);
+    if (queuedProjectId) {
+      const next = queuedProjectId;
+      queuedProjectId = null;
+      void checkFolders(next);
     }
   }
 }

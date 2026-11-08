@@ -20,6 +20,7 @@ import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/
 import { readSavedModel } from "@/lib/ml/readSavedModel";
 import { builderRunContext, modelNameForVersion } from "@/lib/ml/runContext";
 import { enqueueTraining } from "@/lib/studio/trainingQueue";
+import { assertDatasetAvailable } from "@/lib/dataHub/dependencies";
 import { getActiveProject } from "@/lib/project-store";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest, requestOpenView, type OpenViewRequest } from "@/lib/studioNavigation";
 import { cn } from "@/lib/utils";
@@ -304,6 +305,15 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         setPreTrainOpen(true);
         return;
       }
+      const projectId = getActiveProject()?.id;
+      try {
+        if (!projectId || !dataset?.datasetId) throw new Error("Choose an available dataset before training.");
+        await assertDatasetAvailable(projectId, dataset.datasetId, dataset.versionId);
+        if (getActiveProject()?.id !== projectId) throw new Error("The project changed. Start training again in the current project.");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "The training dataset is unavailable.");
+        return;
+      }
       // Trained on an older version of the dataset, the model is named for it (modelNameForVersion).
       const runModelName = modelNameForVersion(b.training.modelName, dataset?.versionNumber, dataset?.currentVersionNumber);
       const nameOverride = runModelName === b.training.modelName ? undefined : { modelName: runModelName };
@@ -348,6 +358,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           return;
         }
       }
+      if (getActiveProject()?.id !== projectId) return;
       if (generated.requirements && generated.requirementsFilename) applyFileChanges({ [generated.requirementsFilename]: generated.requirements });
       onGenerateCode?.(generated.code, generated.filename);
       openDock("run");

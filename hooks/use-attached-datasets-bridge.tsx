@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { usePrepFlowStore } from "@/lib/ml/preprocessing/prepFlowStore";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { resolveDataSourceSample } from "@/lib/ml/preprocessing/datasetLoader";
@@ -62,20 +62,23 @@ export function readPrepFlowSource(
 }
 
 async function resolveDataset(datasetId: string): Promise<void> {
-  const { availableDatasets, setNodeResult } = usePrepFlowStore.getState();
+  const { availableDatasets, setNodeResult, graph } = usePrepFlowStore.getState();
+  const graphId = graph?.id;
   const nodeId = `source-${datasetId}`;
   const source = availableDatasets.find((s) => s.id === datasetId);
   if (!source) return;
+  const isCurrent = () => usePrepFlowStore.getState().graph?.id === graphId && usePrepFlowStore.getState().availableDatasets.find((item) => item.id === datasetId) === source;
   try {
     const result = await readPrepFlowSource(source);
     const state = usePrepFlowStore.getState();
     if (
-      state.attachedDatasetIds.includes(datasetId) &&
+      isCurrent() && state.attachedDatasetIds.includes(datasetId) &&
       state.graph?.nodes.some((n) => n.id === nodeId) &&
       !state.nodeResults[nodeId]
     )
       setNodeResult(nodeId, result);
   } catch (error) {
+    if (!isCurrent()) return;
     setNodeResult(nodeId, {
       status: "error",
       error: error instanceof Error ? error.message : String(error),
@@ -90,14 +93,15 @@ export function refreshAttachedDataset(datasetId: string): void {
   const state = usePrepFlowStore.getState();
   const source = state.availableDatasets.find((s) => s.id === datasetId);
   if (!source) return;
+  const isCurrent = () => usePrepFlowStore.getState().graph?.id === state.graph?.id && usePrepFlowStore.getState().availableDatasets.find((item) => item.id === datasetId) === source;
   sourceReads.delete(source);
   void readPrepFlowSource(source)
     .then((result) => {
-      if (usePrepFlowStore.getState().attachedDatasetIds.includes(datasetId))
+      if (isCurrent() && usePrepFlowStore.getState().attachedDatasetIds.includes(datasetId))
         state.setNodeResult(`source-${datasetId}`, result);
     })
     .catch((error) =>
-      state.setNodeResult(`source-${datasetId}`, {
+      isCurrent() && state.setNodeResult(`source-${datasetId}`, {
         status: "error",
         error: error instanceof Error ? error.message : String(error),
       }),
@@ -114,8 +118,23 @@ export function useAttachedDatasetsBridge() {
   const attachedDatasetIds = usePrepFlowStore((s) => s.attachedDatasetIds);
   const availableDatasets = usePrepFlowStore((s) => s.availableDatasets);
 
+  const previousSources = useRef(availableDatasets);
   useEffect(() => {
     let cancelled = false;
+    const state = usePrepFlowStore.getState();
+    for (const datasetId of attachedDatasetIds) {
+      const source = availableDatasets.find((item) => item.id === datasetId);
+      const previous = previousSources.current.find((item) => item.id === datasetId);
+      if (!source) {
+        if (state.nodeResults[`source-${datasetId}`]?.status === "error") continue;
+        state.setNodeResult(`source-${datasetId}`, { status: "error", error: "Input dataset unavailable. Restore it in Data Hub; this workflow is preserved." });
+      } else if (!previous || previous.versionId !== source.versionId || state.nodeResults[`source-${datasetId}`]?.status === "error") {
+        const results = { ...usePrepFlowStore.getState().nodeResults };
+        delete results[`source-${datasetId}`];
+        usePrepFlowStore.setState({ nodeResults: results });
+      }
+    }
+    previousSources.current = availableDatasets;
 
     async function resolveAll() {
       for (const datasetId of attachedDatasetIds) {

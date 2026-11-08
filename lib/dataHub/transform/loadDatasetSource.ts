@@ -56,7 +56,7 @@ export async function loadDatasetSource(
 ): Promise<LoadedDatasetSource | null> {
   const store = useDatasetStore.getState();
   const dataset = store.datasets[datasetId];
-  if (!dataset) return null;
+  if (!dataset || dataset.deletedAt || dataset.archive || dataset.projectId !== projectId) return null;
   const version = store.versions[dataset.currentVersionId];
   if (!version || !version.primaryAssetPath) return null;
   if (version.databaseRef && version.databaseRef.mode !== "snapshot") {

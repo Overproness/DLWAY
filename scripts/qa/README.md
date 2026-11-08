@@ -57,3 +57,17 @@ The settings and execution suites include a real generated-Python parity test. S
 ## Studio search
 
 `node scripts/qa/search.mjs` checks static feature/task matching, Transform and PrepFlow navigation, project-content exclusion, keyboard/IME behavior, settings focus, theme screenshots and mobile fit. It uses the same isolated browser harness and environment variables listed above.
+
+## Sessions, browser storage and project switching
+
+`workspace-stability.mjs` runs isolated Firefox and Chromium contexts against synthetic data. It uses the actual project, dataset, PrepFlow and account stores, real IndexedDB and OPFS, and the actual client auth gate. It checks file deletion before training, preserving workflows with missing inputs, project switching, persistence after reload, auth retry states, and retaining unsaved drafts while access is blocked during an outage. It never bypasses the application's server authentication or touches an existing browser profile.
+
+With a local server at `http://127.0.0.1:3010` and Playwright installed in your QA tools directory:
+
+```sh
+QA_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright/index.mjs \
+QA_CHROMIUM=/absolute/path/to/chrome \
+node scripts/qa/workspace-stability.mjs
+```
+
+`BASE` overrides the server address. Omit `QA_CHROMIUM` to use Playwright's installed Chromium. Firefox must be installed through that Playwright version (`playwright install firefox`). The script bundles its test entry into a temporary directory and removes it afterward. Interactive Google sign-in requires a real provider account; server exchange and rejection paths are covered by `__tests__/auth/googleSignIn.test.ts`.

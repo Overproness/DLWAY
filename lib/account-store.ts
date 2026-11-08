@@ -19,6 +19,7 @@ import {
   signUp as authSignUp,
   signOut as authSignOut,
   refreshAccessToken,
+  AuthRequestError,
   userFromToken,
   fetchWithTimeout,
   type AuthUser,
@@ -249,7 +250,9 @@ interface AuthState {
   expiresAt: number | null; // unix ms when access token expires
   loading: boolean;
   rehydrated: boolean;
+  sessionStatus: "checking" | "authenticated" | "unauthenticated" | "unavailable";
   error: string | null;
+  profileError: string | null;
   profile: {
     plan: PlanType;
     provider: string;
@@ -299,6 +302,7 @@ interface AuthState {
 
 let _refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let _rehydrating: Promise<void> | null = null;
+let authGeneration = 0;
 
 const AUTH_LOCK = "dlway-auth-refresh";
 
@@ -349,6 +353,8 @@ function applyTokens(
   const user = userFromToken(tokens.accessToken);
   set({
     user,
+    sessionStatus: "authenticated",
+    rehydrated: true,
     accessToken: tokens.accessToken,
     expiresAt: tokens.expiresAt,
     loading: false,
@@ -375,28 +381,32 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   expiresAt: null,
   loading: false,
   rehydrated: false,
+  sessionStatus: "checking",
   error: null,
+  profileError: null,
   profile: null,
 
   fetchProfile: async () => {
+    const userId = get().user?.id;
+    if (!userId) return;
+    set({ profileError: null });
     try {
       const token = await get().getValidToken();
-
+      if (!token) throw new Error("Your account could not be loaded. Check your connection and retry.");
       const res = await fetchWithTimeout("/api/user/me", {
         credentials: "include",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { Authorization: `Bearer ${token}` },
       });
-
-      if (!res.ok) return;
-
+      if (!res.ok) throw new Error("Your account details are temporarily unavailable. Please retry.");
       const data = await res.json();
-      set({ profile: data });
-    } catch {}
+      if (get().user?.id === userId) set({ profile: data, profileError: null });
+    } catch (err) {
+      if (get().user?.id === userId) set({ profileError: err instanceof Error ? err.message : "Your account could not be loaded." });
+    }
   },
 
   signIn: async (email, password) => {
+    ++authGeneration;
     set({ loading: true, error: null });
     try {
       const result = await authSignIn(email, password);
@@ -428,6 +438,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   },
 
   signUp: async (name, email, password) => {
+    ++authGeneration;
     set({ loading: true, error: null });
     try {
       const tokens = await authSignUp(name, email, password);
@@ -444,55 +455,60 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   },
 
   signOut: async () => {
+    ++authGeneration;
     if (_refreshTimer) clearTimeout(_refreshTimer);
     set({ loading: true, error: null });
-    await authSignOut();
-    logActivity("Signed out");
-    set({ user: null, accessToken: null, expiresAt: null, loading: false, rehydrated: true });
+    try {
+      // Keep the gate mounted until the cookie-clearing response arrives; navigating early
+      // can abort logout and silently restore the session on the login page.
+      await authSignOut();
+      set({ user: null, profile: null, profileError: null, accessToken: null, expiresAt: null, loading: false,
+        rehydrated: true, sessionStatus: "unauthenticated", error: null });
+      logActivity("Signed out");
+    } catch (err) {
+      set({ loading: false, error: "Sign-out could not complete. Check your connection and try again." });
+      if (get().expiresAt) scheduleRefresh(get().expiresAt!, get().rehydrate);
+      throw err;
+    }
   },
 
   rehydrate: async () => {
-    // Deduplicate concurrent rehydrate calls — if one is already in flight,
-    // every caller shares the same promise so the refresh token rotates once.
     if (_rehydrating) return _rehydrating;
-
+    const generation = authGeneration;
+    if (!get().user) set({ sessionStatus: "checking", error: null });
     _rehydrating = withAuthLock(async () => {
       try {
-        const res = await fetchWithTimeout("/api/auth/status", { credentials: "include" });
-        if (!res.ok) throw new Error("status check failed");
-        const { authenticated } = await res.json();
-
-        if (!authenticated) {
-          set({ user: null, accessToken: null, expiresAt: null, loading: false, rehydrated: true });
-          return;
-        }
-
+        // One authoritative request; a status request first doubles latency and races rotation.
         const tokens = await refreshAccessToken();
+        if (generation !== authGeneration) return;
         applyTokens(set, tokens);
         scheduleRefresh(tokens.expiresAt, get().rehydrate);
-        set({ rehydrated: true });
-        // Fire-and-forget — see the matching comment in signIn(). The app
-        // should be usable (rehydrated: true) as soon as the token refresh
-        // succeeds; profile data fills in independently right after.
         void get().fetchProfile();
-      } catch {
-        set({ user: null, accessToken: null, expiresAt: null, loading: false, rehydrated: true });
+      } catch (err) {
+        if (generation !== authGeneration) return;
+        if (err instanceof AuthRequestError && err.status === 401) {
+          if (_refreshTimer) clearTimeout(_refreshTimer);
+          set({ user: null, profile: null, profileError: null, accessToken: null, expiresAt: null, loading: false,
+            rehydrated: true, sessionStatus: "unauthenticated", error: null });
+        } else {
+          // Network/5xx failures cannot prove sign-out. Keep identity, block access if expired,
+          // and retry automatically (also retried when the browser comes back online).
+          set({ loading: false, rehydrated: true, sessionStatus: "unavailable",
+            error: "Unable to verify your session. Check your connection and retry." });
+          if (_refreshTimer) clearTimeout(_refreshTimer);
+          _refreshTimer = setTimeout(() => { void get().rehydrate(); }, 10_000);
+        }
       }
-    }).finally(() => {
-      _rehydrating = null;
-    });
-
+    }).finally(() => { _rehydrating = null; });
     return _rehydrating;
   },
 
   getValidToken: async () => {
-    const { accessToken, expiresAt, rehydrate } = get();
-    if (!accessToken || !expiresAt) return null;
-    // Still valid with 30-second buffer
-    if (expiresAt - Date.now() > 30_000) return accessToken;
-    // Expired — refresh and return new token
-    await rehydrate();
-    return get().accessToken;
+    const { accessToken, expiresAt } = get();
+    if (accessToken && expiresAt && expiresAt - Date.now() > 30_000) return accessToken;
+    await get().rehydrate();
+    const next = get();
+    return next.accessToken && next.expiresAt && next.expiresAt > Date.now() ? next.accessToken : null;
   },
 
   clearError: () => set({ error: null }),

@@ -1,11 +1,10 @@
+import { rotateRefresh } from "@/lib/refresh-rotation";
 import { NextRequest, NextResponse } from "next/server";
 import {
   verifyRefreshToken,
-  signTokens,
   setRefreshCookie,
   isRefreshTokenValid,
   findUserById,
-  deleteRefreshToken,
   clearRefreshCookie,
 } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
@@ -50,14 +49,14 @@ export async function POST(req: NextRequest) {
   if (refreshLocks.has(token)) {
     logger.warn("Duplicate refresh request detected (using existing lock)");
 
-    return refreshLocks.get(token)!;
+    return (await refreshLocks.get(token)!).clone();
   }
 
   const refreshPromise = handleRefresh(token, start);
   refreshLocks.set(token, refreshPromise);
 
   try {
-    return await refreshPromise;
+    return (await refreshPromise).clone();
   } finally {
     refreshLocks.delete(token);
   }
@@ -100,17 +99,15 @@ async function handleRefresh(token: string, start: number): Promise<NextResponse
     }
 
     // 4. Rotate token
-    await deleteRefreshToken(token);
-
-    logger.info({ userId: user.id }, "Old refresh token revoked");
-
-    const { accessToken, refreshToken, expiresAt } =
-      await signTokens({
+    const tokens =
+      await rotateRefresh(token, {
         sub: user.id,
         email: user.email,
         name: user.name,
       });
 
+    if (!tokens) return rejectDeadToken("Session expired. Please sign in again.");
+    const { accessToken, refreshToken, expiresAt } = tokens;
     logger.debug({ userId: user.id }, "New tokens generated");
 
     // 5. Response

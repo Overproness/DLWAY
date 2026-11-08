@@ -101,6 +101,10 @@ export async function fetchWithTimeout(
   }
 }
 
+export class AuthRequestError extends Error {
+  constructor(message: string, public readonly status: number) { super(message); }
+}
+
 async function post<T>(path: string, body: object): Promise<T> {
   const res = await fetchWithTimeout(`${API}${path}`, {
     method: "POST",
@@ -110,7 +114,7 @@ async function post<T>(path: string, body: object): Promise<T> {
   });
 
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error ?? "Request failed");
+  if (!res.ok) throw new AuthRequestError(data.error ?? "Request failed", res.status);
   return data as T;
 }
 
@@ -157,14 +161,7 @@ export async function refreshAccessToken(): Promise<AuthTokens> {
   return post<AuthTokens>("/refresh", {});
 }
 
-/**
- * Invalidate the refresh token on the server and clear the httpOnly cookie.
- * Always resolves — swallow errors so UI never gets stuck.
- */
+/** Invalidate the server session before reporting sign-out as complete. */
 export async function signOut(): Promise<void> {
-  try {
-    await post("/logout", {});
-  } catch {
-    // best-effort — the store will clear local state regardless
-  }
+  await post("/logout", {});
 }

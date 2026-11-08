@@ -146,7 +146,7 @@ export function SettingsView({
   defaultShortcuts: EditorShortcut[];
 }) {
   const { theme, setTheme } = useTheme();
-  const { account, loading: accountLoading } = useAccount();
+  const { account, loading: accountLoading, signedIn, identity, error: accountError } = useAccount();
   const policy = useAiPolicy();
   const groups = GROUPS.map((group) => ({ ...group, sections: group.sections.filter((item) => canViewAiSettingsSection(item.id, account ? policy : null)) }));
   const sections = groups.flatMap((group) => group.sections.map((item) => ({ ...item, group: group.label })));
@@ -333,7 +333,7 @@ export function SettingsView({
   }, [aiSettings.apiKey, aiSettings.provider, aiSettings.agentMode.defaultModel]);
 
   const renderSection = (): ReactNode => {
-    if (active.account && !account) return <SignedOutNotice loading={accountLoading} />;
+    if (active.account && !account) return <SignedOutNotice loading={accountLoading} signedIn={signedIn} error={accountError} />;
     switch (active.id) {
       case "profile":
         return <ProfileSection account={account!} onOpenSection={openSection} />;
@@ -429,12 +429,12 @@ export function SettingsView({
           className="m-3 flex items-center gap-3 rounded-xl border border-studio-border bg-studio-bg p-3 text-left transition-colors hover:border-primary/40"
         >
           <span className="gradient-brand flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-primary-foreground">
-            {account?.initials ?? "?"}
+            {account?.initials ?? identity?.name?.slice(0, 1).toUpperCase() ?? "?"}
           </span>
           <span className="min-w-0">
-            <span className="block truncate text-sm font-medium">{account ? account.name || account.email : "Not signed in"}</span>
+            <span className="block truncate text-sm font-medium">{account ? account.name || account.email : identity ? identity.name || identity.email : accountLoading ? "Loading account…" : "Not signed in"}</span>
             <span className="block truncate text-[11px] text-muted-foreground">
-              {account ? `${account.planName} plan` : accountLoading ? "Loading…" : "Sign in to manage your account"}
+              {account ? `${account.planName} plan` : accountLoading ? "Loading…" : signedIn ? "Account details unavailable" : "Sign in to manage your account"}
             </span>
           </span>
         </button>

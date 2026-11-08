@@ -67,7 +67,10 @@ export async function findDatasetsWithMissingFiles(projectId: string): Promise<M
 export async function trashDatasetsWithMissingFiles(projectId: string): Promise<MissingDataset[]> {
   const missing = await findDatasetsWithMissingFiles(projectId);
   const store = useDatasetStore.getState();
-  for (const dataset of missing) await store.trashDataset(dataset.id, dataset.reason);
+  for (const dataset of missing) {
+    if (useDatasetStore.getState().projectId !== projectId) return [];
+    await store.trashDataset(dataset.id, dataset.reason);
+  }
   return missing;
 }
 

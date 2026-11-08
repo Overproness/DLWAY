@@ -137,7 +137,7 @@ async function verifyJwt(token: string, secret: string): Promise<Record<string, 
     ).toString("utf-8");
 
     const payload = JSON.parse(bodyJson);
-    if (payload.exp < Date.now() / 1000) return null;
+    if (typeof payload.exp !== "number" || payload.exp <= Date.now() / 1000 || typeof payload.sub !== "string" || !payload.sub) return null;
 
     return payload;
   } catch {
@@ -180,7 +180,7 @@ export interface IssuedTokens {
 export async function signTokens(claims: TokenClaims): Promise<IssuedTokens> {
   const [accessToken, refreshToken] = await Promise.all([
     signJwt({ ...claims, typ: "access" },  requireEnv("JWT_SECRET"),         ACCESS_TTL_S),
-    signJwt({ sub: claims.sub, typ: "refresh" }, requireEnv("JWT_REFRESH_SECRET"), REFRESH_TTL_S),
+    signJwt({ sub: claims.sub, typ: "refresh", jti: crypto.randomUUID() }, requireEnv("JWT_REFRESH_SECRET"), REFRESH_TTL_S),
   ]);
 
   await saveRefreshToken(refreshToken, claims.sub);

@@ -33,7 +33,7 @@ export async function resolveDatasetVersion(
   const db = await openStudioDb();
 
   const dataset = await idbGet<Dataset>(db, "datasets", datasetId);
-  if (!dataset) {
+  if (!dataset || dataset.deletedAt || dataset.archive) {
     return { ok: false, reason: "dataset-not-found", message: `No dataset "${datasetId}".` };
   }
   if (dataset.projectId !== projectId) {
@@ -56,7 +56,7 @@ export async function resolveDatasetVersion(
       message: `Version "${versionId}" belongs to dataset "${version.datasetId}", not "${datasetId}".`,
     };
   }
-  if (policy.policy === "latestReady" && version.status !== "ready") {
+  if (version.status !== "ready") {
     return { ok: false, reason: "version-not-ready", message: `Dataset "${datasetId}"'s current version is "${version.status}", not ready.` };
   }
 

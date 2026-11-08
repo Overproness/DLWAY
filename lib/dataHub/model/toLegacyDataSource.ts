@@ -100,7 +100,7 @@ export async function datasetToDataSource(
   getEngine?: () => Promise<EngineHandle | null>,
   rowsCache?: LegacyRowsCache,
 ): Promise<DataSource | null> {
-  if (!version.primaryAssetPath) return null;
+  if (dataset.deletedAt || dataset.archive || !version.primaryAssetPath) return null;
   const asset = await useDatasetStore.getState().getAsset(version.treeId, version.primaryAssetPath);
   if (!asset || !asset.blob) return null;
 
@@ -127,6 +127,7 @@ export async function datasetToDataSource(
     // and falls back to a literal flat-namespace OPFS key — so blobKey/rowIndexKey here can be
     // either a real content hash or a legacy opfsKey; both resolve correctly on that read path,
     // matching the inline branch below's identical `legacyBlobKeyFromHash(...) ?? hash` fallback.
+    if (!await getBlobByHash(dataset.projectId, asset.blob.hash)) return null;
     const storedIndex = await readJsonBlob<RowIndex>(
       await getBlobByHash(dataset.projectId, asset.rowIndex.hash),
     );

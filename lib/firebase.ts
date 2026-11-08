@@ -10,12 +10,13 @@ const firebaseConfig = {
   appId:             process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-const app  = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-export const auth     = getAuth(app);
-export const provider = new GoogleAuthProvider();
 
 export async function signInWithGoogle() {
-  const result = await signInWithPopup(auth, provider);
+  if (!firebaseConfig.apiKey || !firebaseConfig.authDomain || !firebaseConfig.projectId) {
+    throw new Error("Google sign-in is not configured. Use email sign-in or contact support.");
+  }
+  const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+  const result = await signInWithPopup(getAuth(app), new GoogleAuthProvider());
   const idToken = await result.user.getIdToken();
   return { idToken, user: result.user };
 }

@@ -64,6 +64,7 @@ import type {
 } from "./dashboard/types";
 import { DEFAULT_MARKS, applyParameterTemplate, createDashboardPage, createFilterId, createShelfState, createCalculatedFieldId, SINGLE_FIELD_SHELVES, createParameterId, createStoryId } from "./dashboard/types";
 import { augmentRecordsWithCalculatedFields, calculatedFieldColumnId, compileMeasures, evaluateMeasure, parseExpression } from "./dashboard/calculatedFields";
+import { assertDataSourceAvailable } from "@/lib/dataHub/dependencies";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { createMeasureId, defaultFormatFor, isDatasetMeasureFieldId, measureIdOf, measuresAsFields } from "@/lib/formula/datasetMeasures";
 import { checkField, createFieldId, fieldIdOf, fieldsAsCalculated, isDatasetFieldId } from "@/lib/formula/datasetFields";
@@ -315,12 +316,13 @@ const MINIMAP_PREF_KEY = "dlway:dashboard:minimap";
 
 interface DashboardViewProps {
   dataRegistry: DataRegistry;
+  active?: boolean;
 }
 
 /** The numbers of the visuals already worked out, kept while the page is open (see dashboard/resultCache.ts). */
 const sharedChartResults = createResultCache<ReturnType<typeof computeChartData>>(300);
 
-export function DashboardView({ dataRegistry }: DashboardViewProps) {
+export function DashboardView({ dataRegistry, active = true }: DashboardViewProps) {
   const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState('');
   // ── Persistence — restore a previously-saved dashboard for this project, if
   // any (see lib/dashboard-store.ts). NOT read via a useState lazy initializer:
@@ -1144,14 +1146,15 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // Looking as a role: the columns a masking rule hides from it are masked in every number and list the dashboard draws, while the data itself is whole.
   const viewAs = useViewAs(Object.keys(rawDatasetCache));
   const datasetCache = useMemo(() => {
-    if (!viewAs.hasMasks) return rawDatasetCache;
-    const out: Record<string, SharedDataset> = { ...rawDatasetCache };
+    const liveIds = new Set(sources.map((source) => source.id));
+    const out: Record<string, SharedDataset> = Object.fromEntries(Object.entries(rawDatasetCache).filter(([id]) => liveIds.has(id)));
+    if (!viewAs.hasMasks) return out;
     for (const [id, rules] of Object.entries(viewAs.rules)) {
-      const table = rawDatasetCache[id];
+      const table = out[id];
       if (table) out[id] = { ...table, records: maskRecords(table.records as Record<string, unknown>[], rules, viewAs.role) } as SharedDataset;
     }
     return out;
-  }, [rawDatasetCache, viewAs.hasMasks, viewAs.rules, viewAs.role]);
+  }, [rawDatasetCache, sources, viewAs.hasMasks, viewAs.rules, viewAs.role]);
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [errorIds, setErrorIds] = useState<Record<string, string>>({});
   // The order a dataset keeps for the values of a column or field (Low, Medium, High), for the first field on each chart's category axis.
@@ -1182,6 +1185,8 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
   // upload, a transform, or a pipeline's dashboard refresh) is dropped from the caches below and
   // loaded again — otherwise an open dashboard would keep drawing the rows it first read.
   const loadedVersionRef = useRef<Record<string, string>>({});
+  const latestSources = useRef(sources);
+  useEffect(() => { latestSources.current = sources; }, [sources]);
 
   // Resolve any dataset needed by any widget (samples for inline/cursor)
   useEffect(() => {
@@ -1190,8 +1195,9 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
     );
     const staleIds = [...neededIds].filter((id) => {
       const loaded = loadedVersionRef.current[id];
-      const current = sources.find((s) => s.id === id)?.versionId;
-      return !!loaded && !!current && loaded !== current && !loadingIds.has(id);
+      const source = sources.find((s) => s.id === id);
+      const current = source?.versionId;
+      return (!source && (!!rawDatasetCache[id] || !!errorIds[id] || !!loadedVersionRef.current[id])) || (!!loaded && !!current && loaded !== current && !loadingIds.has(id));
     });
     if (staleIds.length > 0) {
       for (const id of staleIds) {
@@ -1210,14 +1216,14 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       if (!source) return;
       if (source.versionId) loadedVersionRef.current[id] = source.versionId;
       setLoadingIds((prev) => new Set(prev).add(id));
-      const resolve =
-        source.access === "inline"
-          ? Promise.resolve(inlineToShared(source))
-          : cursorToShared(source);
+      const resolve = assertDataSourceAvailable(source).then(() =>
+        source.access === "inline" ? inlineToShared(source) : cursorToShared(source),
+      );
+      const isCurrent = () => latestSources.current.some((item) => item.id === id && item.versionId === source.versionId && item.blobKey === source.blobKey);
       resolve
-        .then((ds) => setDatasetCache((prev) => ({ ...prev, [id]: ds })))
+        .then((ds) => { if (isCurrent()) setDatasetCache((prev) => ({ ...prev, [id]: ds })); })
         .catch((err) =>
-          setErrorIds((prev) => ({
+          isCurrent() && setErrorIds((prev) => ({
             ...prev,
             [id]: err instanceof Error ? err.message : String(err),
           })),
@@ -1230,7 +1236,47 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           }),
         );
     });
-  }, [widgets, sources, datasetCache, loadingIds, errorIds]);
+  }, [widgets, sources, datasetCache, rawDatasetCache, loadingIds, errorIds]);
+
+  // Recheck files on arrival and tab focus as well as on first load. A browser-storage file
+  // can disappear while this mounted panel is hidden; cached rows must not keep drawing it.
+  useEffect(() => {
+    if (!active) return;
+    let generation = 0;
+    let disposed = false;
+    const check = async () => {
+      if (document.visibilityState === "hidden") return;
+      const request = ++generation;
+      const ids = [...new Set(widgets.map((widget) => widget.datasetId).filter((id): id is string => !!id))];
+      const results = await Promise.all(ids.map(async (id) => {
+        const source = sources.find((item) => item.id === id);
+        if (!source) return { id, error: "Dataset unavailable. Restore it in Data Hub." };
+        try { await assertDataSourceAvailable(source); return { id, error: null }; }
+        catch (error) { return { id, error: error instanceof Error ? error.message : "Dataset unavailable." }; }
+      }));
+      if (disposed || request !== generation) return;
+      const failed = new Set(results.filter((item) => item.error).map((item) => item.id));
+      setErrorIds((previous) => {
+        const next = { ...previous };
+        for (const result of results) {
+          if (result.error) next[result.id] = result.error;
+          else delete next[result.id];
+        }
+        return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+      });
+      if (failed.size) {
+        for (const id of failed) sharedChartResults.invalidate(id);
+        setDatasetCache((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !failed.has(id))));
+        const affected = new Set(widgets.filter((widget) => widget.datasetId && failed.has(widget.datasetId)).map((widget) => widget.id));
+        setAggregateCache((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => !affected.has(key.split(":")[0]))));
+      }
+    };
+    const onFocus = () => { void check(); };
+    void check();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => { disposed = true; window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
+  }, [active, widgets, sources]);
 
   // ── Automatic refresh ─────────────────────────────────────────────────────
   // Datasets read through a cursor (a database, a large file) can change without this browser being told; a check reads them again and compares a fingerprint of the rows. Datasets that live in the library
@@ -2238,9 +2284,16 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
 
   // A download button: the data of the visual it names, as a CSV file.
   const downloadWidgetData = useCallback(
-    (button: DashboardWidget) => {
+    async (button: DashboardWidget) => {
       const target = widgets.find((w) => w.id === button.marks.downloadTarget);
       if (!target) return;
+      try {
+        if (target.datasetId) {
+          const source = sources.find((item) => item.id === target.datasetId);
+          if (!source) throw new Error("Restore the visualization's dataset in Data Hub before exporting its data.");
+          await assertDataSourceAvailable(source);
+        }
+      } catch (error) { toast.error(error instanceof Error ? error.message : "The dataset is unavailable."); return; }
       const { chartData, measureKeys } = getWidgetChartData(target);
       const title = target.marks.title || target.chartType;
       const filters = effectiveConditionsFor(target).map((c) => `${c.field} ${conditionSummary(c)}`);
@@ -2272,7 +2325,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
       URL.revokeObjectURL(url);
       void recordActivity(getActiveProjectId(), { kind: "export", action: `Saved the ${kind === "underlying" ? "underlying" : "summarized"} data of ${title} as ${extension}`, target: target.id });
     },
-    [widgets, getWidgetChartData, effectiveConditionsFor, datasetCache],
+    [widgets, sources, getWidgetChartData, effectiveConditionsFor, datasetCache],
   );
 
   // `widget.shelves.tooltip.map(f => f.id)` below would otherwise allocate a
@@ -2908,12 +2961,12 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
                 onOpenSource={(pageId) => { setActivePageId(pageId); setSelectedId(null); }}
                 onResizeStop={updateWidgetSize}
                 onDragStop={updateWidgetPosition}
-                chartData={chartData}
+                chartData={widget.datasetId && (!source || errorIds[widget.datasetId]) ? [] : chartData}
                 measureKeys={measureKeys}
                 hasConfig={hasConfig}
-                notice={notice}
-                matrix={matrix}
-                totals={totals}
+                notice={widget.datasetId && !source ? "Dataset unavailable. Restore it in Data Hub or choose another dataset. Your visualization is preserved." : (widget.datasetId && errorIds[widget.datasetId]) || notice}
+                matrix={widget.datasetId && (!source || errorIds[widget.datasetId]) ? undefined : matrix}
+                totals={widget.datasetId && (!source || errorIds[widget.datasetId]) ? undefined : totals}
                 rawRecords={widget.chartType === "slicer" && widgetDataset ? slicerRecords(widget, widgetDataset.records, effectiveConditionsFor(widget)) : widgetDataset?.records}
                 researchFiltersActive={!!widget.research && effectiveConditionsFor(widget).length > 0}
                 researchDataSampled={!!widget.research && source?.access === 'cursor' && (source.totalRows ?? 0) > (widgetDataset?.records.length ?? 0)}
@@ -2949,7 +3002,7 @@ export function DashboardView({ dataRegistry }: DashboardViewProps) {
           {tooltipPeek && (() => {
             const source = widgets.find((w) => w.id === tooltipPeek.sourceId);
             const target = source?.tooltipWidgetId ? pivoted.find((w) => w.id === source.tooltipWidgetId) : undefined;
-            if (!source || !target) return null;
+            if (!source || !target || (target.datasetId && !sources.some((item) => item.id === target.datasetId))) return null;
             const narrowed = tooltipChartData(target, { field: tooltipPeek.field, value: tooltipPeek.value }, { parameters: dataParameters, sources, datasetCache, aggregateCache, calculatedFields, conditionsFor: effectiveConditionsFor });
             const records = target.datasetId ? (datasetCache[target.datasetId]?.records as Record<string, unknown>[] | undefined) : undefined;
             const tipWidth = 280, tipHeight = 190;

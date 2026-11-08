@@ -260,18 +260,24 @@ const Login = () => {
           variant="outline"
           className="h-11 gap-2 w-full"
           type="button"
+          disabled={loading}
           onClick={async () => {
+            setLoading(true);
+            setError(null);
             try {
               const { idToken } = await signInWithGoogle();
-              await fetchWithTimeout("/api/auth/google", {
+              const response = await fetchWithTimeout("/api/auth/google", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ idToken }),
                 credentials: "include",
               });
+              const result = await response.json();
+              if (!response.ok || !result.accessToken) throw new Error(result.error ?? "Google sign-in failed.");
               window.location.href = "/studio";
             } catch (err) {
-              console.error("Google sign in failed:", err);
+              setError(err instanceof Error ? err.message : "Google sign-in failed.");
+              setLoading(false);
             }
           }}
         >

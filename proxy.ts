@@ -4,7 +4,7 @@ import { AI_NETWORK_COOKIE, industryConnectSources } from "@/lib/ai/network-poli
 import { policyLayerSchema } from "@/lib/ai/policy";
 
 const PROTECTED = ["/studio"];
-const AUTH_ROUTES = ["/login", "/signup"];
+
 
 // Third-party hosts the app legitimately loads script/worker content from at
 // runtime: @monaco-editor/react's default loader and the Pyodide/TFJS Web
@@ -41,6 +41,12 @@ const SANDBOX_WORKER_PATHS = ["/pyodide-worker.js", "/js-sandbox-worker.js", "/t
 // React never calls eval() in production, so prod keeps the tighter policy.
 const IS_DEV = process.env.NODE_ENV !== "production";
 
+function firebaseAuthOrigin(): string {
+  const domain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN;
+  if (!domain || !/^[a-zA-Z0-9.-]+(?::[0-9]+)?$/.test(domain)) return "";
+  return `https://${domain}`;
+}
+
 function buildAppCsp(nonce: string) {
   return [
     "default-src 'self'",
@@ -48,9 +54,9 @@ function buildAppCsp(nonce: string) {
     // Monaco's default loader (@monaco-editor/react) pulls editor.main.css
     // and its codicon webfont from the same jsdelivr CDN as its JS runtime —
     // needs the same allowance here, not just in script-src/worker-src.
-    `style-src 'self' 'unsafe-inline' ${JSDELIVR}`,
+    `style-src 'self' 'unsafe-inline' ${JSDELIVR} https://fonts.googleapis.com`,
     "img-src 'self' data: blob: https:",
-    `font-src 'self' data: ${JSDELIVR}`,
+    `font-src 'self' data: ${JSDELIVR} https://fonts.gstatic.com`,
     // Broad on purpose: DataHub/database connectors are a "load data from any
     // API/DB the user points us at" feature, so connect-src can't be scoped to
     // a fixed allowlist without breaking that. The narrower directives above
@@ -60,7 +66,7 @@ function buildAppCsp(nonce: string) {
     // Keep insecure connections scoped to loopback; arbitrary HTTP hosts stay blocked.
     "connect-src 'self' https: wss: blob: data: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
     `worker-src 'self' blob: ${JSDELIVR}`,
-    "frame-src 'self'",
+    `frame-src 'self' ${firebaseAuthOrigin()}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -121,12 +127,6 @@ export function proxy(req: NextRequest) {
   const industry = networkPolicy && networkPolicy.mode !== "normal";
   const hasRefreshToken = req.cookies.has("dlway_refresh");
 
-  if (AUTH_ROUTES.some((r) => pathname.startsWith(r))) {
-    if (hasRefreshToken) {
-      return NextResponse.redirect(new URL("/studio", req.url));
-    }
-  }
-
   if (PROTECTED.some((r) => pathname.startsWith(r))) {
     if (!hasRefreshToken) {
       return NextResponse.redirect(new URL("/login", req.url));
@@ -150,6 +150,7 @@ export function proxy(req: NextRequest) {
 
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", csp);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);

@@ -6,6 +6,9 @@
 // runtime trains, and turning a paged dataset into a sample small enough to train on. The
 // workspace itself is builder/BuilderCanvas.tsx.
 
+import { assertDataSourceAvailable } from "@/lib/dataHub/dependencies";
+import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
+import { storeBlob } from "@/lib/dataHub/storage";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { BuilderCanvas, type CursorSource, type SharedDataset as BuilderSharedDataset } from "./builder/BuilderCanvas";
@@ -15,7 +18,7 @@ import { openCursorForSource } from "@/lib/dataHub/cursor";
 import { listDatasetVersions, readDatasetVersionSource, type DatasetVersionChoice } from "@/lib/dataHub/versionSource";
 import { toBuilderDataset, type VersionInfo } from "@/lib/ml/builderDataset";
 import type { DataHubCell, DataSource, DataRegistry } from "@/lib/dataHub/types";
-import { getActiveProjectId, getAsset, setActiveAsset, subscribeProject, upsertAsset } from "@/lib/project-store";
+import { getActiveProjectId, getAsset, recordLineage, setActiveAsset, subscribeProject } from "@/lib/project-store";
 import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
 import { requestOpenView } from "@/lib/studioNavigation";
 
@@ -153,8 +156,10 @@ export function ModelBuilderView({
   // resolved up front, not paged on demand).
   const handleMaterializeSample = useCallback(async () => {
     if (!activeSource || activeSource.access !== "cursor") return;
+    const owningProject = getActiveProjectId();
     setMaterializing(true);
     try {
+      await assertDataSourceAvailable(activeSource);
       const cursor = await openCursorForSource(activeSource);
       const sampleRows = await cursor.getSampleRows(
         Math.min(MATERIALIZE_SAMPLE_ROWS, cursor.totalRows),
@@ -166,35 +171,30 @@ export function ModelBuilderView({
         });
         return record;
       });
-      const id = `${activeSource.id}-sample-${Date.now().toString(36)}`;
+      if (!owningProject || getActiveProjectId() !== owningProject) return;
       const name = `${activeSource.name} (sample)`;
-      const source: DataSource = {
-        access: "inline",
-        id,
-        name,
-        headers: cursor.headers,
-        rows: sampleRows,
-        records,
-        parsed: { headers: cursor.headers, rows: sampleRows },
-        format: activeSource.format,
-        formatId: activeSource.formatId,
-        size: 0,
-        addedAt: Date.now(),
-      };
-      upsertAsset({
-        id,
-        type: "dataSource",
-        name,
-        status: "ready",
-        module: "dataHub",
-        inputs: [activeSource.id],
-        metadata: {
-          format: activeSource.format,
-          rowCount: sampleRows.length,
-          columnCount: cursor.headers.length,
-          dataset: source,
+      const blobKey = `sample-${crypto.randomUUID()}`;
+      const blob = new Blob([JSON.stringify({ headers: cursor.headers, rows: sampleRows })], { type: "application/json" });
+      await storeBlob(blobKey, blob);
+      if (getActiveProjectId() !== owningProject) return;
+      const dataset = await useDatasetStore.getState().addDataset({
+        name, kind: "tabular", origin: "data_hub",
+        initialVersion: {
+          createdBy: "import", primaryAssetPath: "sample.json",
+          assets: [{ treeId: "", path: "sample.json", parentPath: "", name: "sample.json", nameLower: "sample.json", kind: "file", role: "primary", formatId: "json",
+            blob: { hash: `legacy-${blobKey}`, size: blob.size }, headers: cursor.headers, addedAt: Date.now() }],
+          stats: { fileCount: 1, totalBytes: blob.size, rowCount: sampleRows.length, columnCount: cursor.headers.length },
         },
       });
+      if (getActiveProjectId() !== owningProject) return;
+      const id = dataset.id;
+      recordLineage([activeSource.id], id, owningProject);
+      const source: DataSource = {
+        access: "inline", id, versionId: dataset.currentVersionId, name,
+        headers: cursor.headers, rows: sampleRows, records,
+        parsed: { headers: cursor.headers, rows: sampleRows },
+        format: "json", formatId: "json", size: blob.size, blobKey, addedAt: Date.now(),
+      };
       onDataRegistryChange((prev) => ({
         sources: [source, ...prev.sources.filter((item) => item.id !== id)],
         activeId: id,

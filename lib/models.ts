@@ -122,6 +122,9 @@ export const User =
 // It has to be declared via an explicit `.index()` call on the field Mongo
 // should expire against.
 const RefreshTokenSchema = new Schema({
+  rotatedTo: { type: String },
+  retryUntil: { type: Date },
+  replacement: { type: Schema.Types.Mixed },
   token:     { type: String, required: true, unique: true },
   userId:    { type: String, required: true },
   expiresAt: { type: Date,   required: true },

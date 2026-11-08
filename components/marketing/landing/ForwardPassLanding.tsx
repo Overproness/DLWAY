@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -201,13 +201,14 @@ const notAsked = () => false;
  * only the browser can tell: it is found out after hydration, with one throwaway WebGL context, before
  * the scene is imported or anything else above is started.
  */
-export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
+export function ForwardPassLanding({ crawler = false, enhanced = true }: { crawler?: boolean; enhanced?: boolean }) {
+  const [sceneFailed, setSceneFailed] = useState(false);
   const reduceMotion = useReducedMotion();
   // The browser's answer never changes, so there is nothing to subscribe to. The server, and the render
   // that hydrates its markup, assume a graphics card; the render after that has the real answer. A crawler
   // is never asked: it already gets the plain page, and asking makes a WebGL context.
   const noGraphicsCard = useSyncExternalStore(subscribeToNothing, crawler ? notAsked : lacksHardwareWebGL, notAsked);
-  const plain = crawler || noGraphicsCard;
+  const plain = crawler || noGraphicsCard || sceneFailed;
   const sceneHostRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const outroRef = useRef<HTMLElement>(null);
@@ -290,10 +291,11 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
     import("./forwardPassScene").then(({ createForwardPassScene }) => {
       if (disposed) return;
       scene = createForwardPassScene(host, isDark());
-      scene?.resize(host.clientWidth, host.clientHeight);
+      if (!scene) { setSceneFailed(true); return; }
+      scene.resize(host.clientWidth, host.clientHeight);
       scene?.setLayout(layout);
       drawStill();
-    });
+    }).catch(() => { if (!disposed) setSceneFailed(true); });
 
     // The theme lives on <html>'s class (a system-theme change flips it without a React render).
     const themeObserver = new MutationObserver(() => {
@@ -376,11 +378,21 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
       }
       if (pageProgress !== lastProgress) {
         lastProgress = pageProgress;
-        progressBar!.style.width = pageProgress;
+        if (enhanced) progressBar!.style.transform = `scaleX(${parseFloat(pageProgress) / 100})`;
+        else progressBar!.style.width = pageProgress;
       }
     }
 
     let raf = 0;
+    let resumeFrame: (() => void) | undefined;
+    let sceneVisible = true;
+    const visibilityObserver = enhanced ? new IntersectionObserver(([entry]) => {
+      sceneVisible = entry.isIntersecting;
+      if (sceneVisible) resumeFrame?.();
+    }) : null;
+    visibilityObserver?.observe(main);
+    const onVisibility = () => { if (!document.hidden) resumeFrame?.(); };
+    document.addEventListener("visibilitychange", onVisibility);
     if (reduce) {
       // Nothing will ever advance the readout, so show a finished run rather than one that never started.
       writeReadout(1);
@@ -388,6 +400,8 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
       let smoothStage = scroller!.progress();
       let last = performance.now();
       const frame = (now: number) => {
+        raf = 0;
+        if (enhanced && (document.hidden || !sceneVisible)) return;
         const elapsed = Math.min(0.25, (now - last) / 1000);
         const dt = Math.min(0.05, elapsed);
         last = now;
@@ -405,6 +419,9 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
         scene?.frame(smoothStage, dt, pointer, true);
         raf = requestAnimationFrame(frame);
       };
+      resumeFrame = () => {
+        if (!raf && !disposed) { last = performance.now(); raf = requestAnimationFrame(frame); }
+      };
       window.addEventListener("pointermove", onPointerMove, { passive: true });
       document.documentElement.addEventListener("pointerleave", resetPointer);
       window.addEventListener("blur", resetPointer);
@@ -414,6 +431,8 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
+      visibilityObserver?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       scroller?.detach();
       scrollerRef.current = null;
       themeObserver.disconnect();
@@ -432,7 +451,7 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
       }
       cue?.style.removeProperty("opacity");
     };
-  }, [reduceMotion, plain]);
+  }, [reduceMotion, plain, enhanced]);
 
   return (
     <div className="landing-root relative" data-plain={plain ? "" : undefined}>
@@ -442,7 +461,7 @@ export function ForwardPassLanding({ crawler = false }: { crawler?: boolean }) {
       <div className="landing-atmosphere pointer-events-none fixed inset-0 z-[1]" aria-hidden="true" />
 
       <div className="fixed inset-x-0 top-0 z-[60] h-0.5 bg-foreground/[0.07]" aria-hidden="true">
-        <span ref={progressRef} className="landing-brand block h-full w-0" />
+        <span ref={progressRef} className={cn("landing-brand block h-full", enhanced ? "w-full origin-left scale-x-0" : "w-0")} />
       </div>
 
       {/* Pointer shortcut only; keyboard users step through with the arrow and page keys. */}

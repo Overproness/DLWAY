@@ -1,3 +1,4 @@
+import { assertDatasetAvailable } from "@/lib/dataHub/dependencies";
 // Training runs waiting their turn.
 //
 // A browser has one TF.js runner and one GPU budget (lib/runtime/tfjsLease.ts, the Code editor's single
@@ -186,6 +187,8 @@ async function drive(entry: QueuedTraining): Promise<void> {
   const fail = (reason: string) => patch(entry.id, { status: "failed", reason });
   const requeue = (reason?: string) => patch(entry.id, { status: "queued", startedAt: undefined, ...(reason ? { reason } : null) });
   try {
+    try { await assertDatasetAvailable(entry.projectId, entry.datasetId, entry.versionId); }
+    catch (error) { return fail(`${entry.datasetName ?? "The dataset"}${entry.versionNumber ? ` v${entry.versionNumber}` : ""} could not be read. ${error instanceof Error ? error.message : String(error)}`); }
     const source = await readDatasetVersionSource(entry.projectId, entry.datasetId, entry.versionId);
     if (!source) return fail(`${entry.datasetName ?? "The dataset"}${entry.versionNumber ? ` v${entry.versionNumber}` : ""} could not be read, so there is nothing to train on. It may be too large to hold in memory, or its data may be gone.`);
     if (source.access !== "inline") return fail("That version of the dataset is read in pages, so it cannot be trained on as it is. Materialize a sample of it in the Model Builder first.");

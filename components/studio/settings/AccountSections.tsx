@@ -34,12 +34,16 @@ export function useAccount() {
   const authUser = useAccountStore((s) => s.user);
   const profile = useAccountStore((s) => s.profile);
   const rehydrated = useAccountStore((s) => s.rehydrated);
+  const profileError = useAccountStore((s) => s.profileError);
 
-  if (!authUser || !profile) return { account: null, loading: !rehydrated };
+  if (!authUser || !profile) return { identity: authUser, account: null, loading: !rehydrated || (!!authUser && !profileError), signedIn: !!authUser, error: profileError };
   const plan = (profile.plan in PLANS ? profile.plan : "free") as keyof typeof PLANS;
   const name = authUser.name ?? "";
   return {
     loading: false,
+    signedIn: true,
+    identity: authUser,
+    error: null,
     account: {
       name,
       email: authUser.email ?? "",
@@ -66,13 +70,20 @@ export function useAccount() {
 export type Account = NonNullable<ReturnType<typeof useAccount>["account"]>;
 
 /** Shown in place of an account section when nobody is signed in. */
-export function SignedOutNotice({ loading }: { loading: boolean }) {
+export function SignedOutNotice({ loading, signedIn = false, error }: { loading: boolean; signedIn?: boolean; error?: string | null }) {
+  const retry = useAccountStore((s) => s.fetchProfile);
   return (
     <Card className="flex flex-col items-center gap-3 px-6 py-12 text-center">
       {loading ? (
         <>
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
           <p className="text-sm text-muted-foreground">Loading your account…</p>
+        </>
+      ) : signedIn ? (
+        <>
+          <p className="text-sm font-medium">Account details unavailable</p>
+          <p className="max-w-xs text-xs text-muted-foreground">{error ?? "Your session is active. Retry loading your account details."}</p>
+          <Button size="sm" onClick={() => void retry()}>Retry account details</Button>
         </>
       ) : (
         <>
@@ -189,8 +200,13 @@ export function ProfileSection({ account, onOpenSection }: { account: Account; o
           disabled={signingOut}
           onClick={async () => {
             setSigningOut(true);
-            await signOut();
-            router.push("/login");
+            try {
+              await signOut();
+              router.push("/login");
+            } catch {
+              toast.error("Sign-out could not complete. Check your connection and try again.");
+              setSigningOut(false);
+            }
           }}
         >
           {signingOut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogOut className="h-3.5 w-3.5" />} Sign out

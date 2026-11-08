@@ -171,20 +171,12 @@ export const usePrepFlowStore = create<PrepFlowState>()((set, get) => ({
   // datasets it referenced) or a stale-closure double-attach race can otherwise leave orphaned or
   // duplicated Source nodes sitting on the canvas. Safe to call anytime; a no-op when clean.
   //
-  // Also cross-checks against `availableDatasets` (the live Data Hub registry, pushed down every
-  // render by PrepFlowPanel) rather than trusting `attachedDatasetIds` alone: DataHub's own
-  // delete path (DataHub.tsx's removeFile) has no knowledge of PrepFlow and never calls
-  // detachDataset, so a dataset deleted there would otherwise leave its Source node — and its
-  // attachedDatasetIds entry — stranded on the canvas forever, showing a dataset that no longer
-  // exists.
+  // Missing inputs remain in the saved graph so restoring a file restores its connections.
   reconcileSourceNodes: () => {
     const graph = get().graph;
     if (!graph) return;
-    const liveIds = new Set(get().availableDatasets.map((d) => d.id));
     const attachedDatasetIds = get().attachedDatasetIds;
-    const attachedSet = new Set(
-      attachedDatasetIds.filter((id) => liveIds.has(id)),
-    );
+    const attachedSet = new Set(attachedDatasetIds);
     const seenNodeIds = new Set<string>();
     const seenDatasetIds = new Set<string>();
     const nodes = graph.nodes.filter((n) => {

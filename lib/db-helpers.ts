@@ -140,12 +140,22 @@ export async function saveRefreshToken(token: string, userId: string): Promise<v
 
 export async function deleteRefreshToken(token: string): Promise<void> {
   await connectDB();
-  await RefreshToken.deleteOne({ token: hashRefreshToken(token) });
+  // Follow successors so logout during a retry grace period revokes the entire chain.
+  let hashed: string | undefined = hashRefreshToken(token);
+  while (hashed) {
+    const row = await RefreshToken.findOneAndDelete({ token: hashed }).lean();
+    hashed = row?.rotatedTo as string | undefined;
+  }
 }
 
 export async function isRefreshTokenValid(token: string): Promise<boolean> {
   await connectDB();
-  return !!(await RefreshToken.findOne({ token: hashRefreshToken(token) }));
+  let row = await RefreshToken.findOne({ token: hashRefreshToken(token), expiresAt: { $gt: new Date() } }).lean();
+  while (row?.rotatedTo) {
+    if (!row.retryUntil || row.retryUntil <= new Date()) return false;
+    row = await RefreshToken.findOne({ token: row.rotatedTo, expiresAt: { $gt: new Date() } }).lean();
+  }
+  return !!row;
 }
 
 /** Revokes every refresh token for a user — used after a password reset so a leaked/stolen session can't survive it. */

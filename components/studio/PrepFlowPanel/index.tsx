@@ -90,7 +90,8 @@ import { PrepFlowCanvas } from "./canvas/PrepFlowCanvas";
 import { OutlinePanel } from "./canvas/OutlinePanel";
 import { NodeConfigPanel } from "./canvas/NodeConfigPanel";
 import { StatusBar } from "./StatusBar";
-import { PrepFlowEmptyState } from "./PrepFlowEmptyState";
+import { usePrepFlowProject } from "@/hooks/use-prepflow-project";
+import { assertDataSourceAvailable } from "@/lib/dataHub/dependencies";
 import { useRemoteRuntimeStore } from "../../../lib/runtime/remoteRuntimeStore";
 import {
   generatePrepFlowPython,
@@ -103,6 +104,7 @@ import {
 } from "../../../lib/workspace-store";
 
 interface PrepFlowPanelProps {
+  projectId?: string | null;
   activeDataset: DataSource | null;
   /** All Data Hub sources, attachable to this workflow as Source nodes. */
   availableDatasets?: DataSource[];
@@ -122,11 +124,13 @@ interface PrepFlowPanelProps {
  *  every node's full parameter set is edited through NodeConfigPanel. Replaces the old "Add
  *  Step" linear-ledger UX entirely. */
 export function PrepFlowPanel({
+  projectId,
   activeDataset,
   availableDatasets,
   onSave,
   onOpenDataHub,
 }: PrepFlowPanelProps) {
+  usePrepFlowProject(projectId ?? getActiveProjectId());
   const {
     graph,
     ensureGraph,
@@ -311,6 +315,7 @@ export function PrepFlowPanel({
 
   const runRemoteGraph = useCallback(async () => {
     if (!graph) return;
+    const runProjectId = getActiveProjectId();
     const generated = generatePrepFlowPython(
       graph.nodes,
       graph.edges,
@@ -338,6 +343,7 @@ export function PrepFlowPanel({
             error += `${text}\n`;
           },
           onDone() {
+            if (getActiveProjectId() !== runProjectId || usePrepFlowStore.getState().graph?.id !== graph.id) { resolve(); return; }
             if (error.trim()) {
               reject(new Error(error.trim()));
               return;
@@ -478,8 +484,8 @@ export function PrepFlowPanel({
       // longer flattens must clear a previously saved artifact explicitly — omitting the key would
       // leave the old one sitting next to a graph it no longer describes.
       metadata: artifact
-        ? { artifact, graph: serializedGraph }
-        : { artifact: undefined, graph: serializedGraph },
+        ? { artifact, graph: serializedGraph, editorGraph: serializedGraph }
+        : { artifact: undefined, graph: serializedGraph, editorGraph: serializedGraph },
     });
     if (asset) {
       setActiveAsset("prepFlowId", asset.id);
@@ -515,9 +521,19 @@ export function PrepFlowPanel({
       setConfigNodeId(unconfigured.id);
       return false;
     }
+    const runProject = getActiveProjectId();
+    const isCurrentRun = () => getActiveProjectId() === runProject && usePrepFlowStore.getState().graph?.id === graph.id;
     setRunStatus("running");
     clearLog();
     try {
+      if (attachedDatasetIds.length === 0) throw new Error("Attach a dataset in the left panel before running this workflow.");
+      for (const id of attachedDatasetIds) {
+        const source = availableDatasets?.find((item) => item.id === id);
+        if (!source) throw new Error(`Input dataset "${id}" is missing. Restore it in Data Hub; your workflow is preserved.`);
+        await assertDataSourceAvailable(source);
+        if (usePrepFlowStore.getState().nodeResults[`source-${id}`]?.status !== "ok") throw new Error(`Input dataset "${source.name}" is not ready. Refresh its Source node before running.`);
+      }
+      if (!isCurrentRun()) return false;
       if (runtimeTarget === "remote") {
         await runRemoteGraph();
       } else {
@@ -526,16 +542,20 @@ export function PrepFlowPanel({
           graph.edges,
           nodeResults,
           {
-            onNodeResult: setNodeResult,
-            onNodeStart: (nodeId) =>
-              usePrepFlowStore.getState().setRunningNodeId(nodeId),
-            onNodeStatus: (nodeId, status, errorMessage) =>
-              updateNodeData(nodeId, { status, errorMessage }),
+            onNodeResult: (nodeId, result) => { if (isCurrentRun()) setNodeResult(nodeId, result); },
+            onNodeStart: (nodeId) => {
+              if (!isCurrentRun()) throw new Error("The project changed during the run.");
+              usePrepFlowStore.getState().setRunningNodeId(nodeId);
+            },
+            onNodeStatus: (nodeId, status, errorMessage) => {
+              if (isCurrentRun()) updateNodeData(nodeId, { status, errorMessage });
+            },
           },
           graph.targetColumns,
           { ready: true, runTransformStep },
         );
       }
+      if (!isCurrentRun()) return false;
       const failed = graph.nodes.find(
         (n) =>
           n.data.kind === "step" &&
@@ -554,9 +574,10 @@ export function PrepFlowPanel({
       usePrepFlowStore.getState().setRunningNodeId(null);
       setRunStatus("done");
     } catch (e) {
+      if (!isCurrentRun()) return false;
       appendLog(`Error: ${String(e)}`);
       usePrepFlowStore.getState().setRunningNodeId(null);
-      setRunStatus("error");
+      if (getActiveProjectId() === runProject) setRunStatus("error");
       return false;
     }
 
@@ -698,9 +719,6 @@ export function PrepFlowPanel({
     }
   };
 
-  if (!activeDataset) {
-    return <PrepFlowEmptyState onOpenDataHub={onOpenDataHub} />;
-  }
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-studio-bg">
@@ -889,7 +907,7 @@ export function PrepFlowPanel({
         </div>
       </div>
 
-      {activeDataset.queryBacked && (
+      {activeDataset?.queryBacked && (
         <div className="mx-3 mt-2 flex items-center gap-1.5 rounded border border-dashed border-studio-border px-2 py-1 text-xs text-muted-foreground">
           <Database className="h-3 w-3" />
           This live database input is incomplete. Import a complete snapshot in

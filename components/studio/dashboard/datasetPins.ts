@@ -14,7 +14,7 @@ import type { DataSource } from "@/lib/dataHub/types";
 import { loadDatasetPins, saveDatasetPin, type DatasetPins } from "@/lib/dashboard-store";
 import { subscribeProject } from "@/lib/project-store";
 
-/** What was made of a pin: the source for that version, or null when the version is gone (the dataset then follows its newest). */
+/** What was made of a pin: the source for that version, or null when the version is gone (the chart stays unavailable until explicitly rebound). */
 export interface ResolvedPin {
   versionId: string;
   source: DataSource | null;
@@ -32,7 +32,7 @@ export function applyPins(sources: DataSource[], pins: DatasetPins, resolved: Re
     }
     const made = resolved[source.id];
     if (!made || made.versionId !== pin) continue; // still being read: leave it out rather than show the newest
-    out.push(made.source ?? source);
+    if (made.source) out.push(made.source);
   }
   return out;
 }

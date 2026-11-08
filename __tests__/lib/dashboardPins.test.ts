@@ -33,8 +33,8 @@ describe("which sources the dashboard draws from", () => {
     expect(applyPins([a, b], { a: "a-v4" }, { a: { versionId: "a-v3", source: source("a", "a-v3") } })).toEqual([b]);
   });
 
-  it("falls back to the newest when the pinned version no longer exists", () => {
-    expect(applyPins([a, b], { a: "a-v3" }, { a: { versionId: "a-v3", source: null } })).toEqual([a, b]);
+  it("keeps the chart unavailable when the pinned version no longer exists", () => {
+    expect(applyPins([a, b], { a: "a-v3" }, { a: { versionId: "a-v3", source: null } })).toEqual([b]);
   });
 
   it("ignores a pin for a dataset that isn't in the registry", () => {

@@ -830,11 +830,18 @@ export function Studio() {
     // legacyDataRegistryFromProject() call from just before unmount can't call setDataRegistry
     // on a gone component.
     let cancelled = false;
+    let generation = 0;
+    let currentProjectId: string | null = null;
     const syncProjectData = async (project: StudioProject | null) => {
+      const request = ++generation;
+      if (currentProjectId !== (project?.id ?? null)) {
+        currentProjectId = project?.id ?? null;
+        setDataRegistry({ sources: [], activeId: null });
+      }
       setProjectOpen(!!project);
       setActiveProjectId(project?.id ?? null);
       const nextRegistry = await legacyDataRegistryFromProject(project);
-      if (!cancelled) {
+      if (!cancelled && request === generation && getActiveProjectId() === (project?.id ?? null)) {
         // Merge, not replace: a live query-backed source (a DB table import's ephemeral token)
         // must survive this model-catch-up, which can only reconstruct it as a preview.
         setDataRegistry((prev) => mergeDataRegistry(prev, nextRegistry));
@@ -1301,7 +1308,6 @@ export function Studio() {
   const activeModule = moduleOf(activeView);
   const disabledReason = (view: StudioView): string | null => {
     if (mounted && !projectOpen && !UNGATED_VIEWS.has(view)) return "Open a project first";
-    if (view === "prepflow" && !activeDataset) return "PrepFlow (Preprocessing), load data in Data Hub first";
     return null;
   };
 
@@ -1559,8 +1565,10 @@ export function Studio() {
             style={{ display: activeView === "prepflow" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            {visitedViews.has("prepflow") && (
+            {projectOpen && visitedViews.has("prepflow") && (
               <PrepFlowPanel
+                key={activeProjectId}
+                projectId={activeProjectId}
                 activeDataset={activeDataset}
                 availableDatasets={dataRegistry.sources}
                 onOpenDataHub={handleOpenDataHubView}
@@ -1581,7 +1589,7 @@ export function Studio() {
             style={{ display: activeView === "dashboard" ? "flex" : "none" }}
             className="flex-1 flex-col overflow-hidden h-full"
           >
-            {visitedViews.has("dashboard") && <DashboardView key={activeProjectId} dataRegistry={dataRegistry} />}
+            {visitedViews.has("dashboard") && <DashboardView key={activeProjectId} active={activeView === "dashboard"} dataRegistry={dataRegistry} />}
           </div>
           <div
             style={{ display: activeView === "deploy" ? "flex" : "none" }}
