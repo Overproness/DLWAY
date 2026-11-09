@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
 import {
-  FolderKanban, Folder, Plus, Pencil, Trash2, Search,
+  FolderKanban, Folder, Info, Plus, Pencil, Trash2, Search,
   Database, Boxes, FileCode2,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -41,6 +41,7 @@ import { requestProject } from "@/lib/studio/projectRequests";
 import { requestRunner } from "@/lib/studio/runConsole";
 import { Segmented } from "@/components/studio/datahub/ui/hub";
 import { StorageView } from "@/components/studio/projects/StorageView";
+import { ProjectDetailsPopover } from "@/components/studio/projects/ProjectDetailsPopover";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 
 /** What a project card says about what is in the project: counts, and the datasets by name. The way items
@@ -275,13 +276,13 @@ export function ProjectsView({
                   >
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <Folder className="h-5 w-5 shrink-0 text-primary/70" />
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-1">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             startRename(project);
                           }}
-                          className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                          className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                           title="Rename"
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -291,11 +292,14 @@ export function ProjectsView({
                             e.stopPropagation();
                             setDeleteTarget(project);
                           }}
-                          className="h-6 w-6 flex items-center justify-center rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive"
+                          className="h-6 w-6 flex items-center justify-center rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                           title="Delete"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
+                        {project.id && <ProjectDetailsPopover projectId={project.id} onOpenProject={() => { if (project.id) void openProject(project.id); }}>
+                          <button type="button" aria-label={`Project details for ${project.projectName}`} title="Project details" className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"><Info aria-hidden="true" className="h-3.5 w-3.5" /></button>
+                        </ProjectDetailsPopover>}
                       </div>
                     </div>
 

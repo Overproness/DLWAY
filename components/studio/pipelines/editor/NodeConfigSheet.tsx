@@ -26,6 +26,8 @@ import { NewRowsForm } from "./config/NewRowsForm";
 import { UpsertRowsForm } from "./config/UpsertRowsForm";
 import { RunSqlForm } from "./config/RunSqlForm";
 import { FetchUrlForm } from "./config/FetchUrlForm";
+import { CaptureWebSocketForm } from "./config/CaptureWebSocketForm";
+import type { CaptureWebSocketAdapterConfig } from "@/lib/pipelines/adapters/captureWebSocketAdapter";
 import { CallApiForm } from "./config/CallApiForm";
 import type { CallApiAdapterConfig } from "@/lib/pipelines/adapters/callApiAdapter";
 import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
@@ -118,6 +120,7 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "data.runSql": "Runs a SQL query over the connected datasets and publishes the result.",
   "data.replacePartitions": "Replaces whole partitions of a table with the connected rows.",
   "data.fetchUrl": "Downloads a file from a public address and publishes it when it changed.",
+  "data.captureWebSocket": "Captures a bounded WebSocket window and saves the received records as a dataset version.",
   "data.callApi": "Reads a table from a web API (a REST service, a SharePoint list) and publishes it when its rows changed.",
   "data.refreshKaggle": "Downloads a Kaggle dataset when it has a newer version and publishes it.",
   "data.refreshHuggingFace": "Downloads a public Hugging Face dataset file when it has a newer commit and publishes it.",
@@ -285,6 +288,9 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
       break;
     case "data.fetchUrl":
       body = <FetchUrlForm key={`form-${node.id}`} config={config as FetchUrlAdapterConfig} update={update} />;
+      break;
+    case "data.captureWebSocket":
+      body = <CaptureWebSocketForm key={`form-${node.id}`} config={config as CaptureWebSocketAdapterConfig} update={update} />;
       break;
     case "data.callApi":
       body = <CallApiForm key={`form-${node.id}`} config={config as CallApiAdapterConfig} update={update} />;

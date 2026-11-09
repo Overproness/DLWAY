@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+/* A small mechanical flywheel: only the rotor moves, leaving the mark and copy steady. */
+.studio-loader { position: relative; width: 88px; height: 88px; }
+.studio-loader-track { position: absolute; inset: 0; border: 1px solid hsl(var(--border)); border-radius: 50%; box-shadow: inset 0 2px 5px hsl(var(--foreground) / 0.06), 0 5px 12px hsl(var(--foreground) / 0.06); }
+.studio-loader-core { position: absolute; inset: 17px; display: grid; place-items: center; border-radius: 50%; background: hsl(var(--card)); box-shadow: 0 2px 6px hsl(var(--foreground) / 0.1); }
+.studio-loader-rotor { position: absolute; inset: 5px; border: 2px solid transparent; border-top-color: hsl(var(--primary)); border-bottom-color: hsl(var(--primary) / 0.25); border-radius: 50%; animation: studio-loader-turn 1.6s linear infinite; }
+.studio-loader-rotor span { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--primary)); box-shadow: 0 2px 3px hsl(var(--foreground) / 0.15); }
+.studio-loader-rotor span:nth-child(1) { top: 7px; right: 7px; }
+.studio-loader-rotor span:nth-child(2) { bottom: 7px; left: 7px; opacity: 0.5; }
+.studio-loader-rotor span:nth-child(3) { top: 33px; left: -4px; opacity: 0.3; }
+.studio-loader-paused .studio-loader-rotor { animation-play-state: paused; opacity: 0.5; }
+@keyframes studio-loader-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .studio-loader-rotor { animation: studio-loader-breathe 2s ease-in-out infinite; }
+  @keyframes studio-loader-breathe { 50% { opacity: 0.4; } }
+}
+
 /* `plain:` styles the landing page for a visitor who is not given the 3D scene: a crawler (served
    `data-plain` by the server) or a browser with no graphics card to draw it with (set once the page has
    loaded, see lib/hardwareWebGL.ts). It is used next to `motion-reduce:`, with the same classes: they get

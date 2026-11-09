@@ -16,7 +16,7 @@ const configNames: Record<string, keyof typeof schemas> = {
   "ml.qualityGate": "qualityGateAdapterConfigSchema", "ml.promoteModel": "promoteModelAdapterConfigSchema", "ml.scoreEndpoint": "scoreEndpointAdapterConfigSchema",
   "ml.fineTuneModel": "fineTuneModelAdapterConfigSchema", "ml.exportFineTuneScript": "exportFineTuneScriptAdapterConfigSchema", "code.runScript": "runCodeAdapterConfigSchema",
   "report.refreshDashboard": "refreshDashboardAdapterConfigSchema", "data.validateDataset": "validateDatasetAdapterConfigSchema", "data.newRows": "newRowsAdapterConfigSchema", "data.runSql": "runSqlAdapterConfigSchema",
-  "data.upsertRows": "upsertRowsAdapterConfigSchema", "data.replacePartitions": "replacePartitionsAdapterConfigSchema", "data.fetchUrl": "fetchUrlAdapterConfigSchema", "data.callApi": "callApiAdapterConfigSchema",
+  "data.upsertRows": "upsertRowsAdapterConfigSchema", "data.replacePartitions": "replacePartitionsAdapterConfigSchema", "data.fetchUrl": "fetchUrlAdapterConfigSchema", "data.callApi": "callApiAdapterConfigSchema", "data.captureWebSocket": "captureWebSocketAdapterConfigSchema",
   "data.refreshKaggle": "refreshKaggleAdapterConfigSchema", "data.refreshHuggingFace": "refreshHuggingFaceAdapterConfigSchema", "data.refreshDatabase": "refreshDatabaseAdapterConfigSchema", "data.writeDatabase": "writeDatabaseAdapterConfigSchema",
   "deploy.buildPackage": "buildPackageAdapterConfigSchema", "deploy.publish": "publishAdapterConfigSchema", "files.saveToFolder": "saveFilesAdapterConfigSchema", "files.readFromFolder": "readFolderFileAdapterConfigSchema",
   "control.branch": "branchAdapterConfigSchema", "control.merge": "mergeAdapterConfigSchema", "control.stop": "stopAdapterConfigSchema", "control.wait": "waitAdapterConfigSchema", "control.loop": "loopAdapterConfigSchema",
@@ -61,7 +61,7 @@ export function registerOperationCapabilities() {
     const schema = name ? schemas[name] as z.ZodType : null;
     if (!schema) throw new Error(`Missing agent schema for operation ${id}.`);
     const external = ["deploy.publish", "data.writeDatabase", "ml.scoreEndpoint"].includes(id);
-    const network = /fetchUrl|callApi|refreshKaggle|refreshHuggingFace|scoreEndpoint|deploy.publish/.test(id);
+    const network = /fetchUrl|captureWebSocket|callApi|refreshKaggle|refreshHuggingFace|scoreEndpoint|deploy.publish/.test(id);
     registerStudioCapability({ id: `operation.${id}`, domain: studioDomain(adapter.owningModule), title: operationLabel(id),
       description: `${operationLabel(id)} using Studio's existing execution engine. Input ports: ${JSON.stringify(adapter.inputPorts)}. Outputs: ${JSON.stringify(adapter.outputPorts)}. Configuration projectId is injected by Studio.`,
       inputSchema: z.object({ config: schema, inputs: z.record(z.string(), artifactReferenceSchema).default({}) }).strict(),

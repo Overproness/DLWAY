@@ -7,6 +7,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { AuthProvider } from "@/components/auth/AuthProvider";
 import { AnalyticsProvider } from "@/components/analytics/AnalyticsProvider";
+import { StudioNavigationFeedback } from "@/components/studio/StudioNavigationFeedback";
 
 const queryClient = new QueryClient();
 
@@ -19,6 +20,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
             <Toaster />
             <Sonner />
             <AnalyticsProvider />
+            <StudioNavigationFeedback />
             {children}
           </TooltipProvider>
         </AuthProvider>

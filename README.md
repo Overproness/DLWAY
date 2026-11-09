@@ -68,6 +68,7 @@ The entry point for data.
 - **Kaggle** — credentialed dataset search, preview, and download straight into the project.
 - **Hugging Face** — model and dataset browsing. Parquet splits can be **imported** (streamed into OPFS, never fully buffered in memory) or attached **live** as a remote reference that reads over HTTP on demand. Gated/private repos are supported via token.
 - **Lineage & versioning** — datasets carry versions, diffs, and lineage back to their sources.
+- **Samples and live capture** — **Add data → Sample datasets** remains available after your first import. **Add data → Live stream / device** reads WebSocket (WSS), Serial / COM and compatible WebUSB devices, saves browser-local dataset checkpoints, and exports JSONL. See [stream capture](docs/stream-capture.md) for formats, device settings and limits.
 
 ### PrepFlow (visual data preparation & EDA)
 A node-graph, no-code data-wrangling builder (Source → Step → Output) backed by a large transform library — cleaning, encoding, scaling, class-imbalance handling, feature engineering, reshaping, datetime/time-series, text, imaging and audio preprocessing, joins, and validation/drift checks. Automated EDA covers missing values, distributions, correlations, and class balance. Pipelines compile to SQL and run through DuckDB when possible, falling back to an in-browser step runner. Saved **recipes** keep content-hashed lineage to the source dataset version, so a cleaning pipeline can be reused across datasets.
@@ -91,6 +92,8 @@ Live loss/accuracy curves and hardware utilization during training, plus evaluat
 
 ### Pipelines (automated data engineering)
 Repeatable ETL/ELT and ML jobs built on a graph editor, with adapters for reading datasets and models, fitting and applying preprocessing, training classical and neural models, evaluating, batch prediction, quality gates, running code, refreshing Kaggle/database/dashboard sources, branching and merging, and building deployment packages. Runs can be started manually, on a **schedule** (cron), or by an **event trigger** — no separate orchestrator such as Airflow needed.
+
+**Capture WebSocket** collects a bounded stream window and publishes a dataset version for downstream steps. Hardware captures saved in Data Hub can be reused through **Read Dataset** with the latest-ready version policy.
 
 ### BI Dashboard
 A Tableau/Power BI–style drag-and-drop builder with a Rows/Columns/Marks shelf, calculated fields, parameters, and story points. Charts are dynamically generated, sandboxed D3.js from a growing chart registry (line, column, bar, donut, scatter, KPI, table, …). Doubles as a live view of training metrics and a resource monitor.

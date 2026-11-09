@@ -16,7 +16,7 @@ const SECURITY_HEADERS = [
   // log "Unrecognized feature" if it's still listed here.
   // Camera and microphone are allowed for the Studio's own pages (a picture or a clip for a model in Deployment, taken by the Studio and
   // handed to the preview frame), and for no frame inside them. Location stays off.
-  { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" },
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(self), serial=(self), usb=(self), geolocation=()" },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
 ];
 

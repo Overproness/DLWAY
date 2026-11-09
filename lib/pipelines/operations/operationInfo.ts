@@ -31,6 +31,7 @@ export const OPERATION_LABELS: Record<string, string> = {
   "data.runSql": "Run SQL",
   "data.replacePartitions": "Replace Partitions",
   "data.fetchUrl": "Fetch from URL",
+  "data.captureWebSocket": "Capture WebSocket",
   "data.callApi": "Read from an API",
   "data.refreshKaggle": "Refresh from Kaggle",
   "data.refreshHuggingFace": "Refresh from Hugging Face",

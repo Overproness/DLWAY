@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { formatBytes, formatCompact } from "../datahub/ui/format";
 import { Callout, Dot, Panel, ProgressBar, Tag } from "../datahub/ui/hub";
 import { MicroLabel } from "../builder/ui";
+import { GpuPerformanceHelp } from "../GpuPerformanceHelp";
 
 interface HeapInfo {
   used: number;
@@ -212,6 +213,7 @@ export function ResourcesPane({
               <span className="text-[11.5px]">{gpu.warning}</span>
             </Callout>
           )}
+          <GpuPerformanceHelp kind={gpu.kind} backend={resourceStats?.backend} deviceName={gpu.info?.description} notice />
         </Panel>
 
         <Panel className={cn("p-3", needs?.warnings.length ? "border-hub-warn/40" : undefined)}>

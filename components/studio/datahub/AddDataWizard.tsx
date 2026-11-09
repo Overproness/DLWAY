@@ -44,6 +44,9 @@ import { GenerateTable } from "./wizard/GenerateTable";
 import { WebByExample } from "./wizard/WebByExample";
 import { CustomConnector } from "./wizard/CustomConnector";
 import { WorkbookPasswordRow } from "./wizard/WorkbookPasswordRow";
+import { LiveCapture } from "./wizard/LiveCapture";
+import { SampleDatasets } from "./wizard/SampleDatasets";
+import { buildCocoShapesSample, buildRetailSample, fetchPublicSampleCsv, type SampleId } from "@/lib/dataHub/samples";
 import { createEngine } from "@/lib/dataHub/engine";
 import { detectLakeTables, folderFromFiles, lakeTableToParquet, readLakeTable, readParquetObjects, type LakeTableRef } from "@/lib/dataHub/lake";
 import { decryptOfficeFile, isEncryptedOfficeFile, OfficePasswordError } from "@/lib/dataHub/parse/officeCrypto";
@@ -51,7 +54,7 @@ import type { HfImportJobInput } from "@/lib/huggingface/importJob";
 import { Callout, FieldLabel, HubButton, HubScreen, HubTopBar, Panel, Pill, SectionLabel, Spacer, Toggle, TypeBadge, hubInputClass, hubSelectClass } from "./ui/hub";
 import { formatBytes } from "./ui/format";
 
-export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "paste" | "generate" | "web" | "connector";
+export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "paste" | "generate" | "web" | "connector" | "samples" | "stream";
 type WizardStep = 1 | 2 | 3 | 4;
 type UploadRowStatus = "checking" | "duplicate" | "needs-password" | "pending-options" | "uploading" | "done" | "linked" | "error";
 
@@ -120,6 +123,8 @@ const DELIMITERS: { value: string; label: string }[] = [
 
 const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label: string; glyph: string; description: string; disabled?: string }[] = [
   { id: "computer", label: "My computer", glyph: "⌁", description: "files or whole folders, zip / tar auto-extracted, .dlway bundles imported whole" },
+  { id: "samples", label: "Sample datasets", glyph: "DB", description: "Iris, Titanic, COCO shapes and retail tables — available any time" },
+  { id: "stream", label: "Live stream / device", glyph: "IO", description: "WebSocket (WSS), Serial / COM and USB, saved for reuse" },
   { id: "url", label: "From URL", glyph: "⌗", description: "a direct link to a file on a CORS-friendly host" },
   { id: "kaggle", label: "Kaggle", glyph: "K", description: "search or paste a dataset, pulled through the Kaggle API" },
   { id: "huggingface", label: "Hugging Face", glyph: "HF", description: "Hub datasets, download Parquet or query it in place" },
@@ -131,7 +136,7 @@ const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label
   { id: "connector", label: "Custom connector", glyph: "⌬", description: "a source described in a small JSON file, for an API DLWAY does not ship with" },
 ];
 
-const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", paste: "Paste table", generate: "Make a table", web: "Web page by example", connector: "Custom connector" };
+const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", paste: "Paste table", generate: "Make a table", web: "Web page by example", connector: "Custom connector", samples: "Sample datasets", stream: "Live stream / device" };
 
 function isDelimitedExt(name: string): boolean {
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
@@ -210,8 +215,12 @@ export interface AddDataWizardProps {
   initialSource?: AddDataSource;
 }
 
-export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFaceDataset, importBundleFile, onOpenDatabasePanel, onOpenStructureManager, onOpenDataset, onNavigateToView, initialSource }: AddDataWizardProps) {
+export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, addHuggingFaceDataset, importBundleFile, onOpenDatabasePanel, onOpenStructureManager, onOpenDataset, onNavigateToView, initialSource }: AddDataWizardProps) {
+  const beforeLeave = useRef<(() => Promise<boolean>) | null>(null);
+  const registerBeforeLeave = useCallback((handler: (() => Promise<boolean>) | null) => { beforeLeave.current = handler; }, []);
+  const onClose = useCallback(async () => { if (beforeLeave.current && !(await beforeLeave.current())) return; dismiss(); }, [dismiss]);
   const [step, setStep] = useState<WizardStep>(initialSource ? 2 : 1);
+  const goStep = useCallback(async (next: WizardStep) => { if (beforeLeave.current && !(await beforeLeave.current())) return; setStep(next); }, []);
   const [source, setSource] = useState<AddDataSource | null>(initialSource ?? null);
   const [uploadRows, setUploadRows] = useState<UploadRow[]>([]);
   const [createdDatasets, setCreatedDatasets] = useState<{ id: string; name: string }[]>([]);
@@ -415,7 +424,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
       else if (dropped.length === 1) void handleAddSingleFile(dropped[0].file, undefined, true, undefined, dropped[0].handle);
       else for (const d of dropped) void handleAddSingleFile(d.file, undefined, false, undefined, d.handle);
     },
-    [handleFolderDrop, handleAddSingleFile],
+    [handleFolderDrop, handleAddSingleFile, setStep],
   );
 
   /** "Browse files": the browser's file picker where it has one that hands back handles (Chromium), so a
@@ -573,13 +582,10 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
   const readyCount = uploadRows.filter((r) => r.status === "done" || r.status === "linked").length;
   const uploadingCount = uploadRows.filter((r) => r.status === "uploading").length;
 
-  const goBack = () =>
-    setStep((s) => {
-      if (s === 4 && !folderDatasetId) return 2;
-      return Math.max(1, s - 1) as WizardStep;
-    });
+  const goBack = () => goStep(step === 4 && !folderDatasetId ? 2 : Math.max(1, step - 1) as WizardStep);
 
-  const chooseSource = (id: (typeof SOURCES)[number]["id"]) => {
+  const chooseSource = async (id: (typeof SOURCES)[number]["id"]) => {
+    if (beforeLeave.current && !(await beforeLeave.current())) return;
     if (id === "database") {
       onClose();
       onOpenDatabasePanel();
@@ -605,7 +611,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
     { n: 1, label: "Source", sub: source ? SOURCE_LABEL[source] : "where the data lives" },
     {
       n: 2,
-      label: "Files & parse",
+      label: source === "stream" ? "Connect & capture" : source === "samples" ? "Choose samples" : "Files & parse",
       sub:
         uploadRows.length > 0 ? (
           <>
@@ -629,21 +635,33 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
 
   const primaryAction = (() => {
     if (step === 2) {
-      if (pendingRow) return { label: "Import with these settings →", disabled: false, run: () => void importWithOptions(pendingRow, currentParseOverrides) };
+      if (pendingRow) return { label: "Import with these settings →", disabled: false };
       return {
         label: folderIngestPaths ? "Continue to structure →" : "Continue to confirm →",
-        disabled: uploadRows.length === 0 || blocked,
-        run: () => setStep(folderIngestPaths ? 3 : 4),
+        disabled: (source === "stream" || source === "samples" ? createdDatasets.length === 0 : uploadRows.length === 0) || blocked,
       };
     }
-    if (step === 3) return { label: "Open structure manager →", disabled: !folderDatasetId, run: () => folderDatasetId && onOpenStructureManager(folderDatasetId, topDetection ?? undefined) };
-    if (step === 4) return { label: createdDatasets.length === 1 ? "Open dataset →" : "Done", disabled: false, run: () => (createdDatasets.length === 1 ? onOpenDataset(createdDatasets[0].id) : onClose()) };
+    if (step === 3) return { label: "Open structure manager →", disabled: !folderDatasetId };
+    if (step === 4) return { label: createdDatasets.length === 1 ? "Open dataset →" : "Done", disabled: false };
     return null;
   })();
 
+  const runPrimaryAction = () => {
+    if (step === 2) {
+      if (pendingRow) void importWithOptions(pendingRow, currentParseOverrides);
+      else void goStep(folderIngestPaths ? 3 : 4);
+    } else if (step === 3 && folderDatasetId) onOpenStructureManager(folderDatasetId, topDetection ?? undefined);
+    else if (step === 4) {
+      if (createdDatasets.length === 1) onOpenDataset(createdDatasets[0].id);
+      else void onClose();
+    }
+  };
+
   const footerSummary =
     step === 2
-      ? uploadRows.length === 0
+      ? (source === "stream" || source === "samples") && createdDatasets.length > 0
+        ? `${createdDatasets.length} saved dataset${createdDatasets.length === 1 ? "" : "s"} in the library`
+        : uploadRows.length === 0
         ? "nothing added yet"
         : pendingRow && preview
           ? `${preview.sampledDataRowCount.toLocaleString()}+ rows sampled · ${preview.headers.length} columns · ${preview.rowErrors.length} parse error${preview.rowErrors.length === 1 ? "" : "s"} in the preview`
@@ -684,7 +702,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         }}
       />
 
-      <HubTopBar size="xl" crumbs={[{ label: "DataHub", onClick: onClose }, { label: "Add data", strong: true }]} onClose={onClose} closeTitle="Close this screen. Imports already started keep running while this tab stays open.">
+      <HubTopBar size="xl" crumbs={[{ label: "DataHub", onClick: onClose }, { label: "Add data", strong: true }]} onClose={onClose} closeTitle="Live captures stop and save when closed. File imports already started keep running while this tab stays open.">
         <Spacer />
         {source === "huggingface" && hfUser ? (
           <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
@@ -697,13 +715,13 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
             Kaggle · connected as <span className="font-semibold text-foreground/90">@{kaggleUser}</span>
           </span>
         ) : (
-          <span className="text-[12.5px] text-muted-foreground">you can leave this screen, but keep this tab open until imports finish</span>
+          <span className="text-[12.5px] text-muted-foreground">{source === "stream" ? "Closing this screen stops and saves the capture." : "you can leave this screen, but keep this tab open until imports finish"}</span>
         )}
       </HubTopBar>
 
       <DropZone onFiles={handleFilesDropped} className="flex min-h-0 flex-1 items-stretch">
         {/* ── Stepper ── */}
-        <div className="flex w-[300px] shrink-0 flex-col py-[34px] pl-11">
+        <div className="hidden w-[300px] shrink-0 flex-col py-[34px] pl-11 lg:flex">
           {stepMeta.map((s, i) => {
             const done = s.n < step && !s.skipped;
             const current = s.n === step;
@@ -714,7 +732,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                   <button
                     type="button"
                     disabled={!navigable}
-                    onClick={() => navigable && setStep(s.n)}
+                    onClick={() => navigable && void goStep(s.n)}
                     className={cn(
                       "grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full text-xs",
                       done && "bg-hub-success/15 text-hub-success hover:ring-2 hover:ring-hub-success/30",
@@ -730,7 +748,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                   <button
                     type="button"
                     disabled={!navigable}
-                    onClick={() => navigable && setStep(s.n)}
+                    onClick={() => navigable && void goStep(s.n)}
                     className={cn(
                       "text-left",
                       current ? "font-display text-[15px] font-semibold" : "text-[13.5px] font-semibold",
@@ -755,7 +773,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                   <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">Where is your data?</h2>
                   <span className="text-[13px] text-muted-foreground">Everything you add becomes a versioned dataset in the library, or drop files anywhere on this page.</span>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {SOURCES.map((s) => (
                     <button
                       key={s.id}
@@ -780,7 +798,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
               <>
                 {!(source === "kaggle" && kagglePanelOpen) && !(source === "huggingface" && hfPanelOpen) && (
                   <div className="flex flex-col gap-2">
-                    <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">{pendingRow ? "Parse options" : "Files & parse"}</h2>
+                    <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">{source === "stream" ? "Live stream / device" : source === "samples" ? "Sample datasets" : pendingRow ? "Parse options" : "Files & parse"}</h2>
                     <SourcePills source={source} onChoose={chooseSource} />
                   </div>
                 )}
@@ -846,6 +864,19 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
                     </div>
                     {urlError ? <Callout tone="danger">{urlError}</Callout> : <span className="text-[11.5px] text-muted-foreground">The browser downloads the file directly, so the host must allow cross-origin requests.</span>}
                   </Panel>
+                ) : source === "samples" ? (
+                  <SampleDatasets onImport={async (sampleId: SampleId) => {
+                    if (sampleId === "iris" || sampleId === "titanic") await handleAddSingleFile(await fetchPublicSampleCsv(sampleId));
+                    else if (sampleId === "retail") for (const file of buildRetailSample()) await handleAddSingleFile(file);
+                    else {
+                      const sample = await buildCocoShapesSample();
+                      const result = await addFolderDataset(sample.datasetName, sample.files);
+                      if (!result) throw new Error("The sample import failed. See Jobs for details.");
+                      setCreatedDatasets(prev => [...prev, { id: result.datasetId, name: sample.datasetName }]);
+                    }
+                  }} />
+                ) : source === "stream" ? (
+                  <LiveCapture registerBeforeLeave={registerBeforeLeave} onSaved={(id, name) => setCreatedDatasets(prev => prev.some(dataset => dataset.id === id) ? prev : [...prev, { id, name }])} />
                 ) : source === "connector" ? (
                   <CustomConnector onCreate={(file) => void handleAddSingleFile(file, undefined, false)} />
                 ) : source === "web" ? (
@@ -1249,8 +1280,8 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
         </div>
       </DropZone>
 
-      <div className="flex shrink-0 items-center gap-3 border-t border-border/70 px-11 py-4">
-        <span className="min-w-0 truncate font-mono text-[11.5px] text-muted-foreground">{footerSummary}</span>
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-border/70 px-4 py-4 sm:px-11">
+        <span className="w-full min-w-0 truncate font-mono text-[11.5px] text-muted-foreground sm:w-auto">{footerSummary}</span>
         <Spacer />
         {step > 1 && (
           <HubButton variant="outline" size="lg" onClick={goBack}>
@@ -1268,7 +1299,7 @@ export function AddDataWizard({ onClose, addFile, addFolderDataset, addHuggingFa
           </HubButton>
         )}
         {primaryAction && (
-          <HubButton variant="gradient" size="lg" disabled={primaryAction.disabled} onClick={primaryAction.run} className="px-5 shadow-[0_8px_24px_hsl(var(--primary)/0.35)]">
+          <HubButton variant="gradient" size="lg" disabled={primaryAction.disabled} onClick={runPrimaryAction} className="px-5 shadow-[0_8px_24px_hsl(var(--primary)/0.35)]">
             {primaryAction.label}
           </HubButton>
         )}

@@ -53,6 +53,13 @@ export interface PaletteStep {
 
 export const STEP_PALETTE: PaletteStep[] = [
   {
+    operationId: "data.captureWebSocket",
+    label: "Capture WebSocket",
+    detail: "Save a WSS stream window as a dataset for downstream steps",
+    icon: "download",
+    defaultConfig: (projectId) => ({ projectId, url: "", format: "jsonl", durationSeconds: 30, maxRecords: 10000 }),
+  },
+  {
     operationId: "ml.splitDataset",
     label: "Split dataset",
     detail: "Assign rows to train, validation and test partitions",

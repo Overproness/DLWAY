@@ -2,6 +2,9 @@
 
 import { watchForModelsToCompare } from "@/lib/ml/compareModelsAuto";
 import { LogoMark, Wordmark } from "@/components/brand/Logo";
+import { StudioLoading } from "./StudioLoading";
+import { GpuPerformanceHelp } from "./GpuPerformanceHelp";
+import { ProjectDetailsPopover } from "./projects/ProjectDetailsPopover";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -14,12 +17,12 @@ import {
   BookOpen,
   Boxes,
   BrainCircuit,
+  ChevronDown,
   ChevronLeft,
   Code,
   Database,
   FolderKanban,
   GitBranch,
-  Loader2,
   MessageSquareWarning,
   Monitor,
   Moon,
@@ -115,11 +118,7 @@ import type { OnMount } from "@monaco-editor/react";
 // only loads when its view is actually visited; see the visitedViews gating
 // below for the "only mount once visited, stay mounted after" half of this.
 function ViewLoadingFallback() {
-  return (
-    <div className="flex-1 flex items-center justify-center h-full">
-      <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-    </div>
-  );
+  return <StudioLoading compact title="Loading workspace tools" description="Preparing this view for its first use." />;
 }
 
 // Every view below is memoized: all ~11 Studio tabs are always-mounted
@@ -1338,9 +1337,11 @@ export function Studio() {
           </Link>
           <Wordmark className="text-sm font-display font-semibold tracking-[0.08em] text-muted-foreground hidden sm:inline whitespace-nowrap" />
           <ChevronLeft className="h-4 w-4 text-muted-foreground/40 hidden sm:inline" />
-          <span className="text-sm text-muted-foreground hidden lg:inline max-w-[180px] truncate">
-            {workspaceName}
-          </span>
+          {activeProjectId ? <ProjectDetailsPopover projectId={activeProjectId} onOpenProject={() => setActiveView("code")}>
+            <button type="button" aria-label={`Project details for ${workspaceName}`} className="hidden max-w-[200px] min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring lg:flex">
+              <span className="truncate">{workspaceName}</span><ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            </button>
+          </ProjectDetailsPopover> : <span className="hidden max-w-[180px] truncate text-sm text-muted-foreground lg:inline">{workspaceName}</span>}
         </div>
 
         <div className="@container mx-2 w-10 min-w-0 flex-none sm:mx-5 sm:w-auto sm:flex-1 sm:max-w-xl">
@@ -1401,6 +1402,7 @@ export function Studio() {
           )}
           <div className="hidden sm:block"><NotificationCenter /></div>
           <div className="hidden md:block"><RemoteComputeButton /></div>
+          <GpuPerformanceHelp />
           <Button
             variant="ghost"
             size="icon"

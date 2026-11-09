@@ -3146,6 +3146,14 @@
     "fields": []
   },
   {
+    "id": "data.captureWebSocket",
+    "title": "Capture WebSocket",
+    "description": "Save a WSS stream window as a dataset for downstream steps",
+    "group": "Operations",
+    "module": "pipelines",
+    "fields": []
+  },
+  {
     "id": "ml.splitDataset",
     "title": "Split dataset",
     "description": "Assign rows to train, validation and test partitions",

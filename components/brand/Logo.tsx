@@ -1,34 +1,19 @@
 import Image from "next/image";
 import { cn } from "@/lib/utils";
 
-/**
- * DLWAY brand mark: a "W" stroke that doubles as a gradient-descent
- * trajectory, set on an iris→orchid gradient tile.
- */
+/** Use the favicon artwork as the shared app mark so every surface stays consistent. */
 export function LogoMark({ className }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 32 32"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={cn("h-8 w-8", className)}
+    <Image
+      src="/icon.svg"
+      alt=""
       aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="dlway-mark-gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#6C47FF" />
-          <stop offset="1" stopColor="#C84BE7" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="8" fill="url(#dlway-mark-gradient)" />
-      <path
-        d="M8.5 11L12.25 21L16 13.5L19.75 21L23.5 11"
-        stroke="white"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+      width={32}
+      height={32}
+      unoptimized
+      loading="eager"
+      className={cn("h-8 w-8", className)}
+    />
   );
 }
 

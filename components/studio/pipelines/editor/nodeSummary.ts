@@ -13,6 +13,8 @@ import { tableLabel, type DatabaseTableRef } from "@/lib/pipelines/data/database
 import { pipelineNameOf } from "@/lib/pipelines/operations/pipelineNames";
 
 interface SummarizableConfig {
+  durationSeconds?: number;
+  maxRecords?: number;
   projectId?: string;
   datasetId?: string;
   recipeAssetId?: string;
@@ -228,6 +230,11 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     case "data.newRows": {
       const keys = config.keyColumns?.length ? `keyed on ${config.keyColumns.join(", ")}` : "whole rows compared";
       return ["Only rows new since the last successful run", config.keyColumns?.length && config.includeChanged ? `${keys} · changed rows too` : keys, outputLine()];
+    }
+    case "data.captureWebSocket": {
+      let host = "no address yet";
+      try { host = new URL(config.url ?? "").host; } catch { /* Address is still being entered. */ }
+      return [host, `${config.durationSeconds ?? 30}s · up to ${(config.maxRecords ?? 10000).toLocaleString()} records`, outputLine()];
     }
     case "data.fetchUrl": {
       let host = config.url?.trim() || "no address yet";

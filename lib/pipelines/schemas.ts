@@ -559,6 +559,15 @@ export const fetchUrlAdapterConfigSchema = z.object({
 
 export type FetchUrlAdapterConfigInput = z.infer<typeof fetchUrlAdapterConfigSchema>;
 
+export const captureWebSocketAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  url: z.string().trim().min(1).max(2000),
+  format: z.enum(["jsonl", "text"]),
+  durationSeconds: z.number().int().min(1).max(600),
+  maxRecords: z.number().int().min(1).max(50_000),
+  output: datasetOutputPolicySchema.optional(),
+});
+
 export const callApiAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   connector: z.object({ baseUrl: z.string().min(1, "Choose or paste a connector: the file that says where the API is and how to read it.") }).passthrough(),
