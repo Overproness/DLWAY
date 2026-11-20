@@ -26,6 +26,7 @@ const SMOKES = [
   { name: 'head-tune-images', file: 'head-tune-images-smoke.mjs', network: true },
   { name: 'head-tune-images-gpu', file: 'head-tune-images-smoke.mjs', network: true, env: { SMOKE_ENCODER_DTYPE: 'fp32' } },
   { name: 'head-graph', file: 'head-graph-ui-smoke.mjs', network: true },
+  { name: 'explain-words', file: 'explain-words-ui-smoke.mjs', network: true },
   // Deployment: the page and every target (the downloaded sites load TensorFlow.js from jsDelivr), then publishing, with Hugging Face and GitHub answered by the test itself.
   { name: 'deploy', file: 'deploy-ui-smoke.mjs', network: true },
   // The ONNX side: the export held to TensorFlow.js in a sandboxed frame, pages on ONNX Runtime Web, smaller weights, files brought in. Writes the files it brings in with the unit tests' own code.

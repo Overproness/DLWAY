@@ -928,7 +928,7 @@ This phase can move ahead of phase 4 if tabular web apps matter more than Python
 
 **Not exercised:**
 
-- **The step in a real run of a published pipeline** (the coordinator, a schedule, the dialog's click, the popup). The adapter, the template's graph and the dialog's pieces are each checked on their own; nothing ran them together in a browser, and no real Hugging Face or GitHub account was used.
+- **The step in a real run of a published pipeline, in a browser** (a schedule, the dialog's click, the popup). The coordinator part IS run together: journey 4.6 in [journeys.test.ts](__tests__/lib/pipelines/journeys.test.ts) trains, gates and publishes through the real coordinator, job runner, adapters and stores (Hugging Face's library stood in for), and a failed gate leaves the live page as it was. What no test ran together is the schedule, the sign-in dialog and the popup in a browser, and no real Hugging Face or GitHub account was used.
 - **A scheduled run with a pasted token against the real service**, the case this phase exists for.
 - **The Copilot tools driven by a model.** They were called directly.
 

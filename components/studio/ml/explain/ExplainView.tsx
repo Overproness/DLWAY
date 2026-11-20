@@ -22,6 +22,7 @@ import { HubButton, ProgressBar, Segmented } from "../../datahub/ui/hub";
 import { Beeswarm, DependencePlot, PermutationBars, SummaryBars, Waterfall } from "./plots";
 import { KernelShapPanel } from "./KernelShapPanel";
 import { LocalPanel } from "./LocalPanel";
+import { WordsPanel } from "./WordsPanel";
 
 type View = "summary" | "beeswarm" | "dependence" | "row";
 
@@ -89,7 +90,8 @@ export function ExplainView({ projectId, dataset, active = true }: { projectId: 
   // What the person can choose depends on the model and the open dataset.
   useEffect(() => {
     let live = true;
-    if (!active || !modelId || !dataset) {
+    // A head on a text encoder is explained a text at a time (WordsPanel), not on the rows of a dataset.
+    if (!active || !modelId || !dataset || model?.kind === "text-head") {
       queueMicrotask(() => live && setSetup(null));
       return () => {
         live = false;
@@ -110,7 +112,7 @@ export function ExplainView({ projectId, dataset, active = true }: { projectId: 
     return () => {
       live = false;
     };
-  }, [active, projectId, modelId, dataset, part, neuralMethod]);
+  }, [active, projectId, modelId, dataset, part, neuralMethod, model?.kind]);
 
   // The explanation kept with the model, when it has one. It is read again when a job saves a new one.
   const savedHash = useMemo(() => {
@@ -207,7 +209,7 @@ export function ExplainView({ projectId, dataset, active = true }: { projectId: 
   if (models.length === 0) {
     return (
       <p className="rounded-md border border-dashed p-4 text-xs text-muted-foreground">
-        There is no model to explain yet. Train one in <strong>Model Builder</strong> (a classical model, or a neural network on a table of numbers). It is kept in this project and appears here.
+        There is no model to explain yet. Train one in <strong>Model Builder</strong> (a classical model, a neural network on a table of numbers) or tune a head on a text encoder in <strong>Fine-Tune</strong>. It is kept in this project and appears here.
       </p>
     );
   }
@@ -223,6 +225,24 @@ export function ExplainView({ projectId, dataset, active = true }: { projectId: 
   const classes = setup?.classNames ?? model?.classNames ?? [];
   const blocked = !dataset ? "Choose a dataset above: its rows are what the model is explained on." : setup?.missingColumns.length ? `The open dataset has no ${setup.missingColumns.map((c) => `"${c}"`).join(", ")} column${setup.missingColumns.length > 1 ? "s" : ""}, which this model uses. Choose the dataset it was trained on.` : setupError;
   const partCounts = setup?.rows.counts;
+
+  if (model?.kind === "text-head") {
+    return (
+      <div className="space-y-4">
+        <label className={`${labelClass} w-56`}>
+          Model
+          <select className={selectClass} value={modelId} onChange={(e) => setChosen(e.target.value)} aria-label="Model to explain">
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} · {m.algorithm}
+              </option>
+            ))}
+          </select>
+        </label>
+        <WordsPanel key={modelId} projectId={projectId} modelId={modelId} dataset={dataset} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

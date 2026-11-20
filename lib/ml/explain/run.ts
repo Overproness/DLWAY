@@ -19,6 +19,7 @@ import { encodeRecord } from "../classical/score";
 import { explainClassical, defaultPositive, permutationForClassical, limeForClassical, counterfactualsForClassical, type ClassicalCounterfactuals, type ClassicalLimeExplanation } from "./classical";
 import { estimateClassical, estimateNeural, measurePredictionRate, methodOfClassical, presetBlock, type ExplainEstimate } from "./estimate";
 import { explainNeural, permutationForNeural } from "./neural";
+import { textEncoderOf } from "./textHead";
 import { detectOneHotGroups, groupExplanation, groupsForPermutation, type FeatureGroup } from "./grouping";
 import { SHAP_PRESETS, type PermutationResult, type ShapExplanation, type ShapPreset } from "./types";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
@@ -30,7 +31,8 @@ export type ExplainPart = "test" | "val" | "train";
 export interface ExplainableModel {
   id: string;
   name: string;
-  kind: "classical" | "neural";
+  /** "text-head": a head tuned on a text encoder, explained word by word (./textHead.ts) and not on the rows of a table. */
+  kind: "classical" | "neural" | "text-head";
   /** "Random forest", "Neural network". */
   algorithm: string;
   targetColumn: string;
@@ -40,14 +42,19 @@ export interface ExplainableModel {
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
 
-/** The models of a project that can be explained: scorable classical models and tabular networks kept in the browser. Newest first. */
+/** The models of a project that can be explained: scorable classical models, tabular networks kept in the browser, and heads on a text encoder. Newest first. */
 export function listExplainableModels(projectId: string): ExplainableModel[] {
   const out: ExplainableModel[] = [];
   for (const asset of getAssetsByType("modelArtifact", projectId)) {
     const meta = asset.metadata ?? {};
+    const classNames = Array.isArray(meta.classNames) ? (meta.classNames as unknown[]).map(String) : [];
+    // A head on a text encoder reads one text, not the columns of a table, so it needs no target column and is explained on its own screen.
+    if (isBrowserModelAsset(asset) && textEncoderOf(asset)) {
+      out.push({ id: asset.id, name: asset.name, kind: "text-head", algorithm: "Head on a text encoder", targetColumn: text(meta.targetColumn) ?? "", classNames, taskType: String(meta.taskType ?? "") });
+      continue;
+    }
     const targetColumn = text(meta.targetColumn);
     if (!targetColumn) continue;
-    const classNames = Array.isArray(meta.classNames) ? (meta.classNames as unknown[]).map(String) : [];
     if (isClassicalModelAsset(asset)) {
       if (!SCORABLE_ALGORITHMS.has(meta.algorithm as ClassicalAlgorithm)) continue;
       out.push({ id: asset.id, name: asset.name, kind: "classical", algorithm: String(meta.algorithm).replace(/_/g, " "), targetColumn, classNames, taskType: String(meta.taskType ?? "") });
