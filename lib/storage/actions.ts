@@ -54,6 +54,22 @@ export async function deleteStorageItem(projectId: string, item: StorageItem, ac
   return { ok: true, freedBytes: Math.max(0, before - after) + flatFreed };
 }
 
+export interface CleanUpResult {
+  removed: number;
+  freedBytes: number;
+  failed: number;
+}
+
+/** Removes the files nothing names any more, by hand: the open project's own unreferenced files, then the old shared store's files that no dataset in
+ *  any saved project references. A delete already does this for what it deleted; this is for the files a past fault left behind, which no delete can
+ *  find because the reference to them was lost first. It never touches a file something still uses. */
+export async function cleanUpUnusedFiles(projectId: string): Promise<CleanUpResult> {
+  if (getActiveProjectId() !== projectId) throw new Error("Open this project to clean it up. Another project's storage can be looked at here but not changed.");
+  const own = await gcProject(projectId);
+  const shared = await sweepOrphanedBlobs();
+  return { removed: own.deletedKeys.length + shared.deletedKeys.length, freedBytes: own.freedBytes + shared.freedBytes, failed: own.failedKeys.length + shared.failedKeys.length };
+}
+
 /** Deletes several items in turn, stopping at the first that cannot be, and adds up what was given back. */
 export async function deleteStorageItems(projectId: string, items: StorageItem[], action: StorageActionId = "delete"): Promise<DeletionResult & { deleted: number }> {
   let freedBytes = 0;

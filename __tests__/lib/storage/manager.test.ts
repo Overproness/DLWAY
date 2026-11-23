@@ -296,6 +296,27 @@ describe("the storage manager", () => {
     expect(elsewhere.refusal).toContain("Open this project");
   });
 
+  it("cleans up by hand what a past fault left in the old shared store, and keeps what a dataset still names", async () => {
+    const env = await freshEnv();
+    const flat = await import("../../../lib/dataHub/storage");
+    await flat.storeBlob("dataset-kept", new File(["still used ".repeat(40)], "kept.csv", { type: "text/csv" }));
+    const lost = new File(["reference lost ".repeat(60)], "lost.csv", { type: "text/csv" });
+    await flat.storeBlob("dataset-lost", lost);
+    env.projectStore.upsertAsset({ type: "dataset", name: "Kept", status: "ready", metadata: { blobKey: "dataset-kept" } } as never, "proj-1");
+    await env.projectStore.flushPendingProjectWrites();
+
+    const result = await env.storage.cleanUpUnusedFiles("proj-1");
+    expect(result).toEqual({ removed: 1, freedBytes: lost.size, failed: 0 });
+    expect((await flat.listBlobs()).map((b) => b.key)).toEqual(["dataset-kept"]);
+    expect(await env.storage.cleanUpUnusedFiles("proj-1")).toEqual({ removed: 0, freedBytes: 0, failed: 0 });
+  });
+
+  it("refuses to clean up a project that is not open", async () => {
+    const env = await freshEnv();
+    env.projectStore.ensureProject("proj-2", "proj-2");
+    await expect(env.storage.cleanUpUnusedFiles("proj-2")).rejects.toThrow(/Open this project/);
+  });
+
   it("scans an empty project into an empty report", async () => {
     const env = await freshEnv();
     const report = await env.storage.scanProjectStorage("proj-1");

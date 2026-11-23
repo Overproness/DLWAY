@@ -607,7 +607,7 @@ export function Studio() {
     };
   }, []);
 
-  // One-time job-system bootstrap: register the handlers that exist ("gc" — StorageManager.tsx;
+  // One-time job-system bootstrap: register the handlers that exist ("gc" — enqueued by the code editor when a project closes;
   // "profile" — DatasetLibrary.tsx's per-row "Profile" action) and start the scheduler so
   // enqueued jobs actually run. Both register functions are themselves idempotent, so this being
   // safe under React StrictMode's dev double-invoke doesn't depend on the empty deps array alone.

@@ -21,5 +21,5 @@ registerBuiltinStorageProviders();
 export * from "./types";
 export { registerStorageProvider, listStorageProviders, getStorageProvider, type StorageProvider, type ScanContext } from "./providers";
 export { scanProjectStorage, projectFileBytes, type ScanOptions } from "./scan";
-export { describeDeletion, deleteStorageItem, deleteStorageItems } from "./actions";
+export { describeDeletion, deleteStorageItem, deleteStorageItems, cleanUpUnusedFiles, type CleanUpResult } from "./actions";
 export { findDependents } from "./dependents";

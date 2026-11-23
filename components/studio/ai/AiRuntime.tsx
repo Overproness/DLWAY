@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useAccountStore } from "@/lib/account-store";
-import { initializeAiPolicy, installAiNetworkGuard, refreshAiPolicy } from "@/lib/ai/policy-client";
+import { applyCachedAiPolicy, initializeAiPolicy, installAiNetworkGuard, refreshAiPolicy } from "@/lib/ai/policy-client";
 import { abortAiFeature, getAiPolicySnapshot, publishAiPolicy } from "@/lib/ai/policy-state";
 import { isAiEnabled } from "@/lib/ai/switches";
 import { subscribeProject, getActiveProjectId } from "@/lib/project-store";
@@ -30,6 +30,8 @@ export function AiRuntime() {
       return;
     }
     let cancelled = false;
+    // What the server last said about this account is in force right away; the request below confirms or replaces it.
+    applyCachedAiPolicy(userId);
     void initializeAiPolicy().catch(() => { /* AI requests fail closed until Settings can reconnect. */ });
     const refresh = () => { if (!cancelled && document.visibilityState === "visible") void refreshAiPolicy().catch(() => {}); };
     const timer = setInterval(refresh, 60000); window.addEventListener("focus", refresh);

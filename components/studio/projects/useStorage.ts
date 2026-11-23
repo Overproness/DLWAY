@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { getActiveProjectId, loadSavedProjects, type SavedSession } from "@/lib/project-store";
 import {
+  cleanUpUnusedFiles,
   deleteStorageItems,
   describeDeletion,
   scanProjectStorage,
@@ -162,6 +163,22 @@ export function useStorage() {
     [projectId, scan, scanEncoders],
   );
 
+  /** Removes the files nothing uses any more (the old Data Hub storage dialog's "Clean up orphaned files"), then reads the project again. */
+  const cleanUp = useCallback(async () => {
+    if (!projectId) return;
+    setWorking(true);
+    try {
+      const result = await cleanUpUnusedFiles(projectId);
+      await scan(projectId);
+      if (result.removed === 0 && result.failed === 0) toast.success("Nothing to clean up", { description: "Every file in the browser's store is used by something." });
+      else toast[result.failed > 0 ? "info" : "success"](`Removed ${plural(result.removed, "unused file")}`, { description: `Gave back about ${formatBytes(result.freedBytes)}.${result.failed > 0 ? ` ${plural(result.failed, "file")} could not be removed.` : ""}` });
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "The clean-up did not finish.");
+    } finally {
+      setWorking(false);
+    }
+  }, [projectId, scan]);
+
   const keepStorage = useCallback(async () => {
     try {
       const granted = (await navigator.storage?.persist?.()) ?? false;
@@ -176,7 +193,7 @@ export function useStorage() {
   return {
     projects, projectId, setProjectId, isOpenProject, report, scanning, error, rescan: () => scan(projectId),
     module, setModule, shown, small, selected, toggle, clearSelection: () => setSelected(new Set()),
-    pending, ask, cancel, confirm, working, encoders, removeEncoder, keepStorage,
+    pending, ask, cancel, confirm, working, encoders, removeEncoder, keepStorage, cleanUp,
   };
 }
 

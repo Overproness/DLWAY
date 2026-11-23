@@ -27,6 +27,11 @@ export interface EffectiveAiPolicy extends AiPolicyLayer {
   version: 1; organizationId: string | null; role: "owner" | "admin" | "member" | null;
   restrictions: AiRestrictions; controls: AgentControls; lockedOff: AiFeature[]; policyVersion: string;
 }
+/** The shape `effectivePolicy` produces, for checking a copy that was kept in the browser before it is trusted again. */
+export const effectiveAiPolicySchema = policyLayerSchema.extend({
+  version: z.literal(1), organizationId: z.string().max(200).nullable(), role: z.enum(["owner", "admin", "member"]).nullable(),
+  restrictions: restrictionsSchema, controls: agentControlsSchema, lockedOff: z.array(aiFeatureSchema), policyVersion: z.string(),
+});
 export function effectivePolicy(installation: AiPolicyLayer, organization: AiPolicyLayer | null, restrictions: AiRestrictions, controls: AgentControls, identity: Pick<EffectiveAiPolicy, "organizationId" | "role"> = { organizationId: null, role: null }): EffectiveAiPolicy {
   const layers = [installation, ...(organization ? [organization] : [])], industry = layers.filter(layer => layer.mode !== "normal");
   const mode = installation.mode !== "normal" ? installation.mode : organization?.mode ?? "normal";

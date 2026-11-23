@@ -70,24 +70,20 @@ export default async function dataHubFailures(page, { shot }) {
     if (await resume.isVisible()) await resume.click();
   }
   await screen().getByRole('button', { name: 'Back to DataHub', exact: true }).click();
+  // The Data Hub's storage entry opens Projects → Storage (the old dialog is gone). The unused-file clean-up is global, so this run only opens and cancels it.
   await page.getByRole('button', { name: /^storage/ }).click();
-  const storage = page.locator('div.fixed.inset-0.z-50');
-  await storage.getByText(/stored for imported datasets/).waitFor();
-  await storage.getByRole('button', { name: 'Clean up orphaned files', exact: true }).click();
+  await page.getByText(/of .* used/).first().waitFor();
+  await page.getByRole('button', { name: 'Clean up unused files', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel', exact: true }).click();
-  await storage.getByRole('button', { name: 'Clean up transform storage', exact: true }).click();
-  await storage.getByRole('button', { name: 'View job history', exact: true }).click();
-  const gc = screen().locator('div.border-b').filter({ has: page.locator('span[title="Clean up transform storage"]') }).first();
-  await gc.getByText(/done ·/).waitFor({ timeout: 60000 });
-  await shot('datahub-project-storage-gc');
-  console.log('PASS storage usage, cancel global cleanup, complete QA-project transform garbage collection');
-  await screen().getByRole('button', { name: 'Back to DataHub', exact: true }).click();
+  await shot('datahub-project-storage');
+  console.log('PASS storage usage opens in Projects, cancel global cleanup');
+  await page.getByRole('button', { name: 'Data Hub', exact: true }).click();
   await page.getByRole('button', { name: 'Actions for Iris local QA', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Profile · columns', exact: true }).click();
   await screen().getByText('48 rows', { exact: true }).waitFor();
   await screen().getByRole('button', { name: 'Versions', exact: true }).click();
   await screen().getByRole('button', { name: 'Compare to v1', exact: true }).waitFor();
   await screen().getByRole('button', { name: 'Compare to v2', exact: true }).waitFor();
-  console.log('PASS referenced current and historical transform content remains readable after GC');
+  console.log('PASS referenced current and historical transform content remains readable');
   await screen().getByRole('button', { name: 'Back to DataHub', exact: true }).click();
 }

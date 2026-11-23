@@ -1,5 +1,5 @@
 import { useAccountStore } from "@/lib/account-store";
-import { agentControlsSchema, approvedOrigin, featureForAiPath, policyOffReason, type AgentControls, type AiFeature, type EffectiveAiPolicy } from "./policy";
+import { agentControlsSchema, approvedOrigin, effectiveAiPolicySchema, featureForAiPath, policyOffReason, type AgentControls, type AiFeature, type EffectiveAiPolicy } from "./policy";
 import { abortAiFeature, getAiPolicySnapshot, publishAiPolicy, trackAiRequest } from "./policy-state";
 import { AI_SWITCH_KEY, readAiRestrictions } from "./switches";
 import { AIError } from "./errors";
@@ -25,6 +25,34 @@ export function restrictWithGatewayPolicy(publicPolicy: EffectiveAiPolicy, inter
 export function readAgentControls(): AgentControls {
   try { return agentControlsSchema.parse(JSON.parse(localStorage.getItem(CONTROLS_KEY) ?? "{}")); } catch { return agentControlsSchema.parse({}); }
 }
+// The last policy the server verified for this account, kept in the browser so that opening Studio does not wait on a request to learn what it may reach.
+// It is a copy of what the server said and never the authority: the server enforces its own routes whatever this holds, a refresh replaces it as soon as
+// one succeeds (on every load, every minute and on focus), and a copy of another account, an old one or a damaged one is ignored. A browser with no copy
+// (the first visit, cleared site data) still waits for the first answer, because only the server knows whether this installation is company-restricted.
+const POLICY_CACHE_KEY = "studio:ai:policy-cache:v1";
+export const POLICY_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Keeps what the server said about the signed-in account. Never the merged company-gateway policy: its column names stay in memory only. */
+function rememberAiPolicy(policy: EffectiveAiPolicy): void {
+  const userId = useAccountStore.getState().user?.id;
+  if (!userId) return;
+  try { localStorage.setItem(POLICY_CACHE_KEY, JSON.stringify({ v: 1, userId, savedAt: Date.now(), policy })); } catch { /* A full or blocked store only means the next load asks the server first. */ }
+}
+export function readCachedAiPolicy(userId: string, now = Date.now()): EffectiveAiPolicy | null {
+  try {
+    const kept = JSON.parse(localStorage.getItem(POLICY_CACHE_KEY) ?? "null") as { v?: number; userId?: string; savedAt?: number; policy?: unknown } | null;
+    if (!kept || kept.v !== 1 || kept.userId !== userId || typeof kept.savedAt !== "number" || now - kept.savedAt > POLICY_CACHE_MAX_AGE_MS || kept.savedAt > now + 60_000) return null;
+    const parsed = effectiveAiPolicySchema.safeParse(kept.policy);
+    return parsed.success ? parsed.data : null;
+  } catch { return null; }
+}
+/** Puts this account's last verified policy in force at once, unless a policy is already in force. Returns whether it did. */
+export function applyCachedAiPolicy(userId: string): boolean {
+  if (getAiPolicySnapshot()) return false;
+  const kept = readCachedAiPolicy(userId);
+  if (!kept) return false;
+  publishAiPolicy(kept);
+  return true;
+}
 export async function refreshAiPolicy(): Promise<EffectiveAiPolicy> {
   const token = await useAccountStore.getState().getValidToken();
   if (!token) throw new AIError("AUTH_REQUIRED", "Sign in to configure AI.", false, 401);
@@ -40,6 +68,7 @@ export async function refreshAiPolicy(): Promise<EffectiveAiPolicy> {
     } catch (error) { gatewayToken = null; abortAiFeature("all"); throw error; }
   }
   publishAiPolicy(policy);
+  rememberAiPolicy(result.policy);
   if (policy.mode !== "normal" && typeof document !== "undefined") {
     const content = `connect-src ${industryConnectSources(policy, window.location.origin).join(" ")}; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' ${policy.networkOrigins.join(" ")}${process.env.NODE_ENV !== "production" ? " 'unsafe-eval'" : ""}; img-src 'self' data: blob: ${policy.networkOrigins.join(" ")}; style-src 'self' 'unsafe-inline' ${policy.networkOrigins.join(" ")}; font-src 'self' data: ${policy.networkOrigins.join(" ")}; worker-src 'self' blob:; form-action 'self'`;
     // CSP policies intersect. A later settings change cannot silently loosen this document.
@@ -85,6 +114,7 @@ export async function saveGlobalAiSettings(controls: AgentControls = readAgentCo
   localStorage.setItem(CONTROLS_KEY, JSON.stringify(parsed));
   const effective = internal ? restrictWithGatewayPolicy(result.policy, internal) : hosted ? { ...result.policy, controls: { ...result.policy.controls, excludedColumns: parsed.excludedColumns } } : result.policy;
   publishAiPolicy(effective);
+  rememberAiPolicy(result.policy);
   return effective;
 }
 export async function connectIndustryGateway(token: string): Promise<void> {

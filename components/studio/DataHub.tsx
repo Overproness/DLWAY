@@ -46,14 +46,13 @@ import { useJobStore } from "@/lib/jobs/jobStore";
 import { registerJobHandler, cancelJob } from "@/lib/jobs/runner";
 import { createByteReporter } from "@/lib/jobs/throughput";
 import { OPEN_JOBS_EVENT, consumeOpenJobsRequest } from "@/lib/jobs/notify";
-import { OPEN_VIEW_EVENT, consumeOpenViewRequest } from "@/lib/studioNavigation";
+import { OPEN_VIEW_EVENT, consumeOpenViewRequest, requestOpenView } from "@/lib/studioNavigation";
 import { findPipelinesUsing, type PipelineDependent } from "@/lib/pipelines/assets/dependents";
 import { PipelineUsageNotice } from "@/components/studio/pipelines/PipelineUsageNotice";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
 import { downloadKaggleDataset } from "@/lib/kaggle/downloadDataset";
 import type { JobContext } from "@/lib/jobs/types";
-import { StorageManager } from "@/components/studio/datahub/StorageManager";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -144,6 +143,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rememberConnectionPrivacy } from "@/lib/governance/connectionPrivacy";
 import type { SqlRequestBody, SqlResponse } from "@/components/studio/datahub/database/SqlPanel";
 import { PRIVACY_INFO, type PrivacyLevel } from "@/lib/governance/privacy";
+
+/** Storage is managed in Projects, where every module's space is listed; Data Hub's entries lead there. */
+const openProjectStorage = () => requestOpenView({ view: "projects", tab: "storage" });
 
 function parseJSONTable(text: string): {
   headers: string[];
@@ -318,7 +320,6 @@ export const DataHubView = memo(function DataHubView({
   const [addDataWizardOpen, setAddDataWizardOpen] = useState(false);
   /** Which source the Add-data wizard opens on — set by the library's Kaggle / From URL entry points. */
   const [addDataSource, setAddDataSource] = useState<AddDataSource | null>(null);
-  const [storageManagerOpen, setStorageManagerOpen] = useState(false);
   const [formatMatrixOpen, setFormatMatrixOpen] = useState(false);
   const [databaseConnections, setDatabaseConnections] = useState<
     DatabaseConnectionPublic[]
@@ -3279,7 +3280,7 @@ export const DataHubView = memo(function DataHubView({
             <Network className="h-3 w-3" /> Data model…
           </button>
           <button
-            onClick={() => setStorageManagerOpen(true)}
+            onClick={openProjectStorage}
             className="flex items-center gap-1.5 w-full text-left py-2 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/30 rounded-sm mt-1 border border-dashed border-muted"
           >
             <HardDrive className="h-3 w-3" /> Manage local storage…
@@ -3545,7 +3546,7 @@ export const DataHubView = memo(function DataHubView({
             onOpenConnections={openDatabasePanel}
             onOpenJobs={() => setJobsOpen(true)}
             onOpenModel={() => setErdCanvasOpen(true)}
-            onOpenStorage={() => setStorageManagerOpen(true)}
+            onOpenStorage={openProjectStorage}
             onOpenCommandPalette={() => onCommandPaletteOpenChange(true)}
             onOpenDataset={handleOpenDatasetById}
             onOpenProfile={openProfile}
@@ -3658,15 +3659,7 @@ export const DataHubView = memo(function DataHubView({
           onOpenConnections={openDatabasePanel}
           onOpenJobs={() => setJobsOpen(true)}
           onOpenModel={() => setErdCanvasOpen(true)}
-          onManageStorage={() => setStorageManagerOpen(true)}
-        />
-        <StorageManager
-          open={storageManagerOpen}
-          onClose={() => setStorageManagerOpen(false)}
-          onOpenJobs={() => {
-            setStorageManagerOpen(false);
-            setJobsOpen(true);
-          }}
+          onManageStorage={openProjectStorage}
         />
         <FormatMatrix open={formatMatrixOpen} onClose={() => setFormatMatrixOpen(false)} />
         <input ref={fileInputRef} type="file" multiple className="hidden" accept={acceptInputAttribute()} onChange={handleInputChange} />

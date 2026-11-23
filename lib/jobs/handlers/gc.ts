@@ -1,7 +1,7 @@
 // The first real job handler wired through lib/jobs' actual runner — every other job kind
 // (import/extract/convert/profile/transform/export/sync) is still declared in JobKind but has no
-// handler and nothing enqueues it yet; StorageManager.tsx is the first UI to actually call
-// useJobStore.enqueue(). Deliberately self-contained: gcProject (chunk 3) only ever touches a
+// handler and nothing enqueues it yet; the code editor is the first caller of
+// useJobStore.enqueue() (it reconciles transform storage when a project closes). Deliberately self-contained: gcProject (chunk 3) only ever touches a
 // project's own per-project blobs/ directory and its `blobs` IDB rows — never DataHub.tsx's
 // ingest path — so wiring this in carries none of the risk that rewiring addFile's ~30
 // pushQueueItem/updateQueueItem call sites onto the job system would.

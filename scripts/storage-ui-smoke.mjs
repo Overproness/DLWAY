@@ -10,7 +10,14 @@
 // RESEARCH_THEME=dark runs it in the dark theme. Screenshots land in .research-validation/.
 import { openSmoke } from './smoke-helpers.mjs';
 
-const smoke = await openSmoke({ prefix: 'storage' });
+// The Studio sends signed-out visitors to the login page, and since the workspace AI policy (lib/ai/policy-client.ts) a request to another site (the
+// TF.js script the model trains with) waits for the policy to load. So the smoke signs in and answers the settings route with the default policy.
+const normalPolicy = { mode: 'normal', off: [], providerOrigins: [], networkOrigins: [], models: [], gatewayOrigin: null, dailyRequests: 200, dailyTokens: 2000000, revision: 0, version: 1, organizationId: null, role: null, restrictions: { off: [], projects: {} }, controls: { maxRequests: 50, maxTokens: 250000, repairAttempts: 2, sampleRows: 20, sampleBytes: 32768, shareSamples: false, excludedColumns: [], historyDays: 30, memory: false, dailyRequests: 200, dailyTokens: 2000000, disabledDomains: [] }, lockedOff: [], policyVersion: 'smoke' };
+const smoke = await openSmoke({
+  prefix: 'storage',
+  signedIn: true,
+  routes: page => page.route('**/api/studio/ai/settings', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ policy: normalPolicy, usage: { requests: 0, tokens: 0, surfaces: {}, costUsd: null } }) })),
+});
 const { page, theme, shot, expectThat } = smoke;
 
 
@@ -161,6 +168,14 @@ await smoke.run(async () => {
   await page.getByText(/Deleted 1 item/).first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(800);
   expectThat(await itemRow('weekly, package').count() === 0, 'The deleted package should be gone from the list.');
+
+  // The unused-file clean-up (what the Data Hub's old storage dialog did): it asks first, and with nothing left behind says so.
+  await page.getByRole('button', { name: 'Clean up unused files', exact: true }).click();
+  await confirm().getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Clean up unused files', exact: true }).click();
+  await confirm().getByRole('button', { name: 'Clean up', exact: true }).click();
+  await page.getByText(/Nothing to clean up|Removed d+ unused file/).first().waitFor({ timeout: 30000 });
+  await shot('cleaned-up');
 
   // Back to Projects and on: the switch is a tab, and the project list is still there.
   await page.getByRole('tab', { name: 'Projects', exact: true }).click();

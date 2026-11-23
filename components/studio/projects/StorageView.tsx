@@ -5,7 +5,7 @@
 // given back until the last one goes). Sizes of files are exact; records are measured as saved text and are about.
 
 import { useMemo, useState } from "react";
-import { HardDrive, Lock, RefreshCw, Trash2 } from "lucide-react";
+import { HardDrive, Lock, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -295,6 +295,7 @@ function ConfirmDialog({ pending, onConfirm, onCancel }: { pending: PendingDelet
 export function StorageView() {
   const ctl = useStorage();
   const { report } = ctl;
+  const [cleanOpen, setCleanOpen] = useState(false);
   return (
     <div className="hub-surface flex min-h-0 flex-1 flex-col overflow-hidden text-foreground">
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border/70 px-6 py-3">
@@ -308,6 +309,15 @@ export function StorageView() {
         </SelectField>
         <span className="flex-1" />
         {ctl.scanning && <span className="text-[12px] text-muted-foreground" role="status">Reading storage…</span>}
+        <HubButton
+          size="sm"
+          variant="outline"
+          onClick={() => setCleanOpen(true)}
+          disabled={ctl.working || ctl.scanning || !ctl.isOpenProject}
+          title={ctl.isOpenProject ? "Remove files that nothing in any of your saved projects uses any more" : "Open this project to clean it up"}
+        >
+          <Sparkles className="h-3 w-3" /> Clean up unused files
+        </HubButton>
         <HubButton size="sm" variant="outline" onClick={() => void ctl.rescan()} disabled={ctl.scanning || !ctl.projectId}>
           <RefreshCw className={cn("h-3 w-3", ctl.scanning && "animate-spin")} /> Rescan
         </HubButton>
@@ -331,6 +341,28 @@ export function StorageView() {
         </div>
       </div>
       <ConfirmDialog pending={ctl.pending} onConfirm={() => void ctl.confirm()} onCancel={ctl.cancel} />
+      <AlertDialog open={cleanOpen} onOpenChange={setCleanOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clean up unused files?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Removes the files that no dataset in any of your saved projects uses any more: what a past fault left behind and no delete could find. Files still in use, in this project or another, are left alone. This can&apos;t be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setCleanOpen(false);
+                void ctl.cleanUp();
+              }}
+              className={buttonVariants({ variant: "destructive" })}
+            >
+              Clean up
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
