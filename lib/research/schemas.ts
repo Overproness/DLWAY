@@ -36,6 +36,12 @@ export const ocrInfoSchema = z.object({
   engine: z.string().max(80), engineVersion: z.string().max(80), languages: z.array(z.string().max(16)).max(8),
   dpi: z.number().positive(), meanConfidence: z.number().min(0).max(100), at: z.number(),
 }).strict();
+/** A page read by the user's own AI provider from an image of it: which model, and how its numbers compared with the local reading. */
+export const visionInfoSchema = z.object({
+  provider: z.string().max(80), model: z.string().max(200), at: z.number(),
+  /** Numbers in the model's text that were looked for in the local reading, and how many of those were not there. */
+  numbers: z.number().int().nonnegative(), differing: z.number().int().nonnegative(),
+}).strict();
 export const paperPageSchema = z.object({
   page: z.number().int().positive(), width: z.number().positive(), height: z.number().positive(), rotation: z.number(),
   // `origin` is absent for the PDF's own text layer. For OCR and vision blocks `confidence` is 0-100,
@@ -49,6 +55,9 @@ export const paperPageSchema = z.object({
   })),
   needsOcr: z.boolean(), warnings: z.array(z.string()),
   scan: scanSchema.optional(), ocr: ocrInfoSchema.optional(),
+  // When a reader last corrected this page's text by hand (the corrected blocks have origin "manual").
+  editedAt: z.number().optional(),
+  vision: visionInfoSchema.optional(),
 }).strict();
 export const documentSchema = z.object({
   schemaVersion: z.literal(1), id, projectId: id, hash, blobHash: blobHash.nullable(), parsedHash: blobHash.nullable(),
@@ -57,7 +66,7 @@ export const documentSchema = z.object({
   size: z.number().int().nonnegative(), pageCount: z.number().int().nonnegative().max(200), parserVersion: z.string(),
   status: z.enum(["parsing", "ready", "needs_ocr", "failed"]), diagnostics: z.array(z.string()), createdAt: z.number(),
   // Absent for a source with no scanned pages. `pending` pages still have no usable text.
-  ocr: z.object({ pending: z.number().int().nonnegative(), read: z.number().int().nonnegative(), engine: z.string().max(80).optional(), meanConfidence: z.number().min(0).max(100).optional(), at: z.number().optional() }).strict().optional(),
+  ocr: z.object({ pending: z.number().int().nonnegative(), read: z.number().int().nonnegative(), engine: z.string().max(80).optional(), meanConfidence: z.number().min(0).max(100).optional(), at: z.number().optional(), vision: z.number().int().nonnegative().optional(), edited: z.number().int().nonnegative().optional() }).strict().optional(),
 }).strict();
 export const assignmentSchema = z.object({
   documentId: id, role: z.enum(["primary", "supplement", "reference", "comparison"]), included: z.boolean(), parentId: id.nullable(),

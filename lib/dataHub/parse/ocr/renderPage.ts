@@ -5,7 +5,8 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { localPdfOptions } from "../pdfAssets";
 import { renderScale } from "./renderScale";
-import type { PageRenderer, RenderedPage } from "./types";
+import { turnedSize } from "./rotation";
+import type { PageRenderer, RenderedPage, RenderOptions } from "./types";
 
 export async function openPageRenderer(bytes: ArrayBuffer): Promise<PageRenderer> {
   const task = pdfjs.getDocument({ ...localPdfOptions(), data: bytes });
@@ -13,13 +14,16 @@ export async function openPageRenderer(bytes: ArrayBuffer): Promise<PageRenderer
 
   return {
     pageCount: pdf.numPages,
-    async renderPage(pageNumber: number, dpi: number, signal?: AbortSignal): Promise<RenderedPage> {
+    async renderPage(pageNumber: number, dpi: number, signal?: AbortSignal, options: RenderOptions = {}): Promise<RenderedPage> {
       signal?.throwIfAborted();
       const page = await pdf.getPage(pageNumber);
       const canvas = document.createElement("canvas");
       try {
         const base = page.getViewport({ scale: 1 });
-        const viewport = page.getViewport({ scale: renderScale(base.width, base.height, dpi) });
+        const turn = options.turn ?? 0;
+        // The size to budget pixels for is the page as it will be drawn, which a quarter turn swaps.
+        const drawn = turnedSize(base, turn);
+        const viewport = page.getViewport({ scale: renderScale(drawn.width, drawn.height, dpi), rotation: (page.rotate + turn) % 360 });
         canvas.width = Math.max(1, Math.ceil(viewport.width));
         canvas.height = Math.max(1, Math.ceil(viewport.height));
         const context = canvas.getContext("2d");
@@ -36,10 +40,11 @@ export async function openPageRenderer(bytes: ArrayBuffer): Promise<PageRenderer
           signal?.removeEventListener("abort", cancel);
         }
         signal?.throwIfAborted();
+        const jpeg = options.format === "jpeg";
         const image = await new Promise<Blob>((resolve, reject) =>
-          canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The page image could not be encoded."))), "image/png"),
+          canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The page image could not be encoded."))), jpeg ? "image/jpeg" : "image/png", jpeg ? (options.quality ?? 0.85) : undefined),
         );
-        return { image, pixelsPerUnit: canvas.width / base.width, width: canvas.width, height: canvas.height };
+        return { image, pixelsPerUnit: canvas.width / drawn.width, width: canvas.width, height: canvas.height };
       } finally {
         // Release the pixels now rather than when the garbage collector gets to them.
         canvas.width = 0;

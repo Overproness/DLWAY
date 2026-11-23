@@ -1,4 +1,5 @@
 import type { RawBlock } from "./ocrBlocks";
+import type { QuarterTurn } from "./rotation";
 
 /** What reading one page image returns. */
 export interface OcrRecognition {
@@ -31,8 +32,17 @@ export interface RenderedPage {
   height: number;
 }
 
+export interface RenderOptions {
+  /** Turn the page image clockwise before it is returned; the page's own /Rotate is applied first. */
+  turn?: QuarterTurn;
+  /** PNG (the default) for reading by the engine, JPEG for sending a page to a model. */
+  format?: "png" | "jpeg";
+  /** JPEG quality, 0-1. */
+  quality?: number;
+}
+
 export interface PageRenderer {
   readonly pageCount: number;
-  renderPage(pageNumber: number, dpi: number, signal?: AbortSignal): Promise<RenderedPage>;
+  renderPage(pageNumber: number, dpi: number, signal?: AbortSignal, options?: RenderOptions): Promise<RenderedPage>;
   destroy(): Promise<void>;
 }

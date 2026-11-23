@@ -11,15 +11,17 @@ import { openStudioDb } from "@/lib/idb/schema";
 import { getBlobByHash, releaseBlob } from "@/lib/dataHub/storage/opfs";
 import type { ContentHash } from "@/lib/dataHub/model/types";
 import { buildOcrBlocks } from "@/lib/dataHub/parse/ocr/ocrBlocks";
-import { ocrDpi } from "@/lib/dataHub/parse/ocr/scanMetrics";
+import type { QuarterTurn } from "@/lib/dataHub/parse/ocr/rotation";
+import { MAX_OCR_DPI, MIN_OCR_DPI, ocrDpi } from "@/lib/dataHub/parse/ocr/scanMetrics";
 import type { OcrEngine, PageRenderer } from "@/lib/dataHub/parse/ocr/types";
 import { BoundedSlots } from "../concurrency";
+import { claimDocument, DOCUMENT_BUSY } from "../documentLock";
 import { fingerprint, sha256 } from "../hash";
 import { readOcrPreferences } from "../ocrPreferences";
-import { assertResearchOwner, listDocuments, listSessions, saveDocument, updateSession } from "../repository";
+import { assertResearchOwner, listDocuments, saveDocument } from "../repository";
 import { loadPages, storePages } from "../storage";
-import type { PaperDocument } from "../types";
-import { applyReadings, documentOcrState, OCR_DIAGNOSTIC, ocrDiagnostics, titleAfterOcr, type PageReading } from "./ocrPages";
+import { detachAnalyses } from "./detach";
+import { applyReadings, documentAfterPages, type PageReading } from "./ocrPages";
 
 /** One document at a time: each run starts its own engine, and a few of those at once would exhaust a laptop. */
 const slots = new BoundedSlots(1);
@@ -35,6 +37,16 @@ export interface OcrEngineRequest {
 export interface OcrOptions {
   signal: AbortSignal;
   languages?: string[];
+  /**
+   * Read exactly these pages, whatever state they are in, and replace what is on them (an earlier
+   * reading, a correction, the text layer of a page that was not a scan). Without it the pages that
+   * still need OCR are read and nothing else is touched.
+   */
+  pages?: number[];
+  /** Resolution to read at, instead of the page's own (a scan is read at its own resolution, between 150 and 300). */
+  dpi?: number;
+  /** Turn the page image clockwise before it is read, for a page that was scanned sideways or upside down. */
+  turn?: QuarterTurn;
   /** Progress, as a line for people and the pages read so far out of the pages to read. */
   report?: (stage: string, done: number, total: number) => void;
   createEngine?: (request: OcrEngineRequest) => Promise<OcrEngine>;
@@ -57,14 +69,28 @@ export function ocrDocument(projectId: string, documentId: string, options: OcrO
 }
 
 async function readDocument(projectId: string, documentId: string, options: OcrOptions): Promise<OcrSummary> {
+  assertResearchOwner(projectId);
+  const release = claimDocument(documentId);
+  if (!release) throw new Error(DOCUMENT_BUSY);
+  try {
+    return await readClaimedDocument(projectId, documentId, options);
+  } finally {
+    release();
+  }
+}
+
+async function readClaimedDocument(projectId: string, documentId: string, options: OcrOptions): Promise<OcrSummary> {
   const { signal } = options;
   const report = options.report ?? (() => {});
-  assertResearchOwner(projectId);
   const document = (await listDocuments(projectId)).find((item) => item.id === documentId);
   if (!document) throw new Error("This source was removed.");
   const pages = await loadPages(document);
-  const targets = pages.filter((page) => page.needsOcr);
+  const chosen = options.pages ? new Set(options.pages) : null;
+  const targets = chosen ? pages.filter((page) => chosen.has(page.page)) : pages.filter((page) => page.needsOcr);
+  if (chosen && !targets.length) throw new Error("This source has none of the pages asked for.");
   if (!targets.length) return { read: 0, failed: [], meanConfidence: 0 };
+  const dpiChoice = options.dpi ? Math.min(MAX_OCR_DPI, Math.max(MIN_OCR_DPI, Math.round(options.dpi))) : undefined;
+  const turn = options.turn ?? 0;
 
   if (!document.blobHash) throw new Error("The original PDF is not stored in this browser, so its pages cannot be read. Add the PDF again.");
   const blob = await getBlobByHash(projectId, document.blobHash as ContentHash);
@@ -74,7 +100,8 @@ async function readDocument(projectId: string, documentId: string, options: OcrO
 
   const languages = options.languages ?? readOcrPreferences().languages;
   // A saved page only counts for these exact pages and settings.
-  const signature = await fingerprint({ parsed: document.parsedHash, hash: document.hash, languages, v: 1 });
+  // The settings that change what is read are part of the key; the defaults leave it as it always was.
+  const signature = await fingerprint({ parsed: document.parsedHash, hash: document.hash, languages, v: 1, ...(chosen ? { chosen: true } : {}), ...(dpiChoice ? { dpi: dpiChoice } : {}), ...(turn ? { turn } : {}) });
   const db = await openStudioDb();
   const keyOf = (page: number) => `research:ocr:${document.id}:${signature}:${page}`;
 
@@ -105,9 +132,9 @@ async function readDocument(projectId: string, documentId: string, options: OcrO
         for (let page = queue.shift(); page; page = queue.shift()) {
           signal.throwIfAborted();
           try {
-            const rendered = await pageRenderer.renderPage(page.page, ocrDpi(page.scan), signal);
+            const rendered = await pageRenderer.renderPage(page.page, dpiChoice ?? ocrDpi(page.scan), signal, turn ? { turn } : undefined);
             const recognition = await reader.recognize(rendered.image);
-            const built = buildOcrBlocks(recognition.blocks, { page: page.page, scale: rendered.pixelsPerUnit });
+            const built = buildOcrBlocks(recognition.blocks, { page: page.page, scale: rendered.pixelsPerUnit, ...(turn ? { turned: { by: turn, page: { width: page.width, height: page.height } } } : {}) });
             const reading: PageReading = { blocks: built.blocks, meanConfidence: built.meanConfidence, dpi: Math.round(rendered.pixelsPerUnit * 72), version: recognition.version };
             await put(db, "kv", { key: keyOf(page.page), projectId, value: reading });
             readings.set(page.page, reading);
@@ -129,37 +156,13 @@ async function readDocument(projectId: string, documentId: string, options: OcrO
 
   assertResearchOwner(projectId);
   const first = readings.values().next().value as PageReading;
-  const merged = applyReadings(pages, readings, { engine: "tesseract.js", engineVersion: first.version.slice(0, 80), languages, at: Date.now() });
+  const merged = applyReadings(pages, readings, { engine: "tesseract.js", engineVersion: first.version.slice(0, 80), languages, at: Date.now() }, { reread: !!chosen });
   const parsedHash = await storePages(projectId, document.id, merged);
-  const next: PaperDocument = {
-    ...document,
-    parsedHash,
-    title: titleAfterOcr(document, pages, merged),
-    status: merged.every((page) => page.needsOcr) ? "needs_ocr" : "ready",
-    diagnostics: [...document.diagnostics.filter((line) => !OCR_DIAGNOSTIC.test(line)), ...ocrDiagnostics(merged)],
-    ocr: documentOcrState(merged),
-  };
-  await saveDocument(next);
+  await saveDocument(documentAfterPages(document, pages, merged, parsedHash));
   if (document.parsedHash && document.parsedHash !== parsedHash) await releaseBlob(projectId, document.parsedHash as ContentHash).catch(() => {});
   await Promise.all(targets.map((page) => del(db, "kv", keyOf(page.page)).catch(() => {})));
   await detachAnalyses(projectId, document.id);
 
   const meanConfidence = [...readings.values()].reduce((sum, reading) => sum + reading.meanConfidence, 0) / readings.size;
   return { read: readings.size, failed, meanConfidence: Math.round(meanConfidence * 10) / 10 };
-}
-
-/** New text is new evidence: a specification made from the old text no longer describes this source. */
-async function detachAnalyses(projectId: string, documentId: string): Promise<void> {
-  for (const listed of await listSessions(projectId)) {
-    if (!listed.assignments.some((assignment) => assignment.documentId === documentId)) continue;
-    if (!listed.latestSpecId && listed.state === "draft") continue;
-    const detach = { latestSpecId: null, state: "draft" } as const;
-    try {
-      await updateSession(listed, detach);
-    } catch {
-      // The session was written to since it was listed; take it as it is now, once.
-      const current = (await listSessions(projectId)).find((item) => item.id === listed.id);
-      if (current) await updateSession(current, detach);
-    }
-  }
 }

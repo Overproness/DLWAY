@@ -22,8 +22,8 @@ export interface OcrRunInfo {
   at: number;
 }
 
-/** Diagnostics about scanned pages all say OCR, which is how a re-run tells them from the others. */
-export const OCR_DIAGNOSTIC = /\bOCR\b/;
+/** Diagnostics about scanned pages all say OCR (or page images, or hand corrections), which is how a re-run tells them from the others. */
+export const OCR_DIAGNOSTIC = /\bOCR\b|page images|corrected by hand/;
 
 export function pagesNeedingOcr(pages: PaperPage[]): number {
   return pages.filter((page) => page.needsOcr).length;
@@ -65,16 +65,29 @@ export function isDuplicateText(read: string, known: string): boolean {
  * number) and the reading follows it, so nothing the PDF itself said is lost. What was read that
  * the text layer already says is left out: the text layer is exact, and saying it twice would only
  * repeat it in the evidence.
+ *
+ * With `reread`, the pages that were read are the ones a person chose, whatever state they are in:
+ * what an earlier reading or a correction left on the page goes, and so does the text layer of a page
+ * that was not a scan (it is not a banner on a picture, it is the page), unless that is what the
+ * person is replacing. A page that is a scan keeps its stamped text either way.
  */
-export function applyReadings(pages: PaperPage[], readings: ReadonlyMap<number, PageReading>, info: OcrRunInfo): PaperPage[] {
+export function applyReadings(pages: PaperPage[], readings: ReadonlyMap<number, PageReading>, info: OcrRunInfo, options: { reread?: boolean } = {}): PaperPage[] {
+  const reread = options.reread ?? false;
   return pages.map((page) => {
     const reading = readings.get(page.page);
-    if (!reading || !page.needsOcr) return page;
-    const garbled = page.scan?.reason === "garbled";
-    const fresh = garbled ? reading.blocks : reading.blocks.filter((block) => !page.blocks.some((known) => isDuplicateText(block.text, known.text)));
+    if (!reading || (!page.needsOcr && !reread)) return page;
+    const reason = page.scan?.reason;
+    const replaceAll = reason === "garbled" || (reread && reason !== "scan" && reason !== "no-text");
+    // What the PDF itself says on the page: the blocks no reader or engine made.
+    const kept = replaceAll ? [] : reread ? page.blocks.filter((block) => !block.origin) : page.blocks;
+    const fresh = reading.blocks.filter((block) => !kept.some((known) => isDuplicateText(block.text, known.text)));
+    // A new reading is not a model's and not a person's: those marks belong to what they were made of.
+    const { vision: _vision, editedAt: _editedAt, ...rest } = page;
+    void _vision;
+    void _editedAt;
     return {
-      ...page,
-      blocks: garbled ? fresh : [...page.blocks, ...fresh],
+      ...rest,
+      blocks: [...kept, ...fresh],
       needsOcr: false,
       ocr: { ...info, dpi: reading.dpi, meanConfidence: reading.meanConfidence },
       warnings: [reading.blocks.length ? "Read by OCR; check numbers and symbols against the page." : "OCR found no text on this page."],
@@ -84,31 +97,60 @@ export function applyReadings(pages: PaperPage[], readings: ReadonlyMap<number, 
 
 export function ocrDiagnostics(pages: PaperPage[]): string[] {
   const pending = pagesNeedingOcr(pages);
-  const read = pages.filter((page) => page.ocr);
+  const local = pages.filter((page) => page.ocr && !page.vision);
+  const vision = pages.filter((page) => page.vision);
+  const edited = pages.filter((page) => page.editedAt !== undefined);
   const diagnostics: string[] = [];
   if (pending) diagnostics.push(`${pending} of ${pages.length} pages are scanned images without usable text and need OCR.`);
-  if (read.length) {
-    const mean = read.reduce((sum, page) => sum + (page.ocr?.meanConfidence ?? 0), 0) / read.length;
+  if (local.length) {
+    const mean = local.reduce((sum, page) => sum + (page.ocr?.meanConfidence ?? 0), 0) / local.length;
     diagnostics.push(
-      `${read.length} ${read.length === 1 ? "page was" : "pages were"} read by OCR (mean confidence ${Math.round(mean)}%). Values read from page images are marked for review.`,
+      `${local.length} ${local.length === 1 ? "page was" : "pages were"} read by OCR (mean confidence ${Math.round(mean)}%). Values read from page images are marked for review.`,
     );
   }
+  if (vision.length) {
+    const models = [...new Set(vision.map((page) => page.vision!.model))].join(", ");
+    diagnostics.push(`${vision.length} ${vision.length === 1 ? "page was" : "pages were"} read from page images by ${models}. Values read from page images are marked for review.`);
+  }
+  if (edited.length) diagnostics.push(`${edited.length} ${edited.length === 1 ? "page has" : "pages have"} text corrected by hand.`);
   return diagnostics;
 }
 
 /** The document's summary of its scanned pages, or none when it never had any. */
 export function documentOcrState(pages: PaperPage[]): PaperDocument["ocr"] {
   const pending = pagesNeedingOcr(pages);
-  const read = pages.filter((page) => page.ocr);
-  if (!pending && !read.length) return undefined;
-  const state: NonNullable<PaperDocument["ocr"]> = { pending, read: read.length };
-  if (read.length) {
-    const latest = read.reduce((a, b) => ((b.ocr?.at ?? 0) > (a.ocr?.at ?? 0) ? b : a));
+  const local = pages.filter((page) => page.ocr && !page.vision);
+  const vision = pages.filter((page) => page.vision);
+  const edited = pages.filter((page) => page.editedAt !== undefined).length;
+  if (!pending && !local.length && !vision.length && !edited) return undefined;
+  const state: NonNullable<PaperDocument["ocr"]> = { pending, read: local.length + vision.length };
+  if (local.length) {
+    const latest = local.reduce((a, b) => ((b.ocr?.at ?? 0) > (a.ocr?.at ?? 0) ? b : a));
     state.engine = latest.ocr!.engine;
     state.at = latest.ocr!.at;
-    state.meanConfidence = Math.round((read.reduce((sum, page) => sum + (page.ocr?.meanConfidence ?? 0), 0) / read.length) * 10) / 10;
+    state.meanConfidence = Math.round((local.reduce((sum, page) => sum + (page.ocr?.meanConfidence ?? 0), 0) / local.length) * 10) / 10;
   }
+  if (vision.length) state.vision = vision.length;
+  if (edited) state.edited = edited;
   return state;
+}
+
+/**
+ * The source as it is once its pages have changed: its status, its notes about its pages, its summary
+ * and its title follow from the pages, and `parsedHash` is where they are now stored.
+ */
+export function documentAfterPages(document: PaperDocument, before: PaperPage[], after: PaperPage[], parsedHash: string | null): PaperDocument {
+  const next: PaperDocument = {
+    ...document,
+    parsedHash,
+    title: titleAfterOcr(document, before, after),
+    status: after.length && after.every((page) => page.needsOcr) ? "needs_ocr" : "ready",
+    diagnostics: [...document.diagnostics.filter((line) => !OCR_DIAGNOSTIC.test(line)), ...ocrDiagnostics(after)],
+  };
+  const ocr = documentOcrState(after);
+  if (ocr) next.ocr = ocr;
+  else delete next.ocr;
+  return next;
 }
 
 /** A line of a title is no longer than this, however long the paragraph it was found in. */

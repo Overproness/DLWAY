@@ -17,6 +17,7 @@ import {
   Keyboard,
   Link2,
   Palette,
+  ScanText,
   Server,
   ShieldCheck,
   Sparkles,
@@ -69,6 +70,8 @@ import { NotificationsCard } from "./NotificationsCard";
 import { PipelinesCard } from "./PipelinesCard";
 import { PrivacyCard } from "./PrivacyCard";
 import { RemoteComputeCard } from "./RemoteComputeCard";
+import { ResearchImagesCard } from "./ResearchImagesCard";
+import { ResearchOcrCard } from "./ResearchOcrCard";
 import { SourceControlSettingsCard } from "./SourceControlSettingsCard";
 import { ThemeCard } from "./ThemeCard";
 import { ExplorerAppearanceCard } from "./ExplorerAppearanceCard";
@@ -100,6 +103,7 @@ const GROUPS: { label: string; sections: Section[] }[] = [
       { id: "editor", label: "Editor", icon: Code2, summary: "How the code editor looks, wraps, formats and completes." },
       { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard, summary: "Rebind any Studio shortcut, or put the defaults back." },
       { id: "data", label: "Data and pipelines", icon: Database, summary: "Automatic analysis in Data Hub, and how pipeline runs are kept and retried." },
+      { id: "research", label: "Research", icon: ScanText, summary: "How scanned papers are read, and whether page images may go to your AI provider." },
       { id: "notifications", label: "Notifications", icon: Bell, summary: "Alerts for jobs that finish while you are doing something else." },
       { id: "compute", label: "Compute", icon: CloudCog, summary: "Where Python runs: in this browser, or on a Jupyter kernel you attach." },
       { id: "git", label: "Source control", icon: GitBranch, summary: "The identity, token and remote that Studio's git client uses." },
@@ -364,6 +368,13 @@ export function SettingsView({
           <>
             <DataAnalysisCard settings={settings} onSet={set} />
             <PipelinesCard />
+          </>
+        );
+      case "research":
+        return (
+          <>
+            <ResearchOcrCard />
+            <ResearchImagesCard />
           </>
         );
       case "notifications":

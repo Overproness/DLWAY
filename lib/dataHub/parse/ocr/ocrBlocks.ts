@@ -6,6 +6,7 @@
 // to double-check, and each line keeps its range and box so a cited line can be marked on the page.
 
 import type { PaperPage } from "@/lib/research/types";
+import { boxFromTurned, type QuarterTurn } from "./rotation";
 
 export type PaperBlock = PaperPage["blocks"][number];
 
@@ -84,11 +85,16 @@ export interface OcrBlocksResult {
 /**
  * Turns the engine's blocks into page blocks. `scale` is the rendering's pixels per page unit
  * (dpi / 72), which puts the boxes in the same units as a text layer's, so everything that draws a
- * block's box works unchanged.
+ * block's box works unchanged. When the page image was turned before it was read, `turned` says by
+ * how much and how big the page is as stored, and the boxes are put back into the stored page's frame.
  */
-export function buildOcrBlocks(raw: RawBlock[], options: { page: number; scale: number }): OcrBlocksResult {
-  const { page, scale } = options;
-  const toBox = (box: Box): PaperBlock["bbox"] => [box.x0 / scale, box.y0 / scale, (box.x1 - box.x0) / scale, (box.y1 - box.y0) / scale];
+export function buildOcrBlocks(raw: RawBlock[], options: { page: number; scale: number; turned?: { by: QuarterTurn; page: { width: number; height: number } } }): OcrBlocksResult {
+  const { page, scale, turned } = options;
+  const toBox = (box: Box): PaperBlock["bbox"] => {
+    const inImage: PaperBlock["bbox"] = [box.x0 / scale, box.y0 / scale, (box.x1 - box.x0) / scale, (box.y1 - box.y0) / scale];
+    // A page that was turned to be read has its boxes in the turned frame; the stored page is not turned.
+    return turned && turned.by ? boxFromTurned(inImage, turned.by, turned.page) : inImage;
+  };
   const blocks: PaperBlock[] = [];
   let confidenceSum = 0;
   let words = 0;

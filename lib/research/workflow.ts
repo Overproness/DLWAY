@@ -5,6 +5,7 @@ import { getSession, assertResearchOwner, listRuns, listSpecs, listGenerations, 
 import { getActiveProjectId, getProjectLockState, subscribeProject, subscribeProjectLock } from '@/lib/project-store';
 import { openStudioDb } from '@/lib/idb/schema';
 import { get } from '@/lib/idb/db';
+import { readProviderSettings } from '@/lib/ai/settings';
 import type { GenerationTarget } from './types';
 import type { JobContext } from '@/lib/jobs/types';
 let registered = false;
@@ -68,19 +69,49 @@ export function enqueueAnalysis(projectId: string, sessionId: string, target: Ge
   if (existing) return existing;
   return useJobStore.getState().enqueue({ projectId, kind: 'extract', title: 'Research · analyze sources', input: { module: 'research', sessionId, target } });
 }
+/** What a reading job was asked to read, beyond "the pages that still need OCR". */
+export interface OcrRequest {
+  /** Read exactly these pages and replace what is on them. */
+  pages?: number[];
+  dpi?: number;
+  /** Turn the page image clockwise before reading it. */
+  turn?: 0 | 90 | 180 | 270;
+  languages?: string[];
+}
 export async function researchOcrJob(ctx: JobContext) {
-  const { module, documentId } = ctx.job.input as { module: string; sessionId: string; documentId: string };
+  const { module, sessionId, documentId, pages, dpi, turn, languages, mode, confirmed } = ctx.job.input as { module: string; sessionId: string; documentId: string; mode?: 'local' | 'vision'; confirmed?: boolean } & OcrRequest;
   if (module !== 'research') throw new Error('Unknown OCR job.');
   assertResearchOwner(ctx.job.projectId);
+  if (mode === 'vision') {
+    // Page images leave this device only for a run a person confirmed, and only while the setting is on.
+    if (!confirmed || !readProviderSettings()?.research.shareImages) throw new Error('Sending page images to your AI provider is turned off, or this run was not confirmed. Start it again from the source.');
+    if (!pages?.length) throw new Error('No pages were chosen to read.');
+    const { visionDocument } = await import('./ingestion/vision');
+    const summary = await visionDocument(ctx.job.projectId, documentId, { signal: ctx.signal, sessionId, pages, turn, report: (stage, done, total) => ctx.report({ stage, done, total, unit: 'steps' }) });
+    if (summary.failed.length) ctx.log('warn', 'Pages that could not be read: ' + summary.failed.join(', '));
+    return { module: 'research', documentId, ...summary };
+  }
   const { ocrDocument } = await import('./ingestion/ocr');
-  const summary = await ocrDocument(ctx.job.projectId, documentId, { signal: ctx.signal, report: (stage, done, total) => ctx.report({ stage, done, total, unit: 'steps' }) });
+  const summary = await ocrDocument(ctx.job.projectId, documentId, { signal: ctx.signal, pages, dpi, turn, languages, report: (stage, done, total) => ctx.report({ stage, done, total, unit: 'steps' }) });
   if (summary.failed.length) ctx.log('warn', 'Pages that could not be read: ' + summary.failed.join(', '));
   return { module: 'research', documentId, ...summary };
 }
 /** Reads a source's scanned pages in the background. One job per document, however often it is asked for. */
-export function enqueueOcr(projectId: string, sessionId: string, document: { id: string; filename: string }) {
+export function enqueueOcr(projectId: string, sessionId: string, document: { id: string; filename: string }, request: OcrRequest = {}) {
   registerResearchJobs();
   const existing = Object.values(useJobStore.getState().jobs).find(j => j.projectId === projectId && j.kind === 'ocr' && ['queued', 'running'].includes(j.state) && (j.input as { documentId?: string })?.documentId === document.id);
   if (existing) return existing;
-  return useJobStore.getState().enqueue({ projectId, kind: 'ocr', title: 'Research · OCR ' + document.filename, input: { module: 'research', sessionId, documentId: document.id } });
+  const title = request.pages?.length ? 'Research · OCR ' + (request.pages.length === 1 ? 'page ' + request.pages[0] : request.pages.length + ' pages') + ' of ' + document.filename : 'Research · OCR ' + document.filename;
+  return useJobStore.getState().enqueue({ projectId, kind: 'ocr', title, input: { module: 'research', sessionId, documentId: document.id, ...request } });
+}
+/**
+ * Reads pages of a source with the user's own AI provider, in the background. Only for a run the person
+ * confirmed (the screens ask first); the job checks again when it starts that page images may be sent.
+ */
+export function enqueueVisionReading(projectId: string, sessionId: string, document: { id: string; filename: string }, pages: number[], turn: 0 | 90 | 180 | 270 = 0) {
+  registerResearchJobs();
+  const existing = Object.values(useJobStore.getState().jobs).find(j => j.projectId === projectId && j.kind === 'ocr' && ['queued', 'running'].includes(j.state) && (j.input as { documentId?: string })?.documentId === document.id);
+  if (existing) return existing;
+  const title = 'Research · AI reading of ' + (pages.length === 1 ? 'page ' + pages[0] : pages.length + ' pages') + ' of ' + document.filename;
+  return useJobStore.getState().enqueue({ projectId, kind: 'ocr', title, input: { module: 'research', sessionId, documentId: document.id, mode: 'vision', pages, turn, confirmed: true } });
 }
