@@ -162,6 +162,42 @@
     "description": "Defaults for pipeline runs. They apply to this browser only; alerts for finished runs follow the Notifications settings above.  The starting choice for a schedule you add; each pipeline&rsquo;s own schedule can still be set differently. Schedules run only while DLWAY is open in a tab."
   },
   {
+    "section": "research",
+    "title": "Research",
+    "description": "How scanned papers are read, and whether page images may go to your AI provider.",
+    "anchor": "settings-section"
+  },
+  {
+    "section": "research",
+    "title": "Scanned papers (OCR)",
+    "anchor": "search-scanned-papers-ocr",
+    "description": "When a PDF has pages that are pictures of text, Research reads them with OCR on this device. Nothing is sent anywhere. These choices apply to this browser only. English is served with the app. Any other language is downloaded from a public CDN (cdn.jsdelivr.net) the first time it is used, then kept by the browser; that is the only OCR request that leaves this device. Reading in several languages at once is slower, so up to can be chosen. Reading now in:"
+  },
+  {
+    "section": "research",
+    "title": "Read scanned pages automatically",
+    "anchor": "search-read-scanned-pages-automatically",
+    "description": "When a PDF has pages that are pictures of text, Research reads them with OCR on this device. Nothing is sent anywhere. These choices apply to this browser only. English is served with the app. Any other language is downloaded from a public CDN (cdn.jsdelivr.net) the first time it is used, then kept by the browser; that is the only OCR request that leaves this device. Reading in several languages at once is slower, so up to can be chosen. Reading now in:"
+  },
+  {
+    "section": "research",
+    "title": "with the app",
+    "anchor": "search-with-the-app",
+    "description": "When a PDF has pages that are pictures of text, Research reads them with OCR on this device. Nothing is sent anywhere. These choices apply to this browser only. English is served with the app. Any other language is downloaded from a public CDN (cdn.jsdelivr.net) the first time it is used, then kept by the browser; that is the only OCR request that leaves this device. Reading in several languages at once is slower, so up to can be chosen. Reading now in:"
+  },
+  {
+    "section": "research",
+    "title": "Page images and your AI provider",
+    "anchor": "search-page-images-and-your-ai-provider",
+    "description": "OCR on this device reads plain text well and tables and equations poorly. For a page it reads badly, you can have your AI provider read the page from a picture of it instead. That sends the picture of that page, not the PDF, through DLWAY&apos;s server to , and it counts against the session&apos;s request and token budget. This connection&apos;s model did not read the test image, so reading pages with it is switched off until a test passes. Sends a small picture of a few words made by DLWAY, to check that the model takes images before any page of yours is sent."
+  },
+  {
+    "section": "research",
+    "title": "Allow sending page images to your AI provider",
+    "anchor": "search-allow-sending-page-images-to-your-ai-provider",
+    "description": "OCR on this device reads plain text well and tables and equations poorly. For a page it reads badly, you can have your AI provider read the page from a picture of it instead. That sends the picture of that page, not the PDF, through DLWAY&apos;s server to , and it counts against the session&apos;s request and token budget. This connection&apos;s model did not read the test image, so reading pages with it is switched off until a test passes. Sends a small picture of a few words made by DLWAY, to check that the model takes images before any page of yours is sent."
+  },
+  {
     "section": "notifications",
     "title": "Notifications",
     "description": "Alerts for jobs that finish while you are doing something else.",
