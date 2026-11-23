@@ -105,25 +105,29 @@ export const NO_BOX: Box = [0, 0, 0, 0];
 export const hasBox = (box: Box): boolean => box[2] > 0 && box[3] > 0;
 
 /**
- * Where on the page a paragraph of the model's text is, taken from the local reading: the local
- * blocks whose words are mostly in the paragraph (a paragraph the model joined, or a table the engine
- * cut into lines), or failing that the one local block that shares most of its words with it.
+ * Where on the page a paragraph of the model's text is, taken from the local reading. The engine
+ * groups lines into paragraphs of its own and a model's paragraphs are cut differently, so the lines
+ * are what is matched when a local block has them: the local lines whose words are mostly in the
+ * paragraph (so one line of a long local paragraph gets that line's box, and a paragraph the model
+ * joined gets the box of every line it contains), or failing that the one local line or block that
+ * shares most of its words with it.
  */
-export function borrowBox(paragraph: string, localBlocks: readonly Pick<PaperBlock, "text" | "bbox">[]): Box {
+export function borrowBox(paragraph: string, localBlocks: readonly Pick<PaperBlock, "text" | "bbox" | "lines">[]): Box {
   const own = new Set(words(paragraph));
   if (!own.size || !localBlocks.length) return NO_BOX;
-  const inside = localBlocks.filter((block) => {
-    const w = words(block.text);
+  const candidates = localBlocks.flatMap((block) => (block.lines?.length ? block.lines.map((line) => ({ text: block.text.slice(line.start, line.end), bbox: line.bbox })) : [{ text: block.text, bbox: block.bbox }]));
+  const inside = candidates.filter((candidate) => {
+    const w = words(candidate.text);
     return w.length >= 2 && containment(w, own) >= 0.7;
   });
-  if (inside.length) return union(inside.map((block) => block.bbox));
+  if (inside.length) return union(inside.map((candidate) => candidate.bbox));
   let best: { box: Box; score: number } | null = null;
-  for (const block of localBlocks) {
-    const theirs = words(block.text);
+  for (const candidate of candidates) {
+    const theirs = words(candidate.text);
     const shared = theirs.filter((word) => own.has(word)).length;
     // How much of the smaller of the two is shared, so a short paragraph inside a long block still finds it.
     const score = shared / Math.max(1, Math.min(own.size, theirs.length));
-    if (shared >= 2 && score >= 0.5 && (!best || score > best.score)) best = { box: block.bbox, score };
+    if (shared >= 2 && score >= 0.5 && (!best || score > best.score)) best = { box: candidate.bbox, score };
   }
   return best ? best.box : NO_BOX;
 }

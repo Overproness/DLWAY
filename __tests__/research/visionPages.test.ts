@@ -83,6 +83,20 @@ describe("borrowBox", () => {
     expect(borrowBox("We trained with learning rate 1e-3 and batch size 64. Dropout was 0.5 in all layers", local)).toEqual([72, 100, 468, 44]);
   });
 
+  it("takes the line, not the paragraph, when the local block has lines and the model's paragraph is one of them", () => {
+    const text = "Training details We train the network with Adam The learning rate is le-3 and the batch size is 64 Training runs for 50 epochs";
+    const lineBox = (n: number): [number, number, number, number] => [72, 100 + n * 20, 400, 14];
+    const starts = [0, 17, 46, 98];
+    const lines = [[0, 16], [17, 45], [46, 97], [98, text.length]].map(([start, end], n) => ({ start, end, bbox: lineBox(n) }));
+    expect(starts).toHaveLength(lines.length);
+    const paragraph = { text, bbox: [72, 100, 400, 74] as [number, number, number, number], lines };
+    expect(borrowBox("The learning rate is 1e-3 and the batch size is 64.", [paragraph])).toEqual(lineBox(2));
+    // A paragraph that holds two lines gets both.
+    expect(borrowBox("We train the network with Adam\nThe learning rate is 1e-3 and the batch size is 64.", [paragraph])).toEqual([72, 120, 400, 34]);
+    // The whole paragraph, joined, gets the whole paragraph's box.
+    expect(borrowBox(text, [paragraph])).toEqual([72, 100, 400, 74]);
+  });
+
   it("gives no box to text that is nowhere in the local reading, or when there is no local reading", () => {
     expect(hasBox(borrowBox("A paragraph about something else entirely", local))).toBe(false);
     expect(hasBox(borrowBox("We trained with learning rate", []))).toBe(false);

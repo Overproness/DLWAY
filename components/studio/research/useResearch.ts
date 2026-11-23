@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getAISettings } from "@/lib/account-store";
 import { researchUsage } from "@/lib/ai/client";
 import { PROVIDERS } from "@/lib/ai/providers/registry";
+import { activeProviderProfile, imageInputStatus, readProviderSettings, type ImageInputStatus } from "@/lib/ai/settings";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import { cancelJob, retryJob } from "@/lib/jobs/runner";
 import type { Job } from "@/lib/jobs/types";
@@ -28,6 +29,7 @@ import { importSpec } from "@/lib/research/portability/spec";
 import { selectSourceCandidate } from "@/lib/research/reconciliation/merge";
 import { confirmReadings as markConfirmed, readingsToCheck } from "@/lib/research/reconciliation/ocrReview";
 import { readOcrPreferences } from "@/lib/research/ocrPreferences";
+import type { BlockEdit } from "@/lib/research/ingestion/pageText";
 import {
   RESEARCH_CHANGED,
   createSession,
@@ -58,7 +60,7 @@ import type {
   ResearchSession,
   ResearchSpec,
 } from "@/lib/research/types";
-import { enqueueAnalysis, enqueueFigures, enqueueOcr, registerResearchJobs } from "@/lib/research/workflow";
+import { enqueueAnalysis, enqueueFigures, enqueueOcr, enqueueVisionReading, registerResearchJobs, type OcrRequest } from "@/lib/research/workflow";
 import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { targetSupports, type Stage } from "./labels";
@@ -94,6 +96,17 @@ export interface ProviderSummary {
   ready: boolean;
   /** A currency ceiling is set; Research cannot price requests and refuses to send them. */
   currencyBudget: boolean;
+  /** A person allowed page images to be sent to the provider (Settings → Research). Off until then. */
+  shareImages: boolean;
+  /** Whether the connection's model has been shown to read images. */
+  imageInput: ImageInputStatus;
+}
+
+/** A request to read pages of a source with the user's AI provider, waiting for the person to confirm it. */
+export interface VisionRequest {
+  documentId: string;
+  /** Pages to start with selected; none means the ones that look worst. */
+  pages?: number[];
 }
 
 export interface UsageSummary {
@@ -105,11 +118,14 @@ export interface UsageSummary {
 
 function readProvider(): ProviderSummary {
   const settings = getAISettings();
+  const stored = readProviderSettings();
   return {
     label: PROVIDERS[settings.provider]?.label ?? settings.provider,
     model: settings.model,
     ready: Boolean(settings.apiKey && settings.model),
     currencyBudget: settings.costTracking.dailyBudget !== null || settings.costTracking.monthlyBudget !== null,
+    shareImages: stored?.research.shareImages ?? false,
+    imageInput: imageInputStatus(activeProviderProfile(stored)),
   };
 }
 
@@ -172,6 +188,7 @@ export function useResearch(projectId: string) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [reader, setReader] = useState<ReaderRequest | null>(null);
+  const [vision, setVision] = useState<VisionRequest | null>(null);
   const [staged, setStaged] = useState<StagedGeneration | null>(null);
   const [decisions, setDecisions] = useState<Record<string, "keep" | "replace">>({});
   const [includeSources, setIncludeSources] = useState(false);
@@ -494,6 +511,7 @@ export function useResearch(projectId: string) {
       selectedId.current = id;
       resume.current = true;
       setReader(null);
+      setVision(null);
       setStaged(null);
       setDecisions({});
       setOutcomes([]);
@@ -573,11 +591,35 @@ export function useResearch(projectId: string) {
         if (failed) throw new Error(`${failed.filename}: ${failed.error}`);
         setMessage(`arXiv ${result.id} added.`);
       }),
-    /** Reads the scanned pages of one source, in the background. Pages already read are not read again. */
-    runOcr: (source: PaperDocument) => {
+    /** Reads the scanned pages of one source, in the background. Pages already read are not read again. With `request`, reads exactly the pages it names, in the way it names, and replaces what is on them. */
+    runOcr: (source: PaperDocument, request?: OcrRequest) => {
       if (!session) return;
-      enqueueOcr(projectId, session.id, source);
+      enqueueOcr(projectId, session.id, source, request);
     },
+    /** The reading of pages with the user's AI provider that is waiting for a person to confirm it, if any. */
+    vision,
+    askVision: (source: PaperDocument, pages?: number[]) => setVision({ documentId: source.id, pages }),
+    closeVision: () => setVision(null),
+    /** Starts reading `pages` with the AI provider. Only called once the person confirmed, with page images allowed. */
+    confirmVision: (source: PaperDocument, pages: number[], turn: 0 | 90 | 180 | 270) => {
+      if (!session || !readProvider().shareImages || !pages.length) return;
+      setVision(null);
+      enqueueVisionReading(projectId, session.id, source, pages, turn);
+    },
+    /** Replaces the blocks of one page with the corrected ones. */
+    editPage: (documentId: string, pageNumber: number, edits: BlockEdit[]) =>
+      action(async () => {
+        const { editPageText } = await import("@/lib/research/ingestion/pageEdits");
+        await editPageText(projectId, documentId, pageNumber, edits);
+        setMessage(`Page ${pageNumber} saved. Analyze the sources again to use the corrected text.`);
+      }),
+    /** Takes one page back to the text the PDF itself holds. */
+    restorePage: (documentId: string, pageNumber: number) =>
+      action(async (signal) => {
+        const { restorePageText } = await import("@/lib/research/ingestion/pageEdits");
+        await restorePageText(projectId, documentId, pageNumber, { signal });
+        setMessage(`Page ${pageNumber} is back to the text of the PDF.`);
+      }),
     addManualText: (title: string, text: string) =>
       action(async () => {
         if (!session) return;

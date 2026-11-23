@@ -1,0 +1,63 @@
+"use client";
+
+// TEMPORARY test harness for scripts/research-ocr-ui-smoke.mjs. /studio now checks the refresh token against the database on the server, so a
+// browser test with a mocked sign-in cannot reach it. This page mounts the Research view and the Research settings cards directly, with the
+// same project store and job scheduler the Studio shell starts. Delete it when a test account is available.
+import { useEffect, useState } from "react";
+import { ensureProject, initProjectStore, setActiveProjectId } from "@/lib/project-store";
+import { startScheduler } from "@/lib/jobs/runner";
+import { OPEN_VIEW_EVENT, type OpenViewRequest } from "@/lib/studioNavigation";
+import { ResearchView } from "@/components/studio/Research";
+import { ResearchImagesCard } from "@/components/studio/settings/ResearchImagesCard";
+import { ResearchOcrCard } from "@/components/studio/settings/ResearchOcrCard";
+import { installResearchRecovery } from "@/lib/research/workflow";
+
+export default function Harness() {
+  const [ready, setReady] = useState(false);
+  const [view, setView] = useState<"research" | "settings">("research");
+
+  useEffect(() => {
+    let stopped = false;
+    void initProjectStore().then(() => {
+      ensureProject("ocr-harness", "OCR harness");
+      setActiveProjectId("ocr-harness");
+      if (!stopped) setReady(true);
+    });
+    const stopScheduler = startScheduler();
+    const stopRecovery = installResearchRecovery();
+    const open = (event: Event) => {
+      const request = (event as CustomEvent<OpenViewRequest>).detail;
+      if (request.view === "settings") setView("settings");
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, open);
+    return () => {
+      stopped = true;
+      stopScheduler();
+      stopRecovery();
+      window.removeEventListener(OPEN_VIEW_EVENT, open);
+    };
+  }, []);
+
+  if (!ready) return <p>Starting…</p>;
+  return (
+    <div className="flex h-screen flex-col bg-background text-foreground">
+      <nav className="flex gap-2 border-b border-border p-2">
+        <button type="button" onClick={() => setView("research")} className="rounded border border-border px-3 py-1 text-sm">
+          Research
+        </button>
+        <button type="button" onClick={() => setView("settings")} className="rounded border border-border px-3 py-1 text-sm">
+          Settings
+        </button>
+      </nav>
+      <div className={view === "research" ? "min-h-0 flex-1" : "hidden"}>
+        <ResearchView projectId="ocr-harness" />
+      </div>
+      {view === "settings" && (
+        <div className="mx-auto w-full max-w-3xl space-y-5 overflow-y-auto p-6">
+          <ResearchOcrCard />
+          <ResearchImagesCard />
+        </div>
+      )}
+    </div>
+  );
+}

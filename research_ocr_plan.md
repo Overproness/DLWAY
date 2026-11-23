@@ -1,6 +1,6 @@
 # Research: OCR for scanned papers
 
-**Status:** P0 and P1 are built and verified (9 October 2026); all six decisions in §8 are settled. P2, P3 and P4 are not started. What was measured, what changed from this plan along the way, and what has not been tested are in [§11](#11-progress).
+**Status:** P0 and P1 are built and verified (9 October 2026); P2 and P3 are built and verified (23 November 2026), except against a real provider and real scans; all six decisions in §8 are settled. P4 is not started, on purpose: each of its items is its own decision ([§11.11](#1111-p4-what-is-left-to-decide)). What was measured, what changed from this plan along the way, and what has not been tested are in [§11](#11-progress).
 
 **Written:** 7 October 2026.
 
@@ -218,10 +218,10 @@ This part does not depend on the engine and can ship on its own.
 | --- | --- |
 | D1 | OCR starts by itself for the scanned pages of a source that is added, with Cancel. A switch on the Sources screen turns that off, and **Run OCR** then starts it. |
 | D2 | English is served with the app. Any other language is downloaded from the CDN on first use. |
-| D3 | Enhanced OCR through the user's own provider is wanted. It is P3 and not started. |
+| D3 | Enhanced OCR through the user's own provider is wanted. Built as P3 (23 November 2026), opt-in and confirmed per run. |
 | D4 | Values whose only evidence is OCR are marked "needs review" and confirmed one at a time or with **Confirm all as read**. Generation is not blocked. |
 | D5 | No DLWAY-hosted OCR service for now. |
-| D6 | The paste box stays, for text that has no PDF (now labelled "Paste text as a separate source"). Per-page text editing for PDFs is P2. |
+| D6 | The paste box stays, for text that has no PDF (now labelled "Paste text as a separate source"). Per-page text editing for PDFs is built (P2). |
 
 ### 11.2 P0: what was measured
 
@@ -275,6 +275,62 @@ Not measured: rendering in a worker against rendering on the main thread (a scan
 - **Offline use** after the first run is expected (the files are cached as immutable and no request leaves the origin) but was not tried with the network off.
 - **Tables and equations** are read as plain text; that is what P3 is for.
 
-### 11.7 Next
+### 11.7 Next (as it stood after P1)
 
-P2: the Settings screen (automatic OCR, languages); per-page text editing and "Run OCR on this page"; the garbled-layer flag and a way to read a page that was not flagged; reading order and rotation (the engine can detect orientation with another model download); reading real scans. Then P3 as in §4.7.
+P2: the Settings screen (automatic OCR, languages); per-page text editing and "Run OCR on this page"; the garbled-layer flag and a way to read a page that was not flagged; reading order and rotation (the engine can detect orientation with another model download); reading real scans. Then P3 as in §4.7. *(Both were built on 23 November 2026; see §11.8 onward.)*
+
+### 11.8 P2 and P3: what was built (23 November 2026)
+
+**P2: correct and refine**
+
+- **Settings → Research** ([ResearchOcrCard.tsx](components/studio/settings/ResearchOcrCard.tsx), [ResearchImagesCard.tsx](components/studio/settings/ResearchImagesCard.tsx)): the automatic-OCR switch (shared with the one on Sources through [ocrPreferences.ts](lib/research/ocrPreferences.ts), which now notifies listeners, in this tab and others), the languages (27 named ones, up to four, English with the app), and the `shareImages` switch. Both are in the settings search catalog.
+- **Page tools** in the evidence reader ([PageTools.tsx](components/studio/research/PageTools.tsx)): a line saying how the page's text was made, with what was measured when the page was flagged ("garbled: only 20% of it reads as words or numbers", "a scan with only 120 characters of text, such as a stamp", an OCR reading with language, resolution and confidence, a model's reading, a hand correction) from [pageText.ts](lib/research/ingestion/pageText.ts); **Run OCR on this page** / **Read again with OCR** for any page (flagged or not) with a language, a resolution and a turn; **Use the PDF's own text** (parses the PDF again and takes the page back to its text layer).
+- **Read exactly these pages** ([ocr.ts](lib/research/ingestion/ocr.ts) options `pages`, `dpi`, `turn`): the pages asked for are replaced (an earlier reading, a correction, the text layer of a page that was not a scan; a scan keeps its stamped text). Saved pages are only reused for the same settings. A page turned a quarter, half or three quarters before reading has its boxes put back into the stored page's frame ([rotation.ts](lib/dataHub/parse/ocr/rotation.ts)), so highlighting lands where the text is.
+- **Edit text** ([PageTextEditor.tsx](components/studio/research/PageTextEditor.tsx), [pageEdits.ts](lib/research/ingestion/pageEdits.ts)): each block of a page is a field; a changed block becomes a `manual` block on the same page with the box of the block it replaced, an added paragraph has no box, an emptied block is removed, and an untouched block is kept byte for byte. A page that waited for OCR is ready once it has text. A value whose only evidence is typed text is not marked for review.
+- **Nothing overlaps.** A source is claimed ([documentLock.ts](lib/research/documentLock.ts)) while OCR, a model reading or an edit changes it; a second change is refused at once with a sentence instead of overwriting the first.
+- **Review list with page crops** ([PageCrop.tsx](components/studio/research/PageCrop.tsx), [pageCrop.ts](lib/research/pageCrop.ts), [pageImage.ts](lib/research/pageImage.ts)): each value read from a picture shows the cited line cut out of the page with it tinted, and a **doubtful** tag when the cited text is one the engine was unsure of or two readings disagree about. The PDF is checked against its hash and opened once for the whole list.
+- **The Sources screen** says what each source has had done (OCR confidence, AI read, corrected, pages) and the "N sources with scanned pages" item has a **Run OCR on them** action.
+
+**P3: enhanced OCR with the user's own provider**
+
+- **Consent.** `shareImages` is off by default and only Settings turns it on. **Read with AI provider…** (on a source or in a page's tools) opens a dialog that lists the pages (weak ones preselected), names the provider and model, says that the local OCR text goes along as a layout hint, shows the most the run can use of the session's requests and tokens against what is left, and sends nothing until **Send N pages and read**. It cannot be confirmed with the setting off, with no model or key, with a currency ceiling set (Research cannot price it), when the connection failed the image test, or when the run exceeds the budget. The job re-checks the setting and that the run was confirmed when it starts.
+- **The route** ([app/api/studio/research/ocr/route.ts](app/api/studio/research/ocr/route.ts)): one page per request, a JPEG of at most 2 MB (decoded, checked to start like a JPEG) in a body of at most 3.25 MB, a hint of at most 16,000 characters, 30 pages a minute per person, the same authentication, policy, shared daily budget (reserved before sending, settled afterwards) and private-address guard as the text route. The model gets at least 4,096 output tokens, since a page of text is longer than most answers.
+- **Transport** ([transport.ts](lib/ai/providers/transport.ts) `imageRequest`, `generateImageText`): image input for the four protocols (Anthropic `image` block, OpenAI Responses `input_image`, Gemini Interactions `image`, chat-completions `image_url`), and a reply as plain text. The response parsing that structured requests used was moved into shared helpers; their tests still pass unchanged.
+- **Instructions** ([prompts/vision.ts](lib/research/extraction/prompts/vision.ts)): transcribe exactly, keep numbers and signs as shown, `[illegible]` where unreadable, `[blank page]` for an empty page, tables as pipe tables, equations as LaTeX, and the page and the hint are data, never instructions.
+- **Test image input** (Settings → Provider and model, and in the Research settings): sends a small picture of a few words made by DLWAY and checks the number in the reply. The result is stored on the connection with the model and address it was made for and stops counting if either changes. Only an answer about images counts (a refusal or no text); a busy provider, a bad key or a spent budget record nothing.
+- **Reading the pages** ([vision.ts](lib/research/ingestion/vision.ts), [visionPages.ts](lib/research/ingestion/visionPages.ts)): the page is rendered as a JPEG of about 1,800 px on the long side (quality and size lowered until it fits 2 MB), the reply is saved the moment it arrives (a cancel or reload does not pay twice), a budget stop, a refused key or a model that rejects images ends the run at once, a busy provider is retried, and a page that fails is named and left as it was. The reply becomes `vision` blocks: boxes borrowed from the local reading's *lines* (one line of a long local paragraph gets that line), no confidence of its own, and underlined as doubtful: every number the local reading does not contain, every `[illegible]`, and the shapes OCR is known to misread. Values supported only by such blocks are `needs-review` like OCR ones.
+
+### 11.9 P2 and P3: differences from the plan
+
+1. **Per-page re-run replaces, it does not add.** The plan said a re-run would add what the text layer lacks; a page's own text layer is blocks of a different size than OCR paragraphs, so adding would say everything twice. Choosing a page replaces what is on it (the dialog says what), and **Use the PDF's own text** undoes it.
+2. **Boxes for model text are borrowed line by line**, not paragraph by paragraph: a first version took the whole local paragraph and highlighted four lines for one value (seen in the browser).
+3. **No orientation detection.** Turning a page is the person's choice (0, 90, 180, 270). The engine's own detection needs another model download and was not added. Tesseract read a page scanned a quarter turn sideways without help, and did not read one upside down, which is what the turn is for.
+4. **The AI-provider reading needs a stored PDF** (the page is drawn from it), and a currency budget stops it, like analysis.
+5. **A model's block has no confidence**, so a source read only by a model has an "AI read" tag instead of "OCR n%".
+
+### 11.10 P2 and P3: verified
+
+- **Tests** (new): rotation mapping and block building on a turned page; page text edits and status lines; every rule of the model-reading blocks (numbers, boxes, scans with stamps, blank pages); the whole page-ops flow on a stored source with fake engine and renderer (read exactly these pages, dpi, turn, replace, edit, restore, nothing overlapping, release of the old file, detaching the analysis); the vision job (what is sent, resume without paying twice, budget stop, retry, size ladder, progress, consent re-check); the four wire formats, the reply, the reservation order, the error normalization and the route (auth, rate limit, schema, JPEG check, size, empty and oversized replies, no key in errors); crop geometry; the OCR preferences and the connection's image-test record; the document summary and notes. `tsc`, `eslint` on the changed files and the bundle-discipline check pass. The full suite has 8 failures, none from this work: six in `__tests__/portable` (the fixtures are CRLF in the working tree and those tests compare bytes) and two that pass alone and fail under the load of the full run (`fineTune/kernel`, `parity/p01 S028`).
+- **In a browser** (Edge, headless, the real OCR engine and PDF.js, mocked sign-in and mocked provider; [scripts/research-ocr-ui-smoke.mjs](scripts/research-ocr-ui-smoke.mjs)): a 4-page PDF (a scan with a stamp, a scan, a text page, a page scanned upside down) is read automatically; the reader says how page 1 was read; the options for a page that was not flagged show; the upside-down page is not read as it is and is read after a 180° turn; a corrected block becomes supplied text and the source says so; the PDF's own text comes back; page 1 is read again from the page tools; with page images off the dialog cannot be confirmed and nothing was sent; Settings → Research changes the Sources switch; the image test sends one small picture and no hint; the confirmed run sends one 63 KB JPEG of page 1 with the local reading as the hint and no key in the body; the page says it was read by the model and that 1 of 4 numbers did not appear in the local reading, and the wrong number is underlined; analysis, then Review shows the cited line cut out of the page with the value and Confirm works. No page errors.
+- **How it was run.** `/studio` now checks the refresh token against the database on the server (since 8 November), so a mocked sign-in cannot reach it any more; the smoke ran against a temporary page that mounts the same Research view and settings cards (`scripts/research-ocr-harness.page.tsx.template`, copied to `app/ocr-harness/page.tsx` for the run and deleted after). With a real test account the same script runs against Studio.
+
+### 11.11 P4: what is left to decide
+
+None of these were started. Each needs a decision, and the first two a security decision.
+
+| Item | What it needs from you |
+| --- | --- |
+| A local or institution OCR server (an OpenAI-compatible endpoint such as PaddleOCR-VL, GLM-OCR or olmOCR) | A direct browser connection, because the proxy cannot reach private hosts in production. That needs the server's CORS, a decision on where its address is stored and whether the CSP's `connect-src` may name it, and an actual server to test with. |
+| On-device GLM-OCR through Transformers.js and WebGPU | A 635 MB per-browser download and WebGPU. Worth building only if tables and equations matter enough to ask people for that. |
+| A DLWAY-hosted OCR service | D5 says not now. |
+| Data Hub OCR for PDFs and image files | A separate module decision: Data Hub's PDF import already flags `needs_ocr` and could use the same engine, and image files would be new. |
+
+### 11.12 Not tested, and limits (additions)
+
+- **P3's "done when" is not met.** It asks that the table and equation fixtures *improve measurably* with a model reading, and no model has read one: there is no benchmark of table or equation pages, and no provider key was available here. What is verified is that nothing is sent without consent, that the budget is enforced, and that the request, the saved reply and the review path work.
+- **P2's "done when"** (a corrected page re-analyzes with `manual` evidence on the right page) is covered by tests of the chunk method and quote verification for `manual` blocks, and the edit and the detach were run in the browser; analysis after an edit was not run against a model.
+- **A real provider.** The provider's answer was mocked. The four request shapes follow each provider's documentation (checked on 23 November 2026) and the unit tests, but no real Anthropic, OpenAI, Gemini or compatible endpoint has seen them. Gemini's Interactions API is in beta.
+- **Real scans.** Still only synthetic ones (§11.6). A real journal scan, a non-English page and handwriting are untested.
+- **Firefox, Safari and a phone.** Chromium only, as before.
+- **Studio itself.** The smoke ran against the temporary page, not the Studio shell, so the sidebar navigation to Settings and back was simulated by it. The components are the same.
+- **A large model reading.** No run of dozens of pages against a real provider, so the rate limit and retries are exercised by unit tests only.

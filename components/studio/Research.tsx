@@ -12,6 +12,7 @@ import { requestOpenView } from "@/lib/studioNavigation";
 import { LoadingMessage } from "./datahub/ui/hub";
 import { ConfigurationStage } from "./research/ConfigurationStage";
 import { EvidenceReader } from "./research/EvidenceReader";
+import { VisionDialog } from "./research/VisionDialog";
 import { GenerateStage } from "./research/GenerateStage";
 import { ResultsStage } from "./research/ResultsStage";
 import { ReviewStage } from "./research/ReviewStage";
@@ -95,10 +96,11 @@ function ResearchWorkspace({ projectId }: { projectId: string }) {
             <ResultsStage r={r} />
           )}
         </main>
-        {r.reader && <EvidenceReader key={readerKey(r.reader)} request={r.reader} documents={r.documents} onClose={r.closeReader} />}
+        {r.reader && <EvidenceReader key={readerKey(r.reader)} request={r.reader} documents={r.documents} onClose={r.closeReader} r={r} />}
       </div>
 
       <ActivityBar r={r} />
+      <VisionDialog r={r} />
       <RemoteRuntimeDialog open={r.runtimeOpen} onOpenChange={r.setRuntimeOpen} />
     </div>
   );

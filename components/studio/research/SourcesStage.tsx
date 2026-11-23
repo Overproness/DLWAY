@@ -5,20 +5,23 @@
 // material; the right column answers "can I analyze yet, and what will be sent where".
 //
 // Sources are parsed locally as they arrive. Only the text of included sources is sent to the
-// configured provider, and only when Analyze is chosen.
+// configured provider, and only when Analyze is chosen. The one exception is a picture of a page,
+// which goes to the provider only when it is allowed in Settings and a person has confirmed the pages.
 
 import { useState, type DragEvent } from "react";
-import { ArrowRight, FileSearch, FileUp, Link2, Loader2, ScanText, Trash2, Type, Upload, X } from "lucide-react";
+import { ArrowRight, FileSearch, FileUp, Link2, Loader2, ScanText, Sparkles, Trash2, Type, Upload, X } from "lucide-react";
 import type { Job } from "@/lib/jobs/types";
 import type { IngestOutcome } from "@/lib/research/ingestion/files";
 import { RESEARCH_LIMITS } from "@/lib/research/limits";
-import { readOcrPreferences, writeOcrPreferences } from "@/lib/research/ocrPreferences";
+import { ocrLanguageLabel, writeOcrPreferences } from "@/lib/research/ocrPreferences";
+import { requestOpenView } from "@/lib/studioNavigation";
 import type { PaperAssignment, PaperDocument } from "@/lib/research/types";
 import { cn } from "@/lib/utils";
 import { Callout, HubButton, Hint, IconButton, SectionLabel, Tag, TypeBadge } from "../datahub/ui/hub";
 import { formatBytes, formatCompact, plural } from "../datahub/ui/format";
 import { Card, Caution, CheckItem, CheckMark, FileButton, Meter, PageColumn, SectionHeader, SelectField, Switch, TextInput, inputClass } from "./kit";
 import { documentStatusMeta, formatDateTime, sourceBadge } from "./labels";
+import { useOcrPreferences } from "./useOcrPreferences";
 import type { AssignableRole, ResearchController } from "./useResearch";
 
 const MIB = 1024 * 1024;
@@ -173,7 +176,20 @@ export function SourcesStage({ r }: { r: ResearchController }) {
                 <CheckItem
                   state="warn"
                   title={`${plural(waiting.length, "source")} with scanned pages not read yet`}
-                  detail="Run OCR on them, paste the text of the pages you need as a separate source, or exclude the source."
+                  detail="Run OCR on them, type the text of the pages you need (Inspect text, then Edit text), or exclude the source."
+                  action={
+                    <HubButton
+                      size="sm"
+                      variant="outline"
+                      disabled={locked || waiting.every((row) => !row.source?.blobHash)}
+                      onClick={() => {
+                        for (const row of waiting) if (row.source?.blobHash) r.runOcr(row.source);
+                      }}
+                    >
+                      <ScanText aria-hidden className="h-3 w-3" />
+                      Run OCR on {waiting.length === 1 ? "it" : waiting.length}
+                    </HubButton>
+                  }
                 />
               )}
               <CheckItem
@@ -214,6 +230,11 @@ export function SourcesStage({ r }: { r: ResearchController }) {
             <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">
               Sends the text of the included sources to {r.provider.ready ? r.provider.label : "the provider configured in Settings"}. Keys stay out of project files and exports.
             </p>
+            {r.provider.shareImages && (
+              <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">
+                Page images are allowed in Settings, so a picture of a page can also be sent, but only when you choose <span className="font-medium text-foreground/90">Read with AI provider</span> for chosen pages and confirm.
+              </p>
+            )}
           </Card>
 
           <Card className="p-4">
@@ -263,13 +284,10 @@ function AddSources({ r, locked, totalBytes, totalPages, count }: { r: ResearchC
   const [manualOpen, setManualOpen] = useState(false);
   const [manualTitle, setManualTitle] = useState("");
   const [manualText, setManualText] = useState("");
-  // This screen only exists once a session has been read from the browser's database, so it is never
-  // rendered on the server and the preference can be read straight away.
-  const [autoOcr, setAutoOcr] = useState(() => readOcrPreferences().auto);
-  const changeAutoOcr = (auto: boolean) => {
-    setAutoOcr(auto);
-    writeOcrPreferences({ ...readOcrPreferences(), auto });
-  };
+  // Shared with Settings → Research: changing it on either screen changes it on both.
+  const preferences = useOcrPreferences();
+  const autoOcr = preferences.auto;
+  const changeAutoOcr = (auto: boolean) => writeOcrPreferences({ ...preferences, auto });
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -385,7 +403,12 @@ function AddSources({ r, locked, totalBytes, totalPages, count }: { r: ResearchC
       <div className="flex items-start gap-2.5 border-t border-border bg-card px-5 py-3">
         <Switch checked={autoOcr} label="Read scanned pages automatically" onChange={changeAutoOcr} />
         <p className="min-w-0 text-[11.5px] leading-snug text-muted-foreground">
-          <span className="font-medium text-foreground/90">Read scanned pages automatically.</span> OCR runs on this device and nothing is sent anywhere. The first run loads the OCR engine (about 5 MB, then kept by the browser).
+          <span className="font-medium text-foreground/90">Read scanned pages automatically.</span> OCR runs on this device and nothing is sent anywhere. The first run loads the OCR engine (about 5 MB, then kept by the browser). Reading{" "}
+          {preferences.languages.map(ocrLanguageLabel).join(" + ")};{" "}
+          <button type="button" onClick={() => requestOpenView({ view: "settings", tab: "research" })} className="font-medium text-primary hover:underline">
+            change the languages in Settings
+          </button>
+          .
         </p>
       </div>
     </Card>
@@ -419,22 +442,37 @@ function OcrControls({ r, source, locked }: { r: ResearchController; source: Pap
   }
 
   const stored = !!source.blobHash;
+  const viaProvider = (job?.input as { mode?: string } | undefined)?.mode === "vision";
+  // A source that has scanned pages, or has had them, can have them read by the provider's model as well.
+  const offersProvider = source.source !== "manual" && stored && !!source.ocr;
   return (
     <>
       {job?.state === "failed" && (
-        <Caution className="mt-1 text-[11.5px]">OCR stopped: {job.error?.message ?? "it could not finish."} Pages already read are kept.</Caution>
+        <Caution className="mt-1 text-[11.5px]">
+          {viaProvider ? "Reading with the AI provider stopped" : "OCR stopped"}: {job.error?.message ?? "it could not finish."} Pages already read are kept.
+        </Caution>
       )}
-      {pending > 0 && (
+      {(pending > 0 || offersProvider) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <HubButton size="sm" variant="outline" disabled={locked || !stored} onClick={() => r.runOcr(source)}>
-            <ScanText aria-hidden className="h-3 w-3" />
-            Run OCR
-          </HubButton>
-          <span className="text-[11.5px] leading-snug text-muted-foreground">
-            {stored
-              ? "Reads them on this device. Pages already read are kept."
-              : "The original PDF is not stored in this browser, so its scanned pages cannot be read. Add the PDF again, or paste their text."}
-          </span>
+          {pending > 0 && (
+            <HubButton size="sm" variant="outline" disabled={locked || !stored} onClick={() => r.runOcr(source)}>
+              <ScanText aria-hidden className="h-3 w-3" />
+              Run OCR
+            </HubButton>
+          )}
+          {offersProvider && (
+            <HubButton size="sm" variant="outline" disabled={locked} onClick={() => r.askVision(source)} title="Send pictures of chosen pages to your AI provider to be read. Asks first.">
+              <Sparkles aria-hidden className="h-3 w-3" />
+              Read with AI provider…
+            </HubButton>
+          )}
+          {pending > 0 && (
+            <span className="text-[11.5px] leading-snug text-muted-foreground">
+              {stored
+                ? "OCR reads them on this device. Pages already read are kept."
+                : "The original PDF is not stored in this browser, so its scanned pages cannot be read. Add the PDF again, or type their text (Inspect text, then Edit text)."}
+            </span>
+          )}
         </div>
       )}
     </>
@@ -495,7 +533,9 @@ function SourceRow({
           )}
           {source?.arxivId && <Tag tone="accent">arXiv {source.arxivId}</Tag>}
           {status && source?.status !== "ready" && <Tag tone={status.tone}>{status.label}</Tag>}
-          {source?.ocr && source.ocr.read > 0 && <Tag tone="accent">OCR {Math.round(source.ocr.meanConfidence ?? 0)}%</Tag>}
+          {source?.ocr && source.ocr.meanConfidence !== undefined && <Tag tone="accent">OCR {Math.round(source.ocr.meanConfidence)}%</Tag>}
+          {source?.ocr?.vision ? <Tag tone="accent">AI read · {plural(source.ocr.vision, "page")}</Tag> : null}
+          {source?.ocr?.edited ? <Tag tone="neutral">corrected · {plural(source.ocr.edited, "page")}</Tag> : null}
         </p>
         {source && source.authors.length > 0 && (
           <p className="mt-1 truncate text-[11.5px] text-muted-foreground" title={source.authors.join(", ")}>

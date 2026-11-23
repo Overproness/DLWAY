@@ -10,11 +10,12 @@ import { useMemo, useState } from "react";
 import { ArrowRight, Check, CheckCheck, Download, Quote } from "lucide-react";
 import { resolveConfig } from "@/lib/research/config/resolve";
 import { SUPPORTED_OPERATIONS, inferShapes } from "@/lib/research/generation/shapeInference";
-import type { CandidateFact, EvidenceRef, Experiment, GenerationTarget, PaperDocument } from "@/lib/research/types";
+import type { CandidateFact, EvidenceRef, Experiment, GenerationTarget, PaperDocument, ResolvedValue } from "@/lib/research/types";
 import { cn } from "@/lib/utils";
 import { Callout, HubButton, SectionLabel, Tag } from "../datahub/ui/hub";
 import { plural } from "../datahub/ui/format";
 import { Card, Facts, MonoChip, NotStated, PageColumn, SectionHeader } from "./kit";
+import { PageCrop } from "./PageCrop";
 import { formatCandidateValue, formatScalar, shortHash, taskLabel, targetSupports } from "./labels";
 import type { Conflict, ResearchController } from "./useResearch";
 
@@ -126,7 +127,7 @@ function ReadingsToCheck({ r }: { r: ResearchController }) {
       <SectionHeader
         title="Check against the page"
         count={`${items.length} to check`}
-        description="These values were read from scanned pages by OCR, which mixes up characters such as 1 and l, 5 and S, or the e of an exponent. They are used as read. Open each page, check the value, then confirm it. Generation does not wait for this."
+        description="These values were read from pictures of pages, by OCR or by a model, which mix up characters such as 1 and l, 5 and S, or the e of an exponent. They are used as read. Look at the line each came from, check the value, then confirm it. Generation does not wait for this."
       />
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <HubButton variant="solid" disabled={r.busy} onClick={() => void r.confirmReadings()}>
@@ -136,43 +137,59 @@ function ReadingsToCheck({ r }: { r: ResearchController }) {
         <span className="text-[11.5px] text-muted-foreground">Confirm all only once you have looked at the pages that matter to you.</span>
       </div>
       <ul className="mt-3 space-y-2">
-        {items.map(({ experiment, path, value, label }) => {
-          const first = value.evidence[0];
-          const source = first ? r.documents.find((item) => item.id === first.documentId) : undefined;
-          return (
-            <li key={`${experiment.id}:${path}`} className="rounded-[12px] border border-hub-warn/40 bg-hub-warn/[0.04] px-4 py-3">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                    <h4 className="text-[13.5px] font-semibold text-foreground">{label}</h4>
-                    <code className="font-mono text-[15px] font-semibold text-foreground">{formatScalar(value.effectiveValue)}</code>
-                    {spec.experiments.length > 1 && <span className="text-[11.5px] text-muted-foreground">in {experiment.title || experiment.id}</span>}
-                  </div>
-                  {first && (
-                    <p className="mt-1 text-[12px] leading-relaxed text-foreground/75">
-                      <span className="italic">“{first.quote}”</span>
-                      <span className="ml-1.5 font-mono text-[10.5px] text-muted-foreground">
-                        {source?.filename ?? "source"} · p. {first.page}
-                      </span>
-                    </p>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <HubButton size="sm" variant="outline" disabled={!value.evidence.length} onClick={() => r.showEvidence(value.evidence, `${label}: ${formatScalar(value.effectiveValue)}`)}>
-                    <Quote aria-hidden className="h-3 w-3" />
-                    Show page
-                  </HubButton>
-                  <HubButton size="sm" variant="solid" disabled={r.busy} onClick={() => void r.confirmReadings([{ experimentId: experiment.id, path }])}>
-                    <Check aria-hidden className="h-3 w-3" strokeWidth={3} />
-                    Confirm
-                  </HubButton>
-                </div>
-              </div>
-            </li>
-          );
-        })}
+        {items.map(({ experiment, path, value, label }) => (
+          <ReadingRow key={`${experiment.id}:${path}`} r={r} experiment={experiment} path={path} value={value} label={label} showExperiment={spec.experiments.length > 1} />
+        ))}
       </ul>
     </section>
+  );
+}
+
+/** One value read from a page image: what was read, the line it came from cut out of the page, and the way to confirm it. */
+function ReadingRow({ r, experiment, path, value, label, showExperiment }: { r: ResearchController; experiment: Experiment; path: string; value: ResolvedValue; label: string; showExperiment: boolean }) {
+  const first = value.evidence[0];
+  const source = first ? r.documents.find((item) => item.id === first.documentId) : undefined;
+  const [doubtful, setDoubtful] = useState(false);
+  return (
+    <li className="rounded-[12px] border border-hub-warn/40 bg-hub-warn/[0.04] px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <h4 className="text-[13.5px] font-semibold text-foreground">{label}</h4>
+            <code className="font-mono text-[15px] font-semibold text-foreground">{formatScalar(value.effectiveValue)}</code>
+            {showExperiment && <span className="text-[11.5px] text-muted-foreground">in {experiment.title || experiment.id}</span>}
+            {doubtful && (
+              <Tag tone="warn" filled title="The engine was unsure of this text, or two readings of the page disagree about it">
+                doubtful
+              </Tag>
+            )}
+          </div>
+          {first && (
+            <p className="mt-1 text-[12px] leading-relaxed text-foreground/75">
+              <span className="italic">“{first.quote}”</span>
+              <span className="ml-1.5 font-mono text-[10.5px] text-muted-foreground">
+                {source?.filename ?? "source"} · p. {first.page} · {first.method === "vision" ? "AI read" : "OCR"}
+              </span>
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <HubButton size="sm" variant="outline" disabled={!value.evidence.length} onClick={() => r.showEvidence(value.evidence, `${label}: ${formatScalar(value.effectiveValue)}`)}>
+            <Quote aria-hidden className="h-3 w-3" />
+            Show page
+          </HubButton>
+          <HubButton size="sm" variant="solid" disabled={r.busy} onClick={() => void r.confirmReadings([{ experimentId: experiment.id, path }])}>
+            <Check aria-hidden className="h-3 w-3" strokeWidth={3} />
+            Confirm
+          </HubButton>
+        </div>
+      </div>
+      {first && (
+        <div className="mt-2.5">
+          <PageCrop document={source} evidence={first} onDoubt={setDoubtful} />
+        </div>
+      )}
+    </li>
   );
 }
 

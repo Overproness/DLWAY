@@ -15,8 +15,10 @@ import { cn } from "@/lib/utils";
 import { IconButton, Pill, SectionLabel, Segmented, Tag, TypeBadge } from "../datahub/ui/hub";
 import { CopyButton } from "./kit";
 import { shortHash, sourceBadge } from "./labels";
+import { PageTextEditor } from "./PageTextEditor";
+import { PageTools } from "./PageTools";
 import { PdfPagePreview } from "./PdfPagePreview";
-import type { ReaderRequest } from "./useResearch";
+import type { ReaderRequest, ResearchController } from "./useResearch";
 
 type Loaded = { pages: PaperPage[] } | { error: string };
 
@@ -35,16 +37,21 @@ export function EvidenceReader({
   request,
   documents,
   onClose,
+  r,
 }: {
   request: ReaderRequest;
   documents: PaperDocument[];
   onClose: () => void;
+  /** What the page tools act through: reading a page again, saving a correction. */
+  r: ResearchController;
 }) {
   const [index, setIndex] = useState(0);
   const [tab, setTab] = useState<"text" | "pdf">("text");
   // Paging away from the cited page is per evidence item; choosing another item returns to its page.
   const [browse, setBrowse] = useState<{ index: number; page: number } | null>(null);
   const [loaded, setLoaded] = useState<Record<string, Loaded>>({});
+  // The page whose text is being corrected, if any: paging away ends it.
+  const [editing, setEditing] = useState<number | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const cited = useRef<HTMLParagraphElement>(null);
@@ -52,7 +59,9 @@ export function EvidenceReader({
   const ref = request.kind === "evidence" ? request.refs[Math.min(index, request.refs.length - 1)] : null;
   const documentId = request.kind === "evidence" ? ref!.documentId : request.documentId;
   const document = documents.find((item) => item.id === documentId);
-  const entry = loaded[documentId];
+  // A source's pages are read again whenever they are stored again (an OCR reading, a correction).
+  const loadKey = document ? `${document.id}:${document.parsedHash ?? ""}` : documentId;
+  const entry = loaded[loadKey];
   const pages = entry && "pages" in entry ? entry.pages : null;
   const pageNumber = browse?.index === index ? browse.page : (ref?.page ?? 1);
   const pageCount = pages?.length || document?.pageCount || 1;
@@ -68,19 +77,19 @@ export function EvidenceReader({
   }, []);
 
   useEffect(() => {
-    if (!document || loaded[document.id]) return;
+    if (!document || loaded[loadKey]) return;
     let stopped = false;
     loadPages(document)
       .then((value) => {
-        if (!stopped) setLoaded((current) => ({ ...current, [document.id]: { pages: value } }));
+        if (!stopped) setLoaded((current) => ({ ...current, [loadKey]: { pages: value } }));
       })
       .catch((error: unknown) => {
-        if (!stopped) setLoaded((current) => ({ ...current, [document.id]: { error: error instanceof Error ? error.message : "Source text is unavailable." } }));
+        if (!stopped) setLoaded((current) => ({ ...current, [loadKey]: { error: error instanceof Error ? error.message : "Source text is unavailable." } }));
       });
     return () => {
       stopped = true;
     };
-  }, [document, loaded]);
+  }, [document, loaded, loadKey]);
 
   // Bring the cited line to the middle of the pane. Scrolling the pane itself, not scrollIntoView,
   // which would also move every clipped ancestor of the Studio layout.
@@ -93,6 +102,7 @@ export function EvidenceReader({
   }, [tab, citedBlock?.id, index]);
 
   const goToPage = (next: number) => setBrowse({ index, page: Math.max(1, Math.min(pageCount, next)) });
+  const correcting = editing === pageNumber && !!page;
 
   return (
     <aside
@@ -153,6 +163,19 @@ export function EvidenceReader({
             </IconButton>
           </div>
 
+          {page && (
+            <PageTools
+              key={`${document.id}:${page.page}:${document.parsedHash ?? ""}`}
+              r={r}
+              document={document}
+              page={page}
+              onEdit={() => {
+                setTab("text");
+                setEditing(page.page);
+              }}
+            />
+          )}
+
           <div className="flex items-center gap-2 px-4 pt-3">
             <Segmented
               size="sm"
@@ -186,6 +209,18 @@ export function EvidenceReader({
                 highlightBlockId={onCitedPage ? ref?.blockId : undefined}
                 highlightSpan={onCitedPage && ref && offsetsMatch ? { start: ref.start, end: ref.end } : undefined}
               />
+            ) : correcting && page ? (
+              <PageTextEditor
+                key={`${document.id}:${page.page}`}
+                page={page}
+                busy={r.busy}
+                onCancel={() => setEditing(null)}
+                onSave={(edits) => {
+                  void r.editPage(document.id, page.page, edits).then((saved) => {
+                    if (saved) setEditing(null);
+                  });
+                }}
+              />
             ) : entry && "error" in entry ? (
               <p role="alert" className="text-[12.5px] leading-relaxed text-hub-danger">
                 {entry.error}
@@ -209,6 +244,16 @@ export function EvidenceReader({
                       {block.origin === "ocr" && (
                         <span className="mr-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted-foreground" title="Read from the page image by OCR">
                           OCR {Math.round(block.confidence ?? 0)}%
+                        </span>
+                      )}
+                      {block.origin === "vision" && (
+                        <span className="mr-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted-foreground" title="Read from the page image by your AI provider's model">
+                          AI read
+                        </span>
+                      )}
+                      {block.origin === "manual" && (
+                        <span className="mr-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted-foreground" title="Typed or corrected by hand">
+                          typed
                         </span>
                       )}
                       {blockSegments(block, isCited && offsetsMatch ? { start: ref!.start, end: ref!.end } : null).map((segment, position) => {

@@ -72,16 +72,19 @@ export function PdfPagePreview({
           canvas.current.height = viewport.height;
           await source.render({ canvas: canvas.current, canvasContext: context, viewport }).promise;
           const block = highlightBlockId ? page?.blocks.find((item) => item.id === highlightBlockId) : undefined;
-          if (block) {
+          const span = spanStart !== undefined && spanEnd !== undefined ? { start: spanStart, end: spanEnd } : undefined;
+          const box = block ? citedBox(block, span) : undefined;
+          // A block that was typed in, or a model's text that could not be placed, has no place on the page to mark.
+          const placed = !!box && box[2] > 0 && box[3] > 0;
+          if (box && placed) {
             context.fillStyle = "rgba(255,190,0,0.3)";
-            const span = spanStart !== undefined && spanEnd !== undefined ? { start: spanStart, end: spanEnd } : undefined;
-            context.fillRect(...(citedBox(block, span).map((value) => value * SCALE) as [number, number, number, number]));
+            context.fillRect(...(box.map((value) => value * SCALE) as [number, number, number, number]));
           }
           if (!cancelled) {
             setRendered({
               key,
               state: "done",
-              text: block ? "The highlighted line on this page contains the cited quote." : "Rendered from the stored PDF.",
+              text: placed ? "The highlighted line on this page contains the cited quote." : block ? "The cited text could not be placed on this page, so nothing is highlighted." : "Rendered from the stored PDF.",
             });
           }
         } finally {
