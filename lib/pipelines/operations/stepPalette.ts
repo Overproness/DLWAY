@@ -20,15 +20,19 @@ import { DEFAULT_CODE_TIMEOUT_SEC, type RunCodeAdapterConfig } from "@/lib/pipel
 import { JS_TEMPLATE } from "@/lib/pipelines/code/codeSnapshot";
 import type { RefreshDashboardAdapterConfig } from "@/lib/pipelines/adapters/refreshDashboardAdapter";
 import type { ValidateDatasetAdapterConfig } from "@/lib/pipelines/adapters/validateDatasetAdapter";
+import type { CheckIntegrityAdapterConfig } from "@/lib/pipelines/adapters/checkIntegrityAdapter";
 import type { NewRowsAdapterConfig } from "@/lib/pipelines/adapters/newRowsAdapter";
 import type { UpsertRowsAdapterConfig } from "@/lib/pipelines/adapters/upsertRowsAdapter";
 import type { ReplacePartitionsAdapterConfig } from "@/lib/pipelines/adapters/replacePartitionsAdapter";
 import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
+import { DEFAULT_CAPTURE_DEVICE_CONFIG, type CaptureDeviceAdapterConfig } from "@/lib/pipelines/adapters/captureDeviceAdapter";
+import { DEFAULT_MAX_SESSION_ROWS, type ProcessSignalsAdapterConfig } from "@/lib/pipelines/adapters/processSignalsAdapter";
 import type { CallApiAdapterConfig } from "@/lib/pipelines/adapters/callApiAdapter";
 import type { PromoteModelAdapterConfig } from "@/lib/pipelines/adapters/promoteModelAdapter";
 import type { ScoreEndpointAdapterConfig } from "@/lib/pipelines/adapters/scoreEndpointAdapter";
 import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
 import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
+import type { RefreshBucketAdapterConfig } from "@/lib/pipelines/adapters/refreshBucketAdapter";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import type { WriteDatabaseAdapterConfig } from "@/lib/pipelines/adapters/writeDatabaseAdapter";
 import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter";
@@ -40,6 +44,8 @@ import type { SetVariablesConfig } from "@/lib/pipelines/variables";
 import type { MergeAdapterConfig } from "@/lib/pipelines/adapters/mergeAdapter";
 import type { StopAdapterConfig } from "@/lib/pipelines/adapters/stopAdapter";
 import { DEFAULT_SAVE_FILES_CONFIG, type SaveFilesAdapterConfig } from "@/lib/pipelines/adapters/saveFilesAdapter";
+import { DEFAULT_SAVE_TO_BUCKET_CONFIG, type SaveToBucketAdapterConfig } from "@/lib/pipelines/adapters/saveToBucketAdapter";
+import { DEFAULT_TRAIN_HEAD_CONFIG, type TrainHeadAdapterConfig } from "@/lib/pipelines/adapters/trainHeadAdapter";
 import type { RunPipelineAdapterConfig } from "@/lib/pipelines/adapters/runPipelineAdapter";
 import { dashboardDatasetIds } from "@/lib/pipelines/report/dashboardBindings";
 
@@ -52,6 +58,20 @@ export interface PaletteStep {
 }
 
 export const STEP_PALETTE: PaletteStep[] = [
+  {
+    operationId: "data.captureDevice",
+    label: "Record from a device",
+    detail: "Record a USB board, a simulated board or a feed for a set time and save it as a session",
+    icon: "download",
+    defaultConfig: (projectId): CaptureDeviceAdapterConfig => ({ projectId, ...DEFAULT_CAPTURE_DEVICE_CONFIG }),
+  },
+  {
+    operationId: "data.processSignals",
+    label: "Process signals (big recordings)",
+    detail: "Run a flow of signal steps over a recording too big to hold, one session at a time",
+    icon: "table",
+    defaultConfig: (projectId): ProcessSignalsAdapterConfig => ({ projectId, prepFlowAssetId: "", maxSessionRows: DEFAULT_MAX_SESSION_ROWS }),
+  },
   {
     operationId: "data.captureWebSocket",
     label: "Capture WebSocket",
@@ -116,6 +136,13 @@ export const STEP_PALETTE: PaletteStep[] = [
     defaultConfig: (projectId): FineTuneModelAdapterConfig => ({ projectId, ...DEFAULT_FINE_TUNE_CONFIG }),
   },
   {
+    operationId: "ml.trainHead",
+    label: "Train on text or pictures",
+    detail: "Read each row's text or picture with a pretrained encoder and train a classifier on what it makes of it",
+    icon: "finetune",
+    defaultConfig: (projectId): TrainHeadAdapterConfig => ({ projectId, ...DEFAULT_TRAIN_HEAD_CONFIG }),
+  },
+  {
     operationId: "ml.exportFineTuneScript",
     label: "Export fine-tune script",
     detail: "Export a Hugging Face LoRA script and its data (not run by DLWAY)",
@@ -144,6 +171,13 @@ export const STEP_PALETTE: PaletteStep[] = [
     defaultConfig: (projectId): ValidateDatasetAdapterConfig => ({ projectId, useDatasetConstraints: true, requiredColumns: [], extraConstraints: [], onViolation: "fail" }),
   },
   {
+    operationId: "data.checkIntegrity",
+    label: "Check data integrity",
+    detail: "Stop before training on leaked or copied rows: the Health tab's checks, as a step",
+    icon: "validate",
+    defaultConfig: (projectId): CheckIntegrityAdapterConfig => ({ projectId, onViolation: "fail" }),
+  },
+  {
     operationId: "data.fetchUrl",
     label: "Fetch from URL",
     detail: "Download a file from a public address, only when it changed",
@@ -170,6 +204,13 @@ export const STEP_PALETTE: PaletteStep[] = [
     detail: "Follow a public Hugging Face dataset: download it only when it has a newer commit",
     icon: "download",
     defaultConfig: (projectId): RefreshHuggingFaceAdapterConfig => ({ projectId, dataset: "" }),
+  },
+  {
+    operationId: "data.refreshBucket",
+    label: "Refresh from bucket",
+    detail: "Follow a file in a cloud bucket: download it only when it changed",
+    icon: "download",
+    defaultConfig: (projectId): RefreshBucketAdapterConfig => ({ projectId, connectionId: "", key: "" }),
   },
   {
     operationId: "data.refreshDatabase",
@@ -275,6 +316,13 @@ export const STEP_PALETTE: PaletteStep[] = [
     detail: "Write a dataset, model, metrics or exported files into the project folder",
     icon: "save",
     defaultConfig: (projectId): SaveFilesAdapterConfig => ({ projectId, ...DEFAULT_SAVE_FILES_CONFIG }),
+  },
+  {
+    operationId: "files.saveToBucket",
+    label: "Save to bucket",
+    detail: "Send a dataset, model, metrics or exported files to a cloud bucket (Amazon S3 or compatible)",
+    icon: "save",
+    defaultConfig: (projectId): SaveToBucketAdapterConfig => ({ projectId, connectionId: "", ...DEFAULT_SAVE_TO_BUCKET_CONFIG }),
   },
   {
     operationId: "pipeline.setVariables",

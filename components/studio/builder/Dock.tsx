@@ -15,10 +15,11 @@
 // editor's terminal has — so it is here whether training was started from this view or not.
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronUp, ExternalLink, Info, Loader2, Lock, Play, Square } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Download, ExternalLink, Info, Loader2, Lock, Play, Square } from "lucide-react";
 import { useKeptModel, type KeptModel } from "@/lib/ml/modelSaving";
 import { CompareModelsView } from "@/components/studio/ml/CompareModelsDialog";
 import { ExplainView } from "@/components/studio/ml/explain/ExplainView";
+import { ErrorsView } from "@/components/studio/ml/errors/ErrorsView";
 import { TuneView } from "@/components/studio/ml/tune/TuneView";
 import type { Portability } from "@/lib/portable/ir/fromBuilderGraph";
 import { getActiveProjectId, subscribeProject } from "@/lib/project-store";
@@ -32,6 +33,8 @@ import { formatBytes, formatCompact, formatDuration, plural } from "../datahub/u
 import { HubButton, ProgressBar, StatBox, Tag } from "../datahub/ui/hub";
 import { CopyButton } from "../research/kit";
 import { KeptModelStrip } from "./KeptModel";
+import { XrayFindings } from "./XrayFindings";
+import type { XrayFix } from "@/lib/xray/rules";
 import { MemoryBudgetControl } from "./MemoryCheck";
 import type { MemoryBudget } from "./memoryBudget";
 import type { MemoryEstimate } from "./memoryEstimate";
@@ -45,9 +48,12 @@ import type { BuilderNodeData, Connection, RuntimeTarget, SharedDataset, Trainin
 import { LayerBadge, MicroLabel } from "./ui";
 import type { Generated, HubSummary } from "./useBuilderGraph";
 import type { TrainingRun } from "./useTrainingRun";
-import type { GraphProblem } from "./validation";
+import type { GraphFix } from "./shapes";
+import { describeDifference } from "./shapes/verify";
+import type { ShapeCheck } from "./useShapeCheck";
+import { fixesOf, type GraphProblem } from "./validation";
 
-export type DockTab = "run" | "runs" | "resources" | "problems" | "code" | "compare" | "explain" | "tune";
+export type DockTab = "run" | "runs" | "resources" | "problems" | "code" | "compare" | "explain" | "errors" | "tune";
 
 export interface DockState {
   open: boolean;
@@ -88,6 +94,8 @@ interface DockProps {
   connections: Connection[];
   trainingSettings: TrainingSettings;
   onApplyTrainingSettings: (patch: Partial<TrainingSettings>) => void;
+  /** Opens the Export panel on the script (a network drawn here; not a Hugging Face graph or a Research design). */
+  onExport?: () => void;
   /** The model's name, which names an exported bundle. */
   modelName: string;
   pinned: boolean;
@@ -95,8 +103,14 @@ interface DockProps {
   canTrain: boolean;
   onTrain: () => void;
   onSelectNode: (id: string) => void;
-  onApplyFix: (problem: GraphProblem) => void;
+  onApplyFix: (problem: GraphProblem, fix?: GraphFix) => void;
+  /** A graph edit that does not come from a problem (an X-ray finding's fix). */
+  onApplyGraphFix?: (fix: GraphFix) => void;
+  /** An X-ray fix tried on a copy of a run and compared with it. */
+  onApplyAndCompare?: (trainingRunId: string, fix: XrayFix) => void;
   canEdit: boolean;
+  /** The second opinion from TensorFlow.js on the shapes (shapes/verify.ts). */
+  shapeCheck?: ShapeCheck;
 }
 
 // ─── Run ────────────────────────────────────────────────────────────────────
@@ -123,7 +137,20 @@ function lineTone(line: string): string {
   return "text-foreground/80";
 }
 
-function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename, kept, hub }: { training: TrainingRun; epochs: RunEpoch[]; height: number; canTrain: boolean; onTrain: () => void; codeFilename: string; kept: KeptModel | null; hub: boolean }) {
+interface XrayProps {
+  nodes: BuilderNodeData[];
+  connections: Connection[];
+  trainingSettings: TrainingSettings;
+  rows: number | null;
+  canEdit: boolean;
+  onApplyGraphFix?: (fix: GraphFix) => void;
+  onApplyTraining: (patch: Partial<TrainingSettings>) => void;
+  onSelectNode: (id: string) => void;
+  /** Apply and compare, from the run's own record (given the record's id). */
+  onApplyAndCompare?: (trainingRunId: string, fix: XrayFix) => void;
+}
+
+function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename, kept, hub, xray }: { training: TrainingRun; epochs: RunEpoch[]; height: number; canTrain: boolean; onTrain: () => void; codeFilename: string; kept: KeptModel | null; hub: boolean; xray: XrayProps }) {
   const { run } = training;
   const log = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
@@ -175,6 +202,10 @@ function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename, ke
   return (
     <div className="flex h-full min-h-0 flex-col">
       {keptHere && <KeptModelStrip kept={keptHere} />}
+      {run.xray.length > 0 && (
+        <XrayFindings frames={run.xray} epochs={epochs} running={run.running} nodes={xray.nodes} connections={xray.connections} training={xray.trainingSettings} rows={xray.rows} canEdit={xray.canEdit && !!xray.onApplyGraphFix} onApplyGraphFix={xray.onApplyGraphFix ?? (() => undefined)} onApplyTraining={xray.onApplyTraining} onSelectNode={xray.onSelectNode}
+          onApplyAndCompare={keptHere?.trainingRunId && xray.canEdit && xray.onApplyAndCompare ? (fix) => xray.onApplyAndCompare!(keptHere.trainingRunId!, fix) : undefined} />
+      )}
       <div className="flex min-h-0 flex-1">
       {epochs.length > 0 && (
         <div className="flex min-w-0 flex-[1.8] divide-x divide-border/70 overflow-x-auto">
@@ -362,12 +393,34 @@ function PortabilityGroup({ portability, onSelectNode }: { portability: Portabil
   );
 }
 
-function ProblemsPane({ problems, portability, nodes, canEdit, onSelectNode, onApplyFix }: Pick<DockProps, "problems" | "portability" | "nodes" | "canEdit" | "onSelectNode" | "onApplyFix">) {
+/** The button that asks TensorFlow.js, and what it said. */
+function ShapeCheckBar({ check }: { check: ShapeCheck }) {
+  const { result, running } = check;
+  let text: ReactNode = "Builds the model in TensorFlow.js (it does not train) and compares every layer with the shapes shown here.";
+  if (running) text = "Asking TensorFlow.js…";
+  else if (result?.status === "agree") text = <span className="text-hub-success">TensorFlow.js built the model: all {result.layers} layers have the shape and weights shown here.</span>;
+  else if (result?.status === "differ") text = <span className="text-hub-warn">TensorFlow.js built layers differently from what is shown: {result.differences.map(describeDifference).join(" · ")}. The canvas shows TensorFlow.js&apos;s numbers for them.</span>;
+  else if (result?.status === "agree-on-error") text = <span>TensorFlow.js agrees there is a problem: {result.message}</span>;
+  else if (result?.status === "tfjs-refused") text = <span className="text-hub-danger">TensorFlow.js says: {result.message} The checker above did not find this: it is a gap in DLWAY&apos;s checker, not only in your model.</span>;
+  else if (result?.status === "unavailable") text = <span>{result.message}</span>;
+  return (
+    <div className="flex items-center gap-3 border-b border-border/70 px-4 py-2">
+      <HubButton size="xs" variant="outline" disabled={running} onClick={check.check}>
+        Check with TensorFlow.js
+      </HubButton>
+      <p className="min-w-0 flex-1 text-[11.5px] leading-snug text-muted-foreground">{text}</p>
+    </div>
+  );
+}
+
+function ProblemsPane({ problems, portability, nodes, canEdit, onSelectNode, onApplyFix, shapeCheck }: Pick<DockProps, "problems" | "portability" | "nodes" | "canEdit" | "onSelectNode" | "onApplyFix" | "shapeCheck">) {
   if (nodes.length === 0) return <p className="grid h-full place-items-center px-6 text-center text-[12.5px] text-muted-foreground">Nothing to check yet.</p>;
   const group = portability ? <PortabilityGroup portability={portability} onSelectNode={onSelectNode} /> : null;
+  const bar = shapeCheck ? <ShapeCheckBar check={shapeCheck} /> : null;
   if (problems.length === 0) {
     return (
       <div className="h-full overflow-y-auto">
+        {bar}
         <div className="flex flex-col items-center justify-center gap-2 px-6 py-6 text-center">
           <span className="grid h-8 w-8 place-items-center rounded-full border border-hub-success/45 bg-hub-success/[0.1] text-hub-success">
             <Check aria-hidden className="h-4 w-4" strokeWidth={2.5} />
@@ -382,10 +435,10 @@ function ProblemsPane({ problems, portability, nodes, canEdit, onSelectNode, onA
       </div>
     );
   }
-  return (
-    <div className="h-full overflow-y-auto">
-      <ul className="py-1">
-        {problems.map((problem) => (
+  // The shape engine's problems (E1 to E9) are a group of their own, as the portability notes are.
+  const shaped = problems.filter((problem) => problem.code);
+  const others = problems.filter((problem) => !problem.code);
+  const row = (problem: GraphProblem) => (
           <li key={problem.id} className="flex items-start gap-2.5 px-4 py-2 hover:bg-foreground/[0.03]">
             <AlertTriangle aria-hidden className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", problem.severity === "error" ? "text-hub-danger" : "text-hub-warn")} />
             <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-foreground/90">
@@ -393,11 +446,14 @@ function ProblemsPane({ problems, portability, nodes, canEdit, onSelectNode, onA
               {problem.message}
             </p>
             <span className="flex shrink-0 items-center gap-1.5">
-              {problem.fix && canEdit && (
-                <HubButton size="xs" variant="outline" onClick={() => onApplyFix(problem)}>
-                  {problem.fix.label}
-                </HubButton>
-              )}
+              {canEdit &&
+                fixesOf(problem)
+                  .slice(0, 3)
+                  .map((fix) => (
+                    <HubButton key={fix.label} size="xs" variant="outline" onClick={() => onApplyFix(problem, fix)}>
+                      {fix.label}
+                    </HubButton>
+                  ))}
               {problem.nodeId && (
                 <HubButton size="xs" variant="ghost" onClick={() => onSelectNode(problem.nodeId!)}>
                   Show layer
@@ -405,8 +461,17 @@ function ProblemsPane({ problems, portability, nodes, canEdit, onSelectNode, onA
               )}
             </span>
           </li>
-        ))}
-      </ul>
+  );
+  return (
+    <div className="h-full overflow-y-auto">
+      {bar}
+      {others.length > 0 && <ul className="py-1">{others.map(row)}</ul>}
+      {shaped.length > 0 && (
+        <>
+          <p className="px-4 pb-0.5 pt-2.5 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Shapes</p>
+          <ul className="pb-1">{shaped.map(row)}</ul>
+        </>
+      )}
       {group}
     </div>
   );
@@ -414,7 +479,7 @@ function ProblemsPane({ problems, portability, nodes, canEdit, onSelectNode, onA
 
 // ─── Code ───────────────────────────────────────────────────────────────────
 
-function CodePane({ code, pinned, empty, hub, modelName }: { code: Generated | null; pinned: boolean; empty: boolean; hub: HubSummary | null; modelName: string }) {
+function CodePane({ code, pinned, empty, hub, modelName, onExport }: { code: Generated | null; pinned: boolean; empty: boolean; hub: HubSummary | null; modelName: string; onExport?: () => void }) {
   const message = (children: ReactNode) => <p className="grid h-full place-items-center px-6 text-center text-[12.5px] leading-relaxed text-muted-foreground">{children}</p>;
   if (pinned) return message("This architecture is pinned by Research, where its source code lives. The builder generates no code for it.");
   if (empty) return message("Add layers and the training code appears here.");
@@ -464,6 +529,12 @@ function CodePane({ code, pinned, empty, hub, modelName }: { code: Generated | n
         {code.requirementsFilename && <Tag tone="neutral">+ {code.requirementsFilename}</Tag>}
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">Regenerated from the graph as you edit, change the graph, not this file.</span>
         <CopyButton text={code.code} label="Copy code" />
+        {onExport && (
+          <HubButton size="xs" variant="outline" onClick={onExport} title="A PyTorch script, a notebook, a Keras script, the trained model or the whole project, to download or add to the project">
+            <Download aria-hidden className="h-3 w-3" />
+            Export…
+          </HubButton>
+        )}
         <HubButton size="xs" variant="outline" onClick={() => requestOpenView({ view: "code" })}>
           <ExternalLink aria-hidden className="h-3 w-3" />
           Open in Explorer
@@ -523,6 +594,16 @@ function ExplainPane({ active, dataset }: { active: boolean; dataset: SharedData
   );
 }
 
+/** Where a model fails: confusion pairs, the hardest rows, calibration and the subgroups it errs on, from an evaluation's per-row predictions. */
+function ErrorsPane({ active, dataset }: { active: boolean; dataset: SharedDataset | null }) {
+  const projectId = getActiveProjectId();
+  return (
+    <div className="h-full overflow-y-auto p-4">
+      {projectId ? <ErrorsView projectId={projectId} dataset={dataset} active={active} /> : <p className="text-xs text-muted-foreground">Open a project to see where its models fail.</p>}
+    </div>
+  );
+}
+
 /** Find better settings for the model on the canvas, scored on the validation rows. */
 function TunePane({ active, props }: { active: boolean; props: DockProps }) {
   const projectId = getActiveProjectId();
@@ -564,12 +645,13 @@ export function Dock(props: DockProps) {
     { id: "code", label: "Code" },
     { id: "compare", label: "Compare" },
     { id: "explain", label: "Explain" },
+    { id: "errors", label: "Errors" },
     { id: "tune", label: "Tune" },
   ];
 
   // Plots need room: Compare and Explain open at least this tall, and stay as tall as the person drags them.
   const pick = (tab: DockTab) =>
-    onChange(state.open && state.tab === tab ? { ...state, open: false } : { ...state, open: true, tab, height: tab === "explain" || tab === "compare" || tab === "tune" ? Math.max(state.height, TALL_TAB_HEIGHT) : state.height });
+    onChange(state.open && state.tab === tab ? { ...state, open: false } : { ...state, open: true, tab, height: tab === "explain" || tab === "errors" || tab === "compare" || tab === "tune" ? Math.max(state.height, TALL_TAB_HEIGHT) : state.height });
 
   // Drag the top edge to resize.
   const [dragHeight, setDragHeight] = useState<number | null>(null);
@@ -605,8 +687,8 @@ export function Dock(props: DockProps) {
             className="absolute inset-x-0 -top-[3px] z-20 h-[6px] cursor-row-resize transition-colors hover:bg-primary/30"
           />
           <div role="tabpanel" aria-label={tabs.find((tab) => tab.id === state.tab)?.label} className="h-full min-h-0 overflow-hidden border-b border-border/70">
-            {state.tab === "run" && <RunPane training={training} epochs={epochs} height={height} canTrain={props.canTrain} onTrain={props.onTrain} codeFilename={codeFilename} kept={kept} hub={!!props.hub} />}
-            {state.tab === "runs" && <RunsPane height={height} canEdit={props.canEdit} />}
+            {state.tab === "run" && <RunPane training={training} epochs={epochs} height={height} canTrain={props.canTrain} onTrain={props.onTrain} codeFilename={codeFilename} kept={kept} hub={!!props.hub} xray={{ nodes: props.nodes, connections: props.connections, trainingSettings: props.trainingSettings, rows: props.dataset?.records.length ? Math.round(props.dataset.records.length * 0.8) : null, canEdit: props.canEdit, onApplyGraphFix: props.onApplyGraphFix, onApplyTraining: props.onApplyTrainingSettings, onSelectNode: props.onSelectNode, onApplyAndCompare: props.onApplyAndCompare }} />}
+            {state.tab === "runs" && <RunsPane height={height} canEdit={props.canEdit} onOpenTab={(tab) => onChange({ ...state, open: true, tab, height: Math.max(state.height, TALL_TAB_HEIGHT) })} />}
             {state.tab === "resources" && (
               <ResourcesPane
                 nodes={props.nodes}
@@ -620,11 +702,12 @@ export function Dock(props: DockProps) {
                 onSelectNode={props.onSelectNode}
               />
             )}
-            {state.tab === "problems" && <ProblemsPane problems={problems} portability={props.portability} nodes={props.nodes} canEdit={props.canEdit} onSelectNode={props.onSelectNode} onApplyFix={props.onApplyFix} />}
+            {state.tab === "problems" && <ProblemsPane problems={problems} portability={props.portability} nodes={props.nodes} canEdit={props.canEdit} onSelectNode={props.onSelectNode} onApplyFix={props.onApplyFix} shapeCheck={props.shapeCheck} />}
             {state.tab === "compare" && <ComparePane active={state.open && state.tab === "compare"} />}
             {state.tab === "explain" && <ExplainPane active={state.open && state.tab === "explain"} dataset={props.dataset} />}
+            {state.tab === "errors" && <ErrorsPane active={state.open && state.tab === "errors"} dataset={props.dataset} />}
             {state.tab === "tune" && <TunePane active={state.open && state.tab === "tune"} props={props} />}
-            {state.tab === "code" && <CodePane code={props.code} pinned={pinned} empty={props.nodes.length === 0} hub={props.hub} modelName={props.modelName} />}
+            {state.tab === "code" && <CodePane code={props.code} pinned={pinned} empty={props.nodes.length === 0} hub={props.hub} modelName={props.modelName} onExport={props.onExport} />}
           </div>
         </div>
       )}

@@ -11,6 +11,8 @@ export interface BlobInfo {
 
 /** Content hashes this app writes (`sha256-…` for a file, `mrkl-…` for a large one). */
 const HASH = /(?:sha256|mrkl)-[0-9a-f]{64}/g;
+/** A run's capsule names its files by hash with a colon (lib/repro): `"blob":"sha256:…"` is the same file as `sha256-…` in the store. */
+const CAPSULE_BLOB = /"blob"s*:s*"sha256:([0-9a-f]{64})"/g;
 /** The old flat store's keys, named by an asset's metadata; the blob store tracks each as `legacy-<key>`. */
 const LEGACY_KEY = /"(?:blobKey|rowIndexKey|inlineSpillKey)"\s*:\s*"([^"]+)"/g;
 
@@ -18,6 +20,7 @@ const LEGACY_KEY = /"(?:blobKey|rowIndexKey|inlineSpillKey)"\s*:\s*"([^"]+)"/g;
  *  count right for writers nobody remembers. */
 export function blobHashesIn(text: string): string[] {
   const found = new Set<string>(text.match(HASH) ?? []);
+  for (const match of text.matchAll(CAPSULE_BLOB)) found.add(`sha256-${match[1]}`);
   for (const match of text.matchAll(LEGACY_KEY)) found.add(`legacy-${match[1]}`);
   return [...found];
 }

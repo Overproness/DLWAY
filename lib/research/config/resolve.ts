@@ -1,6 +1,7 @@
 import type { EffectiveConfig, Experiment, GenerationTarget, ResolvedValue, Scalar } from "../types";
 import { parameterDefinitions, type ParameterDefinition } from "./definitions";
 import { canonicalReportedValue } from './reported';
+import { REGISTRY } from '../datasets/registry';
 
 export function activeDefinition(def: ParameterDefinition, values: EffectiveConfig): boolean { return !def.when || def.when.values.some(value => value === values[def.when!.path]); }
 export function defaultValue(def: ParameterDefinition): ResolvedValue {
@@ -31,6 +32,7 @@ export function validateConfig(experiment: Experiment, target: GenerationTarget,
   for (const key of Object.keys(config)) if (!known.has(key)) errors[key] = "Unsupported parameter; no runtime binding exists.";
   for (const def of defs.filter(def => activeDefinition(def, config))) {
     const value = config[def.id];
+    if (value === undefined && def.optional) continue;
     if (value === null || value === undefined) { errors[def.id] = "A concrete value is required."; continue; }
     if ((def.type === "number" || def.type === "integer") && (typeof value !== "number" || !Number.isFinite(value) || (def.type === "integer" && !Number.isInteger(value)) || (def.min !== undefined && value < def.min) || (def.max !== undefined && value > def.max) || (def.exclusiveMax !== undefined && value >= def.exclusiveMax))) errors[def.id] = "Value is outside the supported numeric domain.";
     if (def.type === "boolean" && typeof value !== "boolean") errors[def.id] = "Expected true or false.";
@@ -38,6 +40,25 @@ export function validateConfig(experiment: Experiment, target: GenerationTarget,
     if (def.type === "enum" && !def.options?.includes(String(value))) errors[def.id] = "Unsupported option.";
     if (def.type === "list" && (!Array.isArray(value) || value.some(v => typeof v !== "string"))) errors[def.id] = "Expected a list of column/class names.";
   }
+  if (config.scheduler === "multistep") {
+    const milestones = milestonesOf(config.scheduleMilestones);
+    if (milestones === null) errors.scheduleMilestones = "Write the epochs as whole numbers separated by commas, increasing, for example 82, 123.";
+    else if (milestones.length === 0) errors.scheduleMilestones = "A multistep schedule needs at least one epoch to multiply the rate after.";
+    else if (typeof config.epochs === "number" && milestones.some(epoch => epoch >= (config.epochs as number))) errors.scheduleMilestones = "Every milestone has to be before the last epoch.";
+  }
+  if (typeof config.datasetSource === "string" && config.datasetSource) {
+    const entry = REGISTRY.find(item => item.id === config.datasetSource), shape = experiment.architecture.inputShape;
+    if (config.dataPath) errors.datasetSource = "Choose one: image folders at the data path, or a downloaded benchmark (leave the path empty).";
+    else if (entry?.inputShape && (shape.length !== 3 || shape[0] !== entry.inputShape[2] || shape[1] !== entry.inputShape[0] || shape[2] !== entry.inputShape[1])) errors.datasetSource = `${entry.name} pictures are ${entry.inputShape[2]} × ${entry.inputShape[0]} × ${entry.inputShape[1]} (channels, height, width); the model reads ${shape.join(" × ")}.`;
+  }
+  if (config.normalization === "per_channel") {
+    const shape = experiment.architecture.inputShape, channels = experiment.architecture.layout === "NCHW" ? shape[0] : shape[2];
+    for (const [path, positive] of [["channelMean", false], ["channelStd", true]] as const) {
+      const values = channelValues(config[path]);
+      if (values === null || (values.length > 0 && (values.length !== channels || (positive && values.some(value => value <= 0))))) errors[path] = `Write ${channels} number(s) separated by commas${positive ? ", each above 0" : ""}, or leave it empty.`;
+    }
+  }
+  if (config.scheduler === "cosine" && typeof config.scheduleMinimum === "number" && typeof config.learningRate === "number" && config.scheduleMinimum > config.learningRate) errors.scheduleMinimum = "The floor cannot be above the starting learning rate.";
   if (Number(config.validationFraction) + Number(config.testFraction) >= 1) errors.validationFraction = "Validation and test fractions must leave training data.";
   for (const path of ['features', 'classOrder']) if (Array.isArray(config[path]) && new Set(config[path]).size !== config[path].length) errors[path] = 'Names must be unique and ordered.';
   if (target === "tfjs") {
@@ -47,6 +68,22 @@ export function validateConfig(experiment: Experiment, target: GenerationTarget,
     if (config.weightDecay !== 0) errors.weightDecay = "Browser template currently supports weight decay disabled only.";
   }
   return errors;
+}
+/** Per-channel numbers written separated by commas: empty for no text, null when it is not numbers. */
+export function channelValues(value: unknown): number[] | null {
+  const text = String(value ?? "").trim();
+  if (!text) return [];
+  const parts = text.split(/\s*,\s*/).map(part => (part === "" ? NaN : Number(part)));
+  return parts.every(Number.isFinite) ? parts : null;
+}
+/** The epochs a multistep schedule decays after: whole numbers, increasing, written separated by commas. Null when the text is not that; empty for no text. */
+export function milestonesOf(value: unknown): number[] | null {
+  const text = String(value ?? "").trim();
+  if (!text) return [];
+  const parts = text.split(/\s*,\s*/);
+  if (!parts.every(part => /^\d+$/.test(part))) return null;
+  const epochs = parts.map(Number);
+  return epochs.every((epoch, i) => epoch > 0 && (i === 0 || epoch > epochs[i - 1])) ? epochs : null;
 }
 export function applyParameter(experiment: Experiment, path: string, value: Scalar, reason = "Edited in Project configuration"): Experiment {
   const previous = experiment.parameters[path];

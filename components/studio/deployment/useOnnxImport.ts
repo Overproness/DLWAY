@@ -26,6 +26,8 @@ export interface OnnxImportInput {
   app: AppSpec | null;
   /** Changes to ask for a new build with the same inputs. */
   nonce: number;
+  /** The page runs the model on ONNX Runtime's WebGPU build where the visitor's browser has WebGPU. */
+  webgpu: boolean;
 }
 
 /** The ONNX file's bytes, read once from the project's storage. */
@@ -49,14 +51,14 @@ function useOnnxBytes(projectId: string | null, onnx: OnnxDeployment | null): { 
   return { bytes: mine?.bytes ?? null, error: mine && !mine.bytes ? "The ONNX file is no longer in this browser's storage. Bring it in again from the start screen." : null };
 }
 
-export function useOnnxImportBuild({ projectId, deploymentId, onnx, resolved, name, app, nonce }: OnnxImportInput): { build: BuildState; fileError: string | null } {
+export function useOnnxImportBuild({ projectId, deploymentId, onnx, resolved, name, app, nonce, webgpu }: OnnxImportInput): { build: BuildState; fileError: string | null } {
   const [built, setBuilt] = useState<{ key: string; state: BuildState } | null>(null);
   const { bytes, error: fileError } = useOnnxBytes(projectId, onnx);
   const signature: ModelSignature | null = resolved?.ready ? resolved.signature : null;
 
   const signatureKey = signature ? JSON.stringify(signature) : "";
   const appKey = app ? JSON.stringify(app) : "";
-  const buildKey = [deploymentId, onnx?.hash, signatureKey, appKey, name, nonce].join("|");
+  const buildKey = [deploymentId, onnx?.hash, signatureKey, appKey, name, nonce, webgpu].join("|");
   const inputsReady = !!(projectId && deploymentId && onnx && bytes && signature && app);
   const same = !!built && built.key.startsWith(`${deploymentId}|`);
   const build: BuildState = !onnx ? IDLE_BUILD : !inputsReady ? { ...(same ? built.state : IDLE_BUILD), status: resolved && !resolved.ready ? "blocked" : "building", error: null } : built && built.key === buildKey ? built.state : { ...(same ? built.state : IDLE_BUILD), status: "building", error: null };
@@ -73,7 +75,7 @@ export function useOnnxImportBuild({ projectId, deploymentId, onnx, resolved, na
         if (cancelled) return;
         if (!room.ok) return void done({ status: "refused", bundle: null, report: null, error: null, refused: room });
         const runtime = await loadRuntimeFiles();
-        const bundle = await buildImportedBundle({ onnx: { bytes, info: onnx.info }, signature, name, app, runtime, open: (shell) => openRemoteModel(shell) });
+        const bundle = await buildImportedBundle({ onnx: { bytes, info: onnx.info }, signature, name, app, runtime, open: (shell) => openRemoteModel(shell), webgpu });
         if (cancelled) return;
         const report = await runChecks({
           bundle,

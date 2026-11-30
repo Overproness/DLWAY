@@ -1,6 +1,6 @@
 # M8 — Leakage and data-health scanner
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Built, including the SQL path for large tables, the background check, image near-duplicates, the split role, and the Research and Fine-Tune surfaces (see [the rest, 29 November](#the-rest-built-29-november-2026)). Left: calibrating the score points and thresholds, which needs datasets with known leaks and a person to judge them. Parts have not been clicked in a browser.
 
 **Written:** 31 October 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository.
 
@@ -419,3 +419,44 @@ lib/deploy/heldOut/gather.ts, lib/fineTune/*               split role first
 lib/research/execution/*                                    bound-data integrity → checks
 lib/repro/capsule/*                                         data.integrity (M4)
 ```
+
+---
+
+## 14. Implementation status (24 November 2026)
+
+Built in the working tree, not committed, not seen in a browser. Tests: `__tests__/dataHub/integrity/` (44), which plant one problem at a time in a seeded table and hold each check to finding it, only it, with the right severity and the planted rows as evidence.
+
+**Built (the JavaScript path of the design).** `lib/dataHub/integrity/`: `types.ts`, `context.ts` (the target, the task, the features, the split read from a column or **simulated with the Builder's own split function and seed**, groups declared and suspected, time, id-like columns left out of the keys that decide whether rows are copies), `checks/split.ts` (S1, S3, S4, S5, S6, S7), `checks/leakage.ts` (T1 by AUC, stump accuracy or correlation, measured on training rows and confirmed on held-out rows, with a margin over the majority class; T2, T3, T4), `checks/labels.ts` (L1, L2 by brute-force neighbours on a sample, L3, L4, Q1, Q2), `checks/near.ts` (S2: tabular normalisation, and texts by MinHash on words confirmed by the cosine of word counts), `score.ts` (§4.3's formula), `scan.ts`, `builder.ts` (the Builder's target and roles in, a summary for the run's record out). `components/studio/builder/useIntegrity.ts` runs it a moment after the table changes; the check before training (`PreTrainDialog`) lists the blocking findings, offers **Fix it in the Data Hub**, and goes on when the person does. The run's design carries `integrity` (score, blocking ids, whether it went on), so the capsule and the Methods sentence say what was known.
+
+**Deviations from the plan.** (1) JavaScript over rows in memory, not SQL on DuckDB: the plan's SQL path and its parity tests are not built, so the scan is limited to 200,000 rows in the page, and the deep checks to 20,000. (2) Near-duplicate text is confirmed by the cosine of word counts (0.9) rather than 5-word shingles and TF-IDF, because a single changed word in a 24-word text leaves a 0.76 Jaccard overlap on 3-word shingles; the plan's thresholds are untested on real text. (3) The `split` ML role (D3) is not added: a column is recognised as the split by name and values. (4) T4 is a finding of its own with no points, since T1 has counted the same feature.
+
+**Not built** (the Health tab, the pill, the cache and the acting fixes were added on 27 November, see §16). ~~The Data Hub **Health** tab and the score pill on a version; the IndexedDB `integrity` cache and the background job; the fixes that act~~ (the findings carry the fix as data, and nothing applies a Transform, a re-split or a role change from them); the **Check data integrity** pipeline step; the Research and Fine-Tune surfaces; image near-duplicates (dHash); the Python-gated reference comparison with Deepchecks and Cleanlab; the calibration of the points and thresholds on public datasets with known leaks, so those numbers are the plan's placeholders; the tutorial.
+
+## 15. Seen in a browser (26 November 2026)
+
+With a real sign-in the pre-train dialog appeared for a table with 60 planted duplicate rows: "scored 49 of 100 … 23 validation rows are also in training". For a folder-of-pictures dataset it wrongly said "the folder predicts the label on its own, with 100% accuracy" (the table of picture names was scanned as features, but the label is made from the folder and the model reads the pixels). A picture dataset now has no feature columns to scan and its `sample_id` and `media_ref` are ids (`lib/dataHub/integrity/builder.ts`, a test).
+
+## 16. The Health tab (27 November 2026)
+
+- `components/studio/datahub/HealthView.tsx`: a **Health** tab on a dataset version (score, subscores, findings by category, why each matters, the rows behind it, what was not checked). `IntegrityPill.tsx`: the score of the last scan in the version header and beside each version in the Versions list.
+- `lib/dataHub/integrity/versionScan.ts`: the input from the version's rows and saved roles, a key of the version, the roles, the split choice and the scanner revision, the cache in the `kv` store (no schema change), and the run in a worker (`scan.worker.ts`). A version up to 50,000 rows is scanned when its tab is opened; the deep checks with it up to 20,000.
+- Fixes that act: a role change is applied at once (`fixes.ts`) and the version is scanned again; a re-split opens the Splits screen set to the mode and column (`RowSplitPanel` takes a prefill); removing copies opens Transform with a `deduplicate-rows` step to review; the rest show the rows.
+- Not built: the background job queue of §4.5 (the tab runs it itself), the pill in the Model Builder's dataset picker, the pipeline step, the Research and Fine-Tune surfaces, the SQL path, image near-duplicates and the calibration.
+- Tests: `__tests__/dataHub/integrity/versionScan.test.ts` (7). Clicked in a browser on 27 November: a table with copied rows showed 48 of 100 and "11 validation rows are also in training", with its fixes offered (the fixes themselves were not pressed).
+
+**The fixes pressed (29 November)**, on a table with 19 test rows copied from training, a column equal to the target and a constant column: the role change, "Look at the rows", "Remove the copies" and "Split again" all did what they say; both removal and re-split gave a new version with no test row in training and the roles kept. Three faults found and fixed: "Split again so copies stay together" opened a grouped split with no way to group copies (the Splits screen now offers **Copies of a row**, and the fix selects it; the near-copy finding no longer offers it, since exact grouping would not keep near copies together); the Schema screen suggested `group` for a `split` column, which the Splits screen then grouped by without showing it, putting every row in Train (the suggestion is now `ignore`, and the screen only takes a default it lists).
+
+## Pipeline step: Check data integrity (29 November 2026)
+
+`data.checkIntegrity` (`lib/pipelines/adapters/checkIntegrityAdapter.ts`) runs the Health tab's scan on the connected version, with the Schema Editor's roles (or a target set on the step). A blocking finding stops the run (default) or finishes it with a warning; the report is a validation report whose lines are the findings, and the scan is kept so the Health tab shows the same one. The data passes through unchanged: its output takes the input's kind, so partitions stay partitions and training can follow (`passThrough` on an adapter that is not a control step). Limit 200,000 rows; the deep checks run on small tables unless set. Not added to the pipeline templates (a blocking step by default would change what they do). Tests: `__tests__/lib/pipelines/checkIntegrity.test.ts`. Not clicked in a browser.
+
+## The rest, built (29 November 2026)
+
+- **Large tables** (`sqlScan.ts`, `largeVersion.ts`): over 200,000 rows, S1, S3, S4, S5 and S6 run in SQL over every row; the other checks on a seeded sample, said in the report; only the rows a finding points at are kept. A parity test on DuckDB-WASM gives the same findings as the in-page path (`__tests__/dataHub/integrity/sqlScan.test.ts`). The pipeline step uses it too. **Deviation:** the plan computed every check in SQL; sampling the rest keeps one implementation of them.
+- **Background check** (`background.ts`, job kind `integrity`): a new version or a role change on a dataset with a target queues it (up to 1,000,000 rows). Silent: no notification.
+- **Split role** (D3): the Schema Editor has `split`, guessed for a column named split; the integrity check, the Model Builder (read as `split`), Fine-Tune and the Deployment held-out check read it first.
+- **Image near-duplicates** (`imageDuplicates.ts`): same stored picture, or a 64-bit dHash within 4 bits, found through five-band buckets; hashes cached by content. Runs with the deep checks on a picture dataset's Health tab. **Deviation:** run in the page, not a worker.
+- **Research:** a full run records `integrity` (score, blocking, warnings) and the results stage and `REPRODUCTION.md` show it. **Deviation:** not `checks` entries with `passed: false`, because a completed run's schema requires every check to pass, and a data problem should not fail a run.
+- **Fine-Tune:** before a kernel run with a split column, texts in both training and validation are named.
+- **Builder:** the version menu shows each version's score.
+- Docs updated; tutorial *Find Leakage Before You Train*.

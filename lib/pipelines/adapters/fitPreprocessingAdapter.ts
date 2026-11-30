@@ -11,6 +11,7 @@
 // `fittedPreprocessing` artifact, which Apply preprocessing can replay on new data later.
 
 import { PipelineRunner } from "@/lib/ml/preprocessing/pipeline";
+import { ensureCustomStepsRegistered } from "@/lib/ml/preprocessing/customSteps/store";
 import type { Column, DataFrame } from "@/lib/ml/preprocessing/types";
 import { registerFittedPreprocessing, type FittedPreprocessingFile } from "@/lib/ml/fittedPreprocessing";
 import { commitAssetId, stepStamp } from "../assets/commitProvenance";
@@ -76,6 +77,8 @@ export const fitPreprocessingAdapter: OperationAdapter<FitPreprocessingAdapterCo
 
   async execute(ctx: ExecuteContext<FitPreprocessingAdapterConfig>): Promise<ExecuteResult> {
     const { config } = ctx;
+    // A flow may use steps a person wrote: they are put in the registry first, as the PrepFlow tab does.
+    await ensureCustomStepsRegistered(config.projectId).catch(() => []);
     const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
     const engine = ctx.runtimeServices?.engine as EngineHandle | undefined;
     if (!engine) return fail("fitPreprocessingAdapter requires ctx.runtimeServices.engine (an EngineHandle).");

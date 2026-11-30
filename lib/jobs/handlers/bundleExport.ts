@@ -10,6 +10,7 @@ import { useJobStore } from "../jobStore";
 import { createByteReporter } from "../throughput";
 import type { JobContext } from "../types";
 import type { BundleTarget, ExportSelection } from "@/lib/dataHub/bundle/exportBundle";
+import type { BucketExportJobInput } from "@/lib/objectStore/exportJob";
 
 export interface BundleExportJobInput {
   selections: ExportSelection[];
@@ -23,6 +24,8 @@ export function registerBundleExportJobHandler(): void {
   if (registered) return;
   registered = true;
   registerJobHandler("export", async (ctx: JobContext) => {
+    // Export to a bucket: no save target to wait for; the connection is named in the input and its key read now.
+    if ((ctx.job.input as { bucketExport?: boolean }).bucketExport) return runBucketExportJob(ctx);
     const input = ctx.job.input as BundleExportJobInput;
     const target = targets.get(ctx.job.id);
     if (!target) throw new Error("The save location was lost when the page reloaded. Export the bundle again.");
@@ -49,4 +52,51 @@ export function enqueueBundleExport(projectId: string, input: BundleExportJobInp
   targets.set(id, target);
   useJobStore.getState().enqueue({ id, projectId, kind: "export", title: input.fileName, input });
   return id;
+}
+
+/** Enqueues an export to a bucket (lib/objectStore/exportJob.ts). */
+export function enqueueBucketExport(projectId: string, input: BucketExportJobInput, title: string): string {
+  const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `job-${Date.now()}`;
+  useJobStore.getState().enqueue({ id, projectId, kind: "export", title, input });
+  return id;
+}
+
+async function runBucketExportJob(ctx: JobContext) {
+  const input = ctx.job.input as BucketExportJobInput;
+  const projectId = ctx.job.projectId;
+  const [{ runBucketExport }, { createEngine }, { withScopedFiles }, { registerDatasetVersionTable }, { copySelectToParquet }, bundle] = await Promise.all([
+    import("@/lib/objectStore/exportJob"),
+    import("@/lib/dataHub/engine"),
+    import("@/lib/dataHub/engine/scopedFiles"),
+    import("@/lib/pipelines/assets/registerDatasetVersionTable"),
+    import("@/lib/dataHub/engine/convert"),
+    import("@/lib/dataHub/bundle/exportBundle"),
+  ]);
+  const result = await runBucketExport(ctx, input, {
+    projectId,
+    toParquet: async (version) => {
+      const engine = withScopedFiles(await createEngine());
+      try {
+        const sql = await registerDatasetVersionTable(projectId, version, engine, `export-${version.id}-${Date.now()}`);
+        const { bytes } = await copySelectToParquet(engine, `SELECT * FROM ${sql}`);
+        return new Blob([bytes as BlobPart], { type: "application/vnd.apache.parquet" });
+      } finally {
+        await engine.close().catch(() => {});
+      }
+    },
+    toBundle: async (datasetIds) => {
+      const { useDatasetStore } = await import("@/lib/dataHub/store/datasetStore");
+      const state = useDatasetStore.getState();
+      const plan = await bundle.planExport(datasetIds.map((id) => ({ datasetId: id, versionIds: [state.datasets[id]?.currentVersionId].filter((v): v is string => !!v) })));
+      const chunks: Uint8Array[] = [];
+      await bundle.writeBundle(projectId, plan, async (c) => void chunks.push(c.slice()), { signal: ctx.signal });
+      return { name: bundle.bundleFileName(datasetIds.map((id) => state.datasets[id]?.name ?? id)), blob: new Blob(chunks as BlobPart[], { type: "application/zip" }) };
+    },
+  });
+  // files an earlier export already put there with the same content are counted apart: they were not sent again. The summary is what the Jobs panel shows for the finished job.
+  const written = result.written.filter((w) => !w.reconciled).length;
+  const alreadyThere = result.written.length - written;
+  const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+  const summary = written > 0 ? `${files(written)} written${alreadyThere ? `, ${alreadyThere} already there` : ""}` : `nothing new: ${files(alreadyThere)} already there`;
+  return { written, alreadyThere, keys: result.written.map((w) => w.key), summary };
 }

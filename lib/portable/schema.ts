@@ -156,6 +156,7 @@ function op<K extends string, P extends z.ZodType>(kind: K, params: P, inputs: z
   return z.looseObject({ id: opId, nodeId: z.string().min(1).optional(), kind: z.literal(kind), inputs, params });
 }
 const none = z.looseObject({});
+const recurrent = z.looseObject({ units: posInt, returnSequences: z.boolean(), bidirectional: z.boolean(), dropout: z.number().gte(0).lt(1) });
 
 export const opSchema = z.discriminatedUnion("kind", [
   op("dense", z.looseObject({ units: posInt, bias: z.boolean() })),
@@ -164,6 +165,8 @@ export const opSchema = z.discriminatedUnion("kind", [
   op("avgpool2d", z.looseObject({ kernel: pair, stride: pair, padding: paddingSchema, countIncludePad: z.boolean() })),
   op("globalavgpool2d", none),
   op("flatten", none),
+  // A vector or sequence read as another vector or sequence of the same size, row-major (what turns a table row of 6 into 3 steps of 2).
+  op("reshape", z.looseObject({ shape: z.array(posInt).min(1).max(2) })),
   op("batchnorm", z.looseObject({ epsilon: z.number().positive(), runningAverageDecay: z.number().gte(0).lt(1) })),
   op("layernorm", z.looseObject({ epsilon: z.number().positive() })),
   op("dropout", z.looseObject({ rate: z.number().gte(0).lt(1) })),
@@ -176,6 +179,10 @@ export const opSchema = z.discriminatedUnion("kind", [
   op("softmax", none),
   op("add", none, merge),
   op("concat", z.looseObject({ axis: z.number().int() }), merge),
+  // Recurrent layers over [steps, features], as TensorFlow.js computes them (a hard-sigmoid gate; GRU's reset gate applied before the recurrent weights).
+  op("lstm", recurrent),
+  op("gru", recurrent),
+  op("simple_rnn", recurrent),
 ]);
 
 /** The op kinds of the v1 portable subset, in the order the spec lists them. */
@@ -183,7 +190,7 @@ export const V1_OP_KINDS = opSchema.options.map((option) => option.shape.kind.va
 
 export const parameterSchema = z.looseObject({
   /** `<op id>.<leaf>`, exactly the key PyTorch's `state_dict()` uses. */
-  name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}\.(weight|bias|running_mean|running_var|num_batches_tracked)$/),
+  name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}\.(weight|bias|running_mean|running_var|num_batches_tracked|(forward_|backward_)?(kernel|recurrent_kernel|bias))$/),
   shape: z.array(posInt).max(5),
   dtype: z.enum(["float32", "int64"]),
   /** A buffer is kept in the model but not trained (batch-norm statistics). */
@@ -240,7 +247,7 @@ export const irSchema = z
   .looseObject({
     irVersion: z.literal(IR_VERSION),
     designId: identifier,
-    input: z.looseObject({ shape: z.array(posInt).min(1).max(4), layout: z.enum(["NC", "NHWC", "NCHW"]) }),
+    input: z.looseObject({ shape: z.array(posInt).min(1).max(4), layout: z.enum(["NC", "NTC", "NHWC", "NCHW"]) }),
     /** In topological order: an op's inputs are `input` or ops listed before it. */
     ops: z.array(opSchema).min(1).max(500),
     output: z.looseObject({ id: opId, kind: z.enum(["logits", "probabilities", "values"]) }),
@@ -340,6 +347,10 @@ export const runSchema = z
     metrics: z.record(z.string(), z.number().finite()),
     artifacts: z.looseObject({ weights: artifactSchema.nullable(), onnx: artifactSchema.nullable() }),
     error: z.looseObject({ code: z.string().min(1), message: z.string() }).optional(),
+    /** What the out-of-memory guard did, when the run ran out of memory and went on: each error and what was done about it (the same objects as the `oom` and `recovery` events). */
+    recoveries: z.array(z.looseObject({ kind: z.enum(["oom", "recovery"]) })).max(200).optional(),
+    /** The rows in each pass the run finished with, when it had to change them to fit. */
+    finalTraining: z.looseObject({ microBatch: z.number().int().positive(), accumulation: z.number().int().positive(), checkpointing: z.boolean(), precision: z.string() }).optional(),
     writer: writerSchema,
   })
   .superRefine((run, ctx) => {

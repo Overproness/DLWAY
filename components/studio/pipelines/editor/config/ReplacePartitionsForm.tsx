@@ -24,6 +24,18 @@ export function ReplacePartitionsForm({ config, upstreamDatasetId, update }: { c
         {!config.partitionColumn.trim() && <p className="text-[11px] text-destructive">Name the partition column.</p>}
       </div>
 
+      <label className="flex items-start gap-2 text-xs">
+        <input type="checkbox" className="mt-0.5" checked={config.storage === "partitioned"} onChange={(e) => update({ ...config, storage: e.target.checked ? "partitioned" : undefined })} />
+        <span>
+          Keep each partition as its own file
+          <span className="block text-[10px] text-muted-foreground">
+            A run then writes only the partitions it replaces; every other partition stays the same file, so a table that keeps growing is never written out whole, and the rows coming in are read by the engine
+            instead of being held in memory (no 200,000-row limit). Rows are grouped by partition, a table that is one file is cut up the first time, and a column that changes between text and number is
+            refused. Switch it off to go back to one file per version.
+          </span>
+        </span>
+      </label>
+
       <p className="rounded-md border border-border bg-card/55 p-2.5 text-[10px] leading-snug text-muted-foreground">
         Running the same period again gives the same table, so a retry or a repeated backfill window can&rsquo;t duplicate anything, and when nothing changes no version is added. Unlike Upsert Rows, a row that is gone from the
         source is gone from its partition too. Replaced partitions keep their place in the table; new ones are added at the end. Columns the table doesn&rsquo;t have yet are added.

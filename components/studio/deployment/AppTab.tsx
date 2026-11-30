@@ -12,6 +12,7 @@ import { HUB_STRINGS, type HubStringKey } from "@/lib/deploy/hub/source";
 import { hubTask } from "@/lib/deploy/hub/tasks";
 import { controlFor } from "@/lib/deploy/runtime/controls";
 import type { SignatureField } from "@/lib/deploy/signature/types";
+import { typicalValue } from "@/lib/deploy/runtime/explain";
 import { HubButton, Segmented, Toggle } from "../datahub/ui/hub";
 import { Card, Disclosure, FileButton, SectionHeader, SelectField, TextInput } from "../research/kit";
 import { Caption, Field } from "./ui";
@@ -90,6 +91,8 @@ export function AppTab({ controller }: { controller: DeploymentController }) {
   const hubExampleable = !!hubTaskDef && hubTaskDef.needs.some((need) => need === "text" || need === "question" || need === "context" || need === "labels" || need === "chat");
   const canExample = !!tabular || text || hubExampleable;
   const outputs = signature?.outputs ?? [];
+  // "Why?" compares each field with a typical value; a field without one (a dataset never profiled) cannot be compared.
+  const untypical = app.explain && tabular ? tabular.fields.filter((field) => typicalValue(field) === undefined) : [];
   const classes = outputs.some((o) => o.kind === "classes" || o.kind === "binary") || hubTaskDef?.output === "classes";
 
   const addExample = async () => {
@@ -300,6 +303,25 @@ export function AppTab({ controller }: { controller: DeploymentController }) {
           <div className="flex items-center gap-3">
             <Toggle checked={app.offline} onChange={(offline) => set((s) => ({ ...s, offline }))} label="Works offline and can be installed" />
             <span className="text-[12.5px] text-foreground">Works offline and can be installed</span>
+          </div>
+          <div className="flex items-start gap-3">
+            <Toggle checked={app.speedCheck} onChange={(speedCheck) => set((s) => ({ ...s, speedCheck }))} label="Let visitors time the model on their own device" />
+            <span className="text-[12.5px] text-foreground">
+              Let visitors time the model on their own device
+              <span className="block text-[11.5px] text-muted-foreground">Adds “Speed on this device” to the page&apos;s About section. It runs the model ten times, shows the result and a short code to copy. Nothing is sent anywhere. Off by default.</span>
+            </span>
+          </div>
+          <div className="flex items-start gap-3">
+            <Toggle checked={app.explain} onChange={(explain) => set((s) => ({ ...s, explain }))} label="Offer “Why?” under each answer" />
+            <span className="text-[12.5px] text-foreground">
+              Offer “Why?” under each answer
+              <span className="block text-[11.5px] text-muted-foreground">Shows what the answer rests on: each field against a typical row (medians and most common values, never a row of your data), each word, or each part of a picture. Worked out on the visitor’s device only when pressed, which runs the model many times. Off by default.{hub ? " On a Hugging Face model it is offered for sorting a text or a picture into classes." : ""}</span>
+              {untypical.length > 0 && (
+                <span role="alert" className="mt-1 block text-[11.5px] text-hub-warn">
+                  {untypical.length === tabular!.fields.length ? "No field has a typical value, so the page will not offer “Why?”." : `${untypical.map((field) => field.label).join(", ")} ${untypical.length === 1 ? "has" : "have"} no typical value and will be left out.`} Typical values come from the data the model was trained on; they are missing when that data cannot be read (an imported model, a dataset that was removed).
+                </span>
+              )}
+            </span>
           </div>
           <Field label="Language of the page" htmlFor="app-lang">
             <TextInput id="app-lang" value={app.page.language} onChange={(e) => set((s) => ({ ...s, page: { ...s.page, language: e.target.value } }))} className="w-[90px] font-mono" />

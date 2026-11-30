@@ -11,6 +11,7 @@
 import { useState, type ReactNode } from "react";
 import { AlertTriangle, Copy, CopyPlus, Lock, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { RECOMMENDED_ENCODERS } from "@/lib/fineTune/head/encoderSupport";
 import { HFModelBrowser } from "../deployment/HFModelBrowser";
 import { formatBytes, formatCompact } from "../datahub/ui/format";
 import { HubButton, Pill, Toggle } from "../datahub/ui/hub";
@@ -23,8 +24,12 @@ import { formatShape, isAnnotation, nodeTitle } from "./nodeMeta";
 import type { LayerEstimate } from "./resourceEstimator";
 import type { BuilderNodeData, SharedDataset } from "./types";
 import { LayerBadge, MOD_KEY, MicroLabel } from "./ui";
-import type { HubSummary } from "./useBuilderGraph";
-import type { GraphProblem } from "./validation";
+import type { HeadSummary, HubSummary } from "./useBuilderGraph";
+import { compactShape, type GraphFix, type NodeShapes } from "./shapes";
+import { fixesOf, type GraphProblem } from "./validation";
+import type { NodeXray } from "@/lib/xray/view";
+import type { XrayFinding } from "@/lib/xray/rules";
+import { XraySection } from "./XrayViews";
 
 type Config = BuilderNodeData["config"];
 
@@ -135,13 +140,15 @@ interface FieldsProps {
   node: BuilderNodeData;
   dataset: SharedDataset | null;
   hub: HubSummary | null;
+  /** The head on an encoder's summary, when the graph is one: what it reads decides which encoders are offered. */
+  head: HeadSummary | null;
   /** Target columns other Output heads already use. */
   claimedTargets: string[];
   disabled: boolean;
   onUpdate: (id: string, patch: Config) => void;
 }
 
-function Fields({ node, dataset, hub, claimedTargets, disabled, onUpdate }: FieldsProps) {
+function Fields({ node, dataset, hub, head, claimedTargets, disabled, onUpdate }: FieldsProps) {
   const def = getLayerDef(node.type);
   const [searching, setSearching] = useState(false);
   if (!def || def.fields.length === 0) return null;
@@ -156,7 +163,7 @@ function Fields({ node, dataset, hub, claimedTargets, disabled, onUpdate }: Fiel
         // In a Hugging Face graph the Output only names the labels; the task and the loss are the script's.
         if (hub && isOutput && field.key !== "targetColumn") return null;
 
-        if (node.type === "hf_text" && field.key === "column") {
+        if ((node.type === "hf_text" || node.type === "hf_image") && field.key === "column") {
           const headers = dataset?.headers ?? [];
           return (
             <Field key={field.key} label={field.label} wide hint={headers.length ? field.description : "Bind a dataset to choose from its columns."}>
@@ -180,8 +187,26 @@ function Fields({ node, dataset, hub, claimedTargets, disabled, onUpdate }: Fiel
           return (
             <div key={field.key} className="col-span-2 space-y-2">
               <Field label={field.label} wide hint={field.description}>
-                <input type="text" aria-label={field.label} value={String(value)} disabled={disabled} spellCheck={false} placeholder="e.g. distilbert/distilbert-base-uncased" onChange={(event) => set({ modelId: event.target.value })} className={fieldClass} />
+                <input type="text" aria-label={field.label} value={String(value)} disabled={disabled} spellCheck={false} placeholder={head ? (head.input === "image" ? "e.g. Xenova/dinov2-small" : "e.g. Xenova/all-MiniLM-L6-v2") : "e.g. distilbert/distilbert-base-uncased"} onChange={(event) => set({ modelId: event.target.value })} className={fieldClass} />
               </Field>
+              {head && (
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Checked ${head.input === "image" ? "picture" : "text"} encoders`}>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/80">Checked</span>
+                  {RECOMMENDED_ENCODERS.filter((encoder) => encoder.kind === head.input).map((encoder) => (
+                    <button
+                      key={encoder.modelId}
+                      type="button"
+                      title={encoder.note}
+                      disabled={disabled}
+                      aria-pressed={String(value).trim() === encoder.modelId}
+                      onClick={() => set({ modelId: encoder.modelId })}
+                      className={cn("rounded-full border px-2 py-[1px] font-mono text-[10.5px] transition-colors disabled:opacity-50", String(value).trim() === encoder.modelId ? "border-primary/60 bg-primary/[0.1] text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground")}
+                    >
+                      {encoder.modelId}
+                    </button>
+                  ))}
+                </div>
+              )}
               {hub && String(value).trim() && <HubFacts hub={hub} />}
               <HubButton size="xs" variant="outline" disabled={disabled} onClick={() => setSearching((open) => !open)} aria-expanded={searching}>
                 {searching ? "Close the search" : "Search the Hub"}
@@ -327,6 +352,8 @@ interface InspectorProps {
   dataset: SharedDataset | null;
   /** The Hugging Face graph's summary, when the graph is one. */
   hub: HubSummary | null;
+  /** The head on an encoder's summary, when the graph is one. */
+  head?: HeadSummary | null;
   disabled: boolean;
   /** Why editing is off, said under the header. */
   disabledReason: string | null;
@@ -342,12 +369,16 @@ interface InspectorProps {
   /** How many layers are frozen in the whole model. */
   frozenCount: number;
   onClose: () => void;
-  onApplyFix: (problem: GraphProblem) => void;
+  onApplyFix: (problem: GraphProblem, fix?: GraphFix) => void;
+  /** What the shape engine says of this layer: every input it gets, what it makes, how the browser builds it. Absent when it does not check this graph. */
+  shapes?: NodeShapes | null;
+  /** What the last run's X-ray measured at the selected layer (M10), and what it found there. */
+  xray?: { layer: NodeXray; findings: XrayFinding[] } | null;
 }
 
 const ICON_BUTTON = "grid h-7 w-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40";
 
-export function Inspector({ nodes, selected, inputShape, estimate, reached, problems, dataset, hub, disabled, disabledReason, onUpdate, onRemove, onDuplicate, onCopy, onFreezeAbove, onUnfreeze, frozenCount, onClose, onApplyFix }: InspectorProps) {
+export function Inspector({ nodes, selected, inputShape, estimate, reached, problems, dataset, hub, head, disabled, disabledReason, onUpdate, onRemove, onDuplicate, onCopy, onFreezeAbove, onUnfreeze, frozenCount, onClose, onApplyFix, shapes, xray }: InspectorProps) {
   const chosen = nodes.filter((node) => selected.includes(node.id));
   if (chosen.length === 0) return null;
 
@@ -420,16 +451,22 @@ export function Inspector({ nodes, selected, inputShape, estimate, reached, prob
             <AlertTriangle aria-hidden className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", problem.severity === "error" ? "text-hub-danger" : "text-hub-warn")} />
             <div className="min-w-0 flex-1">
               <p className="text-[12px] leading-snug text-foreground/90">{problem.message}</p>
-              {problem.fix && !disabled && (
-                <HubButton size="xs" variant="outline" className="mt-1.5" onClick={() => onApplyFix(problem)}>
-                  {problem.fix.label}
-                </HubButton>
+              {!disabled && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {fixesOf(problem)
+                    .slice(0, 3)
+                    .map((fix) => (
+                      <HubButton key={fix.label} size="xs" variant="outline" onClick={() => onApplyFix(problem, fix)}>
+                        {fix.label}
+                      </HubButton>
+                    ))}
+                </div>
               )}
             </div>
           </div>
         ))}
 
-        <Fields node={node} dataset={dataset} hub={hub} claimedTargets={claimedTargets} disabled={disabled} onUpdate={onUpdate} />
+        <Fields node={node} dataset={dataset} hub={hub} head={head ?? null} claimedTargets={claimedTargets} disabled={disabled} onUpdate={onUpdate} />
 
         {def && def.fields.length === 0 && <p className="text-[12px] text-muted-foreground">Nothing to configure.</p>}
 
@@ -458,11 +495,31 @@ export function Inspector({ nodes, selected, inputShape, estimate, reached, prob
             <MicroLabel>Inferred</MicroLabel>
             {reached && estimate ? (
               <dl className="mt-2.5 space-y-1.5">
-                {def.inputs > 0 && (
+                {def.inputs > 0 && !shapes && (
                   <Fact label="in → out">
                     {formatShape(inputShape)} <span className="text-muted-foreground">→</span> <span className="text-primary">{formatShape(estimate.outputShape)}</span>
                   </Fact>
                 )}
+                {def.inputs > 0 && shapes && (
+                  <>
+                    {shapes.inputs.map((input, index) => (
+                      <Fact key={index} label={shapes.inputs.length > 1 ? `in ${index + 1}` : "in"}>
+                        {input ? compactShape(input) : <span className="text-muted-foreground">?</span>}
+                      </Fact>
+                    ))}
+                    <Fact label="out">{shapes.output ? <span className="text-primary">{compactShape(shapes.output)}</span> : <span className="text-muted-foreground" title="Depends on an earlier problem, or this layer's own">?</span>}</Fact>
+                  </>
+                )}
+                {shapes?.derived &&
+                  Object.entries(shapes.derived)
+                    .filter(([key]) => key !== "resolved")
+                    .map(([key, value]) => (
+                      <Fact key={key} label={key.replace(/_/g, " ")} title="Taken from the layer before it; the browser ignores a number typed here">
+                        {String(value)} <span className="text-muted-foreground">(from input)</span>
+                      </Fact>
+                    ))}
+                {shapes?.build === "skipped" && <Fact label="browser">leaves this layer out</Fact>}
+                {shapes?.build === "placeholder" && <Fact label="browser">builds a stand-in</Fact>}
                 {def.inputs === 0 && (
                   <Fact label="out">
                     <span className="text-primary">{formatShape(estimate.outputShape)}</span>
@@ -481,6 +538,8 @@ export function Inspector({ nodes, selected, inputShape, estimate, reached, prob
             )}
           </section>
         )}
+
+        {xray && <XraySection xray={xray.layer} findings={xray.findings} />}
       </div>
     </aside>
   );

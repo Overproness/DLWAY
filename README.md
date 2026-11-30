@@ -36,7 +36,7 @@ The name is short for "Deep Learning, Your Way".
 | **Web Studio** *(this repository)* | Zero-install, browser-based workspace. Python via Pyodide (WebAssembly), training via TensorFlow.js (WebGL/WebGPU), SQL via DuckDB-WASM, project state in the browser (OPFS / IndexedDB). | Live |
 | **Desktop IDE** *(separate `DLWAY-IDE` repository)* | Native Tauri (Rust) application with real Python environments, native PyTorch/TensorFlow with local CUDA, full filesystem access, and a headless/TUI mode for SSH. | In development |
 
-Both share a single UI language. A shared project format, so that a project moves between them without a conversion step, is planned but not built yet: see [docs/module-plans/M3-dual-runtime-handoff.md](docs/module-plans/M3-dual-runtime-handoff.md).
+Both share a single UI language and a project format: a design the browser can export (**Scale to GPU** in the Model Builder) is written as a plain folder or zip, trained by the Desktop on the computer's own CUDA GPU, and read back by the Web Studio, with no conversion step. Designs that use layers outside the portable format (recurrent, attention, Hugging Face blocks) stay browser-only and say why. This has been run end to end on one laptop (an RTX 3050) at the command and code level; the Desktop window itself is new and has had less use. See [docs/project-format.md](docs/project-format.md) and [docs/module-plans/M3-dual-runtime-handoff.md](docs/module-plans/M3-dual-runtime-handoff.md).
 
 ### Why local-first?
 
@@ -68,13 +68,13 @@ The entry point for data.
 - **Kaggle** — credentialed dataset search, preview, and download straight into the project.
 - **Hugging Face** — model and dataset browsing. Parquet splits can be **imported** (streamed into OPFS, never fully buffered in memory) or attached **live** as a remote reference that reads over HTTP on demand. Gated/private repos are supported via token.
 - **Lineage & versioning** — datasets carry versions, diffs, and lineage back to their sources.
-- **Samples and live capture** — **Add data → Sample datasets** remains available after your first import. **Add data → Live stream / device** reads WebSocket (WSS), Serial / COM and compatible WebUSB devices, saves browser-local dataset checkpoints, and exports JSONL. See [stream capture](docs/stream-capture.md) for formats, device settings and limits.
+- **Samples and live capture** — **Add data → Sample datasets** remains available after your first import. **Add data → Live stream / device** records a sensor over USB serial (or a simulated board, or a WebSocket) with a live plot and labels, and saves each recording as a session in a dataset; the Signal Lab and Image Lab and the signal and image steps work on it. The older raw capture reads WebSocket (WSS), Serial / COM and compatible WebUSB devices as text lines. See [stream capture](docs/stream-capture.md) for formats, device settings and limits.
 
 ### PrepFlow (visual data preparation & EDA)
 A node-graph, no-code data-wrangling builder (Source → Step → Output) backed by a large transform library — cleaning, encoding, scaling, class-imbalance handling, feature engineering, reshaping, datetime/time-series, text, imaging and audio preprocessing, joins, and validation/drift checks. Automated EDA covers missing values, distributions, correlations, and class balance. Pipelines compile to SQL and run through DuckDB when possible, falling back to an in-browser step runner. Saved **recipes** keep content-hashed lineage to the source dataset version, so a cleaning pipeline can be reused across datasets.
 
 ### Model Builder
-A drag-and-drop neural network canvas (Dense, Conv2D, LSTM, GRU, Dropout, BatchNorm, Pooling, Embedding, …) built on React Flow, with a per-layer properties panel and live code generation. Code generators:
+A drag-and-drop neural network canvas (Dense, Conv2D, LSTM, GRU, Dropout, BatchNorm, Pooling, Embedding, …) built on React Flow, with a per-layer properties panel and live code generation. Every connection carries its tensor shape; one that cannot work turns red with a plain-language reason and a one-click fix, and each rule is tested against TensorFlow.js itself (`components/studio/builder/shapes/`). Code generators:
 
 | Generator | Output |
 |---|---|
@@ -88,7 +88,7 @@ Includes a resource estimator (parameters, memory, training time) and one-click 
 A project can hold **several model designs**, switched from the header; a run trains on **any version of the chosen dataset** and records which; every run is kept in a **Runs** tab (curves, dataset version, the design it used, the model it made); and while one run is going, further runs can be **queued** to follow it.
 
 ### Train, Evaluate & Fine-Tune
-Live loss/accuracy curves and hardware utilization during training, plus evaluation, confusion matrices, prediction-error views, and quality gates. The **Fine-Tune** module builds a runnable training script from a saved model or a Hugging Face checkpoint.
+Live loss/accuracy curves and hardware utilization during training, plus evaluation, confusion matrices, prediction-error views, and quality gates. The **Errors** tab in the Model Builder shows where an evaluated model goes wrong, from the predictions every evaluation keeps for each row: the mistakes it makes most (with a 95% interval on every rate), the rows it is most sure about and wrong, how far its confidence can be trusted, and **failure slices**, groups of rows (for example `region = north and age < 25`) where it errs more than elsewhere, each kept only if it passes a test corrected for how many groups could have been looked at. Any set of rows can be saved as a dataset, with the model's answer beside each row. The **Fine-Tune** module builds a runnable training script from a saved model or a Hugging Face checkpoint.
 
 ### Pipelines (automated data engineering)
 Repeatable ETL/ELT and ML jobs built on a graph editor, with adapters for reading datasets and models, fitting and applying preprocessing, training classical and neural models, evaluating, batch prediction, quality gates, running code, refreshing Kaggle/database/dashboard sources, branching and merging, and building deployment packages. Runs can be started manually, on a **schedule** (cron), or by an **event trigger** — no separate orchestrator such as Airflow needed.
@@ -131,7 +131,7 @@ Every module has a reference page under [`/docs`](/docs) and at least one step-b
 | Code Editor, Source Control, Remote compute | `code-editor`, `source-control`, `remote-compute` | Run Python and Training on a Remote Kernel |
 | Data Hub | `data-hub`, `importing-data`, `database-connections`, `kaggle-and-huggingface`, `profile-versions-lineage`, `transform-window`, `folders-and-structure`, `data-model` | Explore and Profile a Dataset; Clean a Dataset with the Transform Window; Import Datasets from Kaggle and Hugging Face; Connect a Database and Control Writes; Organise an Image and Annotation Folder; Model Relationships Between Datasets |
 | PrepFlow | `prepflow`, `prepflow-transforms` | Prepare Training Data with PrepFlow |
-| Model Builder | `model-builder` | From Template to Trained Model in the Model Builder |
+| Model Builder | `model-builder`, `how-the-canvas-checks-shapes`, `portable-projects` | From Template to Trained Model in the Model Builder; Train a Model on Your GPU with Scale to GPU |
 | Pipelines | `pipelines`, `pipeline-steps`, `pipeline-runs-and-schedules` | Build Your First Pipeline; Schedule an Incremental Data Refresh |
 | Dashboard | `dashboard`, `dashboard-charts`, `dashboard-calculations` | Build an Interactive Dashboard |
 | Train, Fine-Tune, Deploy | `training-metrics`, `fine-tuning`, `deployment`, `deployment-packages` | Fine-Tune a Model You Trained; Deploy and Publish a Model |
@@ -240,7 +240,7 @@ Create `.env.local` in the project root. The Studio's local features work withou
 | OAuth (GitHub) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
 | Firebase | `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`, `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` |
 | Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `CONTACT_INBOX`, `FEEDBACK_INBOX` (bug reports and suggestions, defaults to `support@dlway.org`) |
-| Usage analytics (optional) | `POSTHOG_API_KEY` (a PostHog project API key; analytics is off without it), `POSTHOG_HOST` (defaults to `https://eu.i.posthog.com`), `ANALYTICS_EXCLUDED_ACCOUNTS` (accounts to leave out, see below) |
+| Usage analytics and the admin panel (optional) | `ANALYTICS_ENABLED` (`true` to collect; off by default), `ANALYTICS_SECRET` (optional, 16 or more characters; the keys that make visitors and accounts anonymous are made from `JWT_SECRET` when it is not set), `ANALYTICS_TIME_ZONE` (a time zone name such as `Asia/Karachi`; days in the reports are cut here, default `UTC`), `ANALYTICS_MONGODB_URI` (optional; a separate database for analytics, `MONGODB_URI` is used when it is not set), `DLWAY_ADMIN_ACCOUNTS` (who may open `/admin`), `ANALYTICS_EXCLUDED_ACCOUNTS` (accounts to leave out, see below) |
 | Billing | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `STRIPE_MAX_PRICE_ID` |
 | Database connectors | `DB_CONNECT_ALLOW_PRIVATE_HOSTS` (opt in to private-network hosts) |
 | Sign in with Hugging Face (optional) | `NEXT_PUBLIC_HF_OAUTH_CLIENT_ID` (the client id of an OAuth app registered once on huggingface.co with no secret, for Deployment's publishing and the Data Hub's sign-in; see `.env.example` for how to register it. Without it a pasted token is the way in on localhost; on a public https address the site's own `/.well-known/oauth-cimd` document is used instead) |
@@ -261,9 +261,11 @@ Put each result in `.env.local` (and in your host's environment settings in prod
 
 #### Usage analytics
 
-DLWAY can record which Studio modules are used, how long, which buttons are clicked, where clicks repeat in frustration and which errors appear. The browser sends these to `/api/analytics` on this site, and the server forwards only the events and details listed in `lib/analytics/events.ts` to PostHog, without IP addresses or account details. File contents, file names, code, prompts and keys are never part of an event. Turn it on by setting `POSTHOG_API_KEY`.
+DLWAY can record which pages and Studio modules are used, how long, where visitors came from, which buttons are clicked, where clicks repeat in frustration, which errors appear and a few things people get done (a project made, a dataset added, a model trained, a pipeline run). The browser sends these to `/api/analytics` on this site, and the server stores only the events and details listed in `lib/analytics/events.ts` in your own MongoDB (the `dlway_analytics` database), under keyed hashes: no IP address, user-agent text, raw browser id or raw account id is kept, and records expire on their own (90 days to 13 months; the daily active-account counts after about two years). File contents, file names, code, prompts and keys are never part of an event. Turn it on by setting `ANALYTICS_ENABLED=true` and restarting; with it off, nothing is collected and `/admin` shows a notice.
 
-To leave out your own admin and testing accounts, set `ANALYTICS_EXCLUDED_ACCOUNTS` to a comma separated list of emails (`you@example.com`), whole domains (`*@yourcompany.com`) or account ids (`uid:abc123`). The check runs on the server each time someone signs in. A browser can also be switched off before anyone signs in by opening any page with `?analytics=off` on the end, or in Settings under Privacy. Visitors who send Do Not Track or Global Privacy Control are left out unless they turn it on themselves.
+The numbers are read at `/admin` (Overview, Traffic, Signups, Usage and Errors, each with a CSV download). Only accounts named in `DLWAY_ADMIN_ACCOUNTS` can open it, and only with two-factor sign-in on; everyone else gets a plain 404. Signups and active accounts are counted by the server from the accounts themselves, apart from the usage events, so they cannot be inflated by made-up events. Accounts whose browser sends Do Not Track or Global Privacy Control are left out of the daily active-account count, as they are of the usage events.
+
+To name the people who may open the admin panel, set `DLWAY_ADMIN_ACCOUNTS` the same way (emails, `*@yourcompany.com` domains or `uid:` account ids); admins are also left out of every number. To leave out your own testing accounts, set `ANALYTICS_EXCLUDED_ACCOUNTS` to a comma separated list of emails (`you@example.com`), whole domains (`*@yourcompany.com`) or account ids (`uid:abc123`). The check runs on the server each time someone signs in. A browser can also be switched off before anyone signs in by opening any page with `?analytics=off` on the end, or in Settings under Privacy. Visitors who send Do Not Track or Global Privacy Control are left out unless they turn it on themselves.
 
 ### Scripts
 

@@ -7,7 +7,9 @@
 
 import type * as TfNamespace from "@tensorflow/tfjs";
 import { MANIFEST_PATH, type BundleManifest } from "../bundle/manifest";
+import { loadClassicalBundleModel } from "./classical";
 import { dirOf, type FileSource } from "./files";
+import { loadEngineGlobal, loadEngineScript, preferWebgpu } from "./gpu";
 import { finishModel, type LoadedModel, type PredictInput } from "./loaded";
 import { loadOnnxModel, type Ort, type OrtOptions } from "./onnx";
 import { encodeInput, imageTensor, tabularFeatures, tokenizeWith, type FieldValues, type ImageSource, type Tf } from "./prep";
@@ -26,6 +28,11 @@ export interface LoadOptions {
   encoderLibrary?: string;
   /** ONNX Runtime's own settings for this page (where its engine files are, how a session is made), for a page that cannot take the manifest's. */
   onnx?: OrtOptions;
+  /**
+   * Run the model on the WebGPU build the manifest names, where this browser has WebGPU and the model gives its sample answers on it (gpu.ts). Off unless asked: a published page asks
+   * (mountApp and DLWAY.load do by default); the Studio's checks and frames do not. A page that hands in its own ONNX Runtime settings is not moved off them.
+   */
+  webgpu?: boolean;
 }
 
 interface WeightGroup {
@@ -61,12 +68,47 @@ export async function readManifest(source: FileSource): Promise<BundleManifest> 
 export async function loadModel(options: LoadOptions): Promise<LoadedModel> {
   const { source } = options;
   const manifest = await readManifest(source);
+  if (manifest.model.format === "classical") return loadClassicalBundleModel({ source, manifest, model: manifest.model });
+  const gpu = options.webgpu && manifest.runtime.backend !== "classical" ? manifest.runtime.webgpu : undefined;
+  const noted = (model: LoadedModel, note: string): LoadedModel => Object.assign(model, { engineNote: note });
+
   if (manifest.model.format === "onnx") {
-    if (!options.ort) throw new Error("ONNX Runtime is not loaded on this page. Add its script tag before the DLWAY runtime's.");
-    return loadOnnxModel({ ...options, ort: options.ort, manifest, model: manifest.model });
+    const ort = options.ort;
+    if (!ort) throw new Error("ONNX Runtime is not loaded on this page. Add its script tag before the DLWAY runtime's.");
+    const model = manifest.model;
+    if (!gpu || options.onnx) return loadOnnxModel({ ...options, ort, manifest, model });
+    return preferWebgpu(
+      source,
+      async (from) => {
+        const gpuOrt = await loadEngineGlobal<Ort>(gpu, "ort");
+        return loadOnnxModel({ ...options, source: from, ort: gpuOrt, manifest, model, onnx: { wasmPaths: dirOf(gpu.url), session: { executionProviders: ["webgpu"] } } });
+      },
+      async (from, note) => noted(await loadOnnxModel({ ...options, source: from, ort, manifest, model }), note),
+      options.onProgress,
+    );
   }
-  if (!options.tf) throw new Error("TensorFlow.js is not loaded on this page. Add its script tag before the DLWAY runtime's.");
-  return loadTfjsModel({ ...options, tf: options.tf }, manifest);
+
+  const tf = options.tf;
+  if (!tf) throw new Error("TensorFlow.js is not loaded on this page. Add its script tag before the DLWAY runtime's.");
+  if (!gpu) return loadTfjsModel({ ...options, tf }, manifest);
+  // TF.js's WebGPU back end adds itself to the page's TF.js; a TF.js handed in from elsewhere would not get it.
+  if (tf !== (globalThis as { tf?: Tf }).tf) return noted(await loadTfjsModel({ ...options, tf }, manifest), "WebGPU was not used: the TensorFlow.js given to the runtime is not the page's own.");
+  const usualBackend = tf.getBackend();
+  return preferWebgpu(
+    source,
+    async (from) => {
+      await loadEngineScript(gpu);
+      if (!(await tf.setBackend("webgpu"))) throw new Error("TensorFlow.js could not start its WebGPU back end");
+      await tf.ready();
+      return loadTfjsModel({ ...options, source: from, tf }, manifest);
+    },
+    async (from, note) => {
+      // Back to the back end the page had (WebGL where there is one), as if WebGPU had not been asked for.
+      if (tf.getBackend() !== usualBackend && !(await tf.setBackend(usualBackend && usualBackend !== "webgpu" ? usualBackend : "webgl"))) await tf.setBackend("cpu");
+      return noted(await loadTfjsModel({ ...options, source: from, tf }, manifest), note);
+    },
+    options.onProgress,
+  );
 }
 
 async function loadTfjsModel({ tf, source, onProgress, encoderLibrary }: LoadOptions & { tf: Tf }, manifest: BundleManifest): Promise<LoadedModel> {

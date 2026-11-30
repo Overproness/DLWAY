@@ -2,8 +2,10 @@
 //
 // A text layer shorter than a couple of lines is easy to call empty. The harder scans carry a real
 // text layer of their own: a download banner stamped on every page of an IEEE or JSTOR scan, or the
-// leftovers of an old scanner's OCR. So the page is also measured by how much of it is picture, and
-// whether the text it does have reads as text. All of this is pure arithmetic over what PDF.js
+// leftovers of an old scanner's OCR. Most scan archives (JSTOR, archive.org, Google Books) go further
+// and lay a whole OCR reading, drawn invisibly, over the page picture: long, plausible, and often wrong in
+// its numbers. So the page is also measured by how much of it is picture, whether its text is drawn at
+// all, and whether the text it does have reads as text. All of this is pure arithmetic over what PDF.js
 // already reports (text items and the page's drawing operators), so it runs in the parse worker
 // and renders nothing.
 
@@ -16,8 +18,10 @@ export type ScanReason = NonNullable<PageScan["reason"]>;
 export const MIN_TEXT_CHARS = 20;
 /** Share of the page covered by pictures from which a short text layer is taken to be a stamp on a scan. */
 export const SCAN_COVERAGE = 0.85;
-/** From this much text a page is a text page whatever else is on it, so its drawing operators are never parsed. */
+/** A short text layer on a page that is all picture is a stamp; from this much text it is not. */
 export const SCAN_MAX_CHARS = 1500;
+/** From this share of its text drawn invisibly, a full-page picture's text is a machine reading of the picture. */
+export const HIDDEN_TEXT_SHARE = 0.9;
 /** Below this share of word-like tokens the text layer is taken to be garbage. */
 export const MIN_TEXT_QUALITY = 0.5;
 
@@ -32,8 +36,9 @@ export function ocrDpi(scan: Pick<PageScan, "dpi"> | undefined): number {
   return Math.min(MAX_OCR_DPI, Math.max(MIN_OCR_DPI, Math.round(dpi)));
 }
 
-export function classifyPage(metrics: Pick<PageScan, "chars" | "imageCoverage" | "textQuality">): ScanReason | null {
+export function classifyPage(metrics: Pick<PageScan, "chars" | "imageCoverage" | "textQuality"> & { invisibleText?: number }): ScanReason | null {
   if (metrics.chars < MIN_TEXT_CHARS) return "no-text";
+  if ((metrics.invisibleText ?? 0) >= HIDDEN_TEXT_SHARE && metrics.imageCoverage >= SCAN_COVERAGE) return "hidden-text";
   if (metrics.textQuality < MIN_TEXT_QUALITY) return "garbled";
   if (metrics.imageCoverage >= SCAN_COVERAGE && metrics.chars < SCAN_MAX_CHARS) return "scan";
   return null;
@@ -105,6 +110,16 @@ export interface OperatorCodes {
   transform: number;
   /** Operators that paint one picture into the unit square of the current matrix. */
   images: ReadonlySet<number>;
+  /** The operator that sets how text is painted (3 means not at all), and the operators that show text. */
+  renderingMode?: number;
+  texts?: ReadonlySet<number>;
+}
+
+/** The number of glyphs a show-text operator was given; the spacing numbers between them are not glyphs. */
+function glyphCount(args: unknown): number {
+  if (!Array.isArray(args)) return 0;
+  const glyphs = args.find(Array.isArray) as unknown[] | undefined;
+  return glyphs ? glyphs.filter((glyph) => typeof glyph !== "number").length : 0;
 }
 
 function pixelWidth(args: unknown): number | undefined {
@@ -116,26 +131,36 @@ function pixelWidth(args: unknown): number | undefined {
 }
 
 /**
- * How much of the page its pictures cover (0 to 1), and the resolution of the largest one. A picture
- * is the unit square under the current matrix, so its drawn size follows from the matrices that were
- * applied before it; overlaps and pictures running off the page are clamped, not subtracted.
+ * How much of the page its pictures cover (0 to 1), the resolution of the largest one, and the share
+ * of its glyphs that are painted invisibly. A picture is the unit square under the current matrix, so
+ * its drawn size follows from the matrices that were applied before it; overlaps and pictures running
+ * off the page are clamped, not subtracted.
  */
 export function analyzeOperators(
   fnArray: ArrayLike<number>,
   argsArray: ArrayLike<unknown>,
   codes: OperatorCodes,
   page: { width: number; height: number },
-): { coverage: number; dpi?: number } {
+): { coverage: number; dpi?: number; invisibleText: number } {
   let matrix: Matrix = [1, 0, 0, 1, 0, 0];
-  const saved: Matrix[] = [];
+  const saved: { matrix: Matrix; mode: number }[] = [];
+  // how text is painted is part of the graphics state that q and Q keep and restore
+  let mode = 0;
+  let glyphs = 0;
+  let invisible = 0;
   let area = 0;
   let largest = 0;
   let dpi: number | undefined;
   for (let i = 0; i < fnArray.length; i++) {
     const fn = fnArray[i];
-    if (fn === codes.save) saved.push(matrix);
-    else if (fn === codes.restore) matrix = saved.pop() ?? matrix;
-    else if (fn === codes.transform) {
+    if (fn === codes.save) saved.push({ matrix, mode });
+    else if (fn === codes.restore) ({ matrix, mode } = saved.pop() ?? { matrix, mode });
+    else if (fn === codes.renderingMode) mode = Number((argsArray[i] as unknown[] | undefined)?.[0] ?? 0);
+    else if (codes.texts?.has(fn)) {
+      const count = glyphCount(argsArray[i]);
+      glyphs += count;
+      if (mode === 3) invisible += count;
+    } else if (fn === codes.transform) {
       const args = argsArray[i];
       if (Array.isArray(args) && args.length >= 6) matrix = multiply(matrix, args.slice(0, 6) as Matrix);
     } else if (codes.images.has(fn)) {
@@ -150,5 +175,5 @@ export function analyzeOperators(
     }
   }
   const pageArea = page.width * page.height;
-  return { coverage: pageArea > 0 ? Math.min(1, area / pageArea) : 0, dpi: dpi && Number.isFinite(dpi) ? Math.round(dpi) : undefined };
+  return { coverage: pageArea > 0 ? Math.min(1, area / pageArea) : 0, dpi: dpi && Number.isFinite(dpi) ? Math.round(dpi) : undefined, invisibleText: glyphs ? invisible / glyphs : 0 };
 }

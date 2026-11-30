@@ -1,0 +1,159 @@
+{
+  "formatVersion": 1,
+  "kind": "dlway-bundle",
+  "name": "customer",
+  "model": {
+    "format": "onnx",
+    "url": "model/model.onnx",
+    "name": "customer",
+    "onnx": {
+      "opset": 17,
+      "exporter": "1",
+      "parameters": 48,
+      "inputs": [
+        {
+          "name": "input",
+          "type": "float",
+          "shape": [
+            null,
+            5
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "float",
+          "shape": [
+            null,
+            3
+          ]
+        }
+      ]
+    }
+  },
+  "signature": {
+    "version": 1,
+    "input": {
+      "kind": "tabular",
+      "fields": [
+        {
+          "name": "age",
+          "label": "Age",
+          "type": "integer",
+          "required": true,
+          "min": 18,
+          "max": 90,
+          "default": 40,
+          "unit": "years"
+        },
+        {
+          "name": "income",
+          "label": "Yearly income",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 200000,
+          "default": 52000,
+          "help": "Before tax"
+        },
+        {
+          "name": "member",
+          "label": "Member",
+          "type": "boolean",
+          "required": true,
+          "default": false
+        },
+        {
+          "name": "plan",
+          "label": "Plan",
+          "type": "category",
+          "required": true,
+          "options": [
+            "1",
+            "2",
+            "3"
+          ],
+          "default": "2"
+        },
+        {
+          "name": "score",
+          "label": "Score",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 10,
+          "default": 5
+        }
+      ]
+    },
+    "outputs": [
+      {
+        "kind": "classes",
+        "name": "prediction",
+        "labels": [
+          "stays",
+          "unsure",
+          "leaves"
+        ],
+        "form": "softmax",
+        "topK": 5
+      }
+    ]
+  },
+  "runtime": {
+    "version": "3ae841439483",
+    "backend": "onnx",
+    "onnx": {
+      "version": "1.26.0-dev.20260416-b7804b056c",
+      "url": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0-dev.20260416-b7804b056c/dist/ort.wasm.min.js",
+      "integrity": "sha384-vcmuHpLg/7cMNc2xLbKJNiop7RMdBLCNwpzYYoSUH7uPzww0XCamVUond2+HCzhc"
+    }
+  },
+  "tests": {
+    "url": "tests.json",
+    "count": 6
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "size": 2172,
+      "hash": "sha256-dc8fae48874cf5d7b2329ee93ab37cb32919429b7d0544ca941fe7efcd6765bb"
+    },
+    {
+      "path": "app.json",
+      "size": 3921,
+      "hash": "sha256-1498c013f0e4a174e0a666e9bc671dd60ec797f55ba110265b30b1012d8379c4"
+    },
+    {
+      "path": "index.html",
+      "size": 925,
+      "hash": "sha256-b24ef490db286a144a0043a194dc66185a8c469cd04050e644ea7436ce01c447"
+    },
+    {
+      "path": "model/model.onnx",
+      "size": 1068,
+      "hash": "sha256-ab600c3e0dd9120e62c11c26cf28aac5e6f97cfaf95ff5cb2d55d4495d91bcc0"
+    },
+    {
+      "path": "runtime/dlway-runtime.js",
+      "size": 79041,
+      "hash": "sha256-c4cca5ea3b805853bac5ce860301679ea73fd05e33d9c91e992f00f54bbf349f"
+    },
+    {
+      "path": "runtime/dlway-runtime.mjs",
+      "size": 78545,
+      "hash": "sha256-a3d4e7e9a1167f47015e8a9909a50b639502e65624744785dd59938da1b62240"
+    },
+    {
+      "path": "runtime/dlway-widget.js",
+      "size": 1857,
+      "hash": "sha256-11392624c91b3fb7869b43351224f9de9bdfdb83f7773bd339e59a44563ed5a6"
+    },
+    {
+      "path": "tests.json",
+      "size": 977,
+      "hash": "sha256-908992a076a85da328acaa8f61fceb3d81fd25b3d364250f27293f3aa8f87707"
+    }
+  ]
+}

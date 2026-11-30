@@ -35,6 +35,7 @@ import {
   Sun,
   Waypoints,
   Workflow,
+  FlaskConical,
 } from "lucide-react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -75,6 +76,7 @@ import { registerJobHandler } from "@/lib/jobs/runner";
 import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
 import { OPEN_VIEW_EVENT, requestOpenView, type OpenViewRequest } from "@/lib/studioNavigation";
 import { getActiveProjectId } from "@/lib/project-store";
+const LabsHost = dynamic(() => import("@/components/studio/labs/LabsHost").then((m) => m.LabsHost), { ssr: false });
 const GlobalSearch = dynamic(() => import("./search/GlobalSearch").then(module => module.GlobalSearch), { ssr: false });
 import { REQUEST_RUNNER_EVENT } from "@/lib/studio/runConsole";
 import { OPEN_APPEARANCE_EVENT, type AppearanceTab } from "@/lib/studio/explorerAppearance";
@@ -138,6 +140,10 @@ const CodeEditorView = memo(dynamic(
 ));
 const ModelBuilderView = memo(dynamic(
   () => import("@/components/studio/ModelBuilder").then((m) => m.ModelBuilderView),
+  { ssr: false, loading: ViewLoadingFallback },
+));
+const ExperimentsView = memo(dynamic(
+  () => import("@/components/studio/experiments/ExperimentsView").then((m) => m.ExperimentsView),
   { ssr: false, loading: ViewLoadingFallback },
 ));
 const DataHubView = memo(dynamic(
@@ -433,6 +439,7 @@ const sidebarModules: SidebarModule[] = [
     ],
   },
   { id: "model", icon: Boxes, label: "Model Builder" },
+  { id: "experiments", icon: FlaskConical, label: "Experiments" },
   {
     id: "data",
     icon: Database,
@@ -631,6 +638,10 @@ export function Studio() {
     registerJobHandler('ocr', async context => {
       const { researchOcrJob } = await import('@/lib/research/workflow');
       return researchOcrJob(context);
+    });
+    registerJobHandler('integrity', async context => {
+      const { integrityJob } = await import('@/lib/dataHub/integrity/background');
+      return integrityJob(context);
     });
     let recoveryCleanup: (() => void) | undefined, stopped = false;
     void import('@/lib/research/workflow').then(module => { if (!stopped) recoveryCleanup = module.installResearchRecovery(); });
@@ -860,6 +871,38 @@ export function Studio() {
   // Closes the project if its folder is deleted from disk, and trashes datasets whose files are —
   // pushed by the browser where it can (Chromium), otherwise found by a check on every module switch.
   useFolderWatch({ projectId: activeProjectId, activeView, enabled: mounted && projectOpen });
+
+  // A dataset with a target gets its integrity checked when it gets a new version or its roles change (M8), as a background job. Loaded lazily, like the pipelines.
+  useEffect(() => {
+    if (!activeProjectId) return;
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void import("@/lib/dataHub/integrity/background").then((m) => {
+      if (!cancelled) stop = m.watchIntegrity(activeProjectId);
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [activeProjectId]);
+  // The project's jobs are kept across a reload (lib/jobs/persist.ts): one that was running comes back failed with a Retry, a download comes back held with a Resume,
+  // and the Studio Agent finds the jobs its steps started. Only jobs whose input is plain data are kept.
+  useEffect(() => {
+    if (!activeProjectId) return;
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void import("@/lib/jobs/persist")
+      .then((m) => m.initJobPersistence(activeProjectId))
+      .then((unsubscribe) => {
+        if (cancelled) unsubscribe();
+        else stop = unsubscribe;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [activeProjectId]);
   // Imports run in this tab, so leaving it while one is running asks first.
   useJobLeaveGuard();
   const activeDataset = useMemo<DataSource | null>(
@@ -1084,10 +1127,21 @@ export function Studio() {
         case "nav.deploy":
           setActiveView("deploy");
           break;
+        case "nav.experiments":
+          setActiveView("experiments");
+          break;
+        case "experiments.compare":
+          setActiveView("experiments");
+          requestOpenView({ view: "experiments", tab: "compare" });
+          break;
         case "portable.export":
           // The Model Builder owns the export: it has the open design as it is on the canvas and the dataset it is bound to.
           setActiveView("model");
           requestOpenView({ view: "model", tab: "portable-export" });
+          break;
+        case "portable.desktop":
+          setActiveView("model");
+          requestOpenView({ view: "model", tab: "portable-desktop" });
           break;
         case "deploy.import":
         case "deploy.targets":
@@ -1584,6 +1638,9 @@ export function Studio() {
           >
             {visitedViews.has("pipelines") && <PipelinesView projectId={activeProjectId} />}
           </div>
+          <div style={{ display: activeView === "experiments" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
+            {visitedViews.has("experiments") && <ExperimentsView key={activeProjectId} />}
+          </div>
           <div style={{ display: activeView === "research" ? "flex" : "none" }} className="flex-1 flex-col overflow-hidden h-full">
             {visitedViews.has("research") && <AiFeatureGate feature="research" projectId={activeProjectId}><ResearchView key={activeProjectId} projectId={activeProjectId} /></AiFeatureGate>}
           </div>
@@ -1631,6 +1688,7 @@ export function Studio() {
             </div>
             */}
           {activeProjectId && <JobToasts projectId={activeProjectId} />}
+          {activeProjectId && <LabsHost projectId={activeProjectId} />}
           <RunGuardDialog />
           <WriteApprovalDialog />
           <PublishSignInDialog />

@@ -4,7 +4,7 @@ import type { GenerationTarget } from '../types';
 /** Builder is a diagram of this pinned IR. Generated source remains authoritative. */
 export function researchGraph(architecture: ArchitectureSpec, config: EffectiveConfig, target: GenerationTarget, title: string) {
   const compiled = inferShapes(architecture, target);
-  const types: Record<string, string> = { maxpool2d: 'max_pool2d', avgpool2d: 'avg_pool2d', globalavgpool2d: 'global_avg_pool2d', batchnorm: 'batch_norm', tanh: 'tanh_act', concat: 'concatenate' };
+  const types: Record<string, string> = { maxpool2d: 'max_pool2d', avgpool2d: 'avg_pool2d', globalavgpool2d: 'global_avg_pool2d', batchnorm: 'batch_norm', tanh: 'tanh_act', concat: 'concatenate', pad_channels: 'lambda' };
   const nodes = [{ id: 'input', type: 'input', x: 40, y: 80, config: { shape: architecture.inputShape.join(',') } as Record<string, string | number> }];
   const connections: { id: string; fromNode: string; fromPort: number; toNode: string; toPort: number }[] = [];
   for (const [index, node] of compiled.operations.entries()) {
@@ -14,6 +14,7 @@ export function researchGraph(architecture: ArchitectureSpec, config: EffectiveC
     if (op.kind === 'conv2d') Object.assign(values, { out_channels: op.params.filters, kernel_size: op.params.kernelSize, stride: op.params.stride, padding: op.params.padding, activation: 'linear', use_bias: String(op.params.bias ?? true) });
     if (op.kind === 'maxpool2d' || op.kind === 'avgpool2d') Object.assign(values, { kernel_size: op.params.kernelSize, stride: op.params.stride, padding: op.params.padding });
     if (op.kind === 'dropout') values.p = Number(op.params.rate);
+    if (op.kind === 'pad_channels') values.expression = `zero-pad channels to ${op.params.channels}, keep every ${op.params.stride ?? 1} pixel(s)`;
     nodes.push({ id: op.id, type: types[op.kind] ?? op.kind, x: 40 + (index + 1) * 245, y: 80 + (op.inputs[0] === 'input' && index > 0 ? 170 : 0), config: values });
     op.inputs.forEach((input, port) => connections.push({ id: input + '-' + op.id + '-' + port, fromNode: input, fromPort: 0, toNode: op.id, toPort: port }));
   }

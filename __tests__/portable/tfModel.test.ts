@@ -56,7 +56,8 @@ function normalised(model: tf.LayersModel): string {
   model.layers.forEach((layer, i) => {
     if (!named(layer.name)) text = text.split(`"${layer.name}"`).join(`"layer_${i}"`);
   });
-  return text.replace(/"name":"(sequential|model)_?\d+"/, '"name":"model"');
+  // a bidirectional wrapper's inner layer is counted the same way (`lstm_LSTM3`)
+  return text.replace(/"name":"(sequential|model)_?\d+"/, '"name":"model"').replace(/"name":"(lstm|gru)_(LSTM|GRU)\d+"/g, '"name":"inner"');
 }
 
 /** The model the browser builds: the part of the script generateTFJSCode writes that comes before `model.compile`, run. */

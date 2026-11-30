@@ -91,6 +91,7 @@ import { OutlinePanel } from "./canvas/OutlinePanel";
 import { NodeConfigPanel } from "./canvas/NodeConfigPanel";
 import { StatusBar } from "./StatusBar";
 import { usePrepFlowProject } from "@/hooks/use-prepflow-project";
+import { useCustomSteps } from "@/lib/ml/preprocessing/customSteps/store";
 import { assertDataSourceAvailable } from "@/lib/dataHub/dependencies";
 import { useRemoteRuntimeStore } from "../../../lib/runtime/remoteRuntimeStore";
 import {
@@ -131,6 +132,11 @@ export function PrepFlowPanel({
   onOpenDataHub,
 }: PrepFlowPanelProps) {
   usePrepFlowProject(projectId ?? getActiveProjectId());
+  // The steps this project's people wrote are put in the registry, so a flow that uses them can draw and run them.
+  const customStepsProject = projectId ?? getActiveProjectId();
+  useEffect(() => {
+    if (customStepsProject) void useCustomSteps.getState().load(customStepsProject);
+  }, [customStepsProject]);
   const {
     graph,
     ensureGraph,

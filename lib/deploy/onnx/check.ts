@@ -18,7 +18,7 @@ export type GateState =
   | { status: "unavailable"; reason: string; unsupported: { layer: string; className: string; reason: string }[] }
   /** ONNX Runtime Web gave other numbers than TensorFlow.js, or the check could not run. */
   | { status: "failed"; message: string; verdict?: GateVerdict }
-  | { status: "passed"; verdict: GateVerdict; onnxBytes: number };
+  | { status: "passed"; verdict: GateVerdict; onnxBytes: number; /** The checked ONNX file itself. */ onnx?: Uint8Array };
 
 export interface OnnxCheckInput {
   artifact: ModelArtifactFile;
@@ -46,7 +46,9 @@ export async function runOnnxCheck({ artifact, signature, name, runtime, tf, onS
     const rows: number[][][] = [];
     for (const one of prepared.cases) rows.push(await remote.predictTensor(one));
     const verdict = judgeGate({ report, rows, backend: remote.backend, loadMs }, prepared.expected);
-    return verdict.ok ? { status: "passed", verdict, onnxBytes: prepared.onnxBytes } : { status: "failed", message: verdict.message, verdict };
+    const model = prepared.bundle.manifest.model;
+    const onnx = model.format === "onnx" ? prepared.bundle.files.find((file) => file.path === model.url)?.bytes : undefined;
+    return verdict.ok ? { status: "passed", verdict, onnxBytes: prepared.onnxBytes, ...(onnx ? { onnx } : null) } : { status: "failed", message: verdict.message, verdict };
   } catch (error) {
     return { status: "failed", message: `ONNX Runtime Web could not run the model: ${error instanceof Error ? error.message : String(error)}` };
   } finally {

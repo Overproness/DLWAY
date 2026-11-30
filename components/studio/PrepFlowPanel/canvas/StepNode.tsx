@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { usePrepFlowStore } from "@/lib/ml/preprocessing/prepFlowStore";
 import { getTransform } from "@/lib/ml/preprocessing/registry";
+import { useCustomSteps } from "@/lib/ml/preprocessing/customSteps/store";
+import { isCustomStepId } from "@/lib/ml/preprocessing/customSteps/types";
 import {
   presentationFor,
   configurationSummary,
@@ -60,8 +62,19 @@ export const StepNode = memo(function StepNode({
   const update = usePrepFlowStore((s) => s.updateNodeData);
   const remove = usePrepFlowStore((s) => s.removeNode);
   const setAfter = usePrepFlowStore((s) => s.setAddingAfter);
+  // The steps people wrote are registered a moment after the project opens, and can be deleted: this node is drawn again when they change.
+  useCustomSteps((s) => s.revision);
   const transform = getTransform(data.transformId);
-  if (!transform) return null;
+  if (!transform) {
+    return isCustomStepId(data.transformId) ? (
+      <div className="w-56 rounded-lg border border-dashed border-destructive/60 bg-card p-3 text-xs">
+        <Handle type="target" position={Position.Left} id="input" />
+        <div className="font-semibold text-destructive">A step of yours is missing</div>
+        <div className="mt-1 text-muted-foreground">“{data.label || data.transformId}” is not in this project&apos;s steps (it was deleted, or is still loading). Add it again, or import its file, and this node works again.</div>
+        <Handle type="source" position={Position.Right} id="output" />
+      </div>
+    ) : null;
+  }
   const ui = presentationFor(transform);
   const count = connected ? connected.split("|").length : 0;
   const handles = transform.multiInput

@@ -4,6 +4,7 @@ import { errorResult, okResult, type ToolModule } from "./tool-module";
 
 const DEFAULT_TIMEOUT_S = 30;
 const MAX_TIMEOUT_S = 120;
+const STARTUP_TIMEOUT_S = 90;
 const MAX_OUTPUT_BYTES = 20 * 1024;
 
 const runPythonSchema = z.object({
@@ -29,6 +30,11 @@ export const runPythonTool: ToolModule = {
     const parsed = runPythonSchema.safeParse(rawInput);
     if (!parsed.success) return errorResult(`Invalid input: ${parsed.error.message}`);
     if (!ctx.pyodide) return errorResult("The Python runtime is not ready yet. Try again in a moment.");
+    // The runtime may still be starting when a turn begins; the first run waits for it rather than being refused.
+    if (ctx.pyodide.whenReady) {
+      const ready = await Promise.race([ctx.pyodide.whenReady(), new Promise<false>((resolve) => setTimeout(() => resolve(false), STARTUP_TIMEOUT_S * 1000))]);
+      if (!ready) return errorResult("The Python runtime did not start. Try again, or check the runtime indicator at the top of the Studio.");
+    }
 
     const decision = await ctx.requestPermission({
       tool: "run_python",

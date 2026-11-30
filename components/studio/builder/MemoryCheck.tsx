@@ -12,26 +12,12 @@ import { HubButton } from "../datahub/ui/hub";
 import { TextInput } from "../research/kit";
 import { setMemoryBudgetGb, type MemoryBudget } from "./memoryBudget";
 import type { MemoryEstimate, MemoryFix } from "./memoryEstimate";
-import { nodeTitle } from "./nodeMeta";
+import { layerNames } from "./nodeMeta";
+
+export { layerNames };
 import type { BuilderNodeData, RuntimeTarget } from "./types";
 
 const GIB = 1024 ** 3;
-
-/** A name for every layer that tells it from the others: its title, numbered from the top of the
- *  canvas when several layers share one ("Dense 1", "Dense 2"). */
-export function layerNames(nodes: readonly BuilderNodeData[]): Map<string, string> {
-  const byTitle = new Map<string, BuilderNodeData[]>();
-  for (const node of nodes) {
-    const title = nodeTitle(node);
-    byTitle.set(title, [...(byTitle.get(title) ?? []), node]);
-  }
-  const names = new Map<string, string>();
-  for (const [title, group] of byTitle) {
-    if (group.length === 1) names.set(group[0].id, title);
-    else [...group].sort((a, b) => a.y - b.y || a.x - b.x).forEach((node, index) => names.set(node.id, `${title} ${index + 1}`));
-  }
-  return names;
-}
 
 /** What a fix does, in the words of the layer it touches. */
 export function describeMemoryFix(fix: MemoryFix, nodes: readonly BuilderNodeData[]): string {

@@ -1,6 +1,6 @@
 # M22 — Basic explainability
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** The image methods and the model-randomisation check are built and tested as a library (24 November 2026); nothing of M22 is on screen yet. See [§13](#13-implementation-status-24-november-2026). The rest of this document is the plan as written.
 
 **Written:** 1 November 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository.
 
@@ -325,3 +325,54 @@ lib/deploy/bundle/*, app/spec.ts    "Show why" option; summary baseline
 lib/deploy/card.ts, lib/ml/modelCard.ts        explanation facts
 remaining_and_held_out.md           "Explain for a head on an encoder" closed when Phase 3 ships
 ```
+
+---
+
+## 13. Implementation status (26 November 2026)
+
+Built in the working tree, not committed. `lib/ml/explain/image/` (`methods.ts`, `sanity.ts`, `run.ts`, `entry.ts`, the generated `bundle.generated.ts`), `components/studio/ml/explain/ImageExplainPanel.tsx`, `__tests__/explain/imageExplain.test.ts` (15 tests: real TensorFlow.js training on the CPU of a small CNN that tells a bright square in one of three places) and `imageExplainRun.test.ts` (8 tests: the worker script on real TensorFlow.js).
+
+**Built (§3.1 and §3.2), and now on screen.**
+- `methods.ts`: **gradient saliency**; **integrated gradients** (50 steps by default, batched by 25, black baseline or one given; the completeness error is returned and the steps are doubled once when it is over 5%; no error is reported when the score does not change); **Grad-CAM** for a sequential model, on the last Conv2D or the one named, scored by the class's log-probability worked from the logits (a probability near 1 has almost no gradient, and on a bare logit a two-class model's map is empty for the class whose evidence is another's absence, which the tests found), with a plain reason when there is no convolution layer or the model branches; `massInside`. A model with one output unit (a sigmoid) is explained as class 0 (found in the browser check: `oneHot` refuses a depth of 1).
+- `sanity.ts`: the **model-randomisation check** (Adebayo et al.): a copy of the model through TensorFlow.js's own save and load, its weights re-initialised, the same method run on both, Spearman's rank correlation, a pass under 0.5, with the words for the badge.
+- **The worker.** The page does not bundle TensorFlow.js, so the functions run in the TF.js worker as text: `scripts/build-image-explain.mjs` (esbuild, `npm run build:image-explain`, `check:image-explain` in `prebuild` and in CI) turns the tested TypeScript into `bundle.generated.ts`, and `run.ts` sends it with a small script that loads each picture the way a training run does (`dlway.loadImageTensor`), computes the chosen maps and the check, and reports each picture as it finishes. **A bug only the browser found:** `public/tfjs-worker.js` rewrites a script's text before it runs (it strips the word `export` and import lines), and the rewrite reaches inside names, so esbuild's own `__export` helper became `__` and the script died with "`__export is not defined`", though every Node test passed. The build renames the helper and stops if any text the worker rewrites is left, and a test runs the worker's real rewriting code (read from `public/tfjs-worker.js`) over the script.
+- **The Explain tab** lists a model that reads pictures as **Image model** and shows `ImageExplainPanel` for it: which rows' pictures, how many (4 to 12), which class (the answered one by default), detail (30, 50 or 100 steps), the three methods; each picture is drawn with the map over it (or the map alone, or the picture), says what the model answered and how sure it was, whether that is right when the dataset knows the label, and for integrated gradients how closely it adds up; a line per method says whether its maps passed the randomisation check, in words.
+- **Seen in a browser** (headless Chromium, a folder-per-class zip of 72 16 × 16 pictures uploaded to Data Hub, a small CNN trained in the Model Builder, 6 pictures explained): all three methods drew, and the check said **gradient saliency passed (rank correlation 0.06), Grad-CAM passed (0.14 to 0.19) and integrated gradients failed (0.66 to 0.68)**: the same verdict the unit tests give on a different network, for the same reason.
+- Docs page "Explaining Image Models".
+
+**Found on the way, in another module:** the data check (M8) reported "the folder predicts the label on its own, with 100% accuracy" for that picture dataset, because it scanned the table of picture names, folders and sizes as if they were features. A picture dataset has no feature columns to scan (the model reads the pixels), and the columns that name a picture are ids; fixed in `lib/dataHub/integrity/builder.ts` with a test.
+
+**Not built** (several were built on 27 November, see §14). The text explanation for encoder heads (word occlusion exists on other uncommitted branches, `project_nearly_complete_work`; Kernel SHAP over words does not); a batch over N images with the cost estimate; stored maps (nothing is kept with the project); a prediction check against the evaluation; the "Why?" from M13's analysis; explanations in published pages (M11) and their summary baseline (D5); the PyTorch/Captum versions and their parity tests; a published-paper check of the sanity checks on real image models (the tests and the browser check use a model made for them, so how the check does on a real CNN is unknown); Grad-CAM for a model that branches (a residual network).
+
+## 14. Text, "Why?" from error analysis, and published pages (27 November 2026)
+
+**Text (§3.3).** The word-by-word explanation built on the branch `nearly-complete-work` (commit `36ffbd94`) is applied to this tree (`lib/ml/explain/words.ts`, `textHead.ts`, `components/studio/ml/explain/WordsPanel.tsx`, model kind `text-head`), and **Kernel SHAP over words** is added to it (`shapWords`: each word a feature, the empty text as background, every combination for short texts and 2n + 512 sampled ones otherwise, up to 64 words, the number of readings and an estimate shown first). Not built: regression heads; Builder text models that read token ids.
+
+**From M13 (§3.5).** Why? on a row (SHAP waterfall, or words for a text head) and on a failure slice (permutation importance on its rows). Not built: Grad-CAM from an image row or cluster; the in-slice versus overall mean |SHAP| comparison.
+
+**Published pages (§3.6).** `lib/deploy/runtime/explain.ts` and `why.ts`; the app option `explain` (off by default; a toggle in Deployment's App tab); the model card says how it works and lists the typical row. **Differences from the plan, chosen so that one method serves every kind of model and format, because it only asks the model questions:**
+- tables: SHAP over the page's **fields** (Kernel SHAP, exact to 8 fields) rather than exact tree/linear SHAP over encoded columns or integrated gradients; this also covers preprocessing that travels with the page;
+- pictures: **covering squares (occlusion)** rather than Grad-CAM, so it works for ONNX and encoder pages too;
+- the typical row is computed in the page from the signature (medians; the most common category, a new `typical` field), so nothing extra is stored in the bundle.
+
+Tests `__tests__/deploy/explain.test.ts` (9): a linear model's page SHAP equals weight × (value − median), words, covered squares, the page's button in jsdom. The deploy runtime grew by about 12 KB. Not built: Hugging Face Hub pages and Python apps; a check in a real browser of the picture overlay.
+
+**Still not built from §13:** ~~the batch over N images with stored maps~~ (29 November, below), the prediction check against the evaluation, card facts "What it relies on" from saved explanations (§3.8), Captum (§3.7), and Grad-CAM for branching models.
+
+**In a browser (27 November, later):** both text methods on a head tuned on the real encoder, and Why? on a classical model's page in the preview. Why? is not offered for a table whose columns have no typical value, and Deployment says so under the switch; since Deployment now profiles unprofiled data itself, that means a model whose data cannot be read (imported, or removed). Not clicked: the picture overlay.
+
+**The picture overlay clicked (29 November).** On a small picture model that answered with 100%, "Why?" drew a blank overlay and said no part moved the answer: covering one small square does not change a chance that is already at its ceiling. The page now falls back to the log odds when the chance barely moves, covers larger squares (3 × 3, then 2 × 2) when even those do not move, and says which it did; small pictures are scaled up so the squares can be seen (`lib/deploy/runtime/{explain,why,styles}.ts`, tests in `__tests__/deploy/explain.test.ts`). After the fix the warm squares sat on the part of the picture the class depends on.
+
+**Many pictures at once (29 November).** The picture explanation panel runs up to 200 pictures, says beforehand how many model passes that is and, while it runs, how long is left; the batch is kept with the model (the last three, `lib/ml/explain/image/store.ts`) and shown again when the model is opened; long batches are shown 24 at a time, with "only the ones it got wrong". Not built: the mean map per class, a batch from the Errors view. Tests `__tests__/ml/explain/imageStore.test.ts`; the panel is not clicked in a browser.
+
+## 15. The rest, built (30 November 2026)
+
+- **Grad-CAM for branching models:** the graph is run layer by layer on values, so any shape of network works; the layer looked at is the last one that still gives feature maps (where residual paths meet). Tested equal to the plain stack's map on the same layers wired as a graph, and to Grad-CAM worked out by hand on a residual net.
+- **A one-unit (sigmoid) model was read wrongly:** the panel always said it answered the first class, with the unit as its chance. The unit is the second label's chance: now two chances, the right answer, and class 0 explained as the other side.
+- **Mean map per class** (with the aligned-pictures caveat) and the **prediction check** against the evaluation (a picture whose chance differs by more than 0.02 gets no map).
+- **From error rows:** Why? on a picture row gives Grad-CAM for the answered and the true class. **From slices:** mean |SHAP| in the slice beside overall, with the sentence about the feature that differs most.
+- **Number heads** (text and picture encoders): effects are changes in the number. **Builder models that read token ids** are refused with the reason (a tokenisation recorded as a PrepFlow step is not explained either; that path was not built).
+- **Card:** "What it relies on" from the saved SHAP and permutation importance, or the newest picture batch's randomisation verdicts.
+- **Hugging Face pages:** Why? for text and picture classification (words left out, squares covered); the deploy runtime rebuilt. **Streamlit and Gradio:** Why? for rows (Shapley against a typical row), texts and pictures, in the shared `dlway_app.py`; the generated apps compile; not run with Streamlit or Gradio installed.
+- **PyTorch (Captum):** `--explain N` in the portable runner and the single-file script (`dlway_explain.py`); an imported run keeps them (SHAP as the model's explanation, pictures as a batch). Parity on shared weights: integrated gradients within 1e-3, Grad-CAM rank correlation above 0.95.
+- **Not clicked in a browser:** all of the above. Not done: a published-paper check of the sanity checks on real image models.

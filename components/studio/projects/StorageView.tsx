@@ -20,6 +20,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { STORAGE_MODULE_INFO, type StorageActionId, type StorageItem, type StorageReport } from "@/lib/storage";
+import { browserParts } from "@/lib/storage/browserBreakdown";
 import { Callout, Hint, HubButton, ProgressBar, SectionLabel, Tag } from "../datahub/ui/hub";
 import { formatBytes, formatRelativeTime, plural } from "../datahub/ui/format";
 import { Card, EmptyState, SectionHeader, SelectField } from "../research/kit";
@@ -36,7 +37,9 @@ const ACTION_LABEL: Record<StorageActionId, { button: string; verb: string }> = 
 function BrowserCard({ report, ctl }: { report: StorageReport; ctl: StorageController }) {
   const browser = report.browser;
   const near = !!browser && browser.usagePercent >= NEAR_QUOTA_PERCENT;
-  const elsewhere = browser ? Math.max(0, browser.usageBytes - report.totalBytes) : 0;
+  const modelBytes = (ctl.encoders ?? []).reduce((sum, group) => sum + group.bytes, 0);
+  const parts = browser ? browserParts({ usageBytes: browser.usageBytes, projectBytes: report.totalBytes, modelBytes, breakdown: ctl.breakdown }) : [];
+  const largestPart = Math.max(1, ...parts.map((part) => part.bytes));
   return (
     <Card className="space-y-3 p-4">
       <SectionHeader
@@ -64,9 +67,18 @@ function BrowserCard({ report, ctl }: { report: StorageReport; ctl: StorageContr
             <ProgressBar pct={browser.usagePercent} tone={near ? "warn" : "gradient"} />
           </div>
           {near && <Callout tone="danger">Storage is nearly full. Delete what you no longer need below, or the browser may refuse to save more.</Callout>}
-          <p className="text-[12px] text-muted-foreground">
-            This project accounts for {formatBytes(report.totalBytes)}. The other {formatBytes(elsewhere)} is everything else in this browser: other projects, downloaded models and the app itself.
-          </p>
+          <div>
+            <p className="mb-1.5 text-[12px] text-muted-foreground">What the {formatBytes(browser.usageBytes)} is made of{ctl.breakdown ? "" : " (still reading the browser's file storage…)"}:</p>
+            <ul className="space-y-1">
+              {parts.map((part) => (
+                <li key={part.id} title={part.note} className="grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)_auto] items-center gap-3 text-[12px]">
+                  <span className="truncate text-foreground">{part.label}</span>
+                  <ProgressBar pct={(part.bytes / largestPart) * 100} />
+                  <span className="whitespace-nowrap text-right font-mono text-[11.5px] tabular-nums text-foreground/90">{formatBytes(part.bytes)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         </>
       ) : (
         <p className="text-[12px] text-muted-foreground">This browser does not say how much storage is used or allowed.</p>
@@ -210,6 +222,50 @@ function ItemsCard({ ctl, report }: { ctl: StorageController; report: StorageRep
   );
 }
 
+function DownloadsCard({ ctl }: { ctl: StorageController }) {
+  const downloads = ctl.breakdown?.downloads ?? [];
+  if (downloads.length === 0) return null;
+  const total = downloads.reduce((sum, download) => sum + download.bytes, 0);
+  return (
+    <Card className="space-y-3 p-4">
+      <SectionHeader
+        title="Downloads kept in pieces"
+        description="A downloaded file is saved here first, so a dropped connection or a closed tab carries on instead of starting again. It is cleared once the dataset is in your library; one that was cancelled or failed is kept for a day (a stopped one for a week) in case you try again. It belongs to no project, so it is not in the lists below. Delete what you will not need."
+        right={
+          <>
+            <Tag>{formatBytes(total)}</Tag>
+            {downloads.length > 1 && (
+              <HubButton size="xs" variant="danger" disabled={ctl.working || downloads.every((download) => download.active)} onClick={() => void ctl.removeDownloads(downloads)}>
+                Delete all
+              </HubButton>
+            )}
+          </>
+        }
+      />
+      <ul className="divide-y divide-border rounded-lg border border-border">
+        {downloads.map((download) => (
+          <li key={download.id} className="flex items-center gap-3 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[12.5px] text-foreground">{download.label}</p>
+              <p className="text-[11.5px] text-muted-foreground">
+                {[
+                  plural(download.files, "piece"),
+                  download.total && download.bytes < download.total ? `${formatBytes(download.bytes)} of ${formatBytes(download.total)} so far` : download.status === "done" ? "finished" : null,
+                  download.active ? "downloading now" : download.updatedAt ? formatRelativeTime(download.updatedAt) : null,
+                ].filter(Boolean).join(" · ")}
+              </p>
+            </div>
+            <span className="font-mono text-[11.5px] tabular-nums text-foreground/90">{formatBytes(download.bytes)}</span>
+            <HubButton size="xs" variant="danger" disabled={ctl.working || download.active} title={download.active ? "It is downloading right now" : undefined} onClick={() => void ctl.removeDownloads([download])} aria-label={`Delete ${download.label}`}>
+              <Trash2 className="h-3 w-3" /> Delete
+            </HubButton>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function EncodersCard({ ctl }: { ctl: StorageController }) {
   const groups = ctl.encoders ?? [];
   const total = groups.reduce((sum, g) => sum + g.bytes, 0);
@@ -332,6 +388,7 @@ export function StorageView() {
           ) : (
             <>
               <BrowserCard report={report} ctl={ctl} />
+              <DownloadsCard ctl={ctl} />
               <ModulesCard report={report} ctl={ctl} />
               <ItemsCard report={report} ctl={ctl} />
               <EncodersCard ctl={ctl} />

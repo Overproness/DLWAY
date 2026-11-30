@@ -198,6 +198,30 @@
     "description": "OCR on this device reads plain text well and tables and equations poorly. For a page it reads badly, you can have your AI provider read the page from a picture of it instead. That sends the picture of that page, not the PDF, through DLWAY&apos;s server to , and it counts against the session&apos;s request and token budget. This connection&apos;s model did not read the test image, so reading pages with it is switched off until a test passes. Sends a small picture of a few words made by DLWAY, to check that the model takes images before any page of yours is sent."
   },
   {
+    "section": "research",
+    "title": "A page-reading server on your network",
+    "anchor": "search-a-page-reading-server-on-your-network",
+    "description": "If your institution runs a vision model behind an OpenAI-compatible address, Research can have it read chosen scanned pages. Your browser sends each page straight to it over HTTPS; nothing goes through DLWAY. The server must allow this Studio&apos;s address (CORS). The key, if it needs one, is kept until you close the browser. "
+  },
+  {
+    "section": "research",
+    "title": "Address of the server",
+    "anchor": "search-address-of-the-server",
+    "description": "If your institution runs a vision model behind an OpenAI-compatible address, Research can have it read chosen scanned pages. Your browser sends each page straight to it over HTTPS; nothing goes through DLWAY. The server must allow this Studio&apos;s address (CORS). The key, if it needs one, is kept until you close the browser. "
+  },
+  {
+    "section": "research",
+    "title": "Model on the server",
+    "anchor": "search-model-on-the-server",
+    "description": "If your institution runs a vision model behind an OpenAI-compatible address, Research can have it read chosen scanned pages. Your browser sends each page straight to it over HTTPS; nothing goes through DLWAY. The server must allow this Studio&apos;s address (CORS). The key, if it needs one, is kept until you close the browser. "
+  },
+  {
+    "section": "research",
+    "title": "Key for the server",
+    "anchor": "search-key-for-the-server",
+    "description": "If your institution runs a vision model behind an OpenAI-compatible address, Research can have it read chosen scanned pages. Your browser sends each page straight to it over HTTPS; nothing goes through DLWAY. The server must allow this Studio&apos;s address (CORS). The key, if it needs one, is kept until you close the browser. "
+  },
+  {
     "section": "notifications",
     "title": "Notifications",
     "description": "Alerts for jobs that finish while you are doing something else.",
@@ -285,13 +309,13 @@
     "section": "privacy",
     "title": "Usage analytics",
     "anchor": "search-usage-analytics",
-    "description": "DLWAY records which parts of the app are opened, how long each is used, which buttons are clicked and which errors appear, so we can fix what trips people up. It never records your files, datasets, code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. The full list of what is recorded is in the ."
+    "description": "DLWAY records which parts of the app are opened, how long each is used, which site sent you here, which buttons are clicked, which errors appear and the main things people get done (such as making a project or training a model), so we can fix what trips people up and see what is used. It never records your files, datasets, code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. It does not change the daily count of how many accounts were used, which our server makes and which has no names and no details of what anyone did. The full list of what is recorded is in the ."
   },
   {
     "section": "privacy",
     "title": "Share anonymous usage information",
     "anchor": "search-share-anonymous-usage-information",
-    "description": "DLWAY records which parts of the app are opened, how long each is used, which buttons are clicked and which errors appear, so we can fix what trips people up. It never records your files, datasets, code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. The full list of what is recorded is in the ."
+    "description": "DLWAY records which parts of the app are opened, how long each is used, which site sent you here, which buttons are clicked, which errors appear and the main things people get done (such as making a project or training a model), so we can fix what trips people up and see what is used. It never records your files, datasets, code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. It does not change the daily count of how many accounts were used, which our server makes and which has no names and no details of what anyone did. The full list of what is recorded is in the ."
   },
   {
     "section": "copilot",

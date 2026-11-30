@@ -63,6 +63,7 @@ export const ORIGIN_LABEL: Record<Dataset["origin"], string> = {
   data_hub: "upload",
   kaggle_import: "kaggle",
   huggingface: "hugging face",
+  cloud_storage: "cloud bucket",
   database: "database",
   transform: "transform",
   preprocessing_output: "prepflow",

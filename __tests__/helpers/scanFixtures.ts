@@ -50,6 +50,8 @@ export interface FixturePage {
   fontSize?: number;
   /** Paint the picture over only this share of the page's width and height instead of all of it. */
   imageShare?: number;
+  /** Lay the text without painting it, as an archive's OCR layer over a scan is. */
+  invisible?: boolean;
 }
 
 const escape = (text: string) => text.replace(/[\\()]/g, (c) => "\\" + c);
@@ -82,7 +84,7 @@ export function buildPdf(pages: FixturePage[]): ArrayBuffer {
     let stream = "";
     if (page.image) stream += `q ${PAGE_POINTS.width * share} 0 0 ${PAGE_POINTS.height * share} 0 ${PAGE_POINTS.height * (1 - share)} cm /Im0 Do Q\n`;
     if (page.lines?.length) {
-      stream += `BT /F1 ${page.fontSize ?? 10} Tf 12 TL 40 740 Td\n`;
+      stream += `BT /F1 ${page.fontSize ?? 10} Tf 12 TL ${page.invisible ? "3 Tr " : ""}40 740 Td\n`;
       for (const line of page.lines) stream += `(${escape(line)}) Tj T*\n`;
       stream += "ET\n";
     }

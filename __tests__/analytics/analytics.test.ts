@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { scrubText } from "../../lib/analytics/sanitize";
 import { isExcludedAccount, parseExclusions } from "../../lib/analytics/exclusion";
 import { batchSchema, normalizeEvent } from "../../lib/analytics/events";
-import { analyticsConfig, analyticsEnabledFor, buildPostHogBatch, forwardToPostHog } from "../../lib/analytics/server";
+import { analyticsConfig, analyticsEnabledFor } from "../../lib/analytics/server";
 import { createModuleTimer } from "../../lib/analytics/moduleTimer";
 import { createRageDetector, describeClick } from "../../lib/analytics/clicks";
 import { analyticsModuleFor } from "../../lib/analytics/moduleOf";
@@ -105,44 +105,30 @@ describe("batchSchema", () => {
 });
 
 describe("server", () => {
-  const config = analyticsConfig({ POSTHOG_API_KEY: "phc_test", ANALYTICS_EXCLUDED_ACCOUNTS: "admin@example.com" });
-  const batch = { anonId: "aaaaaaaa-1", sessionId: "bbbbbbbb-2", events: [{ name: "module_view", props: { module: "dashboard" }, at: 1000 }, { name: "nope", props: {} }] };
+  const on = { ANALYTICS_ENABLED: "true", JWT_SECRET: "a-long-enough-secret-for-the-tests", ANALYTICS_EXCLUDED_ACCOUNTS: "tester@example.com", DLWAY_ADMIN_ACCOUNTS: "boss@example.com" };
 
-  it("is off without a key, and for an excluded account", () => {
-    expect(analyticsEnabledFor(analyticsConfig({}), null)).toBe(false);
+  it("is off unless it is switched on and there is a secret to make the keys with", () => {
+    expect(analyticsConfig({}).enabled).toBe(false);
+    expect(analyticsConfig({ ANALYTICS_ENABLED: "true" }).enabled).toBe(false);
+    expect(analyticsConfig({ JWT_SECRET: "a-long-enough-secret-for-the-tests" }).enabled).toBe(false);
+    expect(analyticsConfig(on).enabled).toBe(true);
+    expect(analyticsConfig({ ...on, ANALYTICS_ENABLED: "TRUE" }).enabled).toBe(true);
+    expect(analyticsConfig({ ANALYTICS_ENABLED: "true", ANALYTICS_SECRET: "a-secret-of-its-own!!" }).enabled).toBe(true);
+  });
+
+  it("leaves out the listed accounts and the admins, and nobody else", () => {
+    const config = analyticsConfig(on);
     expect(analyticsEnabledFor(config, null)).toBe(true);
     expect(analyticsEnabledFor(config, { email: "ada@example.com" })).toBe(true);
-    expect(analyticsEnabledFor(config, { email: "Admin@Example.com" })).toBe(false);
+    expect(analyticsEnabledFor(config, { email: "Tester@Example.com" })).toBe(false);
+    expect(analyticsEnabledFor(config, { email: "boss@example.com" })).toBe(false);
+    expect(analyticsEnabledFor(analyticsConfig({}), null)).toBe(false);
   });
 
-  it("defaults to the EU host and trims trailing slashes", () => {
-    expect(analyticsConfig({ POSTHOG_API_KEY: "k" }).host).toBe("https://eu.i.posthog.com");
-    expect(analyticsConfig({ POSTHOG_API_KEY: "k", POSTHOG_HOST: "https://us.i.posthog.com//" }).host).toBe("https://us.i.posthog.com");
-  });
-
-  it("builds an anonymous batch from allowed events only", () => {
-    const now = 2000;
-    const body = buildPostHogBatch(config, batch, now, "PK");
-    expect(body.batch).toHaveLength(1);
-    expect(body.batch[0]).toMatchObject({ event: "module_view", distinct_id: "aaaaaaaa-1" });
-    expect(body.batch[0].properties).toMatchObject({ module: "dashboard", $session_id: "bbbbbbbb-2", $process_person_profile: false, $geoip_disable: true, country: "PK" });
-    expect(Object.keys(body.batch[0].properties).some((k) => /email|ip$/i.test(k))).toBe(false);
-  });
-
-  it("ignores a timestamp that is far in the past or the future", () => {
-    const old = buildPostHogBatch(config, { ...batch, events: [{ name: "module_view", at: 1 }] }, 10 * 86400000);
-    expect(old.batch[0].timestamp).toBe(new Date(10 * 86400000).toISOString());
-  });
-
-  it("forwards to PostHog and survives a failure", async () => {
-    const ok = vi.fn<(url: string) => Promise<Response>>(async () => ({ ok: true }) as Response);
-    expect(await forwardToPostHog(config, batch, "PK", ok as unknown as typeof fetch)).toBe(true);
-    expect(ok.mock.calls[0][0]).toBe("https://eu.i.posthog.com/batch/");
-    const fail = vi.fn(async () => {
-      throw new Error("network");
-    });
-    expect(await forwardToPostHog(config, batch, null, fail as unknown as typeof fetch)).toBe(false);
-    expect(await forwardToPostHog(analyticsConfig({}), batch, null, ok as unknown as typeof fetch)).toBe(false);
+  it("reads the time zone and falls back to UTC for one that does not exist", () => {
+    expect(analyticsConfig({ ...on, ANALYTICS_TIME_ZONE: "Asia/Karachi" }).timeZone).toBe("Asia/Karachi");
+    expect(analyticsConfig({ ...on, ANALYTICS_TIME_ZONE: "Not/AZone" }).timeZone).toBe("UTC");
+    expect(analyticsConfig(on).timeZone).toBe("UTC");
   });
 });
 

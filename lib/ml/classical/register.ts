@@ -23,10 +23,10 @@ export function isClassicalModelAsset(asset: ProjectAsset | null | undefined): b
   return !!asset && asset.type === "modelArtifact" && asset.metadata?.classical === true && typeof asset.metadata?.hash === "string";
 }
 
-/** Why a classical model is not deployed, in words: the packages DLWAY builds run a TensorFlow.js network or a Hugging Face model in the browser. */
+/** Why a pipeline package, a publish step or the Copilot does not take a classical model, in words: they are built for networks and Hugging Face models. The Deployment screen deploys one as a web page. */
 export function classicalDeploymentRefusal(name: string, algorithm?: unknown): string {
   const kind = typeof algorithm === "string" ? algorithm.replace(/_/g, " ") : "classical-ML";
-  return `"${name}" is a ${kind} model. Packages and deployments cover neural networks and Hugging Face models for now, so a classical model is not offered here. It can still be scored inside a pipeline (Evaluate model, Batch predict), compared, and explained.`;
+  return `"${name}" is a ${kind} model. Pipeline packages, publish steps and the Copilot cover neural networks and Hugging Face models for now. Deploy it as a web page from the Deployment screen; in a pipeline it can be scored (Evaluate model, Batch predict), compared and explained.`;
 }
 
 /** The classical models of a project: the ones the model pickers for deployment leave out. */

@@ -7,7 +7,7 @@ import { useId, useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { hubSelectClass } from "@/components/studio/datahub/ui/hub";
-import { DESTINATION_WORDS, type PublishAdapterConfig } from "@/lib/pipelines/adapters/publishAdapter";
+import { DEFAULT_VERIFY_WAIT_SECONDS, DESTINATION_WORDS, type PublishAdapterConfig } from "@/lib/pipelines/adapters/publishAdapter";
 import { listDeployments } from "@/lib/deploy/records";
 import { PUBLISH_DESTINATIONS } from "@/lib/pipelines/schemas";
 
@@ -81,6 +81,41 @@ export function PublishDeploymentForm({ config, modelConnected, decisionConnecte
         <FieldLabel htmlFor={`${id}-name`}>Name (optional)</FieldLabel>
         <Input id={`${id}-name`} value={config.name ?? ""} onChange={(e) => update({ ...config, name: e.target.value || undefined })} placeholder="as it is live now, or from the page's title" className="h-8 text-xs" />
       </div>
+
+      {(config.destination === "huggingface-space" || config.destination === "huggingface-app" || config.destination === "github-pages") && (
+        <div className="space-y-1.5 rounded-md border border-border bg-card/55 p-2.5">
+          <label className="flex items-start gap-2 text-xs">
+            <input type="checkbox" className="mt-0.5" checked={!!config.verify} onChange={(e) => update({ ...config, verify: e.target.checked ? { onUnhealthy: "rollBack" } : undefined })} />
+            <span>
+              Check that it is up after sending it
+              <span className="block text-[10px] text-muted-foreground">
+                A Space can fail to build and a Pages site can fail to deploy minutes after the files went through. The step asks {config.destination === "github-pages" ? "GitHub" : "Hugging Face"} until it says the place is running, and
+                fails if it says it is not (waiting, if it is still building, for up to {config.verify?.waitSeconds ?? DEFAULT_VERIFY_WAIT_SECONDS} seconds).
+              </span>
+            </span>
+          </label>
+          {config.verify && (
+            <div className="space-y-1 pl-6">
+              <FieldLabel htmlFor={`${id}-unhealthy`}>If it is not working</FieldLabel>
+              <select id={`${id}-unhealthy`} className={hubSelectClass} value={config.verify.onUnhealthy ?? "rollBack"} onChange={(e) => update({ ...config, verify: { ...config.verify, onUnhealthy: e.target.value as "keep" | "rollBack" } })}>
+                <option value="rollBack">Put the release that was live before back</option>
+                <option value="keep">Leave the new one where it is</option>
+              </select>
+              <FieldLabel htmlFor={`${id}-wait`}>Wait up to (seconds)</FieldLabel>
+              <Input
+                id={`${id}-wait`}
+                type="number"
+                min={5}
+                max={1800}
+                value={config.verify.waitSeconds ?? ""}
+                onChange={(e) => update({ ...config, verify: { ...config.verify, waitSeconds: e.target.value ? Math.max(5, Math.min(1800, Math.floor(Number(e.target.value)))) : undefined } })}
+                placeholder={String(DEFAULT_VERIFY_WAIT_SECONDS)}
+                className="h-8 text-xs"
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       <p className="text-[11px] text-muted-foreground">
         {modelConnected ? "The connected model replaces the deployment's, once it has been published." : "No model is connected, so the deployment's own model is built again and sent."}{" "}

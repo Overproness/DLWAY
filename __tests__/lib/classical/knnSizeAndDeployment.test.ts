@@ -76,7 +76,7 @@ describe("deploying a classical model", () => {
     const ctx: ExecuteContext<BuildPackageAdapterConfig> = { projectId: "proj-1", definitionId: "d", runId: "r", nodeId: "n", attemptId: "a", config, inputs, runtimeServices: {} };
     const result = await env.buildPackageAdapter.execute(ctx);
     expect(result.ok).toBe(false);
-    expect(result.reason).toMatch(/"Churn knn" is a knn model\. Packages and deployments cover neural networks and Hugging Face models/);
+    expect(result.reason).toMatch(/"Churn knn" is a knn model\. Pipeline packages, publish steps and the Copilot cover neural networks and Hugging Face models for now\. Deploy it as a web page/);
     expect(result.reason).not.toMatch(/damaged/);
   });
 

@@ -295,6 +295,54 @@ def load_image(path, height, width, channels):
     return resize_bilinear(pixels, height, width) / 255.0
 
 
+# Above this many bytes the pictures are kept in a file on disk and read as they are needed, not all held in memory.
+IMAGE_MEMORY_BYTES = int(os.environ.get("DLWAY_IMAGE_MEMORY_BYTES", str(2 * 1024**3)))
+
+
+def load_images(paths, height, width, channels):
+    """Every picture as the model reads it: an array in memory, or (past IMAGE_MEMORY_BYTES) one mapped from a temporary file with the same numbers."""
+    import atexit
+    import shutil
+    import tempfile
+
+    import numpy as np
+
+    shape = (len(paths), height, width, channels)
+    size = shape[0] * height * width * channels * 4
+    if size <= IMAGE_MEMORY_BYTES:
+        return np.stack([load_image(p, height, width, channels) for p in paths]).astype("float32")
+    folder = tempfile.mkdtemp(prefix="dlway-images-")
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    print("The pictures take %.1f GB as numbers: they are kept in a temporary file (%s) and read as they are needed." % (size / 1024**3, folder), flush=True)
+    x = np.memmap(os.path.join(folder, "images.f32"), dtype="float32", mode="w+", shape=shape)
+    for i, path in enumerate(paths):
+        x[i] = load_image(path, height, width, channels)
+    x.flush()
+    return x
+
+
+class Rows:
+    """Some rows of an array kept on disk, read into memory only when asked for."""
+
+    def __init__(self, x, rows):
+        self.x, self.rows = x, rows
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        import numpy as np
+
+        return np.array(self.x[self.rows[index]])
+
+
+def take(x, rows):
+    """x[rows]: a copy for an array in memory, a lazy view for one on disk."""
+    import numpy as np
+
+    return Rows(x, rows) if isinstance(x, np.memmap) else x[rows]
+
+
 def load_data(ctx):
     import numpy as np
     import pyarrow.parquet as pq
@@ -315,7 +363,7 @@ def load_data(ctx):
         table = pq.read_table(ctx.version_dir / "labels.parquet")
         paths = _column(table, "path", strings=True)
         height, width, channels = data["features"]["image"]["shape"]
-        result.x = np.stack([load_image(ctx.version_dir / p, height, width, channels) for p in paths]).astype("float32")
+        result.x = load_images([ctx.version_dir / p for p in paths], height, width, channels)
         target = _column(table, data["target"], strings=data["task"] != "regression")
     result.split = np.array(_column(table, "__split", strings=True))
     if data["task"] == "regression":
@@ -463,6 +511,9 @@ def run_python_exit(error):
     """The exit code and the `{code, message}` of an exception that ended a run."""
     if isinstance(error, Fail):
         return error.exit_code, {"code": error.code, "message": str(error)}
+    if type(error).__name__ == "RecoveryFailed":
+        # The out-of-memory guard has nothing smaller to try (dlway_oom.py): its message is the measured diagnosis.
+        return EXIT_MEMORY, {"code": "OUT_OF_MEMORY", "message": str(error)}
     try:
         import torch
 

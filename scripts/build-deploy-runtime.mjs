@@ -18,7 +18,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const RUNTIME_SOURCE_DIR = join(root, "lib", "deploy", "runtime");
 export const RUNTIME_OUTPUT_DIR = join(root, "public", "deploy-runtime");
 // What the runtime imports from outside its own folder: the bundle format, the pinned library addresses and the app description.
-const EXTRA_SOURCES = [join(root, "lib", "deploy", "bundle", "manifest.ts"), join(root, "lib", "deploy", "pins.ts")];
+const EXTRA_SOURCES = [join(root, "lib", "deploy", "bundle", "manifest.ts"), join(root, "lib", "deploy", "pins.ts"), join(root, "lib", "deploy", "share", "code.ts"), join(root, "lib", "ml", "classical", "score.ts"), join(root, "lib", "ml", "classical", "types.ts"), join(root, "lib", "ml", "explain", "kernelShap.ts"), join(root, "lib", "ml", "explain", "random.ts")];
 /** The page and worker for a Hugging Face model (lib/deploy/hub/): their own folder, and the few shared files beside it that they import. They ship in the same build, so their source is part of its version. */
 const HUB_SOURCE_DIR = join(root, "lib", "deploy", "hub", "runtime");
 const HUB_SHARED_SOURCES = ["app.ts", "languages.ts", "source.ts", "tasks.ts"].map((name) => join(root, "lib", "deploy", "hub", name));

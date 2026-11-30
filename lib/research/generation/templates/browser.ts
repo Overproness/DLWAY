@@ -5,6 +5,16 @@ export const TFJS_RUNTIME = String.raw`export function buildModel(tf, doc) {
     for (const [key,value] of Object.entries(c)) if (key.startsWith(prefix)) args[key.slice(prefix.length)] = value;
     const inputs = op.inputs.map(id => tensors[id]); let layer;
     const init = tf.initializers.glorotUniform({seed: c.seed + doc.compiled.operations.indexOf(node)});
+    if (op.kind === "pad_channels") {
+      // Every stride-th pixel, then channels of zeros after the ones there are, made of built-in layers so the saved model loads anywhere.
+      let sampled = args.stride > 1 ? tf.layers.maxPooling2d({poolSize: 1, strides: args.stride, padding: "valid", dataFormat: "channelsLast"}).apply(inputs[0]) : inputs[0];
+      const extra = args.channels - inputs[0].shape[3];
+      if (extra > 0) {
+        const zeros = tf.layers.conv2d({filters: extra, kernelSize: 1, useBias: false, kernelInitializer: "zeros", trainable: false, dataFormat: "channelsLast"}).apply(sampled);
+        sampled = tf.layers.concatenate({axis: -1}).apply([sampled, zeros]);
+      }
+      tensors[op.id] = sampled; continue;
+    }
     switch(op.kind) {
       case "dense": layer=tf.layers.dense({units: args.units, useBias: args.bias, kernelInitializer: init, biasInitializer: "zeros"}); break;
       case "conv2d": layer=tf.layers.conv2d({filters: args.filters, kernelSize: args.kernelSize, strides: args.stride, padding: args.padding, dataFormat: "channelsLast", dilationRate: 1, useBias: args.bias, kernelInitializer: init, biasInitializer: "zeros"}); break;
@@ -25,12 +35,28 @@ export const TFJS_RUNTIME = String.raw`export function buildModel(tf, doc) {
 }
 function randomGenerator(seed) { let state=seed>>>0; return () => { state=(1664525*state+1013904223)>>>0; return state/4294967296; }; }
 function shuffle(values, random) { for(let i=values.length-1;i>0;i--) {const j=Math.floor(random()*(i+1)); [values[i],values[j]]=[values[j],values[i]];} return values; }
+function pixelsOf(text, width) { const binary=atob(text); if(binary.length!==width) throw Error("A picture does not match the model input; bind the dataset again."); return Array.from({length:width},(_,i)=>binary.charCodeAt(i)/255); }
+// Training pictures only: shift by up to augmentCrop pixels (zeros filling in) and mirror half of them, as pad-and-crop and a horizontal flip do.
+export function augmentRows(rows, shape, c, random) {
+  const [h,w,ch]=shape, pad=c.augmentCrop|0;
+  return rows.map(row=>{
+    const dy=pad?Math.floor(random()*(2*pad+1))-pad:0, dx=pad?Math.floor(random()*(2*pad+1))-pad:0, flip=!!c.augmentFlip&&random()<0.5, out=new Array(row.length).fill(0);
+    for(let y=0;y<h;y++){const sy=y+dy;if(sy<0||sy>=h)continue;for(let x=0;x<w;x++){const sx=(flip?w-1-x:x)+dx;if(sx<0||sx>=w)continue;for(let k=0;k<ch;k++)out[(y*w+x)*ch+k]=row[(sy*w+sx)*ch+k];}}
+    return out;
+  });
+}
 export function prepareData(doc, supplied) {
   const c=doc.values, shape=doc.architecture.inputShape, width=shape.reduce((a,b)=>a*b,1), classification=doc.task.includes("classification"), random=randomGenerator(c.seed);
-  let x=[], y=[], explicit=null, classes=[...c.classOrder];
+  let x=[], y=[], explicit=null, classes=[...c.classOrder], identity=null;
   if(doc.mode==="smoke") {
     classes=classification?Array.from({length:doc.outputSize},(_,i)=>String(i)):[];
     for(let i=0;i<96;i++){const row=Array.from({length:width},()=>random()*2-1); const target=classification?i%doc.outputSize:row[0]*0.7+0.1; if(classification)row[0]+=target*0.4; x.push(row); y.push(target);}
+  } else if(supplied?.[0]&&typeof supplied[0].__pixels==="string") {
+    if(classification&&classes.length!==doc.outputSize)throw Error("Set class order to match the output head.");
+    x=supplied.map(row=>pixelsOf(row.__pixels,width));
+    y=supplied.map(row=>classes.indexOf(String(row[c.label])));
+    if(c.splitColumn)explicit=supplied.map(row=>String(row[c.splitColumn]));
+    identity=supplied.map(row=>row.__pixels);
   } else {
     if(!supplied?.length)throw Error("Bind an explicit full dataset; synthetic data is smoke-only.");
     if(c.features.length!==width)throw Error("Feature count differs from model input.");
@@ -48,9 +74,20 @@ export function prepareData(doc, supplied) {
   }
   if(Object.values(splits).some(split=>split.length===0))throw Error("Each split must contain observations.");
   const mean=Array(width).fill(0),scale=Array(width).fill(1);
-  if(c.normalization==="standard")for(let col=0;col<width;col++){mean[col]=splits.train.reduce((sum,i)=>sum+x[i][col],0)/splits.train.length; scale[col]=Math.sqrt(splits.train.reduce((sum,i)=>sum+(x[i][col]-mean[col])**2,0)/splits.train.length)||1;}
+  if(c.normalization==="standard"||c.normalization==="pixel_mean")for(let col=0;col<width;col++){mean[col]=splits.train.reduce((sum,i)=>sum+x[i][col],0)/splits.train.length; if(c.normalization==="standard")scale[col]=Math.sqrt(splits.train.reduce((sum,i)=>sum+(x[i][col]-mean[col])**2,0)/splits.train.length)||1;}
+  if(c.normalization==="per_channel"){
+    // Pictures are height, width, channel: value j belongs to channel j % channels.
+    const channels=shape[2],given=text=>String(text??"").trim()?String(text).split(",").map(Number):null,givenMean=given(c.channelMean),givenStd=given(c.channelStd),count=splits.train.length*width/channels;
+    for(let k=0;k<channels;k++){
+      let m=givenMean?givenMean[k]:0;
+      if(!givenMean){for(const i of splits.train)for(let j=k;j<width;j+=channels)m+=x[i][j];m/=count;}
+      let s=givenStd?givenStd[k]:0;
+      if(!givenStd){for(const i of splits.train)for(let j=k;j<width;j+=channels)s+=(x[i][j]-m)**2;s=Math.sqrt(s/count)||1;}
+      for(let j=k;j<width;j+=channels){mean[j]=m;scale[j]=s;}
+    }
+  }
   const normalized=x.map(row=>row.map((v,i)=>(v-mean[i])/scale[i]));
-  return {x:normalized,y,classes,splits,preprocessing:{mean,scale},raw:x};
+  return {x:normalized,y,classes,splits,preprocessing:{mean,scale},raw:identity??x,values:x};
 }
 export async function trainEvaluate(tf, doc, supplied, onObservation=()=>{}, cancelled=()=>false) {
   const c=doc.values,data=prepareData(doc,supplied),classification=doc.task.includes("classification"),model=buildModel(tf,doc),history=[];
@@ -67,22 +104,30 @@ export async function trainEvaluate(tf, doc, supplied, onObservation=()=>{}, can
     for(let epoch=0;epoch<c.epochs;epoch++) {
       if(cancelled())throw Error("CANCELLED");
       const order=Array.from({length:data.splits.train.length},(_,i)=>i);if(c.shuffle)shuffle(order,randomGenerator(c.seed+epoch+1));
-      const epochX=tf.tidy(()=>tf.gather(trainX,tf.tensor1d(order,"int32"))),epochY=tf.tidy(()=>tf.gather(trainY,tf.tensor1d(order,"int32")));
+      const augmented=(c.augmentFlip===true||c.augmentCrop>0)&&doc.architecture.inputShape.length===3;
+      const epochX=augmented
+        ? tf.tensor(augmentRows(order.map(i=>data.values[data.splits.train[i]]),doc.architecture.inputShape,c,randomGenerator((c.seed+1)*7919+epoch)).flatMap(row=>row.map((v,i)=>(v-data.preprocessing.mean[i])/data.preprocessing.scale[i])),[order.length,...doc.architecture.inputShape])
+        : tf.tidy(()=>tf.gather(trainX,tf.tensor1d(order,"int32")));
+      const epochY=tf.tidy(()=>tf.gather(trainY,tf.tensor1d(order,"int32")));
       let observed;try{observed=await model.fit(epochX,epochY,{epochs:1,batchSize:c.batchSize,shuffle:false,validationData:[valX,valY],verbose:0,yieldEvery:"batch",callbacks:{onBatchEnd:()=>{if(cancelled())model.stopTraining=true;}}});}finally{epochX.dispose();epochY.dispose();}
       for(const [split,key]of [["train","loss"],["validation","val_loss"]]){const value=Number(observed.history[key][0]);if(!Number.isFinite(value))throw Error("Nonfinite training loss.");const row={epoch:epoch+1,split,metric:"loss",value,unit:"value"};history.push(row);onObservation(row);}
       const validation=Number(observed.history.val_loss[0]);
       if(validation<best){best=validation;stale=0;if(c.checkpointSelection==="best_validation"){bestWeights?.forEach(t=>t.dispose());bestWeights=model.getWeights().map(t=>t.clone());}}else stale++;
       if(c.scheduler==="step"&&(epoch+1)%c.scheduleStep===0)optimizer.setLearningRate(c.learningRate*c.scheduleGamma**Math.floor((epoch+1)/c.scheduleStep));
+      else if(c.scheduler==="multistep"){const passed=String(c.scheduleMilestones).split(",").map(part=>Number(part.trim())).filter(milestone=>milestone>0&&milestone<=epoch+1).length;optimizer.setLearningRate(c.learningRate*c.scheduleGamma**passed);}
+      else if(c.scheduler==="cosine")optimizer.setLearningRate(c.scheduleMinimum+(c.learningRate-c.scheduleMinimum)*(1+Math.cos(Math.PI*(epoch+1)/c.epochs))/2);
       if(c.earlyStoppingPatience&&stale>=c.earlyStoppingPatience)break;
     }
     if(cancelled())throw Error("CANCELLED");
-    const current=model.getWeights();const changed=current.some((weight,i)=>{const a=weight.dataSync(),b=initial[i].dataSync();return a.some((v,j)=>Math.abs(v-b[j])>1e-9);});
+    const current=model.getWeights();let changed=false;
+    // Read asynchronously: a graphics backend cannot always be read at once.
+    for(let i=0;i<current.length&&!changed;i++){const a=await current[i].data(),b=await initial[i].data();changed=a.some((v,j)=>Math.abs(v-b[j])>1e-9);}
     if(!changed)throw Error("No trainable weights changed.");
     if(bestWeights)model.setWeights(bestWeights);
     let checkpoint;await model.save(tf.io.withSaveHandler(async artifacts=>{checkpoint=artifacts;return {modelArtifactsInfo:{dateSaved:new Date(),modelTopologyType:"JSON"}};}));
     const restored=await tf.loadLayersModel(tf.io.fromMemory(checkpoint));
     const testX=x(c.evaluationSplit),output=model.predict(testX),again=restored.predict(testX);
-    const roundtrip=tf.tidy(()=>tf.max(tf.abs(tf.sub(output,again))).dataSync()[0]); if(roundtrip>1e-5)throw Error("Checkpoint reload predictions differ.");
+    const gap=tf.tidy(()=>tf.max(tf.abs(tf.sub(output,again))));const roundtrip=(await gap.data())[0];gap.dispose(); if(roundtrip>1e-5)throw Error("Checkpoint reload predictions differ.");
     const values=await output.array(),classes=data.classes,confusion=classification?classes.map(()=>classes.map(()=>0)):[],predictions=[];
     let correct=0,mse=0,mae=0;
     data.splits[c.evaluationSplit].forEach((index,i)=>{const raw=values[i],scores=classification?doc.architecture.output==="logits"?(()=>{const max=Math.max(...raw),exp=raw.map(v=>Math.exp(v-max)),sum=exp.reduce((a,b)=>a+b,0);return exp.map(v=>v/sum);})():raw:[];const predicted=classification?scores.indexOf(Math.max(...scores)):raw[0],actual=data.y[index];if(classification){confusion[actual][predicted]++;if(actual===predicted)correct++;}else{mse+=(actual-predicted)**2;mae+=Math.abs(actual-predicted);}predictions.push({rowId:String(index),actual,predicted,scores});});
@@ -104,6 +149,7 @@ const args=process.argv.slice(2),get=(key,fallback)=>args.includes(key)?args[arg
 const configPath=get("--config","configs/smoke.json"),id=get("--run-id",null);
 if(!id||!/^[-\w]+$/.test(id))throw Error("Supply a safe --run-id");
 const doc=JSON.parse(await readFile(configPath,"utf8"));await tf.setBackend("cpu");await tf.ready();
+if(doc.values.device==="gpu")console.log("device gpu is the browser's graphics card; this Node runner uses the CPU.");
 const schema=JSON.parse(await readFile("configs/schema.json","utf8"));
 for(const [key,value] of Object.entries(doc.values)){
   const rule=schema.properties[key];if(!rule)throw Error("Unknown config field: "+key);

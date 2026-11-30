@@ -186,3 +186,75 @@ describe("job persistence", () => {
     stop();
   });
 });
+
+describe("a download after a reload", () => {
+  const kaggle = { kaggleImport: true, ownerSlug: "tongpython", datasetSlug: "cat-and-dog" };
+
+  it("is held, not failed, and says that Resume carries on from the last whole part", async () => {
+    const { initJobPersistence, flushPendingJobWrites, useJobStore, openStudioDb, idb } = await fresh();
+    const db = await openStudioDb();
+    await idb.put(db, "jobs", makeJob({ id: "k", state: "running", input: kaggle, progress: { unit: "bytes", done: 70, total: 100 } }));
+    await idb.put(db, "jobs", makeJob({ id: "h", state: "queued", input: { hfImport: true, mode: "import" } }));
+    await idb.put(db, "jobs", makeJob({ id: "f", state: "running", input: { file: "x" } }));
+    const stop = await initJobPersistence("p1");
+    const jobs = useJobStore.getState().jobs;
+    expect(jobs.k).toMatchObject({ state: "queued", pause: "paused", error: undefined });
+    expect(jobs.k.logs.at(-1)?.message).toMatch(/Resume carries on from the last whole part/);
+    expect(jobs.h).toMatchObject({ state: "queued", pause: "paused" });
+    // Anything else that was running is still failed with a Retry, as before.
+    expect(jobs.f).toMatchObject({ state: "failed", error: { message: "Interrupted by reload", retryable: true } });
+    await flushPendingJobWrites();
+    expect((await idb.get<Job>(db, "jobs", "k"))?.pause).toBe("paused");
+    stop();
+  });
+
+  it("stays held across another reload without a second note", async () => {
+    const { initJobPersistence, useJobStore, openStudioDb, idb } = await fresh();
+    const db = await openStudioDb();
+    const note = { timestamp: 1, level: "info" as const, message: "Held when the page was reloaded." };
+    await idb.put(db, "jobs", makeJob({ id: "k", state: "queued", pause: "paused", input: kaggle, logs: [note] }));
+    const stop = await initJobPersistence("p1");
+    expect(useJobStore.getState().jobs.k.logs).toHaveLength(1);
+    stop();
+  });
+
+  it("does not hold a Hugging Face link that reads in place, which downloads nothing", async () => {
+    const { initJobPersistence, useJobStore, openStudioDb, idb } = await fresh();
+    const db = await openStudioDb();
+    await idb.put(db, "jobs", makeJob({ id: "live", state: "running", input: { hfImport: true, mode: "live" } }));
+    const stop = await initJobPersistence("p1");
+    expect(useJobStore.getState().jobs.live.state).toBe("failed");
+    stop();
+  });
+});
+
+describe("what is kept", () => {
+  it("keeps a job whose input is plain data, and not one that holds a file or a function", async () => {
+    const { isPersistableJob } = await fresh();
+    expect(isPersistableJob({ input: { hfImport: true, files: [{ path: "a.parquet", size: 3 }] } })).toBe(true);
+    expect(isPersistableJob({ input: { file: new Blob(["x"]) } })).toBe(false);
+    expect(isPersistableJob({ input: { mediaBatch: true, sources: [{ read: () => null }] } })).toBe(false);
+    expect(isPersistableJob({ input: { text: "x".repeat(600 * 1024) } })).toBe(false);
+  });
+
+  it("does not write a job it cannot keep, and keeps the others written with it", async () => {
+    const { initJobPersistence, flushPendingJobWrites, useJobStore, openStudioDb, idb } = await fresh();
+    const stop = await initJobPersistence("p1");
+    useJobStore.getState().enqueue({ id: "plain", projectId: "p1", kind: "profile", title: "a", input: { datasetId: "d" } });
+    useJobStore.getState().enqueue({ id: "with-file", projectId: "p1", kind: "import", title: "b", input: { file: new Blob(["x"]) } });
+    await flushPendingJobWrites();
+    const db = await openStudioDb();
+    expect((await idb.get<Job>(db, "jobs", "plain"))?.state).toBe("queued");
+    expect(await idb.get<Job>(db, "jobs", "with-file")).toBeUndefined();
+    stop();
+  });
+
+  it("holds a queued job whose screen has not registered what runs it, instead of letting it fail for want of it", async () => {
+    const { initJobPersistence, useJobStore, openStudioDb, idb } = await fresh();
+    const db = await openStudioDb();
+    await idb.bulkPut(db, "jobs", [makeJob({ id: "q", kind: "import", state: "queued", input: { bucketImport: true, mode: "import" } })]);
+    const stop = await initJobPersistence("p1");
+    expect(useJobStore.getState().jobs.q).toMatchObject({ state: "queued", pause: "paused" });
+    stop();
+  });
+});

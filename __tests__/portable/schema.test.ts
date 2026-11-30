@@ -76,7 +76,7 @@ describe("ir.json", () => {
   it("accepts the fixtures' IR, and lists the v1 op kinds the spec names", () => {
     expect(irSchema.safeParse(digitsIr()).success).toBe(true);
     expect([...V1_OP_KINDS]).toEqual([
-      "dense", "conv2d", "maxpool2d", "avgpool2d", "globalavgpool2d", "flatten", "batchnorm", "layernorm", "dropout", "relu", "leaky_relu", "gelu", "silu", "sigmoid", "tanh", "softmax", "add", "concat",
+      "dense", "conv2d", "maxpool2d", "avgpool2d", "globalavgpool2d", "flatten", "reshape", "batchnorm", "layernorm", "dropout", "relu", "leaky_relu", "gelu", "silu", "sigmoid", "tanh", "softmax", "add", "concat", "lstm", "gru", "simple_rnn",
     ]);
   });
 

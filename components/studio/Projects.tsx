@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { motion } from "framer-motion";
 import {
   FolderKanban, Folder, Info, Plus, Pencil, Trash2, Search,
-  Database, Boxes, FileCode2,
+  Database, Boxes, FileCode2, MonitorUp,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +43,7 @@ import { Segmented } from "@/components/studio/datahub/ui/hub";
 import { StorageView } from "@/components/studio/projects/StorageView";
 import { ProjectDetailsPopover } from "@/components/studio/projects/ProjectDetailsPopover";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
+import { desktopUrl, launchDesktop } from "@/lib/portable/desktop";
 
 /** What a project card says about what is in the project: counts, and the datasets by name. The way items
  *  connect (lineage) is not here; it is in Data Hub, on the dataset it belongs to. */
@@ -125,6 +126,20 @@ export function ProjectsView({
     if (!(await mayLeaveForProject(id))) return;
     requestProject({ kind: "open", projectId: id });
     onNavigateToCode();
+  };
+
+  /** Asks DLWAY Desktop to open the project (by id: the Desktop finds the folder it was exported to, or asks for it once). Nothing here can tell whether the Desktop knew it. */
+  const openInDesktop = async (projectId: string, name: string) => {
+    const answer = await launchDesktop(desktopUrl({ projectId }));
+    if (answer === "answered") {
+      toast.info(`Asked DLWAY Desktop to open "${name}"`, {
+        description: "If it does not know where the project is, it asks for the folder you exported it to, once. A project that was never exported has no folder yet: open it, press Scale to GPU in the Model Builder, then try again.",
+      });
+    } else {
+      toast.warning("DLWAY Desktop did not open", {
+        description: "Install DLWAY Desktop, or open the project, press Scale to GPU in the Model Builder and run the commands it shows in a terminal.",
+      });
+    }
   };
 
   const startRename = (project: SavedSession) => {
@@ -277,6 +292,17 @@ export function ProjectsView({
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <Folder className="h-5 w-5 shrink-0 text-primary/70" />
                       <div className="flex items-center gap-1">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (project.id) void openInDesktop(project.id, project.projectName);
+                          }}
+                          className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                          title="Open in DLWAY Desktop (train on this computer's GPU)"
+                          aria-label={`Open ${project.projectName} in DLWAY Desktop`}
+                        >
+                          <MonitorUp className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();

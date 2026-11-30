@@ -229,3 +229,35 @@ describe("redrawing the page", () => {
     expect(Array.from(o.document.querySelectorAll(".result h3.name"), (h) => h.textContent)).toEqual(["species", "total"]);
   });
 });
+
+describe("speed on this device", () => {
+  it("is not on the page unless the author turns it on, and nothing is timed or sent without a click", async () => {
+    const o = await page("binary");
+    expect(o.document.querySelector("[data-action=speed-check]")).toBeNull();
+    const asked = await page("binary", { speedCheck: true });
+    expect(asked.document.querySelector("[data-action=speed-check]")!.textContent).toBe("Speed on this device");
+    expect(asked.document.querySelector("[data-role=speed-code]")).toBeNull();
+  });
+
+  it("times the model on a click, shows what ran, and gives a code the Studio reads back", async () => {
+    const { decodeResultCode } = await import("@/lib/deploy/share/code");
+    const o = await page("binary", { speedCheck: true });
+    const button = o.document.querySelector<HTMLButtonElement>("[data-action=speed-check]")!;
+    button.click();
+    await settle(() => !!o.document.querySelector("[data-role=speed-code]"));
+    const shown = o.document.querySelector("[data-role=speed-code]")!.textContent!;
+    const decoded = decodeResultCode(shown);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.result.runs).toBe(10);
+    expect(decoded.result.medianMs).toBeGreaterThanOrEqual(0);
+    expect(decoded.result.firstMs).toBeGreaterThanOrEqual(0);
+    // Under jsdom there is no real browser or device: the classes are the honest "other".
+    expect(["desktop", "other"]).toContain(decoded.result.device);
+    expect(text(o, ".speed-result")).toMatch(/Ran on .+ first answer .+ ms, typical answer .+ ms \(of 10 runs\)\. Nothing was sent anywhere\./);
+    expect(o.document.querySelector("[data-action=speed-copy]")).not.toBeNull();
+    // It can be run again.
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).toBe("Measure again");
+  });
+});

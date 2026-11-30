@@ -7,12 +7,13 @@ import { z } from "zod";
 import { FEEDBACK_MODULES } from "@/lib/feedback";
 import { scrubText } from "./sanitize";
 
-type PropKind = "module" | "label" | "message" | "seconds" | "kind" | "flag";
+type PropKind = "module" | "label" | "message" | "seconds" | "kind" | "flag" | "host" | "token";
 
 /** Event name -> the details it may carry. */
 export const EVENT_PROPS = {
-  /** A page or Studio module was opened. */
-  module_view: { module: "module", from: "module" },
+  /** A page or Studio module was opened. The first of a visit also says where the visit came from: the referring site's host and the
+   *  campaign tags in the address (never the address itself). `page` names a website page from a fixed list. */
+  module_view: { module: "module", from: "module", page: "kind", ref: "host", utm_source: "token", utm_medium: "token", utm_campaign: "token" },
   /** How long a module was actually in use before the person left it. */
   module_time: { module: "module", seconds: "seconds" },
   /** A click on a button, link, tab or menu item: what kind of thing, and its short label. */
@@ -25,9 +26,29 @@ export const EVENT_PROPS = {
   user_error: { module: "module", message: "message" },
   /** A bug report or suggestion was sent. */
   feedback_sent: { module: "module", kind: "kind" },
+  // What people get done: counts only, never a name, a file or a value.
+  /** A project was created. */
+  project_created: { module: "module" },
+  /** A dataset was added; `source` says how (upload, kaggle, database…). */
+  dataset_added: { module: "module", source: "kind" },
+  /** The result of a PrepFlow flow was saved as a dataset or a new version of one. */
+  flow_saved: { module: "module" },
+  /** A model finished training; `kind` is neural, classical, head or fine-tune. */
+  model_trained: { module: "module", kind: "kind" },
+  /** A pipeline ran; `trigger` says what started it and `ok` how it ended. */
+  pipeline_run: { module: "module", trigger: "kind", ok: "flag" },
+  /** A model or app was published somewhere. */
+  deployment_published: { module: "module", target: "kind" },
+  /** A message was sent to the Copilot (the message itself is never recorded). */
+  copilot_message: { module: "module" },
+  /** A board, camera or feed was connected. */
+  device_connected: { module: "module", transport: "kind" },
 } as const satisfies Record<string, Record<string, PropKind>>;
 
 export type AnalyticsEventName = keyof typeof EVENT_PROPS;
+
+/** The events that count something people got done, as opposed to where they were and how long. */
+export const ACTIVATION_EVENTS = ["project_created", "dataset_added", "flow_saved", "model_trained", "pipeline_run", "deployment_published", "copilot_message", "device_connected"] as const satisfies readonly AnalyticsEventName[];
 
 const MODULE_IDS: readonly string[] = FEEDBACK_MODULES.map((m) => m.id);
 
@@ -37,6 +58,12 @@ function normalizeProp(kind: PropKind, value: unknown): string | number | boolea
   switch (kind) {
     case "module":
       return typeof value === "string" && MODULE_IDS.includes(value) ? value : "other";
+    case "host":
+      // A site's host name only: letters, digits, dots and hyphens.
+      return typeof value === "string" ? value.toLowerCase().replace(/[^a-z0-9.-]/g, "").slice(0, 60) || undefined : undefined;
+    case "token":
+      // A campaign tag: short, plain characters.
+      return typeof value === "string" ? value.toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 40) || undefined : undefined;
     case "kind":
       return typeof value === "string" ? value.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24) || undefined : undefined;
     case "label":

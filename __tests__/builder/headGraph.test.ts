@@ -194,7 +194,7 @@ afterEach(() => {
 
 describe("embedGraphRows", () => {
   it("makes the table the generated code trains on: the vectors, the class, and the real dataset's name", async () => {
-    const embedded = await embedGraphRows({ spec: SPEC, dataset: reviews(), textColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() });
+    const embedded = await embedGraphRows({ spec: SPEC, dataset: reviews(), inputColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() });
     expect(embedded.encoder).toEqual({ ...SPEC, dimension: 4 });
     expect(embedded.dataset.name).toBe("reviews.csv");
     expect(embedded.dataset.headers).toEqual(["e0", "e1", "e2", "e3", "sentiment"]);
@@ -208,7 +208,7 @@ describe("embedGraphRows", () => {
     const data = reviews(5);
     data.headers = [...data.headers, "split"];
     data.records = [...data.records.map((r, i) => ({ ...r, split: i % 5 === 0 ? "val" : "train" })), { review: "", sentiment: "positive", split: "train" }, { review: "a text", sentiment: "", split: "val" }];
-    const embedded = await embedGraphRows({ spec: SPEC, dataset: data, textColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() });
+    const embedded = await embedGraphRows({ spec: SPEC, dataset: data, inputColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() });
     expect(embedded.dropped).toBe(2);
     expect(embedded.rows).toBe(10);
     expect(embedded.dataset.headers.at(-1)).toBe("split");
@@ -217,9 +217,9 @@ describe("embedGraphRows", () => {
 
   it("refuses more rows than it takes, with the limit said, and an encoder that will not load, with advice", async () => {
     const big: HubData = { name: "big.csv", headers: ["review", "sentiment"], rows: [], records: Array.from({ length: GRAPH_MAX_ROWS + 1 }, () => ({ review: "x", sentiment: "a" })) };
-    await expect(embedGraphRows({ spec: SPEC, dataset: big, textColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() })).rejects.toThrow("reads up to 5,000");
-    await expect(embedGraphRows({ spec: SPEC, dataset: reviews(), textColumn: "review", labelColumn: "sentiment", runtimeFactory: async () => { throw new Error("Failed to fetch"); } })).rejects.toThrow("could not be loaded: Failed to fetch");
-    await expect(embedGraphRows({ spec: SPEC, dataset: { name: "d", headers: ["review", "sentiment"], rows: [], records: [{ review: "", sentiment: "" }] }, textColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() })).rejects.toThrow("No row of d has both");
+    await expect(embedGraphRows({ spec: SPEC, dataset: big, inputColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() })).rejects.toThrow("reads up to 5,000");
+    await expect(embedGraphRows({ spec: SPEC, dataset: reviews(), inputColumn: "review", labelColumn: "sentiment", runtimeFactory: async () => { throw new Error("Failed to fetch"); } })).rejects.toThrow("could not be loaded: Failed to fetch");
+    await expect(embedGraphRows({ spec: SPEC, dataset: { name: "d", headers: ["review", "sentiment"], rows: [], records: [{ review: "", sentiment: "" }] }, inputColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() })).rejects.toThrow("No row of d has both");
   });
 });
 
@@ -230,7 +230,7 @@ describe("a head graph, run for real", () => {
     await tf.setBackend("cpu");
     await tf.ready();
     const data = reviews(40);
-    const embedded = await embedGraphRows({ spec: SPEC, dataset: data, textColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() });
+    const embedded = await embedGraphRows({ spec: SPEC, dataset: data, inputColumn: "review", labelColumn: "sentiment", runtimeFactory: fakeEncoder() });
     const ordinary = headGraphToModelGraph(graph, embedded.encoder.dimension);
     const code = generateTFJSCode(ordinary.nodes, ordinary.connections, { ...embedded.dataset, rows: embedded.dataset.records.map((r) => embedded.dataset.headers.map((h) => r[h])) }, { epochs: 40, batchSize: 16, modelName: "graph-head", encoder: embedded.encoder, earlyStopping: { enabled: false } });
 

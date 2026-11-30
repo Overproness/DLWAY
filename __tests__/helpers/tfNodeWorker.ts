@@ -5,21 +5,41 @@
 
 import * as tf from "@tensorflow/tfjs";
 import type { TfjsWorkerLike } from "../../lib/runtime/tfjsClient";
+import { seededRandom } from "../../lib/repro/seed";
 
 export { tf };
 
-export function tfNodeWorkerFactory(build: () => tf.LayersModel | Promise<tf.LayersModel>): () => TfjsWorkerLike {
+/** `extras` are more of the page's `dlway` helpers a script may call, such as `loadImageTensor` for a script that reads pictures. */
+export function tfNodeWorkerFactory(build: () => tf.LayersModel | Promise<tf.LayersModel>, extras: Record<string, unknown> = {}): () => TfjsWorkerLike {
   return () => {
+    // what the script asked the page (dlway.pull), waiting for the page's answer, as in public/tfjs-worker.js
+    const pulls = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+    let pullCounter = 0;
     const worker = {
       onmessage: null as ((e: { data: Record<string, unknown> }) => void) | null,
       onerror: null,
       postMessage(message: unknown) {
+        const answer = message as { type?: string; requestId?: number; value?: unknown; error?: string };
+        if (answer.type === "pull-result") {
+          const pending = pulls.get(answer.requestId!);
+          pulls.delete(answer.requestId!);
+          if (typeof answer.error === "string") pending?.reject(new Error(answer.error));
+          else pending?.resolve(answer.value);
+          return;
+        }
         const { id, code, payload } = message as { id: unknown; code: string; payload: unknown };
         const send = (reply: Record<string, unknown>) => worker.onmessage?.({ data: { id, ...reply } });
         const dlway = {
           payload,
           loadModelArtifact: async () => build(),
+          ...extras,
           reportMetrics: (metrics: unknown) => send({ type: "metrics", metrics: JSON.parse(JSON.stringify(metrics)) }),
+          pull: (request: unknown) =>
+            new Promise((resolve, reject) => {
+              const requestId = ++pullCounter;
+              pulls.set(requestId, { resolve, reject });
+              send({ type: "pull", requestId, request });
+            }),
         };
         const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<void>;
         new AsyncFunction("console", "tf", "dlway", code)(console, tf, dlway).then(
@@ -62,15 +82,46 @@ interface SaveMeta {
  *  `captureModelArtifacts`. Each save is also recorded in `saved`, for a test that wants to see them all. */
 export function tfScriptWorkerFactory(saved: { name: string; modality: unknown; meta: SaveMeta }[] = []): () => TfjsWorkerLike {
   return () => {
+    // what the script asked the page (dlway.pull), waiting for the page's answer, as in public/tfjs-worker.js
+    const pulls = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+    let pullCounter = 0;
     const worker = {
       onmessage: null as ((e: { data: Record<string, unknown> }) => void) | null,
       onerror: null,
       postMessage(message: unknown) {
-        const { id, code, payload, captureModelArtifacts } = message as { id: unknown; code: string; payload: unknown; captureModelArtifacts?: boolean };
+        const answer = message as { type?: string; requestId?: number; value?: unknown; error?: string };
+        if (answer.type === "pull-result") {
+          const pending = pulls.get(answer.requestId!);
+          pulls.delete(answer.requestId!);
+          if (typeof answer.error === "string") pending?.reject(new Error(answer.error));
+          else pending?.resolve(answer.value);
+          return;
+        }
+        const { id, code: rawCode, payload, captureModelArtifacts } = message as { id: unknown; code: string; payload: unknown; captureModelArtifacts?: boolean };
+        // A seeded run (dlway.seedRandom) has Math.random replaced until it ends, as in public/tfjs-worker.js.
+        let restoreRandom: (() => void) | null = null;
+        const unseed = () => {
+          restoreRandom?.();
+          restoreRandom = null;
+        };
+        // the worker's own rewrite: `const tf = require('@tensorflow/tfjs')` becomes the tf it already has (here it is the one passed in)
+        const code = rawCode.replace(/(?:const|let|var)\s+(\w+)\s*=\s*require\(['"](?:@tensorflow\/tfjs|@tensorflow\/tfjs-core)['"]\)\s*;?/gm, "");
         const send = (reply: Record<string, unknown>) => worker.onmessage?.({ data: { id, ...reply } });
         const dlway = {
           payload,
+          pull: (request: unknown) =>
+            new Promise((resolve, reject) => {
+              const requestId = ++pullCounter;
+              pulls.set(requestId, { resolve, reject });
+              send({ type: "pull", requestId, request });
+            }),
           reportMetrics: (metrics: unknown) => send({ type: "metrics", metrics: JSON.parse(JSON.stringify(metrics)) }),
+          reportHeldOut: (values: unknown) => send({ type: "run-info", info: { heldOut: values } }),
+          seedRandom: (seed: number) => {
+            unseed();
+            restoreRandom = seededRandom(seed >>> 0);
+            send({ type: "run-info", info: { backend: tf.getBackend() ?? "cpu", tfjs: tf.version.tfjs, seed: seed >>> 0 } });
+          },
           saveModel: async (model: tf.LayersModel, name: string, modality: unknown, meta: SaveMeta = {}) => {
             saved.push({ name, modality, meta });
             const { serializeModelArtifact } = await import("../../lib/ml/modelArtifact");
@@ -80,8 +131,12 @@ export function tfScriptWorkerFactory(saved: { name: string; modality: unknown; 
         };
         const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<void>;
         new AsyncFunction("console", "tf", "dlway", code)(console, tf, dlway).then(
-          () => send({ type: "done" }),
+          () => {
+            unseed();
+            send({ type: "done" });
+          },
           (error: unknown) => {
+            unseed();
             send({ type: "output", text: String(error), level: "error" });
             send({ type: "run-error", text: String(error) });
             send({ type: "done" });

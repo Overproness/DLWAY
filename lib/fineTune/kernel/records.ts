@@ -27,6 +27,8 @@ export interface KernelRunRecordInput {
   hyperparams: Record<string, unknown>;
   kernel: KernelRunMeta;
   startedAt: number;
+  /** The kernel's GPU, as nvidia-smi names it: a run's memory is remembered for the GPU it ran on. */
+  gpu?: string | null;
 }
 
 /** The run's asset id is made from the kernel folder, so starting the record twice, or picking a run up again, finds the same one. */
@@ -49,6 +51,43 @@ export interface KernelRunPatch {
 
 const known = (id: string | null | undefined, projectId: string): id is string => !!id && !!getAsset(id, projectId);
 
+/** What a run on this kernel's GPU finished at, in rows per pass. */
+export interface RememberedSplit {
+  microBatch: number;
+  accumulation: number;
+  /** The rows in each update, which a remembered split never changes. */
+  effectiveBatch: number;
+  /** The run it came from. */
+  runAssetId: string;
+}
+
+export interface RememberKey {
+  baseModelName: string;
+  gpu: string | null | undefined;
+  maxLength: number | null | undefined;
+}
+
+/**
+ * The split the last run of this model on this GPU finished at, when it had to be made smaller to fit: "8 × 4, which worked last time". Keyed by the model, the GPU
+ * and the longest text, since those are what the memory depends on; a run that needed no recovery, or ended in failure, says nothing.
+ */
+export function rememberedSplit(assets: readonly ProjectAsset[], key: RememberKey): RememberedSplit | null {
+  if (!key.gpu) return null;
+  let best: { asset: ProjectAsset; split: RememberedSplit } | null = null;
+  for (const asset of assets) {
+    const m = asset.metadata ?? {};
+    if (asset.type !== "trainingRun" || m.engine !== "kernel" || m.method !== "lora" || asset.status !== "ready") continue;
+    if (m.baseModelName !== key.baseModelName || m.gpu !== key.gpu) continue;
+    const hyper = (m.hyperparams ?? {}) as { batchSize?: unknown; maxLength?: unknown };
+    if (typeof key.maxLength === "number" && typeof hyper.maxLength === "number" && hyper.maxLength !== key.maxLength) continue;
+    const final = m.finalSettings as { microBatch?: unknown; accumulation?: unknown } | undefined;
+    const effective = typeof hyper.batchSize === "number" ? hyper.batchSize : null;
+    if (!final || typeof final.microBatch !== "number" || typeof final.accumulation !== "number" || effective === null || final.microBatch >= effective) continue;
+    if (!best || asset.updatedAt > best.asset.updatedAt) best = { asset, split: { microBatch: final.microBatch, accumulation: final.accumulation, effectiveBatch: effective, runAssetId: asset.id } };
+  }
+  return best?.split ?? null;
+}
+
 /** Makes the run's record when it starts. */
 export function recordKernelRunStart(input: KernelRunRecordInput, projectId = getActiveProject()?.id): ProjectAsset | null {
   if (!projectId) return null;
@@ -69,6 +108,7 @@ export function recordKernelRunStart(input: KernelRunRecordInput, projectId = ge
         hyperparams: input.hyperparams,
         outputName: input.outputName,
         kernel: input.kernel,
+        ...(input.gpu ? { gpu: input.gpu } : null),
         stage: "starting",
         message: "Starting on the kernel",
         filesOnKernel: true,
@@ -77,6 +117,13 @@ export function recordKernelRunStart(input: KernelRunRecordInput, projectId = ge
     },
     projectId,
   );
+}
+
+/** Keeps what the run is made of on its record, for the capsule written when it ends (lib/repro/capsule/kernelRun.ts). */
+export function keepCapsuleStart(runAssetId: string, capsuleStart: unknown, projectId = getActiveProject()?.id): void {
+  if (!projectId) return;
+  const asset = getAsset(runAssetId, projectId);
+  if (asset) upsertAsset({ ...asset, metadata: { capsuleStart } }, projectId);
 }
 
 /** Writes what the run has reported so far, and how it stands, into its record. */
@@ -101,6 +148,9 @@ export function recordKernelRunProgress(runAssetId: string, patch: KernelRunPatc
         ...(progress.rows ? { rows: { train: progress.rows.train, val: progress.rows.val, split: "held-out" } } : {}),
         ...(progress.files ? { files: progress.files } : {}),
         ...(progress.error ? { error: progress.error.message } : {}),
+        ...(progress.recoveries.length > 0 ? { recoveries: progress.recoveries } : {}),
+        ...(progress.finalSettings ? { finalSettings: progress.finalSettings } : {}),
+        ...(progress.failure ? { memoryFailure: progress.failure } : {}),
         ...(patch.stoppedByUser || progress.result?.stopped ? { stoppedByUser: true } : {}),
         ...(patch.adapterBundleAssetId !== undefined ? { adapterBundleAssetId: patch.adapterBundleAssetId } : {}),
         ...(patch.fetchError !== undefined ? { fetchError: patch.fetchError } : {}),

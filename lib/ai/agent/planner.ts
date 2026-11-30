@@ -10,6 +10,7 @@ import { agentHash, parseStepInput, projectInputRevisions, validateAgentPlan } f
 import { boundAgentContext } from "./context";
 import { claimAgentTask, releaseAgentTask } from "./tasks";
 import { readAgentTurn } from "./stream";
+import { offlineAgentTarget, offlineAgentTurn, OFFLINE_CONTEXT_BYTES, OFFLINE_MAX_TOKENS } from "./offlineAgent";
 
 export async function planAgentRun(run: AgentRun): Promise<AgentRun> {
   const controller = claimAgentTask(run.projectId, run.id);
@@ -18,8 +19,10 @@ export async function planAgentRun(run: AgentRun): Promise<AgentRun> {
     const policy = getAiPolicySnapshot() ?? await initializeAiPolicy();
     const off = aiOffReason("globalAgent", run.projectId); if (off) throw new Error(off);
     const settings = getAISettings();
-    if (!settings.model || (!settings.apiKey && policy.mode === "normal")) throw new Error("Configure a provider and model in global AI settings.");
-    if (settings.costTracking.dailyBudget !== null || settings.costTracking.monthlyBudget !== null) throw new Error("A currency ceiling is configured but pricing is unverified. Configure verified pricing or explicitly select token/request limits in AI settings before running.");
+    // With Offline AI on, the model on this computer plans; the provider and key in Settings are not used, and it costs nothing.
+    const local = offlineAgentTarget(policy);
+    if (!local && (!settings.model || (!settings.apiKey && policy.mode === "normal"))) throw new Error("Configure a provider and model in global AI settings.");
+    if (!local && (settings.costTracking.dailyBudget !== null || settings.costTracking.monthlyBudget !== null)) throw new Error("A currency ceiling is configured but pricing is unverified. Configure verified pricing or explicitly select token/request limits in AI settings before running.");
     await loadStudioCapabilities();
     run.status = "planning"; run.error = undefined;
     const before = await projectInputRevisions(run.projectId);
@@ -30,35 +33,63 @@ export async function planAgentRun(run: AgentRun): Promise<AgentRun> {
       observations.push({ projectMemory: previous.map(item => ({ title: item.plan?.title, summary: item.plan?.summary, artifacts: item.artifacts })) });
     }
     const discoveryIds = new Set<string>();
-    const connection = { provider: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey || "gateway-managed", maxTokens: Math.min(16000, Math.max(4096, settings.maxTokens)) };
+    // Turns in which the model asked for something wrongly. Each is told back to it; a few, then the task fails with the last reason, so no request budget is spent on a loop.
+    let mistakes = 0;
+    const MAX_MISTAKES = 3;
+    const connection = { provider: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey || "gateway-managed", maxTokens: local ? OFFLINE_MAX_TOKENS : Math.min(16000, Math.max(4096, settings.maxTokens)) };
     for (let turn = 0; turn < Math.min(30, policy.controls.maxRequests); turn++) {
       controller.signal.throwIfAborted();
       const disabled = aiOffReason("globalAgent", run.projectId); if (disabled) throw new Error(disabled);
-      const context = boundAgentContext({ projectId: run.projectId, request: run.messages.slice(-12), attachedAssetIds: run.attachments, policy: { mode: policy.mode, controls: policy.controls, off: policy.off }, domains: [...new Set(describeCapabilities(policy).map(item => item.domain))], capabilities: describeCapabilities(policy).map(({ id, domain, title, effects, unavailableReason }) => ({ id, domain, title, effects, unavailableReason })), discoveryTool: { id: "studio.discover", input: { domain: "module name", ids: ["exact capability IDs whose schemas are needed"] } }, inventoryTool: { id: "project.inventory", input: {} }, observations }, policy.controls, 200 * 1024);
+      const context = boundAgentContext({ projectId: run.projectId, request: run.messages.slice(-12), attachedAssetIds: run.attachments, policy: { mode: policy.mode, controls: policy.controls, off: policy.off }, domains: [...new Set(describeCapabilities(policy).map(item => item.domain))], capabilities: describeCapabilities(policy).map(({ id, domain, title, effects, unavailableReason }) => ({ id, domain, title, effects, unavailableReason })), discoveryTool: { id: "studio.discover", input: { domain: "module name", ids: ["exact capability IDs whose schemas are needed"] } }, inventoryTool: { id: "project.inventory", input: {} }, observations }, policy.controls, local ? OFFLINE_CONTEXT_BYTES : 200 * 1024);
       const reserved = new TextEncoder().encode(context).byteLength + connection.maxTokens + 3000;
       if (run.usage.requests >= policy.controls.maxRequests || run.usage.tokens + reserved > policy.controls.maxTokens) throw new Error("The approved planning request/token limit was reached. Review the limits in AI settings.");
       run.usage.requests++; run.usage.tokens += reserved; await saveAgentRun(run);
       await appendAgentEvent(run.id, run.projectId, "planning", "Inspecting context and preparing a workflow.");
-      const response = await authenticatedPost("/api/studio/ai/agent/turn", { connection, projectId: run.projectId, context }, controller.signal);
-      const result = await readAgentTurn(response, message => { void appendAgentEvent(run.id, run.projectId, "planning", message); }) as { message?: string; data?: unknown; usage?: { inputTokens?: number; outputTokens?: number } };
-      if (!response.ok) throw new Error(result.message ?? "Studio Agent could not generate a plan.");
-      if (typeof result.usage?.inputTokens === "number" && typeof result.usage?.outputTokens === "number") run.usage.tokens += result.usage.inputTokens + result.usage.outputTokens - reserved;
-      const answer = agentTurnSchema.parse(result.data);
+      let answer;
+      if (local) {
+        answer = await offlineAgentTurn(local, context, controller.signal);
+      } else {
+        const response = await authenticatedPost("/api/studio/ai/agent/turn", { connection, projectId: run.projectId, context }, controller.signal);
+        const result = await readAgentTurn(response, message => { void appendAgentEvent(run.id, run.projectId, "planning", message); }) as { message?: string; data?: unknown; usage?: { inputTokens?: number; outputTokens?: number } };
+        if (!response.ok) throw new Error(result.message ?? "Studio Agent could not generate a plan.");
+        if (typeof result.usage?.inputTokens === "number" && typeof result.usage?.outputTokens === "number") run.usage.tokens += result.usage.inputTokens + result.usage.outputTokens - reserved;
+        answer = agentTurnSchema.parse(result.data);
+      }
       if (answer.kind === "discover") {
         if (!answer.discoveries.length) throw new Error("The provider requested discovery without any operations.");
+        let wrong = "";
         for (const step of answer.discoveries) {
-          const capability = getStudioCapability(step.capability);
-          if (!capability || capability.effects !== "read" || capability.network !== "none") throw new Error("Planning may only inspect local read-only capabilities.");
-          const reason = capabilityOffReason(capability, policy, run.projectId); if (reason) throw new Error(reason);
-          const input = capability.inputSchema.parse(parseStepInput(step)) as Record<string, unknown>;
-          const context: CapabilityContext = { projectId: run.projectId, runId: run.id, stepId: step.id, idempotencyKey: `${run.id}:discover:${turn}:${step.id}`, policy, signal: controller.signal, progress: message => { void appendAgentEvent(run.id, run.projectId, "discovery", message); }, recordJob: async () => { throw new Error("Discovery cannot start jobs."); } };
-          const observation = await capability.execute(input, context);
-          for (const value of Object.values(input)) if (typeof value === "string" && before[value]) discoveryIds.add(value);
-          observations.push({ capability: capability.id, input, result: observation.outputs });
+          try {
+            const capability = getStudioCapability(step.capability);
+            if (!capability || capability.effects !== "read" || capability.network !== "none") throw new Error("Planning may only inspect local read-only capabilities.");
+            const reason = capabilityOffReason(capability, policy, run.projectId); if (reason) throw new Error(reason);
+            const input = capability.inputSchema.parse(parseStepInput(step)) as Record<string, unknown>;
+            const context: CapabilityContext = { projectId: run.projectId, runId: run.id, stepId: step.id, idempotencyKey: `${run.id}:discover:${turn}:${step.id}`, policy, signal: controller.signal, progress: message => { void appendAgentEvent(run.id, run.projectId, "discovery", message); }, recordJob: async () => { throw new Error("Discovery cannot start jobs."); } };
+            const observation = await capability.execute(input, context);
+            for (const value of Object.values(input)) if (typeof value === "string" && before[value]) discoveryIds.add(value);
+            observations.push({ capability: capability.id, input, result: observation.outputs });
+          } catch (error) {
+            if (controller.signal.aborted) throw error;
+            // A look the model asked for wrongly (a missing id, an unknown tool) runs nothing and is told back to it, to correct.
+            wrong = (error instanceof Error ? error.message : "It failed.").slice(0, 600);
+            observations.push({ capability: step.capability, refused: wrong });
+          }
           // Keep all observations JSON-valid; reject oversize rather than silently clip schemas.
           boundAgentContext(observations, policy.controls, 160 * 1024);
         }
+        if (wrong && ++mistakes > MAX_MISTAKES) throw new Error(wrong);
         continue;
+      }
+      // A plan that cannot run (an unknown tool, a missing dependency) goes back to the model with the reason.
+      if (answer.kind === "plan" && answer.plan && mistakes < MAX_MISTAKES) {
+        try {
+          validateAgentPlan(answer.plan, policy, run.projectId);
+        } catch (error) {
+          mistakes++;
+          observations.push({ planRejected: (error instanceof Error ? error.message : "It cannot run.").slice(0, 600), correctIt: "Use only the capability ids listed, and discover their input schemas first." });
+          await appendAgentEvent(run.id, run.projectId, "planning", "The proposed plan could not run; asking the model to correct it.");
+          continue;
+        }
       }
       run.messages.push({ role: "assistant", text: answer.message, at: Date.now() });
       if (answer.kind === "plan") {

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ instantiate: vi.fn(), connect: vi.fn(), terminate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ instantiate: vi.fn(), open: vi.fn(), connect: vi.fn(), terminate: vi.fn() }));
 vi.mock("@duckdb/duckdb-wasm", () => ({
   ConsoleLogger: class {},
   LogLevel: { WARNING: 1 },
-  AsyncDuckDB: class { instantiate = mocks.instantiate; connect = mocks.connect; terminate = mocks.terminate; },
+  AsyncDuckDB: class { instantiate = mocks.instantiate; open = mocks.open; connect = mocks.connect; terminate = mocks.terminate; },
 }));
 let workers: { terminate: ReturnType<typeof vi.fn> }[];
 
@@ -13,6 +13,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   workers = [];
   mocks.instantiate.mockReset().mockResolvedValue(undefined);
+  mocks.open.mockReset().mockResolvedValue(undefined);
   mocks.connect.mockReset().mockResolvedValue({ close: vi.fn() });
   mocks.terminate.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("Worker", class {
@@ -25,6 +26,12 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("data engine startup", () => {
+  it("opens the engine so a file given by address is read in ranges, not in full (measured 29 Nov 2026: the defaults read whole files)", async () => {
+    const { createEngine } = await import("@/lib/dataHub/engine/duckdb");
+    await createEngine();
+    expect(mocks.open).toHaveBeenCalledWith({ filesystem: { forceFullHTTPReads: false, allowFullHTTPReads: true, reliableHeadRequests: false } });
+  });
+
   it("times out a stalled worker, releases it and permits a fresh retry", async () => {
     mocks.instantiate.mockImplementationOnce(() => new Promise(() => {}));
     const { createEngine } = await import("@/lib/dataHub/engine/duckdb");

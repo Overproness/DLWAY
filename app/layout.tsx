@@ -1,32 +1,33 @@
 import "./globals.css";
 import Providers from "./providers";
 import type { Metadata, Viewport } from 'next';
-import { Inter, Space_Grotesk, JetBrains_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import { headers } from 'next/headers';
 import { JsonLd } from "@/components/marketing/JsonLd";
 import { siteGraph } from "@/lib/seo";
 import { SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_TITLE, siteUrl } from "@/lib/site";
 
-// Self-hosted at build time (next/font downloads once during `next build`/`next dev`
-// and serves the files from /_next/static). Avoids the runtime CSS @import from
-// fonts.googleapis.com, which needs its own CSP allowance and blocks on a
-// cross-origin round trip; this also means no FOUC/layout shift from a late-
-// loading stylesheet.
-const inter = Inter({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600', '700', '800', '900'],
+// Self-hosted: the three families are variable woff2 files (latin subset) kept in app/fonts, so neither
+// `next dev` nor `next build` needs to reach Google. next/font/google did, and Google sometimes answers with
+// a stylesheet format (fonts.gstatic.com/l/font?kit=...&skey=...) that Turbopack cannot parse, which crashed
+// every page in dev with "next/font/google queries have exactly one entry". See app/fonts/README.md.
+// next/font/local serves them from /_next/static, so there is still no runtime request to a font CDN and no
+// layout shift from a late stylesheet.
+const inter = localFont({
+  src: './fonts/Inter-latin-variable.woff2',
+  weight: '100 900',
   variable: '--font-inter',
   display: 'swap',
 });
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+const spaceGrotesk = localFont({
+  src: './fonts/SpaceGrotesk-latin-variable.woff2',
+  weight: '300 700',
   variable: '--font-space-grotesk',
   display: 'swap',
 });
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+const jetbrainsMono = localFont({
+  src: './fonts/JetBrainsMono-latin-variable.woff2',
+  weight: '100 800',
   variable: '--font-jetbrains-mono',
   display: 'swap',
 });

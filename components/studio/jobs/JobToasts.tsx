@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Loader2, CheckCircle2, XCircle, X } from "lucide-react";
+import { Loader2, CheckCircle2, XCircle, X, PauseCircle } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useJobStore, selectJobsForProject } from "@/lib/jobs/jobStore";
-import type { Job, JobState } from "@/lib/jobs/types";
+import { isDownloadJob, type Job, type JobState } from "@/lib/jobs/types";
+import { resumeHeldJob } from "@/lib/jobs/runner";
+import { requestOpenView } from "@/lib/studioNavigation";
 import { formatDuration, formatRate } from "@/components/studio/datahub/ui/format";
 
 // Progress remains visible while a job runs. Finished notifications expire;
@@ -24,6 +26,7 @@ const STAGE_FALLBACK: Record<JobState, string> = {
 
 function describeProgress(job: Job): string {
   if (job.state === "failed") return job.error?.message ?? "Job failed";
+  if (job.state === "queued" && job.pause === "paused") return isDownloadJob(job) ? "Held after a reload: Resume carries on from the last whole part." : "Held after a reload until you resume it.";
   if (job.progress.stage) {
     const suffix = job.progress.done > 0 ? ` ${job.progress.done.toLocaleString()}${job.progress.unit === "rows" ? " rows" : ""}` : "";
     const { bytesPerSec, etaSec } = job.progress;
@@ -72,6 +75,8 @@ function JobToast({ job }: { job: Job }) {
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
   const reducedMotion = useReducedMotion();
+  const held = job.state === "queued" && job.pause === "paused";
+  const [needsHub, setNeedsHub] = useState(false);
 
   useEffect(() => {
     if (!finished || !visible || paused) return;
@@ -104,13 +109,30 @@ function JobToast({ job }: { job: Job }) {
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
           ) : job.state === "failed" ? (
             <XCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+          ) : held ? (
+            <PauseCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           ) : (
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
           )}
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{job.title}</p>
-            <p className="truncate text-[10px] text-muted-foreground">{describeProgress(job)}</p>
+            <p className={held ? "text-[10px] text-muted-foreground" : "truncate text-[10px] text-muted-foreground"}>{needsHub ? "Open the Data Hub, which runs imports, then press Resume." : describeProgress(job)}</p>
           </div>
+          {held && (
+            <button
+              type="button"
+              aria-label={`Resume ${job.title}`}
+              onClick={() => {
+                if (resumeHeldJob(job.id)) return;
+                // What runs an import is the Data Hub's: it is opened, and the person presses Resume once it is there.
+                setNeedsHub(true);
+                requestOpenView({ view: "data" });
+              }}
+              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-muted"
+            >
+              Resume
+            </button>
+          )}
           {finished && (
             <button
               type="button"

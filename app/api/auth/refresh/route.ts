@@ -8,6 +8,8 @@ import {
   clearRefreshCookie,
 } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
+import { later } from "@/lib/analytics/later";
+import { asksNotToBeCounted, recordAccountActive } from "@/lib/analytics/accounts";
 
 const COOKIE = "dlway_refresh";
 
@@ -52,7 +54,7 @@ export async function POST(req: NextRequest) {
     return (await refreshLocks.get(token)!).clone();
   }
 
-  const refreshPromise = handleRefresh(token, start);
+  const refreshPromise = handleRefresh(token, start, asksNotToBeCounted(req.headers));
   refreshLocks.set(token, refreshPromise);
 
   try {
@@ -65,7 +67,7 @@ export async function POST(req: NextRequest) {
 /**
  * Actual refresh logic
  */
-async function handleRefresh(token: string, start: number): Promise<NextResponse> {
+async function handleRefresh(token: string, start: number, optedOut: boolean): Promise<NextResponse> {
   try {
     logger.debug({ tokenHint: token.slice(0, 10) }, "Processing refresh token");
 
@@ -117,6 +119,7 @@ async function handleRefresh(token: string, start: number): Promise<NextResponse
     });
 
     setRefreshCookie(res, refreshToken);
+    later(() => recordAccountActive({ userId: user.id, email: user.email, optedOut }));
 
     logger.info(
       {

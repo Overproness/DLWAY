@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { serializeModelArtifact } from "@/lib/ml/modelArtifact";
 import { fromCanonical, toCanonical } from "@/lib/portable/ir/weightLayout";
 import { V1_OP_KINDS } from "@/lib/portable/schema";
-import { canonicalToTfjs, decodeBase64, encodeBase64, tfjsShapeOf, tfjsToCanonical, weightsOfArtifact, type TfjsWeights } from "@/lib/portable/weights/convert";
+import { canonicalToTfjs, decodeBase64, encodeBase64, stableWeightName, tfjsShapeOf, tfjsToCanonical, weightsOfArtifact, type TfjsWeights } from "@/lib/portable/weights/convert";
 import { readSafetensors, toFloat32, toNumbers, writeSafetensors } from "@/lib/portable/weights/safetensors";
 import { ORACLE_GRAPHS, build, randomize, rng, variablesOf } from "./oracle";
 
@@ -54,7 +54,7 @@ describe.each(ORACLE_GRAPHS.map(([name], i) => [name, i] as const))("TF.js ↔ c
     const bytes = original.data as Uint8Array;
     for (const spec of original.specs) {
       const size = spec.shape.reduce((a, b) => a * b, 1) * 4;
-      originalBytes.set(spec.name, bytes.slice(offset, offset + size));
+      originalBytes.set(stableWeightName(spec.name), bytes.slice(offset, offset + size));
       offset += size;
     }
     let at = 0;
@@ -75,7 +75,8 @@ describe.each(ORACLE_GRAPHS.map(([name], i) => [name, i] as const))("TF.js ↔ c
     const fresh = build(ORACLE_GRAPHS[index][1]).model;
     // Each weight goes to the variable of the layer and name the table says, whatever TF.js called it in this model.
     for (const w of back.weights) {
-      const [layer, name] = w.name.split("/");
+      const [layer, ...rest] = w.name.split("/");
+      const name = rest.join("/");
       variablesOf(fresh, layer).get(name)!.write(tf.tensor(w.data, w.shape));
     }
     const next = rng(9);

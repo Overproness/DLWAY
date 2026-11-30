@@ -37,6 +37,7 @@ import {
   type GitHubCredentials,
 } from "@/lib/account-store";
 import { NOOP_LOOP_CALLBACKS, streamRequest } from "@/lib/copilot/agent-loop";
+import { isOfflineAi } from "@/lib/ai/offline";
 import { getEnabledHookTemplateIds, setEnabledHookTemplateIds } from "@/lib/copilot/hooks";
 import { getStoredServers, saveStoredServers, type StoredMCPServer } from "@/lib/copilot/mcp-client";
 import { DEFAULT_MODEL } from "@/lib/copilot/models";
@@ -56,6 +57,10 @@ import { AIAssistantQuickSettingsCard } from "./AIAssistantQuickSettingsCard";
 import { AgentModeCard } from "./AgentModeCard";
 import { CopilotProviderCard } from "./CopilotProviderCard";
 import { AiSwitchesCard } from "./AiSwitchesCard";
+import { OfflineAiCard } from "./OfflineAiCard";
+import { BatteryCard } from "./BatteryCard";
+import { DataSaverCard } from "./DataSaverCard";
+import { PacksCard } from "./PacksCard";
 import { GlobalAgentCard } from "./GlobalAgentCard";
 import { IndustryAiCard } from "./IndustryAiCard";
 import { useAiPolicy } from "../ai/useAiPolicy";
@@ -72,6 +77,7 @@ import { PrivacyCard } from "./PrivacyCard";
 import { RemoteComputeCard } from "./RemoteComputeCard";
 import { ResearchImagesCard } from "./ResearchImagesCard";
 import { ResearchOcrCard } from "./ResearchOcrCard";
+import { ResearchServerCard } from "./ResearchServerCard";
 import { SourceControlSettingsCard } from "./SourceControlSettingsCard";
 import { ThemeCard } from "./ThemeCard";
 import { ExplorerAppearanceCard } from "./ExplorerAppearanceCard";
@@ -240,13 +246,11 @@ export function SettingsView({
     setSavedSection("git");
   }, []);
 
+  // Saved here, not inside a state updater: an updater runs while the screen is being drawn, and saving tells other components to redraw.
   const saveAIProviderSettings = useCallback(() => {
-    setAiSettings((prev) => {
-      saveAISettings(prev);
-      return prev;
-    });
+    saveAISettings(aiSettings);
     setSavedSection("ai");
-  }, []);
+  }, [aiSettings]);
 
   const updateAgentMode = useCallback(<K extends keyof AISettings["agentMode"]>(key: K, value: AISettings["agentMode"][K]) => {
     setAiSettings((prev) => ({ ...prev, agentMode: { ...prev.agentMode, [key]: value } }));
@@ -293,7 +297,8 @@ export function SettingsView({
   }, []);
 
   const generateDlwayMd = useCallback(async () => {
-    if (!aiSettings.apiKey.trim() || aiSettings.provider !== "anthropic") {
+    // With Offline AI on, the model on this computer writes it (streamRequest sends it there), so no key is needed.
+    if (!isOfflineAi() && (!aiSettings.apiKey.trim() || aiSettings.provider !== "anthropic")) {
       toast.error("Add an Anthropic API key under Provider and model first.");
       return;
     }
@@ -375,18 +380,31 @@ export function SettingsView({
           <>
             <ResearchOcrCard />
             <ResearchImagesCard />
+            <ResearchServerCard />
           </>
         );
       case "notifications":
         return <NotificationsCard />;
       case "compute":
-        return <RemoteComputeCard />;
+        return (
+          <>
+            <RemoteComputeCard />
+            <BatteryCard />
+            <DataSaverCard />
+            <PacksCard />
+          </>
+        );
       case "privacy":
         return <PrivacyCard />;
       case "git":
         return <SourceControlSettingsCard gitSettings={gitSettings} onUpdate={updateGitSetting} onSave={saveGitSettings} saved={savedSection === "git"} />;
       case "ai":
-        return <AiSwitchesCard />;
+        return (
+          <>
+            <AiSwitchesCard />
+            <OfflineAiCard />
+          </>
+        );
       case "studio-agent":
         return <GlobalAgentCard />;
       case "ai-industry":

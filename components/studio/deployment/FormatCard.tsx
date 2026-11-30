@@ -14,13 +14,14 @@ import { Card, SectionHeader } from "../research/kit";
 import { Caption } from "./ui";
 import { loadTf } from "./studioTf";
 import type { DeploymentController } from "./useDeployment";
+import { WebgpuChoice } from "./WebgpuChoice";
 
 function percent(n: number): string {
   return `${Math.round(n * 100)}%`;
 }
 
 /** What each smaller precision costs, measured once per model (not per render). */
-function usePreview(artifact: ModelArtifactFile | null, vocabSize: number | undefined): { key: string; items: QuantizationPreview[]; fullBytes: number } | null {
+export function usePreview(artifact: ModelArtifactFile | null, vocabSize: number | undefined): { key: string; items: QuantizationPreview[]; fullBytes: number } | null {
   const key = artifact ? `${artifact.modelName}|${artifact.savedAt}|${artifact.weightDataBase64.length}` : null;
   const [done, setDone] = useState<{ key: string; items: QuantizationPreview[]; fullBytes: number } | null>(null);
   useEffect(() => {
@@ -139,6 +140,7 @@ export function FormatCard({ controller }: { controller: DeploymentController })
         </div>
       </div>
       <OnnxStatus controller={controller} />
+      <WebgpuChoice engine={format.web === "onnx" && passed ? "onnx" : "tfjs"} on={format.webgpu} onChange={(webgpu) => setFormat({ webgpu })} />
 
       <div className="space-y-1.5 border-t border-border pt-3.5">
         <Caption>Weights in the TensorFlow.js files</Caption>

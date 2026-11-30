@@ -4,6 +4,7 @@
 // data valuation) are skipped, as PipelineRunner.transform always does.
 
 import { PipelineRunner } from "@/lib/ml/preprocessing/pipeline";
+import { ensureCustomStepsRegistered } from "@/lib/ml/preprocessing/customSteps/store";
 import "@/lib/ml/preprocessing/transforms/index";
 import { isFittedPreprocessingAsset, loadFittedPreprocessing } from "@/lib/ml/fittedPreprocessing";
 import { getAsset } from "@/lib/project-store";
@@ -57,6 +58,8 @@ export const applyPreprocessingAdapter: OperationAdapter<ApplyPreprocessingAdapt
 
   async execute(ctx: ExecuteContext<ApplyPreprocessingAdapterConfig>): Promise<ExecuteResult> {
     const { config } = ctx;
+    // A flow may use steps a person wrote: they are put in the registry first, as the PrepFlow tab does.
+    await ensureCustomStepsRegistered(config.projectId).catch(() => []);
     const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
     const engine = ctx.runtimeServices?.engine as EngineHandle | undefined;
     if (!engine) return fail("applyPreprocessingAdapter requires ctx.runtimeServices.engine (an EngineHandle).");

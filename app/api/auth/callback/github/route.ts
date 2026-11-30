@@ -3,6 +3,8 @@ import crypto from "crypto";
 import { signTokens, setRefreshCookie } from "@/app/api/auth/_lib";
 import { findOrCreateOAuthUser } from "@/lib/db-helpers";
 import { logger } from "@/lib/logger";
+import { later } from "@/lib/analytics/later";
+import { parseSourceCookie, recordSignup } from "@/lib/analytics/accounts";
 import { GITHUB_OAUTH_STATE_COOKIE } from "../../githubState";
 
 function clearStateCookie(res: NextResponse) {
@@ -153,6 +155,7 @@ export async function GET(req: NextRequest) {
     });
 
     clearStateCookie(res);
+    if (user.created) later(() => recordSignup({ userId: user.id, email: user.email, method: "github", source: parseSourceCookie(req.cookies.get("dlway_src")?.value) }));
 
     logger.info(
       {

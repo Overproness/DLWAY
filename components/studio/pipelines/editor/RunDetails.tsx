@@ -23,6 +23,10 @@ import { cancelRun, resumeRun } from "@/lib/pipelines/runtime/coordinator";
 import { RunTimeline } from "./RunTimeline";
 import { StoredChartResults } from "@/components/studio/dashboard/StoredChartResults";
 import { describeOutput, formatDuration, formatNumber, formatPercent, type OutputView } from "./runOutputs";
+import { EvaluationErrorsDialog } from "@/components/studio/ml/errors/ErrorsDialogs";
+import { predictionsHashOf } from "@/lib/ml/errors/store";
+import { errorHighlightsOf } from "@/lib/ml/errors/job";
+import { CapsuleStrip } from "@/components/studio/builder/CapsulePanel";
 
 const NODE_TONE: Record<NodeRunStatus, "accent" | "neutral" | "success" | "warn" | "danger"> = {
   pending: "neutral",
@@ -333,7 +337,7 @@ function OutputBlock({ view, projectId, assetId }: { view: OutputView; projectId
       </p>
     );
   }
-  if (view.type === "metrics") return <MetricsBlock view={view} />;
+  if (view.type === "metrics") return <MetricsBlock view={view} projectId={projectId} assetId={assetId} />;
   if (view.type === "decision") return <DecisionBlock view={view} />;
   if (view.type === "dataset" && view.datasetId) {
     const datasetId = view.datasetId;
@@ -347,13 +351,18 @@ function OutputBlock({ view, projectId, assetId }: { view: OutputView; projectId
     );
   }
   if (view.type === "model") {
+    // The training run that made this model, when it kept a capsule of itself (M4).
+    const run = (view.assetId ? getAsset(view.assetId, projectId)?.inputs : undefined)?.map((id) => getAsset(id, projectId)).find((asset) => asset?.type === "trainingRun" && !!asset.metadata?.capsule);
     return (
-      <p className="ml-3.5 mt-1 text-[10px] text-muted-foreground">
-        <span className="text-foreground/90">{view.title}</span> · {view.detail} ·{" "}
-        <button type="button" className="text-primary underline-offset-2 hover:underline" title="Deploy this model: Deployment opens with a page already built" onClick={() => (view.assetId ? openDeploymentWith(browserModelPath(view.assetId)) : requestOpenView({ view: "deploy", tab: "trained" }))}>
-          Deploy
-        </button>
-      </p>
+      <>
+        <p className="ml-3.5 mt-1 text-[10px] text-muted-foreground">
+          <span className="text-foreground/90">{view.title}</span> · {view.detail} ·{" "}
+          <button type="button" className="text-primary underline-offset-2 hover:underline" title="Deploy this model: Deployment opens with a page already built" onClick={() => (view.assetId ? openDeploymentWith(browserModelPath(view.assetId)) : requestOpenView({ view: "deploy", tab: "trained" }))}>
+            Deploy
+          </button>
+        </p>
+        {run && <CapsuleStrip runId={run.id} projectId={projectId} canVerify={false} className="ml-3.5 mt-1 px-0 pb-0 text-[10px]" />}
+      </>
     );
   }
   return (
@@ -363,8 +372,11 @@ function OutputBlock({ view, projectId, assetId }: { view: OutputView; projectId
   );
 }
 
-function MetricsBlock({ view }: { view: Extract<OutputView, { type: "metrics" }> }) {
+function MetricsBlock({ view, projectId, assetId }: { view: Extract<OutputView, { type: "metrics" }>; projectId: string; assetId?: string }) {
   const { metrics } = view;
+  const [errors, setErrors] = useState(false);
+  // Offered when the evaluation kept what the model predicted for each row (every evaluation made since error analysis was added).
+  const analysable = !!assetId && !!predictionsHashOf(getAsset(assetId, projectId)?.metadata);
   return (
     <div className="ml-3.5 mt-1 space-y-1.5 text-[10px]">
       <p className="text-muted-foreground">
@@ -372,6 +384,15 @@ function MetricsBlock({ view }: { view: Extract<OutputView, { type: "metrics" }>
         {view.excluded ? ` (${view.excluded} left out: no usable target)` : ""}
       </p>
       {metrics.kind === "classification" ? <ClassificationBlock metrics={metrics} /> : <RegressionBlock metrics={metrics} />}
+      {analysable && assetId && errorHighlightsOf(getAsset(assetId, projectId)?.metadata).length > 0 && (
+        <p className="text-hub-warn">Worth a look: {errorHighlightsOf(getAsset(assetId, projectId)?.metadata).join("; ")}.</p>
+      )}
+      {analysable && (
+        <button type="button" className="w-fit rounded border border-border px-1.5 py-0.5 text-foreground hover:bg-muted" onClick={() => setErrors(true)}>
+          Open error analysis
+        </button>
+      )}
+      {errors && assetId && <EvaluationErrorsDialog projectId={projectId} evaluationId={assetId} onClose={() => setErrors(false)} />}
     </div>
   );
 }

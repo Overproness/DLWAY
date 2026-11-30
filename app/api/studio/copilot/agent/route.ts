@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { toOpenAIMessages, toOpenAITools, createOpenAIToAnthropicAdapter } from "@/lib/copilot/provider-adapter";
+import { toOpenAIMessages, toOpenAITools, anthropicEventsFrom, postChat } from "@/lib/copilot/provider-adapter";
+import { isLocalEndpoint } from "@/lib/ai/providers/registry";
 import { requireUser } from "@/lib/api-auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
@@ -206,19 +207,19 @@ async function handleOpenAICompatible(request: NextRequest, body: AgentProxyRequ
       request.signal.addEventListener("abort", finish, { once: true });
 
       try {
-        const upstream = await fetch(endpoint, {
-          redirect: "error",
-          method: "POST",
-          headers: { Authorization: `Bearer ${body.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
+        // A model on this machine is asked not to think first (on a small card it would be silent for minutes); a service reports its token counts when asked.
+        const upstream = await postChat(
+          endpoint,
+          { redirect: "error", method: "POST", headers: { Authorization: `Bearer ${body.apiKey}`, "Content-Type": "application/json" }, signal: request.signal },
+          {
             model: body.model,
             messages: toOpenAIMessages(body.system, body.messages),
             tools: body.tools.length > 0 ? toOpenAITools(body.tools) : undefined,
             max_tokens: body.maxTokens,
             stream: true,
-          }),
-          signal: request.signal,
-        });
+          },
+          { stream_options: { include_usage: true }, ...(isLocalEndpoint(body.provider, body.baseUrl) ? { reasoning_effort: "none" } : {}) },
+        );
 
         if (!upstream.ok || !upstream.body) {
           const text = await upstream.text().catch(() => upstream.statusText);
@@ -229,36 +230,9 @@ async function handleOpenAICompatible(request: NextRequest, body: AgentProxyRequ
           return;
         }
 
-        const adapter = createOpenAIToAnthropicAdapter();
-        const reader = upstream.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-
-          let boundary = buffer.indexOf("\n\n");
-          while (boundary !== -1) {
-            const rawEvent = buffer.slice(0, boundary);
-            buffer = buffer.slice(boundary + 2);
-            for (const line of rawEvent.split(/\r?\n/)) {
-              if (!line.startsWith("data:")) continue;
-              const payload = line.slice(5).trim();
-              if (!payload || payload === "[DONE]") continue;
-              try {
-                const chunk = JSON.parse(payload);
-                for (const event of adapter.feed(chunk)) {
-                  if (closed) break;
-                  controller.enqueue(encoder.encode(sseEvent(event)));
-                }
-              } catch {
-                /* partial/malformed chunk — skip */
-              }
-            }
-            boundary = buffer.indexOf("\n\n");
-          }
+        for await (const event of anthropicEventsFrom(upstream.body)) {
+          if (closed) break;
+          controller.enqueue(encoder.encode(sseEvent(event)));
         }
         if (!closed) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
       } catch (err) {

@@ -1,0 +1,194 @@
+{
+  "formatVersion": 1,
+  "kind": "dlway-bundle",
+  "name": "customers",
+  "model": {
+    "format": "tfjs-layers",
+    "url": "model/model.json",
+    "name": "customers"
+  },
+  "signature": {
+    "version": 1,
+    "input": {
+      "kind": "tabular",
+      "fields": [
+        {
+          "name": "age",
+          "label": "Age",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "income",
+          "label": "Income",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "plan",
+          "label": "Plan",
+          "type": "category",
+          "required": true,
+          "options": [
+            "basic",
+            "free",
+            "pro",
+            "team"
+          ]
+        },
+        {
+          "name": "member",
+          "label": "Member",
+          "type": "boolean",
+          "required": true,
+          "default": false
+        },
+        {
+          "name": "joined",
+          "label": "Joined",
+          "type": "date",
+          "required": true
+        }
+      ],
+      "prep": {
+        "version": 1,
+        "steps": [
+          {
+            "op": "fill",
+            "column": "age",
+            "value": 41
+          },
+          {
+            "op": "affine",
+            "column": "age",
+            "sub": 41.75,
+            "div": 11.993369380241282,
+            "mul": 1,
+            "add": 0
+          },
+          {
+            "op": "affine",
+            "column": "income",
+            "sub": 70250,
+            "div": 58659.45634066018,
+            "mul": 1,
+            "add": 0
+          },
+          {
+            "op": "onehot",
+            "column": "plan",
+            "categories": [
+              "basic",
+              "free",
+              "pro",
+              "team"
+            ],
+            "skip": 0,
+            "unknown": "zeros",
+            "names": [
+              "plan_basic",
+              "plan_free",
+              "plan_pro",
+              "plan_team"
+            ]
+          },
+          {
+            "op": "dateParts",
+            "column": "joined",
+            "parts": [
+              "year",
+              "month"
+            ],
+            "names": [
+              "joined_year",
+              "joined_month"
+            ],
+            "keep": false
+          }
+        ],
+        "output": [
+          "age",
+          "income",
+          "member",
+          "plan_basic",
+          "plan_free",
+          "plan_pro",
+          "plan_team",
+          "joined_year",
+          "joined_month"
+        ]
+      }
+    },
+    "outputs": [
+      {
+        "kind": "binary",
+        "name": "spent",
+        "labels": [
+          "stays",
+          "leaves"
+        ],
+        "threshold": 0.5
+      }
+    ]
+  },
+  "runtime": {
+    "version": "3ae841439483",
+    "backend": "tfjs",
+    "tfjs": {
+      "version": "4.22.0",
+      "url": "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js",
+      "integrity": "sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwcUQpVtgbENTgZ8TBbnPjZre"
+    }
+  },
+  "tests": {
+    "url": "tests.json",
+    "count": 6
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "size": 1962,
+      "hash": "sha256-805e4ab5284b0c5c1e8dddd0ca38df426865bd06a6d3217fbac8f1dc5b33db62"
+    },
+    {
+      "path": "app.json",
+      "size": 3751,
+      "hash": "sha256-9bff6185ba084b54675f09b6e8a02d3bb62b92886a1db98d2cd0c3442cee7b4b"
+    },
+    {
+      "path": "index.html",
+      "size": 878,
+      "hash": "sha256-6736e0d930416409e7ec460af561ef7c14006d4c6577f33080b7edbd5fa62973"
+    },
+    {
+      "path": "model/group1-shard1of1.bin",
+      "size": 268,
+      "hash": "sha256-3d953df1cb6992c9599c2b9f14273048961349bd4ce9409146a77a0d5d1e92f2"
+    },
+    {
+      "path": "model/model.json",
+      "size": 1440,
+      "hash": "sha256-9e85fce43d30af36e5599652199c58ea27bf2c1e804be4c441e75a36dcf2eff1"
+    },
+    {
+      "path": "runtime/dlway-runtime.js",
+      "size": 79041,
+      "hash": "sha256-c4cca5ea3b805853bac5ce860301679ea73fd05e33d9c91e992f00f54bbf349f"
+    },
+    {
+      "path": "runtime/dlway-runtime.mjs",
+      "size": 78545,
+      "hash": "sha256-a3d4e7e9a1167f47015e8a9909a50b639502e65624744785dd59938da1b62240"
+    },
+    {
+      "path": "runtime/dlway-widget.js",
+      "size": 1857,
+      "hash": "sha256-11392624c91b3fb7869b43351224f9de9bdfdb83f7773bd339e59a44563ed5a6"
+    },
+    {
+      "path": "tests.json",
+      "size": 890,
+      "hash": "sha256-f001ce322b67c34760669bc6a959fd27198d5348e59e9b438640533e6ba21069"
+    }
+  ]
+}

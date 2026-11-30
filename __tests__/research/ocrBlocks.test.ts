@@ -17,6 +17,24 @@ function twoParagraphs(): RawBlock[] {
   ];
 }
 
+describe("a table", () => {
+  // a header and two rows, 20 pixels high, columns far apart; the engine read them as one paragraph
+  const row = (y: number, cells: [string, number][]) => ({ bbox: box(cells[0][1], y, 600, y + 20), words: cells.map(([text, x]) => ({ text, confidence: 95, bbox: box(x, y, x + text.length * 9, y + 20) })) });
+  const table: RawBlock[] = [{ paragraphs: [{ bbox: box(0, 0, 600, 80), lines: [row(0, [["Model", 0], ["CIFAR-10", 250], ["ImageNet", 450]]), row(30, [["ResNet-18", 0], ["94.87", 250], ["69.76", 450]]), row(60, [["ResNet-50", 0], ["95.40", 250], ["76.13", 450]])] }] }];
+
+  it("becomes a block for each cell, in rows, with the row's own height, so a number can be read with its row", () => {
+    const { blocks } = buildOcrBlocks(table, { page: 1, scale: 1 });
+    expect(blocks.map((b) => b.text)).toEqual(["Model", "CIFAR-10", "ImageNet", "ResNet-18", "94.87", "69.76", "ResNet-50", "95.40", "76.13"]);
+    expect(new Set(blocks.slice(3, 6).map((b) => b.bbox[1]))).toEqual(new Set([30]));
+    expect(blocks.every((b) => b.origin === "ocr")).toBe(true);
+  });
+
+  it("leaves a paragraph of prose with a wide gap now and then as one block", () => {
+    const prose: RawBlock[] = [{ paragraphs: [{ bbox: box(0, 0, 600, 80), lines: [row(0, [["We", 0], ["train", 30], ["the", 90], ["model.", 200]]), row(30, [["It", 0], ["converges", 30], ["quickly.", 130]]), row(60, [["All", 0], ["done.", 40]])] }] }];
+    expect(buildOcrBlocks(prose, { page: 1, scale: 1 }).blocks).toHaveLength(1);
+  });
+});
+
 describe("buildOcrBlocks", () => {
   const scale = 300 / 72;
 
@@ -119,6 +137,9 @@ describe("suspectNumericRanges", () => {
 
   it("finds powers of ten whose exponent was read as a quote", () => {
     expect(found('values of 10"-3 and 3x10”-4 here')).toEqual(['10"-3', "10”-4"]);
+    // a superscript exponent read as ordinary digits
+    expect(found("rates 3x1074, 3x 107% and 2.5×10-4")).toEqual(["3x1074", "3x 107", "2.5×10-4"]);
+    expect(found("a 1920x1080 frame, 10 x 10 grid and 3x3 filters")).toEqual([]);
   });
 
   it("finds a letter standing where a digit must be between digits", () => {

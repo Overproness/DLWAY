@@ -1141,3 +1141,125 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
     });
   });
 });
+
+describe("changing many datasets at once", () => {
+  beforeEach(() => {
+    installLocalStorageShim();
+    installOpfsShim();
+  });
+  afterEach(() => {
+    uninstallLocalStorageShim();
+    uninstallOpfsShim();
+  });
+
+  async function withDatasets(count: number) {
+    const { projectStore, useDatasetStore } = await freshStores();
+    await projectStore.initProjectStore();
+    projectStore.setActiveProjectId("proj-1");
+    await useDatasetStore.getState().load("proj-1");
+    const made = [];
+    for (let i = 0; i < count; i++) made.push(await useDatasetStore.getState().addDataset({ name: `D${i}`, kind: "tabular", origin: "data_hub" }));
+    return { projectStore, useDatasetStore, made };
+  }
+  /** How many times the store told its listeners something changed while `work` ran: each is a redraw of every screen that reads it. */
+  async function updatesDuring(useDatasetStore: Awaited<ReturnType<typeof freshStores>>["useDatasetStore"], work: () => Promise<unknown>): Promise<number> {
+    let updates = 0;
+    const stop = useDatasetStore.subscribe(() => void updates++);
+    await work();
+    stop();
+    return updates;
+  }
+
+  it("trashes them all with one update of the store, and archives their assets", async () => {
+    const { projectStore, useDatasetStore, made } = await withDatasets(6);
+    const ids = made.map((d) => d.id);
+    const updates = await updatesDuring(useDatasetStore, () => useDatasetStore.getState().trashDatasets(ids));
+    expect(updates).toBe(1);
+    for (const id of ids) {
+      expect(useDatasetStore.getState().datasets[id].deletedAt).toBeTypeOf("number");
+      expect(projectStore.getAsset(id, "proj-1")?.status).toBe("archived");
+    }
+  });
+
+  it("leaves a dataset that is already in the trash alone, and does nothing at all when every one is", async () => {
+    const { useDatasetStore, made } = await withDatasets(2);
+    await useDatasetStore.getState().trashDataset(made[0].id);
+    const first = useDatasetStore.getState().datasets[made[0].id].deletedAt;
+    const updates = await updatesDuring(useDatasetStore, () => useDatasetStore.getState().trashDatasets([made[0].id]));
+    expect(updates).toBe(0);
+    await useDatasetStore.getState().trashDatasets([made[0].id, made[1].id]);
+    expect(useDatasetStore.getState().datasets[made[0].id].deletedAt).toBe(first);
+    expect(useDatasetStore.getState().datasets[made[1].id].deletedAt).toBeTypeOf("number");
+  });
+
+  it("restores them all with one update of the store", async () => {
+    const { projectStore, useDatasetStore, made } = await withDatasets(4);
+    const ids = made.map((d) => d.id);
+    await useDatasetStore.getState().trashDatasets(ids);
+    const updates = await updatesDuring(useDatasetStore, () => useDatasetStore.getState().restoreDatasets(ids));
+    expect(updates).toBe(1);
+    for (const id of ids) {
+      expect(useDatasetStore.getState().datasets[id].deletedAt).toBeUndefined();
+      expect(projectStore.getAsset(id, "proj-1")?.status).toBe("ready");
+    }
+  });
+
+  it("deletes them all for good with one update of the store, taking their versions and assets with them", async () => {
+    const { projectStore, useDatasetStore, made } = await withDatasets(8);
+    const ids = made.map((d) => d.id);
+    const versionIds = made.map((d) => d.currentVersionId);
+    const kept = made[7];
+    const updates = await updatesDuring(useDatasetStore, () => useDatasetStore.getState().removeDatasets(ids.slice(0, 7)));
+    expect(updates).toBe(1);
+    const state = useDatasetStore.getState();
+    for (const id of ids.slice(0, 7)) {
+      expect(state.datasets[id]).toBeUndefined();
+      expect(state.datasetOrder).not.toContain(id);
+      expect(projectStore.getAsset(id, "proj-1")).toBeNull();
+    }
+    for (const versionId of versionIds.slice(0, 7)) {
+      expect(state.versions[versionId]).toBeUndefined();
+      expect(projectStore.getAsset(versionId, "proj-1")).toBeNull();
+    }
+    expect(state.datasets[kept.id]).toBeDefined();
+    expect(projectStore.getAsset(kept.id, "proj-1")).not.toBeNull();
+  });
+
+  it("writes the project once for the lot, and logs one line for it", async () => {
+    const { projectStore, useDatasetStore, made } = await withDatasets(5);
+    const before = projectStore.getActiveProject()!.activity.length;
+    const lines = (projectStore.getActiveProject()!.activity.slice(0, 1))[0]?.message;
+    expect(lines).toBeTypeOf("string");
+    await useDatasetStore.getState().removeDatasets(made.map((d) => d.id));
+    const after = projectStore.getActiveProject()!.activity;
+    expect(after.length).toBeLessThanOrEqual(before + 1);
+    expect(after[0].message).toMatch(/Removed 10 assets/); // five datasets and their five versions
+  });
+
+  it("reports progress after each dataset, and stops between datasets when asked", async () => {
+    const { useDatasetStore, made } = await withDatasets(5);
+    const controller = new AbortController();
+    const seen: number[] = [];
+    const result = await useDatasetStore.getState().removeDatasets(
+      made.map((d) => d.id),
+      {
+        signal: controller.signal,
+        onProgress: (done) => {
+          seen.push(done);
+          if (done === 2) controller.abort();
+        },
+      },
+    );
+    expect(seen).toEqual([1, 2]);
+    expect(result.removed).toBe(2);
+    // The two that went are gone from the screen as well as from storage; the three that did not are still listed.
+    expect(useDatasetStore.getState().datasetOrder).toHaveLength(3);
+  });
+
+  it("removeDataset still removes one", async () => {
+    const { useDatasetStore, made } = await withDatasets(2);
+    await useDatasetStore.getState().removeDataset(made[0].id);
+    expect(useDatasetStore.getState().datasets[made[0].id]).toBeUndefined();
+    expect(useDatasetStore.getState().datasets[made[1].id]).toBeDefined();
+  });
+});

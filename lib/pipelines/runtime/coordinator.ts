@@ -8,6 +8,7 @@ import { awaitJob, cancelJobById } from "@/lib/jobs/enqueueAndAwait";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import { openStepEngine as openEngine, type PipelineStepJobInput } from "@/lib/jobs/handlers/pipelineStep";
 import { getActiveProjectId } from "@/lib/project-store";
+import { track } from "@/lib/analytics/track";
 import { emitPipelineEvent } from "../events";
 import { getOperationAdapter, portsOf } from "../adapters/registry";
 import { confirmStepAssets, rollBackStepAssets } from "../assets/commitProvenance";
@@ -277,6 +278,9 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
   const handle: RunHandle = { projectId: input.projectId, definitionId: revision.definitionId, cancelled: false, reuseResults: input.reuseResults !== false, activeJobs: new Map(), pauses: new Map(), abort: new AbortController(), log, terminalPromise: Promise.resolve(run) };
   handle.terminalPromise = driveRun(revision, run, validation.topoOrder, handle, plan);
   activeRuns.set(runId, handle);
+  // Counted when the run ends, so "ok" says how it ended. Only the kind of trigger and the result are sent.
+  const triggerKind = typeof trigger?.kind === "string" ? trigger.kind : "manual";
+  void handle.terminalPromise.then((finished) => track("pipeline_run", { trigger: triggerKind, ok: finished.status === "succeeded" }), () => {});
 
   return { ok: true, runId };
 }

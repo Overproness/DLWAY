@@ -14,7 +14,7 @@ import { create } from "zustand";
 import { openStudioDb } from "@/lib/idb/schema";
 import { clearBlobReferences, gcProject } from "../storage/opfs";
 import { get as idbGet, getAll as idbGetAll, getAllByIndex, put as idbPut, bulkPut as idbBulkPut, del as idbDel, bulkDelete as idbBulkDelete, txDone } from "@/lib/idb/db";
-import { getProjectAssets, upsertAsset, recordLineage, removeAsset as removeProjectAsset, archiveAsset, getAsset as getProjectAsset } from "@/lib/project-store";
+import { getProjectAssets, upsertAsset, recordLineage, removeAssets as removeProjectAssets, setAssetsStatus } from "@/lib/project-store";
 import { migrateLegacyAsset } from "../model/migrate";
 import { assetTreeEntries, computeTreeId } from "../model/types";
 import { assetBlobRefs } from "../bundle/format";
@@ -24,6 +24,7 @@ import type { DatasetMLSchema } from "../schema/mlSchema";
 import type { DatasetConstraints } from "../schema/constraints";
 import type { DatasetKind } from "../types";
 import { unlinkDatasetSource } from "../sourceLinks";
+import { track } from "@/lib/analytics/track";
 import type { DatasetSchema } from "@/lib/ml/preprocessing/columnSchema";
 
 function newId(prefix: string): string {
@@ -127,7 +128,7 @@ export interface NewVersionInput {
   restoredFromVersionId?: string;
   /** Provenance of the CONTENT (where it came from: Kaggle, a database, Hugging Face, the model it was prepared for), carried onto
    *  the new version when it holds the same content as an earlier one. */
-  carryOver?: Partial<Pick<DatasetVersion, "modelMeta" | "kaggleRef" | "databaseRef" | "hfRef">>;
+  carryOver?: Partial<Pick<DatasetVersion, "modelMeta" | "kaggleRef" | "databaseRef" | "hfRef" | "bucketRef">>;
 }
 
 interface DatasetStoreState {
@@ -156,6 +157,8 @@ interface DatasetStoreState {
   setDatasetKaggleOrigin(id: string, kaggleRef: NonNullable<DatasetVersion["kaggleRef"]>): Promise<void>;
   /** The Hugging Face counterpart of setDatasetKaggleOrigin. */
   setDatasetHuggingFaceOrigin(id: string, hfRef: NonNullable<DatasetVersion["hfRef"]>): Promise<void>;
+  /** The cloud-bucket counterpart of setDatasetHuggingFaceOrigin. */
+  setDatasetBucketOrigin(id: string, bucketRef: NonNullable<DatasetVersion["bucketRef"]>): Promise<void>;
   /** Writes a complete dataset (all its versions and trees) read from a .dlway bundle, creating
    *  its project assets and lineage. Overwrites records with the same ids (an archive restore). */
   importDatasetRecords(entry: { dataset: Dataset; versions: DatasetVersion[]; assets: DatasetAsset[] }): Promise<void>;
@@ -166,6 +169,9 @@ interface DatasetStoreState {
   /** Soft delete — sets deletedAt, touches nothing else. Reversible via restoreDataset(). */
   trashDataset(id: string, reason?: Dataset["deletedReason"]): Promise<void>;
   restoreDataset(id: string): Promise<void>;
+  /** `trashDataset` / `restoreDataset` for many at once, with one write of the project and one update of the store: a screen listing hundreds of datasets redraws once, not once for each. */
+  trashDatasets(ids: readonly string[], reason?: Dataset["deletedReason"]): Promise<void>;
+  restoreDatasets(ids: readonly string[]): Promise<void>;
   /** Adds `collection` to each dataset's Dataset.tags if not already present — a no-op per
    *  dataset that already carries it. Flat, manually-assigned membership only; there's no nesting
    *  and no rule-based ("smart") collections here, both real, disclosed cuts from artboard 16a. */
@@ -217,6 +223,9 @@ interface DatasetStoreState {
    *  all removed. A file list or file another dataset's versions still use stays (a duplicate dataset shares them). Returns the
    *  bytes given back. Whatever else points at the dataset — a pipeline, a model trained on it — is the caller's to check first. */
   removeDataset(id: string): Promise<{ freedBytes: number }>;
+  /** `removeDataset` for many at once. Each dataset's records and files go one after another (a file two of them share stays until the last goes), but the project is written and the store updated once at the end, so
+   *  a screen listing hundreds of them redraws once. `onProgress` is told after each; `signal` stops between datasets (what was already removed stays removed). */
+  removeDatasets(ids: readonly string[], options?: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal }): Promise<{ freedBytes: number; removed: number }>;
   /** Permanently removes some OLD versions of one dataset, keeping the dataset and its other versions: their rows, the file lists
    *  no other version uses, the version's entry in the project's asset graph, and the bytes only they held. The dataset's current
    *  version and its pinned version are never removed (they are skipped and reported), and a version that was not asked for is
@@ -504,6 +513,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       }));
     }
 
+    track("dataset_added", { source: input.origin });
     return dataset;
   },
 
@@ -669,6 +679,28 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     let updatedVersion: DatasetVersion | undefined;
     if (version) {
       updatedVersion = { ...version, hfRef };
+      await idbPut(db, "versions", updatedVersion);
+    }
+
+    set((state) => ({
+      datasets: { ...state.datasets, [id]: updatedDataset },
+      versions: updatedVersion ? { ...state.versions, [updatedVersion!.id]: updatedVersion! } : state.versions,
+    }));
+  },
+
+  async setDatasetBucketOrigin(id: string, bucketRef: NonNullable<DatasetVersion["bucketRef"]>) {
+    const { datasets, versions } = get();
+    const existing = datasets[id];
+    if (!existing) return;
+    const version = versions[existing.currentVersionId];
+    const db = await openStudioDb();
+
+    const updatedDataset: Dataset = { ...existing, origin: "cloud_storage", updatedAt: Date.now() };
+    await idbPut(db, "datasets", updatedDataset);
+
+    let updatedVersion: DatasetVersion | undefined;
+    if (version) {
+      updatedVersion = { ...version, bucketRef };
       await idbPut(db, "versions", updatedVersion);
     }
 
@@ -870,7 +902,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
       label: `restored from v${version.versionNumber}`,
       columnFormats: version.columnFormats,
       restoredFromVersionId: version.id,
-      carryOver: { modelMeta: version.modelMeta, kaggleRef: version.kaggleRef, databaseRef: version.databaseRef, hfRef: version.hfRef },
+      carryOver: { modelMeta: version.modelMeta, kaggleRef: version.kaggleRef, databaseRef: version.databaseRef, hfRef: version.hfRef, bucketRef: version.bucketRef },
     });
     // The restored content is what the earlier version was made from, as well as the version it replaced.
     recordLineage([version.id], restored.id, dataset.projectId);
@@ -948,79 +980,115 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
   },
 
   async trashDataset(id: string, reason?: Dataset["deletedReason"]) {
+    await get().trashDatasets([id], reason);
+  },
+
+  async trashDatasets(ids: readonly string[], reason?: Dataset["deletedReason"]) {
     const { datasets, projectId } = get();
-    const existing = datasets[id];
-    if (!existing || existing.deletedAt) return;
+    const targets = [...new Set(ids)].map((id) => datasets[id]).filter((dataset): dataset is Dataset => !!dataset && !dataset.deletedAt);
+    if (targets.length === 0) return;
     const db = await openStudioDb();
-    const updated: Dataset = { ...existing, deletedAt: Date.now(), deletedReason: reason };
-    await idbPut(db, "datasets", updated);
+    const deletedAt = Date.now();
+    const updated: Dataset[] = targets.map((dataset) => ({ ...dataset, deletedAt, deletedReason: reason }));
+    await idbBulkPut(db, "datasets", updated);
     // Also archives the underlying ProjectAsset — the *same*, already-established mechanism
     // legacyDataRegistryFromProject already filters out (`status !== "archived"`), so trashing
     // a dataset here also hides it from DataHub.tsx's main file list for free, with no changes
-    // needed on that read path. archiveAsset was already defined but had zero callers anywhere
-    // before this.
-    archiveAsset(id, projectId ?? undefined);
-    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+    // needed on that read path.
+    setAssetsStatus(updated.map((dataset) => dataset.id), "archived", projectId ?? undefined);
+    set((state) => ({ datasets: { ...state.datasets, ...Object.fromEntries(updated.map((dataset) => [dataset.id, dataset])) } }));
   },
 
   async restoreDataset(id: string) {
+    await get().restoreDatasets([id]);
+  },
+
+  async restoreDatasets(ids: readonly string[]) {
     const { datasets, projectId } = get();
-    const existing = datasets[id];
-    if (!existing || !existing.deletedAt) return;
+    const targets = [...new Set(ids)].map((id) => datasets[id]).filter((dataset): dataset is Dataset => !!dataset && !!dataset.deletedAt);
+    if (targets.length === 0) return;
     const db = await openStudioDb();
     // A dataset restored after its source file went missing is kept as the copy it now is: its
     // link is dropped so the next check doesn't put it straight back in Trash.
-    if (existing.deletedReason === "source-missing" && projectId) await unlinkDatasetSource(projectId, id).catch(() => {});
-    const updated: Dataset = { ...existing, deletedAt: undefined, deletedReason: undefined };
-    await idbPut(db, "datasets", updated);
-    const asset = getProjectAsset(id, projectId ?? undefined);
-    if (asset) upsertAsset({ ...asset, status: "ready" }, projectId ?? undefined);
-    set((state) => ({ datasets: { ...state.datasets, [id]: updated } }));
+    if (projectId) for (const dataset of targets) if (dataset.deletedReason === "source-missing") await unlinkDatasetSource(projectId, dataset.id).catch(() => {});
+    const updated: Dataset[] = targets.map((dataset) => ({ ...dataset, deletedAt: undefined, deletedReason: undefined }));
+    await idbBulkPut(db, "datasets", updated);
+    setAssetsStatus(updated.map((dataset) => dataset.id), "ready", projectId ?? undefined);
+    set((state) => ({ datasets: { ...state.datasets, ...Object.fromEntries(updated.map((dataset) => [dataset.id, dataset])) } }));
   },
 
   async removeDataset(id: string) {
-    const { datasets, projectId } = get();
-    const dataset = datasets[id];
-    if (!dataset) return { freedBytes: 0 };
-    const db = await openStudioDb();
-    if (projectId) await unlinkDatasetSource(projectId, id).catch(() => {});
-
-    const allVersions = await getAllByIndex<DatasetVersion>(db, "versions", "by_dataset", allForId(id));
-    const versionIds = allVersions.map((v) => v.id);
-    await idbBulkDelete(db, "versions", versionIds);
-    await idbDel(db, "datasets", id);
-    // After the versions: a file list another dataset's version still has stays, and so do its bytes.
-    const goneHashes = await dropUnusedTrees(db, allVersions.map((v) => v.treeId));
-
-    // Also removes the underlying ProjectAsset(s) — keeps the old dataRegistry view in sync
-    // (a dataset removed here also disappears from components/studio/StudioShell.tsx's reconstruction).
-    removeProjectAsset(id);
-    for (const versionId of versionIds) removeProjectAsset(versionId);
-
-    // The files go with it, unless another dataset's file list still names them.
-    const blobProjectId = dataset.projectId || projectId;
-    const freedBytes = blobProjectId ? await freeUnusedBlobs(db, blobProjectId, goneHashes) : 0;
-
-    set((state) => {
-      const nextDatasets = { ...state.datasets };
-      delete nextDatasets[id];
-      const nextVersionIdsByDataset = { ...state.versionIdsByDataset };
-      delete nextVersionIdsByDataset[id];
-      const nextVersions = { ...state.versions };
-      for (const vId of versionIds) delete nextVersions[vId];
-      const nextActiveVersionIdByDataset = { ...state.activeVersionIdByDataset };
-      delete nextActiveVersionIdByDataset[id];
-
-      return {
-        datasets: nextDatasets,
-        datasetOrder: state.datasetOrder.filter((dId) => dId !== id),
-        versions: nextVersions,
-        versionIdsByDataset: nextVersionIdsByDataset,
-        activeVersionIdByDataset: nextActiveVersionIdByDataset,
-        activeDatasetId: state.activeDatasetId === id ? null : state.activeDatasetId,
-      };
-    });
+    const { freedBytes } = await get().removeDatasets([id]);
     return { freedBytes };
+  },
+
+  async removeDatasets(ids: readonly string[], options: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal } = {}) {
+    const { datasets, projectId } = get();
+    const targets = [...new Set(ids)].filter((id) => datasets[id]);
+    if (targets.length === 0) return { freedBytes: 0, removed: 0 };
+    const db = await openStudioDb();
+
+    const removedIds: string[] = [];
+    const removedVersionIds: string[] = [];
+    // The files only these datasets held, per project; freed once at the end (each look at what is still named, and each sweep of the file store, is a pass over everything).
+    const goneByProject = new Map<string, Set<string>>();
+    let freedBytes = 0;
+    try {
+      for (const id of targets) {
+        if (options.signal?.aborted) break;
+        const dataset = datasets[id];
+        if (projectId) await unlinkDatasetSource(projectId, id).catch(() => {});
+
+        const allVersions = await getAllByIndex<DatasetVersion>(db, "versions", "by_dataset", allForId(id));
+        const versionIds = allVersions.map((v) => v.id);
+        await idbBulkDelete(db, "versions", versionIds);
+        await idbDel(db, "datasets", id);
+        // After the versions: a file list another dataset's version still has stays, and so do its bytes.
+        const goneHashes = await dropUnusedTrees(db, allVersions.map((v) => v.treeId));
+        removedIds.push(id);
+        removedVersionIds.push(...versionIds);
+
+        const blobProjectId = dataset.projectId || projectId;
+        if (blobProjectId) {
+          const held = goneByProject.get(blobProjectId) ?? new Set<string>();
+          for (const hash of goneHashes) held.add(hash);
+          goneByProject.set(blobProjectId, held);
+        }
+        options.onProgress?.(removedIds.length, targets.length);
+      }
+    } finally {
+      // What was removed is announced once, even when something failed part-way, so the screen never lists a dataset whose records are gone.
+      if (removedIds.length > 0) {
+        // Also removes the underlying ProjectAsset(s) — keeps the old dataRegistry view in sync
+        // (a dataset removed here also disappears from components/studio/StudioShell.tsx's reconstruction).
+        removeProjectAssets([...removedIds, ...removedVersionIds]);
+        const gone = new Set(removedIds);
+        const goneVersions = new Set(removedVersionIds);
+        set((state) => {
+          const nextDatasets = { ...state.datasets };
+          const nextVersionIdsByDataset = { ...state.versionIdsByDataset };
+          const nextActiveVersionIdByDataset = { ...state.activeVersionIdByDataset };
+          for (const id of gone) {
+            delete nextDatasets[id];
+            delete nextVersionIdsByDataset[id];
+            delete nextActiveVersionIdByDataset[id];
+          }
+          const nextVersions = { ...state.versions };
+          for (const versionId of goneVersions) delete nextVersions[versionId];
+          return {
+            datasets: nextDatasets,
+            datasetOrder: state.datasetOrder.filter((id) => !gone.has(id)),
+            versions: nextVersions,
+            versionIdsByDataset: nextVersionIdsByDataset,
+            activeVersionIdByDataset: nextActiveVersionIdByDataset,
+            activeDatasetId: state.activeDatasetId && gone.has(state.activeDatasetId) ? null : state.activeDatasetId,
+          };
+        });
+      }
+      // The files go with them, unless another dataset's file list still names them.
+      for (const [blobProjectId, hashes] of goneByProject) freedBytes += await freeUnusedBlobs(db, blobProjectId, hashes);
+    }
+    return { freedBytes, removed: removedIds.length };
   },
 
   async removeVersions(datasetId: string, versionIds: string[]) {
@@ -1057,7 +1125,7 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
 
     const goneHashes = await dropUnusedTrees(db, removed.map((id) => byId.get(id)!.treeId));
 
-    removed.forEach((id) => removeProjectAsset(id));
+    removeProjectAssets(removed);
 
     // Bytes go only when no remaining file list points at them.
     const freedBytes = await freeUnusedBlobs(db, projectId, goneHashes);

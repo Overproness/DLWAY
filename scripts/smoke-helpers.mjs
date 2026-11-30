@@ -25,13 +25,17 @@ export const expectThat = (condition, message) => { if (!condition) throw new Er
  * picker (so the project lives in the browser), and the auth endpoints answered here. `signedIn` answers them as a signed-in user.
  * `routes(page)` adds the test's own stubs (the Hub, for example); `clipboard` grants the clipboard to the page; `gpu` lets the page use the
  * graphics card through WebGPU (a desktop browser does by default; a headless one has to be told).
+ *
+ * With DLWAY_EMAIL and DLWAY_PASSWORD in the environment, nothing about signing in is mocked: `goto()` signs in through the real login form (the
+ * Studio page checks the refresh token on the server, which a mocked cookie does not pass). The credentials are read from the environment only.
  */
 export async function openSmoke({ prefix, signedIn = false, clipboard = false, gpu = false, routes } = {}) {
   const theme = process.env.RESEARCH_THEME === 'dark' ? 'dark' : 'light';
   const suffix = theme === 'dark' ? '-dark' : '';
   const browser = await chromium.launch({ executablePath: process.env.RESEARCH_BROWSER_PATH ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true, args: gpu ? ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features'] : [] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: theme });
-  await context.addCookies([{ name: 'dlway_refresh', value: 'local-ui-test', domain: 'localhost', path: '/' }]);
+  const realSignIn = !!(process.env.DLWAY_EMAIL && process.env.DLWAY_PASSWORD);
+  if (!realSignIn) await context.addCookies([{ name: 'dlway_refresh', value: 'local-ui-test', domain: 'localhost', path: '/' }]);
   if (clipboard) await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(STUDIO_URL).origin });
   // Everything below is set on the context, not the page, so a second tab (see dropFromDisk) is the same Studio the first one is.
   await context.addInitScript(mode => {
@@ -43,10 +47,10 @@ export async function openSmoke({ prefix, signedIn = false, clipboard = false, g
   const user = { id: 'local-ui-test', email: 'test@example.invalid', name: 'Local Test' };
   // The app reads the plan and the expiry out of the access token, so the signed-in one is a real-looking token with both.
   const accessToken = () => 'test.' + Buffer.from(JSON.stringify({ sub: user.id, email: user.email, name: user.name, plan: 'free', exp: Math.floor(Date.now() / 1000) + 900 })).toString('base64url') + '.mock';
-  await context.route('**/api/auth/**', route => route.fulfill(signedIn
+  if (!realSignIn) await context.route('**/api/auth/**', route => route.fulfill(signedIn
     ? { status: 200, contentType: 'application/json', body: JSON.stringify({ user, authenticated: true, accessToken: accessToken(), expiresAt: Date.now() + 900000 }) }
     : { status: 401, contentType: 'application/json', body: JSON.stringify({ authenticated: false, error: 'signed out' }) }));
-  await context.route('**/api/user/me', route => route.fulfill(signedIn
+  if (!realSignIn) await context.route('**/api/user/me', route => route.fulfill(signedIn
     ? { status: 200, contentType: 'application/json', body: JSON.stringify({ ...user, plan: 'free' }) }
     : { status: 401, contentType: 'application/json', body: '{}' }));
   const page = await context.newPage();
@@ -88,7 +92,19 @@ export async function openSmoke({ prefix, signedIn = false, clipboard = false, g
     browser, context, page, theme, failures, shot, expectThat, devServer,
 
     /** Open the Studio at its Projects screen. */
-    goto: () => page.goto(STUDIO_URL),
+    goto: async () => {
+      await page.goto(STUDIO_URL);
+      if (!realSignIn) return;
+      await page.waitForTimeout(2000);
+      if (!/\/login/.test(page.url())) return;
+      await page.locator('#email').click();
+      await page.keyboard.type(process.env.DLWAY_EMAIL);
+      await page.locator('#password').click();
+      await page.keyboard.type(process.env.DLWAY_PASSWORD);
+      await page.keyboard.press('Enter');
+      await page.waitForURL(url => !/\/login/.test(url.toString()), { timeout: 120000 });
+      await page.goto(STUDIO_URL);
+    },
 
     /**
      * The sidebar stays expanded over the page while something in it has focus, and a click on the page then lands on the sidebar. Take focus

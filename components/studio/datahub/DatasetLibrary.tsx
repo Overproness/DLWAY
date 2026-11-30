@@ -105,6 +105,7 @@ const ORIGIN_LABEL: Record<Dataset["origin"], string> = {
   data_hub: "upload",
   kaggle_import: "kaggle",
   huggingface: "hugging face",
+  cloud_storage: "cloud bucket",
   database: "database",
   transform: "transform",
   preprocessing_output: "prepflow",
@@ -217,9 +218,9 @@ export function DatasetLibrary({
   const datasets = useDatasetStore((s) => s.datasets);
   const datasetOrder = useDatasetStore((s) => s.datasetOrder);
   const versions = useDatasetStore((s) => s.versions);
-  const removeDataset = useDatasetStore((s) => s.removeDataset);
-  const trashDataset = useDatasetStore((s) => s.trashDataset);
-  const restoreDataset = useDatasetStore((s) => s.restoreDataset);
+  const removeDatasets = useDatasetStore((s) => s.removeDatasets);
+  const trashDatasets = useDatasetStore((s) => s.trashDatasets);
+  const restoreDatasets = useDatasetStore((s) => s.restoreDatasets);
   const addDatasetsToCollection = useDatasetStore((s) => s.addDatasetsToCollection);
   const removeDatasetFromCollection = useDatasetStore((s) => s.removeDatasetFromCollection);
   const projectId = useDatasetStore((s) => s.projectId);
@@ -531,26 +532,26 @@ export function DatasetLibrary({
   const handleTrashSelected = useCallback(async () => {
     // Trashing hides a dataset from every pipeline that uses it, so say which, once, rather than ask first.
     const used = projectId ? await findPipelinesUsing(projectId, [...selected].flatMap((id) => [id, ...(useDatasetStore.getState().versionIdsByDataset[id] ?? [])])).catch(() => []) : [];
-    for (const id of selected) await trashDataset(id);
+    await trashDatasets([...selected]);
     setSelected(new Set());
     if (used.length > 0) toast({ title: "Pipelines use this dataset", description: describeDependents(used, { trashed: true }) });
-  }, [selected, trashDataset, projectId, toast]);
+  }, [selected, trashDatasets, projectId, toast]);
 
   const handleRestoreSelected = useCallback(async () => {
-    for (const id of selected) await restoreDataset(id);
+    await restoreDatasets([...selected]);
     setSelected(new Set());
-  }, [selected, restoreDataset]);
+  }, [selected, restoreDatasets]);
 
   const handleDeleteSelected = useCallback(async () => {
     setDeleting(true);
     try {
-      for (const id of selected) await removeDataset(id);
+      await removeDatasets([...selected]);
       setSelected(new Set());
     } finally {
       setDeleting(false);
       setConfirmDeleteOpen(false);
     }
-  }, [selected, removeDataset]);
+  }, [selected, removeDatasets]);
 
   if (!open) return null;
 

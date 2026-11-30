@@ -5,6 +5,7 @@
 
 import { getActiveProject, getAsset, upsertAsset, type ProjectAsset } from "@/lib/project-store";
 import { registerBrowserModel } from "@/lib/ml/browserModels";
+import { track } from "@/lib/analytics/track";
 import type { ProjectModelFacts } from "./model";
 import type { PreparedRows } from "./rows";
 import type { FineTuneOutcome, FineTuneSettings } from "./run";
@@ -96,11 +97,32 @@ export async function recordFineTune(input: FineTuneRecordInput, projectId = get
     metadata: tunedModelMetadata(input),
   });
   const model = registered?.asset ?? null;
+  if (model) track("model_trained", { kind: "fine-tune" });
   // The run knows which model it made, so a list of runs can open it. (Registering the model has
   // already added it to the run's outputs; start from the run as it is now, not as it was.)
   const current = getAsset(trainingRun.id, projectId) ?? trainingRun;
   const linked = model ? upsertAsset({ ...current, metadata: { tunedModelAssetId: model.id } }, projectId) : current;
+  await keepFineTuneCapsule(trainingRun.id, projectId, input, model?.id ?? null);
   return { trainingRun: linked ?? current, model };
+}
+
+/** The run's capsule (M4), kept when it can be: a run is never lost over its record. */
+async function keepFineTuneCapsule(runId: string, projectId: string, input: FineTuneRecordInput, modelAssetId: string | null): Promise<void> {
+  try {
+    const { fineTuneCapsule } = await import("@/lib/repro/capsule/fineTuneRun");
+    const { outcome, rows, facts } = input;
+    const capsule = await fineTuneCapsule({
+      runId, projectId, script: outcome.code, datasetAssetId: input.datasetAssetId ?? null,
+      dataName: (input.datasetAssetId ? getAsset(input.datasetAssetId, projectId)?.name : null) ?? "the rows given",
+      rows: { train: rows.train, val: rows.val }, target: facts.heads[0]?.targetColumn ?? null, classes: facts.heads[0]?.classNames ?? null, split: rows.split,
+      settings: { ...hyperparamsOf(input.settings), baseModel: input.base.name, method: "continue" }, epochs: outcome.epochs,
+      status: outcome.error ? "failed" : outcome.stopped ? "stopped" : "completed", artifact: outcome.artifact, modelAssetId, startedAt: null,
+    });
+    const run = getAsset(runId, projectId);
+    if (run) upsertAsset({ ...run, metadata: { capsule } }, projectId);
+  } catch {
+    // The run and its model are kept without a capsule.
+  }
 }
 
 // ── An exported script ──────────────────────────────────────────────────────

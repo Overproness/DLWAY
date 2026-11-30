@@ -419,8 +419,8 @@ checks.push({
     await shot("deployment");
     const body = (await page.locator("body").innerText()).replace(/\s+/g, " ");
     const note = page.getByTestId("classical-models-note");
-    check("one note says the classical model is not listed", (await note.count()) === 1 && /1 classical model is not listed here/.test(await note.innerText()), (await note.allInnerTexts()).join(" | ").slice(0, 200));
-    check("the note says why: packages and deployments cover neural networks and Hugging Face models", /Packages and deployments cover neural networks and Hugging Face models/.test(await note.innerText()), (await note.innerText()).replace(/\s+/g, " ").slice(0, 300));
+    check("one note lists the classical model", (await note.count()) === 1 && /1 classical model/.test(await note.innerText()), (await note.allInnerTexts()).join(" | ").slice(0, 200));
+    check("the note offers to deploy it as a web page", /Deploy one as a web page/.test(await note.innerText()) && (await note.getByRole("button", { name: /^Deploy / }).count()) === 1, (await note.innerText()).replace(/\s+/g, " ").slice(0, 300));
     check("the network is among the models Deployment offers", /Small network/.test(body.replace(/Model .Small network. saved in this browser/, "")), body.match(/Small network[^|]{0,80}/)?.[0] ?? "");
   },
 });

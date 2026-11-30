@@ -12,12 +12,15 @@ const FieldLabel = ({ children, htmlFor }: { children: string; htmlFor?: string 
   </Label>
 );
 
-export function SaveFilesForm({ config, connectedPorts, update }: { config: SaveFilesAdapterConfig; connectedPorts: string[]; update: (config: SaveFilesAdapterConfig) => void }) {
-  const folder = parseFolderPath(config.folder);
-  const problem = !folder.ok ? folder.message : folder.segments.length === 0 ? "Give a folder inside the project folder, such as pipeline-output." : null;
+export function SaveFilesForm({ config, connectedPorts, update, bucket }: { config: SaveFilesAdapterConfig; connectedPorts: string[]; update: (config: SaveFilesAdapterConfig) => void; /** The files go to a cloud bucket: the destination fields are the caller's. */ bucket?: boolean }) {
+  // a bucket step has no project folder (its config has none): only the project-folder form checks one
+  const folder = bucket ? null : parseFolderPath(config.folder ?? "");
+  const problem = !folder ? null : !folder.ok ? folder.message : folder.segments.length === 0 ? "Give a folder inside the project folder, such as pipeline-output." : null;
 
   return (
     <>
+      {!bucket && (
+        <>
       <p className="text-xs text-muted-foreground">
         Writes what is connected into a folder inside your project&rsquo;s folder on disk. It needs the project folder open (Code view &rsaquo; Open Folder) and the browser&rsquo;s permission to write to it; if
         either is missing the step fails and says so.
@@ -38,6 +41,8 @@ export function SaveFilesForm({ config, connectedPorts, update }: { config: Save
           <option value="append">Add to it (CSV, JSON lines and Excel files)</option>
         </select>
       </div>
+        </>
+      )}
 
       {(connectedPorts.includes("data") || connectedPorts.length === 0) && (
         <div className="space-y-1.5">

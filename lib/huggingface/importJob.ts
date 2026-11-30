@@ -14,6 +14,8 @@
 
 import type { JobContext } from "@/lib/jobs/types";
 import { createByteReporter } from "@/lib/jobs/throughput";
+import { canResumeDownloads, downloadId, fetchResumable, forgetDownload, sweepStaleDownloads, WAITING_FOR_CONNECTION } from "@/lib/net/downloads/fetchFile";
+import { chunkBytesForLimit, downloadControls, getDownloadLimit } from "@/lib/net/importPace";
 import { getBlobByHash, putBlob, releaseBlob } from "@/lib/dataHub/storage/opfs";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import type { DatasetAsset, DatasetVersion, RemoteParquetRef } from "@/lib/dataHub/model/types";
@@ -118,6 +120,56 @@ async function createLiveDataset(ctx: JobContext, input: HfImportJobInput): Prom
   return dataset.id;
 }
 
+/** What a failed download says to the person, in the Hub's own terms: the same sentences the plain download gives for the same causes. */
+export function downloadFailure(file: HfParquetFile, reason: string): HfError {
+  if (/\(401\)/.test(reason)) return new HfError("Hugging Face rejected the token for this dataset.", 401, "auth");
+  if (/\(403\)/.test(reason)) return new HfError("Accept this dataset's terms on huggingface.co, then retry.", 403, "gated");
+  if (/not found/i.test(reason)) return new HfError(`Downloading ${file.filename} failed: the file was not found on Hugging Face.`, 404, "not-found");
+  return new HfError(`Downloading ${file.filename} failed: ${reason}`, null, "other");
+}
+
+/**
+ * The file in chunks that survive a dropped connection, a reload and a power cut (lib/net/downloads): a retried import carries on from the last whole chunk instead of
+ * starting the file again, which is what a 1 GB split needs. The finished file is then streamed into the project's blob store as before.
+ */
+async function downloadResumably(
+  ctx: JobContext,
+  projectId: string,
+  file: HfParquetFile,
+  token: string | null,
+  offset: number,
+  grandTotal: number,
+  label: string,
+): Promise<{ hash: string; size: number }> {
+  const id = downloadId(`hf-${projectId}`, file.url);
+  const report = createByteReporter(ctx.report, { total: file.size, offset, grandTotal, stage: label });
+  const result = await fetchResumable({
+    id,
+    url: file.url,
+    signal: ctx.signal,
+    // The person's speed cap (Settings → Data saver), if they set one.
+    controls: downloadControls(),
+    chunkBytes: chunkBytesForLimit(getDownloadLimit()),
+    // The token goes through the Hub's own request helper (it adds it only for the Hub's hosts, and the browser drops it on the redirect to the file store).
+    fetch: ((input: RequestInfo | URL, init?: RequestInit) => hfFetch(String(input), { token, signal: init?.signal ?? undefined, headers: (init?.headers ?? {}) as Record<string, string> })) as typeof fetch,
+    onProgress: (done) => report(done),
+    onStatus: (record) => {
+      if (record.status === "waiting-for-network") ctx.report({ stage: WAITING_FOR_CONNECTION, bytesPerSec: undefined, etaSec: undefined });
+    },
+  });
+  if (!result.ok) {
+    // Stopped by the person: nothing is kept. Stopped by the network or the server: the chunks are kept for the retry.
+    if (ctx.signal.aborted) {
+      await forgetDownload(id);
+      throw new DOMException("Aborted", "AbortError");
+    }
+    throw downloadFailure(file, result.reason);
+  }
+  const stored = await putBlob(projectId, result.blob, { signal: ctx.signal, onProgress: report });
+  await forgetDownload(id);
+  return { hash: stored.hash, size: stored.size };
+}
+
 async function downloadToOpfs(
   ctx: JobContext,
   projectId: string,
@@ -127,6 +179,7 @@ async function downloadToOpfs(
   grandTotal: number,
   label: string,
 ): Promise<{ hash: string; size: number }> {
+  if (canResumeDownloads()) return downloadResumably(ctx, projectId, file, token, offset, grandTotal, label);
   const res = await hfFetch(file.url, { token, signal: ctx.signal });
   if (!res.ok || !res.body) {
     if (res.status === 401) throw new HfError("Hugging Face rejected the token for this dataset.", 401, "auth");
@@ -150,6 +203,9 @@ export async function runHuggingFaceImport(ctx: JobContext, input: HfImportJobIn
   if ((input.private || input.gated) && !token) {
     throw new HfError(`${input.repo} is private or gated. Add a Hugging Face token in the Hugging Face source, then retry.`, 401, "auth");
   }
+
+  // Downloads given up on long ago (a retry that never came) are cleared so their chunks do not sit in browser storage for good.
+  if (canResumeDownloads()) await sweepStaleDownloads().catch(() => {});
 
   const grandTotal = input.files.reduce((s, f) => s + f.size, 0);
   const downloaded: { file: HfParquetFile; hash: string; size: number }[] = [];

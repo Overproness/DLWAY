@@ -10,12 +10,14 @@ import { useMemo, useState } from "react";
 import { ArrowRight, Check, CheckCheck, Download, Quote } from "lucide-react";
 import { resolveConfig } from "@/lib/research/config/resolve";
 import { SUPPORTED_OPERATIONS, inferShapes } from "@/lib/research/generation/shapeInference";
+import { completeArchitecture } from "@/lib/research/schemas";
 import type { CandidateFact, EvidenceRef, Experiment, GenerationTarget, PaperDocument, ResolvedValue } from "@/lib/research/types";
 import { cn } from "@/lib/utils";
 import { Callout, HubButton, SectionLabel, Tag } from "../datahub/ui/hub";
 import { plural } from "../datahub/ui/format";
 import { Card, Facts, MonoChip, NotStated, PageColumn, SectionHeader } from "./kit";
 import { PageCrop } from "./PageCrop";
+import { PaperFactsPanel } from "./PaperFactsPanel";
 import { formatCandidateValue, formatScalar, shortHash, taskLabel, targetSupports } from "./labels";
 import type { Conflict, ResearchController } from "./useResearch";
 
@@ -23,7 +25,11 @@ export function ReviewStage({ r }: { r: ResearchController }) {
   const spec = r.spec!;
   const open = spec.conflicts.filter((conflict) => !conflict.resolvedAt);
   const conflicts = [...open, ...spec.conflicts.filter((conflict) => conflict.resolvedAt)];
-  const blocked = spec.assumptions.filter((text) => text.includes("Generation is blocked")).length;
+  // What was left out of a model's answers is listed apart from the settings that took a default.
+  const leftOut = spec.assumptions.filter((text) => text.startsWith("Left out "));
+  const assumed = spec.assumptions.filter((text) => !text.startsWith("Left out "));
+  // An incomplete network is said on its experiment; this counts the reported settings that cannot be carried out.
+  const blocked = assumed.filter((text) => text.includes("Generation is blocked") && !text.includes("/architecture: ")).length;
 
   return (
     <PageColumn className="space-y-7">
@@ -38,7 +44,7 @@ export function ReviewStage({ r }: { r: ResearchController }) {
               </span>
               <span className={open.length ? "font-semibold text-hub-warn" : undefined}>{plural(open.length, "unresolved conflict")}</span>
               <span>
-                · {plural(spec.assumptions.length, "assumed value")} · {plural(spec.sources.length, "source")}
+                · {plural(assumed.length, "assumed value")} · {plural(spec.sources.length, "source")}
               </span>
               {r.readings.length > 0 && <span className="font-semibold text-hub-warn">· {plural(r.readings.length, "value")} to check against the page</span>}
             </p>
@@ -88,7 +94,11 @@ export function ReviewStage({ r }: { r: ResearchController }) {
         </div>
       </section>
 
-      {spec.assumptions.length > 0 && <Assumptions assumptions={spec.assumptions} experiments={spec.experiments} blocked={blocked} onOpenConfiguration={() => r.setStage("Configuration")} />}
+      <PaperFactsPanel r={r} />
+
+      {leftOut.length > 0 && <LeftOut notes={leftOut} />}
+
+      {assumed.length > 0 && <Assumptions assumptions={assumed} experiments={spec.experiments} blocked={blocked} onOpenConfiguration={() => r.setStage("Configuration")} />}
 
       <section aria-label="Sources used">
         <SectionHeader title="Sources used" count={spec.sources.length} description="The documents this specification revision was reconciled from, pinned by content hash." />
@@ -305,6 +315,7 @@ function ExperimentCard({ r, experiment, selected, single }: { r: ResearchContro
   // Shapes come from the same inference the compiler runs, against the target this experiment can use.
   const shapes = useMemo(() => {
     const target: GenerationTarget = experiment.task === "classical_classification" ? "sklearn" : r.target === "sklearn" ? "pytorch" : r.target;
+    if (!completeArchitecture(architecture)) return { byId: new Map<string, number[]>(), output: null, error: "The paper's network was not read completely, so no project can be generated for it. What was read is below." };
     try {
       const compiled = inferShapes(architecture, target);
       return { byId: new Map(compiled.operations.map((node) => [node.operation.id, node.shape])), output: compiled.outputShape, error: null };
@@ -342,7 +353,7 @@ function ExperimentCard({ r, experiment, selected, single }: { r: ResearchContro
         />
         <Facts
           items={[
-            { label: "Input", value: `[${architecture.inputShape.join(", ")}] · ${architecture.layout}`, mono: true },
+            { label: "Input", value: architecture.inputShape.length ? `[${architecture.inputShape.join(", ")}] · ${architecture.layout}` : <NotStated />, mono: true },
             { label: "Output", value: `${architecture.output}${shapes.output ? ` · [${shapes.output.join(", ")}]` : ""}`, mono: true },
             { label: "Experiment id", value: experiment.id, mono: true },
           ]}
@@ -455,6 +466,33 @@ function EvidenceLink({ evidence, onOpen }: { evidence: EvidenceRef[]; onOpen: (
 // ─── Assumptions ────────────────────────────────────────────────────────────
 
 const PREVIEW = 8;
+
+/** What a model said that the paper's own lines did not hold, so that nothing was stored for it. */
+function LeftOut({ notes }: { notes: string[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? notes : notes.slice(0, PREVIEW);
+  return (
+    <section aria-label="Left out of the reading">
+      <SectionHeader
+        title="Left out of the reading"
+        count={notes.length}
+        description="The model said these, and the lines it pointed at do not hold them, so nothing was stored for them. If the paper does state one, set it in Configuration or add the number yourself."
+      />
+      <ul className="mt-3 divide-y divide-border rounded-[12px] border border-border bg-card/70">
+        {shown.map((note, index) => (
+          <li key={index} className="px-4 py-2 text-[12px] leading-relaxed text-muted-foreground">
+            {note.replace(/^Left out /, "")}
+          </li>
+        ))}
+      </ul>
+      {notes.length > PREVIEW && (
+        <button type="button" onClick={() => setAll(!all)} className="mt-2 text-[12px] font-medium text-primary hover:underline">
+          {all ? "Show fewer" : `Show all ${notes.length}`}
+        </button>
+      )}
+    </section>
+  );
+}
 
 function Assumptions({
   assumptions,

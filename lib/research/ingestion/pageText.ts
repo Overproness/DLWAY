@@ -82,6 +82,8 @@ export function pageStatusLines(page: PaperPage): { lines: string[]; tone: "ok" 
     tone = "warn";
     if (scan?.reason === "garbled") {
       lines.push(`The text layer of this page looks garbled: only ${Math.round(scan.textQuality * 100)}% of it reads as words or numbers. OCR reads the page image instead.`);
+    } else if (scan?.reason === "hidden-text") {
+      lines.push("This page is a scanned image with an OCR text layer made elsewhere, which can be wrong in its numbers. OCR reads the image here instead, and what is quoted is marked for review.");
     } else if (scan?.reason === "scan") {
       lines.push(`This page is a scanned image (${Math.round(scan.imageCoverage * 100)}% of it is picture) with only ${scan.chars.toLocaleString()} characters of text, such as a stamp. OCR reads the image.`);
     } else {

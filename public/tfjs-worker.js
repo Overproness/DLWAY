@@ -14,6 +14,49 @@ let tsReady = false;
 let backendName = "cpu";
 let activeRunId = null;
 let resourceInterval = null;
+// What the worker knows of the GPU it was given (WebGPU only: the adapter's own description), reported with each run.
+let adapterDescription = null;
+
+// @@seed-random begin
+// A seeded run (generated code calls dlway.seedRandom(seed), lib/repro/seed.ts): TensorFlow.js draws its starting weights, its dropout masks and the shuffle of the
+// rows from Math.random, so for the length of the run Math.random is this generator (mulberry32, the same numbers as lib/repro/seed.ts). It is put back when the run ends.
+let realMathRandom = null;
+let seededWith = null;
+function seedMathRandom(seed) {
+  let a = Number(seed) >>> 0;
+  if (!realMathRandom) realMathRandom = Math.random;
+  seededWith = a;
+  Math.random = function () {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function restoreMathRandom() {
+  if (realMathRandom) Math.random = realMathRandom;
+  realMathRandom = null;
+  seededWith = null;
+}
+// @@seed-random end
+
+// What a run ran on, said at the start of each run (and again when it seeds): the page keeps it with the run (lib/repro/capsule).
+function postRunInfo(id, extra) {
+  try {
+    const flags = {};
+    for (const name of ["WEBGL_VERSION", "WEBGL_PACK", "WEBGL_FORCE_F16_TEXTURES", "WEBGL_RENDER_FLOAT32_CAPABLE", "WEBGL_CPU_FORWARD", "WEBGPU_CPU_FORWARD"]) {
+      try {
+        const value = tf.env().get(name);
+        if (value !== undefined && value !== null) flags[name] = value;
+      } catch (e) {
+        // a flag this backend does not have
+      }
+    }
+    self.postMessage({ type: "run-info", id, info: { backend: tf.getBackend(), tfjs: tf.version.tfjs, flags, ...(adapterDescription ? { adapter: adapterDescription } : null), ...(extra || null) } });
+  } catch (e) {
+    // the run goes on without saying
+  }
+}
 
 // Directory handles for on-disk model/checkpoint persistence, transferred in
 // from the main thread at run-start (see "dlway namespace" below). These are
@@ -32,6 +75,9 @@ let runPayload = null;
 let captureModelArtifacts = false;
 // Set once a run has said that checkpoints need a project folder, so it is said once, not every epoch.
 let checkpointNoted = false;
+// Questions this run has put to the page that started it (dlway.pull), waiting for their answers.
+const pendingPulls = new Map();
+let pullCounter = 0;
 
 // ── Resource stats reporting ───────────────────────────────────────────────
 function startResourceReporting(id) {
@@ -139,6 +185,9 @@ async function init() {
         await tf.ready();
         backendName = "webgpu";
         backendSet = true;
+        // Running out of the GPU's memory loses the device: nothing after it works in this worker, so the page is told and starts a new one.
+        const device = tf.backend() && tf.backend().device;
+        if (device && device.lost) device.lost.then((info) => self.postMessage({ type: "device-lost", message: (info && (info.message || info.reason)) || "" }));
         let info = adapter.info || {};
         try {
           if ((!info || Object.keys(info).length === 0) && adapter.requestAdapterInfo) {
@@ -147,6 +196,7 @@ async function init() {
         } catch (infoError) {
           originalConsole.warn("Unable to read WebGPU adapter info:", infoError);
         }
+        adapterDescription = { vendor: info.vendor || null, architecture: info.architecture || null, device: info.device || null, description: info.description || null };
         const gpuDesc = [info.vendor, info.architecture].filter(Boolean).join(" / ");
         self.postMessage({
           type: "output",
@@ -185,6 +235,8 @@ async function init() {
         const ok = await tf.setBackend("webgl");
         if (!ok) throw new Error("WebGL backend failed to initialize");
         await tf.ready();
+        const canvas = tf.backend() && tf.backend().gpgpu && tf.backend().gpgpu.gl && tf.backend().gpgpu.gl.canvas;
+        if (canvas && canvas.addEventListener) canvas.addEventListener("webglcontextlost", () => self.postMessage({ type: "device-lost", message: "webglcontextlost" }));
         backendName = "webgl";
         backendSet = true;
         self.postMessage({ type: "output", text: "WebGPU not available, using WebGL backend", level: "warn" });
@@ -315,9 +367,27 @@ async function dlwayDeserializeModel(artifactFile) {
 
 async function dlwayWriteArtifact(dirHandle, filename, artifact) {
   const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
-  const writable = await fileHandle.createWritable();
-  await writable.write(JSON.stringify(artifact));
-  await writable.close();
+  const text = JSON.stringify(artifact);
+  if (typeof fileHandle.createWritable === "function") {
+    // Written to a swap file and swapped in on close(), so a power cut leaves the earlier file, not half of the new one.
+    const writable = await fileHandle.createWritable();
+    await writable.write(text);
+    await writable.close();
+    return;
+  }
+  // A browser whose private file storage has no createWritable (Firefox, older Safari) writes through a sync access handle, which only a worker may open. Not atomic.
+  if (typeof fileHandle.createSyncAccessHandle === "function") {
+    const access = await fileHandle.createSyncAccessHandle();
+    try {
+      access.truncate(0);
+      access.write(new TextEncoder().encode(text), { at: 0 });
+      access.flush();
+    } finally {
+      access.close();
+    }
+    return;
+  }
+  throw new Error("This browser cannot write files here.");
 }
 
 async function dlwayReadArtifact(dirHandle, filename) {
@@ -482,6 +552,21 @@ const dlway = {
     return runPayload;
   },
 
+  /** Asks the page that started this run for something and waits for its answer — what a run that must not hold a whole table does to read
+   *  it a page at a time (TfjsClient's `onPull` on the page answers; typed arrays arrive as they were sent). Rejects with the page's error. */
+  pull(request) {
+    return new Promise((resolve, reject) => {
+      const requestId = ++pullCounter;
+      pendingPulls.set(requestId, { resolve, reject });
+      try {
+        self.postMessage({ type: "pull", id: activeRunId, requestId, request });
+      } catch (e) {
+        pendingPulls.delete(requestId);
+        reject(e);
+      }
+    });
+  },
+
   /** Saves a fully-trained model to <project>/models/<name>.json, and/or hands it back to the main
    *  thread when the run asked for artifacts. No-ops with a warning if neither applies. `meta` may
    *  carry { featureNames, classNames, inputShape, heads, encoder, tokenizer, prepFlow } for the artifact (prepFlow: the fitted preprocessing the model was trained behind, so that Deployment can ask for the raw values). */
@@ -528,7 +613,7 @@ const dlway = {
     if (!checkpointsDirHandle) {
       if (!checkpointNoted) {
         checkpointNoted = true;
-        self.console.warn("Checkpoints are written to the project folder, so none are saved while no folder is open. The trained model itself is still kept in this browser.");
+        self.console.warn("No checkpoints are saved for this run: there is no project folder, and saving progress in this browser is off or not available here (Training → Save progress in this browser). The trained model itself is still kept in this browser.");
       }
       return null;
     }
@@ -568,6 +653,17 @@ const dlway = {
     }
   },
 
+  /** The model's answers on the rows held out for validation, kept with the run's record so a repeat can be compared row by row (lib/repro). */
+  reportHeldOut(values) {
+    if (Array.isArray(values)) postRunInfo(activeRunId, { ...(seededWith !== null ? { seed: seededWith } : null), heldOut: values.slice(0, 20000) });
+  },
+
+  /** Seeds the run (generated code calls this first): Math.random becomes a seeded generator until the run ends, so the same code on the same data trains the same way. */
+  seedRandom(seed) {
+    seedMathRandom(seed);
+    postRunInfo(activeRunId, { seed: seededWith });
+  },
+
   /** Rebuilds a model from a serialized artifact (the object saveModel captured) — no folder needed. */
   async loadModelArtifact(artifact) {
     return dlwayDeserializeModel(artifact);
@@ -593,6 +689,7 @@ const dlway = {
 async function runUserCode(code, id, isTypeScript, filename) {
   activeRunId = id;
   startResourceReporting(id);
+  postRunInfo(id);
 
   let jsCode = code;
 
@@ -666,15 +763,28 @@ async function runUserCode(code, id, isTypeScript, filename) {
     self.postMessage({ type: "done", id });
   } finally {
     stopResourceReporting();
+    restoreMathRandom();
     runPayload = null;
     captureModelArtifacts = false;
     activeRunId = null;
+    for (const pending of pendingPulls.values()) pending.reject(new Error("The run ended before the page answered."));
+    pendingPulls.clear();
   }
 }
 
 // ── Message handler ────────────────────────────────────────────────────────
 self.onmessage = async (e) => {
   const { type, code, id, isTypeScript, filename } = e.data;
+
+  // The page's answer to a dlway.pull(): the run that asked is awaiting it, so this is handled while the run goes on.
+  if (type === "pull-result") {
+    const pending = pendingPulls.get(e.data.requestId);
+    if (!pending) return;
+    pendingPulls.delete(e.data.requestId);
+    if (typeof e.data.error === "string") pending.reject(new Error(e.data.error));
+    else pending.resolve(e.data.value);
+    return;
+  }
 
   if (type === "run") {
     if (!tfReady) {

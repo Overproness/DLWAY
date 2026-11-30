@@ -27,6 +27,14 @@ const BUNDLE: duckdb.DuckDBBundle = {
 
 let dbPromise: Promise<duckdb.AsyncDuckDB> | null = null;
 
+/**
+ * How the engine reads a file it was given by address (a Hugging Face file, a bucket object, a public link). This DuckDB-WASM's defaults read every such file in full, whatever the
+ * query (measured 29 Nov 2026: `count(*)` over a 175 MiB public Parquet file moved 175 MiB; a 21 MiB Hugging Face file, 20 MiB). Turning full reads off makes it read the byte ranges a
+ * query needs (0.16 MiB and 0.1 MiB for the same queries), still falling back to a full read for a server that does not do ranges. Head requests are treated as unreliable because
+ * Azure answers a HEAD that carries a Range with a 200, not a 206, which otherwise sends the engine to a full read too. Measured with scripts/remote-range-check.mjs.
+ */
+export const REMOTE_READ_SETTINGS = { forceFullHTTPReads: false, allowFullHTTPReads: true, reliableHeadRequests: false } as const;
+
 function instantiateDb(): Promise<duckdb.AsyncDuckDB> {
   if (!dbPromise) {
     dbPromise = (async () => {
@@ -42,6 +50,7 @@ function instantiateDb(): Promise<duckdb.AsyncDuckDB> {
       });
       try {
         await Promise.race([db.instantiate(BUNDLE.mainModule, BUNDLE.pthreadWorker), failed]);
+        await db.open({ filesystem: { ...REMOTE_READ_SETTINGS } });
         return db;
       } catch (error) {
         void db.terminate().catch(() => {});

@@ -18,8 +18,11 @@ import type { Tf } from "./prep";
 export { decodeOutput, bytesFromBase64, fetchSource, memorySource, loadModel, readManifest, mountApp, measureBackends };
 export type { LoadedModel, FileSource, AppHandle, MountOptions, BackendMeasurement };
 
-/** Loads the bundle served at `base`, on the library its manifest names (TF.js or ONNX Runtime): the page's own unless one is given. */
-export function load(base = "./", options: { tf?: Tf; ort?: Ort; onnx?: OrtOptions; onProgress?: (message: string, fraction?: number) => void } = {}): Promise<LoadedModel> {
+/**
+ * Loads the bundle served at `base`, on the library its manifest names (TF.js or ONNX Runtime): the page's own unless one is given. A bundle published with WebGPU runs on it where the
+ * browser has it and the model gives its sample answers there; `webgpu: false` keeps it on the usual engine.
+ */
+export function load(base = "./", options: { tf?: Tf; ort?: Ort; onnx?: OrtOptions; webgpu?: boolean; onProgress?: (message: string, fraction?: number) => void } = {}): Promise<LoadedModel> {
   const globals = globalThis as { tf?: Tf; ort?: Ort };
-  return loadModel({ tf: options.tf ?? globals.tf, ort: options.ort ?? globals.ort, onnx: options.onnx, source: fetchSource(base), onProgress: options.onProgress });
+  return loadModel({ tf: options.tf ?? globals.tf, ort: options.ort ?? globals.ort, onnx: options.onnx, webgpu: options.webgpu ?? true, source: fetchSource(base), onProgress: options.onProgress });
 }

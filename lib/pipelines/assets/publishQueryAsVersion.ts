@@ -46,7 +46,7 @@ export type PublishQueryResult =
   | { ok: false; reason: "too-many-rows"; rowCount: number; maxRows: number }
   | { ok: false; reason: "empty" };
 
-async function versionAlreadyCommitted(projectId: string, datasetId: string, commit: PipelineCommit): Promise<DatasetVersion | undefined> {
+export async function versionAlreadyCommitted(projectId: string, datasetId: string, commit: PipelineCommit): Promise<DatasetVersion | undefined> {
   await ensureDatasetStoreLoaded(projectId);
   const versions = useDatasetStore.getState().versions;
   for (const asset of findStepOutputs(projectId, commit.runId, commit.nodeId)) {

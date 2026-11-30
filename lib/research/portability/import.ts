@@ -9,6 +9,8 @@ import { storePages } from '../storage';
 import { putBlob } from '@/lib/dataHub/storage/opfs';
 import type { PaperDocument, ResearchRun, ResearchSpec } from '../types';
 import { validateDashboardArchive, importDashboard } from './dashboard';
+import { savePaperFacts } from '../paper/store';
+import { paperFactsSchema } from '../schemas';
 
 export async function importResearchArchive(projectId: string, bytes: Uint8Array) {
   const files = await readResearchArchive(bytes);
@@ -52,9 +54,14 @@ export async function importResearchArchive(projectId: string, bytes: Uint8Array
     const blobHash = pdf ? (await putBlob(projectId, new Blob([new Uint8Array(pdf).buffer], { type: 'application/pdf' }))).hash : null;
     await saveDocument({ ...originalDocument, id, projectId, parsedHash, blobHash, diagnostics: [...originalDocument.diagnostics, ...(!pdf ? ['Source PDF bytes were not included in this archive.'] : []), ...(!text ? ['Source page text was not included.'] : [])] });
   }
+  if (files['research/paper.json']) {
+    // The paper's numbers and the person's answers, with their evidence pointing at the documents as they are named here.
+    const facts = paperFactsSchema.safeParse(remapSources(JSON.parse(strFromU8(files['research/paper.json']))));
+    if (facts.success) await savePaperFacts(projectId, imported.session.id, facts.data);
+  }
   const generation = await compileProject(imported.spec, imported.spec.experiments[0].id, previous.target);
   const canonicalFiles = { ...generation.files };
-  for (const [path, value] of Object.entries(files)) if (!path.startsWith('runs/') && !path.startsWith('research/pages/') && !path.startsWith('research/pdfs/') && !path.startsWith('research/chart-data/') && !path.startsWith('research/spec-revisions/') && !['research/portable.json', 'research/checksums.json', 'research/dashboard.json', '.dlway/visualizations/dashboard.json'].includes(path)) {
+  for (const [path, value] of Object.entries(files)) if (!path.startsWith('runs/') && !path.startsWith('research/pages/') && !path.startsWith('research/pdfs/') && !path.startsWith('research/chart-data/') && !path.startsWith('research/spec-revisions/') && !['research/portable.json', 'research/checksums.json', 'research/dashboard.json', '.dlway/visualizations/dashboard.json', 'research/paper.json'].includes(path)) {
     if (['research/spec.json', 'research/sources.json', '.dlway/project.json', '.dlway/research/generation.json', '.dlway/model/graph.json'].includes(path)) continue;
     let text = new TextDecoder('utf-8', { fatal: true }).decode(value);
     if (path.startsWith('configs/') && path.endsWith('.json')) {

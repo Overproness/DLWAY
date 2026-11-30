@@ -16,7 +16,10 @@ import { getStudioCapability, loadStudioCapabilities } from "@/lib/ai/agent/cata
 import type { AgentArtifact, AgentEvent, AgentRun } from "@/lib/ai/agent/types";
 import type { OpenStudioAgentRequest } from "./events";
 import { useAiPolicy } from "./useAiPolicy";
+import { OfflineIndicator, useOfflineAi } from "./OfflineIndicator";
+import { getLocalModelName } from "@/lib/ai/offline";
 import { undoAgentRun } from "@/lib/ai/agent/rollback";
+import { track } from "@/lib/analytics/track";
 const mobileQuery = "(max-width: 639px)";
 const subscribeMobile = (listener: () => void) => { const query = window.matchMedia(mobileQuery); query.addEventListener("change", listener); return () => query.removeEventListener("change", listener); };
 const mobileSnapshot = () => window.matchMedia(mobileQuery).matches;
@@ -47,6 +50,7 @@ export function StudioAgentPanel({ projectId, onClose, request }: { projectId: s
   const off = aiOffReason("globalAgent", projectId);
   const active = busy || run?.status === "running" || run?.status === "planning";
   const settings = getAISettings();
+  const offline = useOfflineAi();
   useEffect(() => { mounted.current = true; inputRef.current?.focus(); return () => { mounted.current = false; resizeCleanup.current?.(); }; }, []);
   useEffect(() => { inputRef.current?.focus(); }, [request?.nonce]);
   useEffect(() => {
@@ -71,7 +75,7 @@ export function StudioAgentPanel({ projectId, onClose, request }: { projectId: s
   };
   const submit = () => {
     if (!projectId || !text.trim() || active || off || !policy) return;
-    const prompt = text.trim(); setText("");
+    const prompt = text.trim(); setText(""); track("copilot_message");
     void action(async () => {
       let next: AgentRun;
       if (run && !run.plan) { next = { ...run, messages: [...run.messages, { role: "user", text: prompt, at: Date.now() }] }; await saveAgentRun(next); }
@@ -103,13 +107,13 @@ export function StudioAgentPanel({ projectId, onClose, request }: { projectId: s
   }} className="fixed inset-y-0 right-0 z-50 flex max-w-full shrink-0 flex-col border-l border-studio-border bg-studio-panel sm:relative sm:z-30" style={{ width }}>
     <div role="separator" tabIndex={0} aria-label="Resize Studio Agent" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={760} aria-valuenow={width} className="absolute inset-y-0 left-0 z-10 w-1 cursor-col-resize focus-visible:bg-primary focus-visible:outline-none" onPointerDown={resize} onKeyDown={event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { event.preventDefault(); setWidth(previous => event.key === "Home" ? 320 : event.key === "End" ? 760 : Math.max(320, Math.min(760, previous + (event.key === "ArrowLeft" ? 20 : -20)))); } }} />
     <header className="flex min-h-14 items-center gap-2 border-b border-studio-border px-4">
-      <h2 className="flex-1 text-sm font-semibold">Studio Agent</h2>
+      <h2 className="flex flex-1 items-center gap-2 text-sm font-semibold">Studio Agent <OfflineIndicator /></h2>
       <Button size="icon" variant="ghost" aria-label="New AI task" disabled={active} onClick={() => { newTask.current = true; currentId.current = null; setRun(null); setEvents([]); setAttachments([]); inputRef.current?.focus(); }}><Plus className="h-4 w-4" /></Button>
       <Button size="icon" variant="ghost" aria-label="Close Studio Agent" onClick={onClose}><X className="h-4 w-4" /></Button>
     </header>
     <div className="border-b border-studio-border px-4 py-3 text-xs text-muted-foreground">
       <p className="truncate font-medium text-foreground">Project: {projectId ? peekProject(projectId)?.name ?? projectId : "Open a project"}</p>
-      <p className="mt-1 truncate">{PROVIDERS[settings.provider].label} · {settings.model || "Choose a model"}</p>
+      <p className="mt-1 truncate">{offline ? `On this computer · ${getLocalModelName() ?? "connect a model in Settings → AI"}` : `${PROVIDERS[settings.provider].label} · ${settings.model || "Choose a model"}`}</p>
       <p className="mt-1">{policy?.mode === "normal" ? "Browser and attached compute" : "Approved internal services"}</p>
       <p className="mt-1">Plan approval required · {policy?.controls.shareSamples ? "Redacted samples enabled" : "Schemas and aggregates only"}</p>
       {history.length > 0 && <label className="mt-3 block">Task history<select aria-label="Task history" className="mt-1 w-full rounded border border-studio-border bg-studio-bg p-2 text-foreground" value={run?.id ?? ""} disabled={active} onChange={event => { const next = history.find(item => item.id === event.target.value); if (next) { currentId.current = next.id; setRun(next); void listAgentEvents(next.id).then(setEvents); } }}><option value="">New task</option>{history.slice(0, 30).map(item => <option key={item.id} value={item.id}>{item.plan?.title ?? item.messages[0]?.text.slice(0, 70)} · {item.status.replaceAll("_", " ")}</option>)}</select></label>}

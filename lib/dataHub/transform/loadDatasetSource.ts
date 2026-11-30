@@ -9,6 +9,8 @@
 
 import { useDatasetStore } from "../store/datasetStore";
 import { readableTable, resolveAssetFile } from "../engine/readableTable";
+import { isPartitionManifestAsset } from "../partitions/manifest";
+import { registerPartitionedAsset } from "../partitions/read";
 import type { EngineColumn, EngineHandle, EngineQueryResult } from "../engine/types";
 import type { DataFrame, ColumnType } from "@/lib/ml/preprocessing/types";
 import type { DatasetAsset } from "../model/types";
@@ -68,10 +70,10 @@ export async function loadDatasetSource(
   const name = `dh-src-${datasetId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   let tableSql: string;
   if (asset.remote) {
-    // A Hugging Face dataset queried in place. Unlike the blob path, a failure here is worth
-    // surfacing (expired token, unaccepted terms), so it throws instead of returning null.
-    const [{ registerRemoteParquet }, { getHfToken }] = await Promise.all([import("@/lib/huggingface/remoteSource"), import("@/lib/huggingface/token")]);
-    tableSql = await registerRemoteParquet(engine, asset.remote, name, { token: await getHfToken() });
+    // A dataset read in place (Hugging Face, or a cloud bucket). Unlike the blob path, a failure here is worth
+    // surfacing (expired token, unaccepted terms, a bucket that changed), so it throws instead of returning null.
+    const { registerRemote } = await import("@/lib/dataHub/engine/registerRemote");
+    tableSql = await registerRemote(engine, asset.remote, name);
   } else {
     const resolved = await registerBlobAsset(projectId, asset, engine, name);
     if (!resolved) return null;
@@ -90,6 +92,8 @@ export async function loadDatasetSource(
 }
 
 async function registerBlobAsset(projectId: string, asset: DatasetAsset, engine: EngineHandle, name: string): Promise<string | null> {
+  // A table kept as partitions is read through all of its files at once (lib/dataHub/partitions).
+  if (isPartitionManifestAsset(asset)) return registerPartitionedAsset(projectId, asset, engine, name);
   // The parquet sidecar reads faster and is always DuckDB-native when present ("reads prefer
   // this" — DatasetAsset's own doc comment); fall back to the raw original blob otherwise.
   const stored = await resolveAssetFile(projectId, asset);

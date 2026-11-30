@@ -20,8 +20,8 @@ export interface PythonTargetInfo {
 }
 
 export const PYTHON_TARGETS: PythonTargetInfo[] = [
-  { id: "streamlit", label: "Streamlit app", blurb: "streamlit_app.py: a form from the signature, the answer with bars, a CSV tab. Runs the model on ONNX Runtime, or on Keras when it cannot be exported.", entry: "streamlit_app.py" },
-  { id: "gradio", label: "Gradio app", blurb: "app.py: an interface with the same inputs and examples. Runs the model on ONNX Runtime, or on Keras when it cannot be exported.", entry: "app.py" },
+  { id: "streamlit", label: "Streamlit app", blurb: "streamlit_app.py: a form from the signature, the answer with bars, a CSV tab. Runs the model on ONNX Runtime, or on Keras when it cannot be exported; a classical model is scored in Python itself.", entry: "streamlit_app.py" },
+  { id: "gradio", label: "Gradio app", blurb: "app.py: an interface with the same inputs and examples. Runs the model on ONNX Runtime, or on Keras when it cannot be exported; a classical model is scored in Python itself.", entry: "app.py" },
   { id: "api", label: "REST API", blurb: "FastAPI with POST /predict, /predict/batch, GET /signature and /healthz, request types from the signature, and a Dockerfile.", entry: "api.py" },
   { id: "notebook", label: "Notebook", blurb: "An .ipynb that loads the model and predicts, for Colab and Kaggle.", entry: "model.ipynb" },
 ];
@@ -54,12 +54,13 @@ export function runtimeFiles(runtime: PythonRuntimeFiles): BundleFile[] {
   return runtime.files;
 }
 
-/** What runs the model in a Python app: ONNX Runtime for a bundle with an ONNX file (no TensorFlow), Keras for TensorFlow.js layers. */
-export const pythonBackend = (manifest: BundleManifest): "onnx" | "keras" => (manifest.model.format === "onnx" ? "onnx" : "keras");
+/** What runs the model in a Python app: ONNX Runtime for a bundle with an ONNX file (no TensorFlow), Keras for TensorFlow.js layers, and DLWAY's own port of the scorer for a classical model. */
+export const pythonBackend = (manifest: BundleManifest): "onnx" | "keras" | "classical" => (manifest.model.format === "onnx" ? "onnx" : manifest.model.format === "classical" ? "classical" : "keras");
 
 export function requirements(manifest: BundleManifest, extra: string[]): string {
   const { signature } = manifest;
-  const lines = pythonBackend(manifest) === "onnx" ? [`onnxruntime==${PYTHON_PINS.onnxruntime}`, `numpy${PYTHON_PINS.numpy}`] : [`tensorflow==${PYTHON_PINS.tensorflow}`, `tf-keras==${PYTHON_PINS.tfKeras}`, `numpy${PYTHON_PINS.numpy}`];
+  const backend = pythonBackend(manifest);
+  const lines = backend === "classical" ? [`numpy${PYTHON_PINS.numpy}`] : backend === "onnx" ? [`onnxruntime==${PYTHON_PINS.onnxruntime}`, `numpy${PYTHON_PINS.numpy}`] : [`tensorflow==${PYTHON_PINS.tensorflow}`, `tf-keras==${PYTHON_PINS.tfKeras}`, `numpy${PYTHON_PINS.numpy}`];
   if (signature.input.kind === "image") lines.push(`pillow${PYTHON_PINS.pillow}`);
   lines.push(...extra);
   return `${lines.join("\n")}\n`;

@@ -69,6 +69,17 @@ export function RefreshDashboardForm({
         </span>
       </label>
 
+      <label className="flex items-start gap-2 text-xs">
+        <input type="checkbox" className="mt-0.5" checked={config.includeDatabaseCharts !== false} onChange={(e) => update({ ...config, includeDatabaseCharts: e.target.checked ? undefined : false })} />
+        <span>
+          Keep the results of charts that read a database table
+          <span className="block text-[10px] text-muted-foreground">
+            A chart on a table kept in a database is drawn from the totals the database gives. At the end of the run those questions are asked again, as you, and the answers are kept with the refresh. A chart
+            that needs every row of each bar (a formula measure, a value that is not summarized) is listed as not kept. If the database does not answer, the refresh still stands.
+          </span>
+        </span>
+      </label>
+
       <p className="text-[10px] text-muted-foreground">
         {sameAsInput
           ? "The connected data is already that dataset (an earlier step wrote its new version there), so it is checked and recorded, not copied again."

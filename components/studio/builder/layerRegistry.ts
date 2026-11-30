@@ -62,6 +62,15 @@ const biasInitializerOptions = [
   { value: "ones", label: "Ones" },
   { value: "randomNormal", label: "Random Normal" },
 ];
+/** A recurrent layer's last layer returns one vector per example (the default) or one per step. A stack of layers always passes the steps along inside. */
+const RETURN_SEQUENCES_FIELD: FieldDef = {
+  key: "return_sequences",
+  label: "Return sequences",
+  type: "select",
+  default: "false",
+  options: [{ value: "true", label: "Every step" }, { value: "false", label: "Last step only" }],
+  description: "Whether the layer gives back its output for every step, or only the last.",
+};
 function kernelInitField(key = "kernelInitializer", label = "Kernel Initializer", defaultValue = "glorotUniform"): FieldDef {
   return { key, label, type: "select", default: defaultValue, options: kernelInitializerOptions };
 }
@@ -222,6 +231,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
   def("separable_conv2d", "SeparableConv2D", "Convolutional", "⊞", 1, 1, [
     { key: "out_channels", label: "Filters", type: "number", default: 64, min: 1, max: 4096 },
     { key: "kernel_size", label: "Kernel", type: "number", default: 3, min: 1, max: 31 },
+    { key: "stride", label: "Stride", type: "number", default: 1, min: 1, max: 16 },
     { key: "padding", label: "Padding", type: "select", default: "same", options: paddingOptions },
     kernelInitField("depthwiseInitializer", "Depthwise Initializer"),
     kernelInitField("pointwiseInitializer", "Pointwise Initializer"),
@@ -250,6 +260,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "hidden_size", label: "Hidden Size", type: "number", default: 128, min: 1, max: 8192 },
     { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 16 },
     { key: "bidirectional", label: "Bidirectional", type: "select", default: "false", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
+    RETURN_SEQUENCES_FIELD,
     { key: "dropout", label: "Dropout", type: "slider", default: 0, min: 0, max: 1, step: 0.05 },
     kernelInitField(),
     kernelInitField("recurrentInitializer", "Recurrent Initializer", "orthogonal"),
@@ -260,6 +271,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "hidden_size", label: "Hidden Size", type: "number", default: 128, min: 1, max: 8192 },
     { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 16 },
     { key: "bidirectional", label: "Bidirectional", type: "select", default: "false", options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },
+    RETURN_SEQUENCES_FIELD,
     kernelInitField(),
     kernelInitField("recurrentInitializer", "Recurrent Initializer", "orthogonal"),
     biasInitField(),
@@ -268,6 +280,7 @@ export const LAYER_REGISTRY: LayerDef[] = [
   def("simple_rnn", "SimpleRNN", "Recurrent", "⟳", 1, 1, [
     { key: "hidden_size", label: "Hidden Size", type: "number", default: 64, min: 1, max: 4096 },
     { key: "num_layers", label: "Num Layers", type: "number", default: 1, min: 1, max: 8 },
+    RETURN_SEQUENCES_FIELD,
     kernelInitField(),
     kernelInitField("recurrentInitializer", "Recurrent Initializer", "orthogonal"),
     biasInitField(),
@@ -370,20 +383,22 @@ export const LAYER_REGISTRY: LayerDef[] = [
   // Pooling
   def("max_pool1d", "MaxPool1D", "Pooling", "↓¹", 1, 1, [
     { key: "kernel_size", label: "Kernel", type: "number", default: 2, min: 1, max: 16 },
-    { key: "stride", label: "Stride", type: "number", default: 2, min: 1, max: 16 },
+    { key: "stride", label: "Stride", type: "number", default: 0, min: 0, max: 16, description: "How far the window moves each step. 0 moves it by its own size, so windows do not overlap." },
   ], "1D max pooling"),
 
   def("max_pool2d", "MaxPool2D", "Pooling", "↓²", 1, 1, [
     { key: "kernel_size", label: "Kernel", type: "number", default: 2, min: 1, max: 16 },
-    { key: "stride", label: "Stride", type: "number", default: 2, min: 1, max: 16 },
+    { key: "stride", label: "Stride", type: "number", default: 0, min: 0, max: 16, description: "How far the window moves each step. 0 moves it by its own size, so windows do not overlap." },
   ], "2D max pooling"),
 
   def("avg_pool1d", "AvgPool1D", "Pooling", "≈¹", 1, 1, [
     { key: "kernel_size", label: "Kernel", type: "number", default: 2, min: 1, max: 16 },
+    { key: "stride", label: "Stride", type: "number", default: 0, min: 0, max: 16, description: "How far the window moves each step. 0 moves it by its own size, so windows do not overlap." },
   ], "1D average pooling"),
 
   def("avg_pool2d", "AvgPool2D", "Pooling", "≈²", 1, 1, [
     { key: "kernel_size", label: "Kernel", type: "number", default: 2, min: 1, max: 16 },
+    { key: "stride", label: "Stride", type: "number", default: 0, min: 0, max: 16, description: "How far the window moves each step. 0 moves it by its own size, so windows do not overlap." },
   ], "2D average pooling"),
 
   def("global_avg_pool2d", "GlobalAvgPool2D", "Pooling", "G≈", 1, 1, [], "Global 2D average pooling"),
@@ -411,8 +426,8 @@ export const LAYER_REGISTRY: LayerDef[] = [
   // Merge/Split
   def("add", "Add", "Merge/Split", "", 2, 1, [], "Element-wise addition of inputs"),
   def("concatenate", "Concatenate", "Merge/Split", "⊕", 2, 1, [
-    { key: "dim", label: "Dim", type: "number", default: 1, min: -4, max: 4 },
-  ], "Concatenate inputs along a dimension"),
+    { key: "axis", label: "Axis", type: "number", default: -1, min: -4, max: 4, description: "-1 joins channels or features (the last axis). Axes count from the batch, which is axis 0, so 1 is the first axis of an example." },
+  ], "Concatenate inputs along an axis"),
   def("multiply", "Multiply", "Merge/Split", "✕", 2, 1, [], "Element-wise multiplication"),
   def("average", "Average", "Merge/Split", "≈", 2, 1, [], "Element-wise average"),
   def("subtract", "Subtract", "Merge/Split", "", 2, 1, [], "Element-wise subtraction"),
@@ -618,6 +633,12 @@ export const LAYER_REGISTRY: LayerDef[] = [
     { key: "column", label: "Text column", type: "string", default: "", description: "The column of the dataset that holds the text." },
     { key: "maxTokens", label: "Maximum tokens", type: "number", default: 0, min: 0, max: 8192, description: "Longer texts are cut here. 0 sizes it to fit about 95% of the texts." },
   ], "A column of text, tokenized for a pretrained model"),
+
+  // A picture encoder reads pictures, and a head on one trains in the browser (there is no LoRA script for pictures), so this block takes a
+  // Pretrained model and then layers of your own.
+  def("hf_image", "Picture input", "Hugging Face", "", 0, 1, [
+    { key: "column", label: "Picture column", type: "string", default: "media_ref", description: "The column of the dataset that names each picture's file. A folder of pictures dropped on the Data Hub's library makes a table with one: media_ref." },
+  ], "A column of pictures, each read by a pretrained picture encoder"),
 
   def("hf_pretrained", "Pretrained model", "Hugging Face", "", 1, 1, [
     { key: "modelId", label: "Hub model", type: "string", default: "", description: "A model id from the Hugging Face Hub. Its weights stay frozen; the adapter is what is tuned." },

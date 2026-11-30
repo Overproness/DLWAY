@@ -16,6 +16,7 @@ import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
 import { classificationMetricsFromConfusion, regressionMetrics, type ClassificationMetrics, type RegressionMetrics } from "@/lib/ml/metrics";
 import { buildClassicalModelFile } from "@/lib/ml/classical/file";
 import { registerClassicalModel } from "@/lib/ml/classical/register";
+import { classicalRunMetrics } from "@/lib/ml/classical/runMetrics";
 import { scoreClassicalRecords } from "@/lib/ml/classical/score";
 import { scoreSummary, type ScoreSummary } from "@/lib/ml/scoreMetrics";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
@@ -44,6 +45,38 @@ export interface TrainClassicalAdapterConfig {
 
 /** Algorithms with no target column to score against. */
 const UNSUPERVISED = new Set(["kmeans", "density_estimation"]);
+
+/** The capsule of a classical step: the script, the rows, the fitted model's hash and its figures. Null (with a warning) when it cannot be made. */
+async function classicalCapsule(
+  ctx: ExecuteContext<TrainClassicalAdapterConfig>,
+  run: { runAssetId: string; code: string; graph: { nodes: unknown[]; connections: unknown[] }; versionId: string; versionNumber?: number; headers: string[]; records: Record<string, unknown>[]; features: string[]; target: string; weightsHash: string | null; modelAssetId: string | null; metrics: Record<string, unknown>; startedAt: number },
+) {
+  try {
+    const { captureStart, finishCapsule } = await import("@/lib/repro/capsule/capture");
+    const { APP_VERSION, readBrowserFacts } = await import("@/lib/repro/capsule/environment");
+    const { projectBlobs } = await import("@/lib/repro/capsule/blobs");
+    const { readProjectGit } = await import("@/lib/repro/capsule/git");
+    const row = ctx.inputs.data.assetId ? await getDatasetRow(ctx.config.projectId, ctx.inputs.data.assetId) : undefined;
+    const seed = ctx.config.seed ?? DEFAULT_SEED;
+    const start = await captureStart({ kind: "pipeline-step", filename: "pipeline-classical.js", code: run.code, appVersion: APP_VERSION.version, design: { modelGraphId: ctx.config.modelGraphAssetId, nodes: run.graph.nodes, connections: run.graph.connections }, data: { datasetId: ctx.inputs.data.assetId ?? null, name: row?.name ?? "data", versionId: run.versionId, versionNumber: run.versionNumber ?? null, headers: run.headers, records: run.records, features: run.features, target: run.target }, settings: { seed, evaluateOn: ctx.config.evaluateOn }, seed });
+    const stored = run.weightsHash?.replace(/^sha256-/, "sha256:") ?? null;
+    return await finishCapsule({
+      start,
+      run: { id: run.runAssetId, projectId: ctx.config.projectId, startedAt: run.startedAt, finishedAt: Date.now(), status: "completed" },
+      epochs: [],
+      runInfo: null,
+      browser: await readBrowserFacts().catch(() => null),
+      appVersion: APP_VERSION,
+      model: run.modelAssetId ? { assetId: run.modelAssetId, path: null, weightsHash: stored && /^sha256:[0-9a-f]{64}$/.test(stored) ? stored : null, parameters: null } : null,
+      blobs: projectBlobs(ctx.config.projectId),
+      git: await readProjectGit(),
+      metrics: Object.fromEntries(Object.entries(run.metrics).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]))),
+    });
+  } catch (error) {
+    ctx.onLog?.("warn", `This run's capsule could not be kept: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
+}
 
 const PREAMBLE = ["const hubData = dlway.payload.hubData;", "const dataHeaders = dlway.payload.dataHeaders;", ""].join("\n");
 
@@ -227,6 +260,7 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
     const codeHash = await hashBlob(new Blob([code], { type: "text/javascript" }));
     ctx.onProgress?.(0, "Starting the TF.js worker…");
 
+    const startedAt = Date.now();
     const holder: { payload: unknown } = { payload: null };
     const logGate = createThrottle(1000);
     try {
@@ -288,6 +322,38 @@ export const trainClassicalAdapter: OperationAdapter<TrainClassicalAdapterConfig
         }
       }
     }
+
+    // What the step read and fitted, kept as its capsule (M4). Best effort: a run is never failed because its record could not be kept.
+    const capsule = await classicalCapsule(ctx, { runAssetId: commitAssetId("trainingRun", ctx), code, graph: loadedGraph.graph, versionId: dataVersion.id, versionNumber: dataVersion.versionNumber, headers, records, features: featureNames, target: targetName, weightsHash: modelRef?.contentHash ?? null, modelAssetId: modelAssetId ?? null, metrics: classicalRunMetrics([{ partition: config.evaluateOn, metrics }]) as Record<string, unknown>, startedAt });
+
+    // The step's run, for Experiments (and the Builder's Runs tab), as a network's training step leaves one.
+    upsertStepAsset(
+      {
+        type: "trainingRun",
+        name: `${loadedGraph.name}, training`,
+        status: "ready",
+        module: "modelBuilder",
+        inputs: inputAssetIds,
+        metadata: {
+          source: "pipeline",
+          engine: "classical",
+          kind: "train",
+          algorithm,
+          modelName: loadedGraph.name,
+          modelGraphAssetId: config.modelGraphAssetId,
+          ...(modelAssetId ? { modelAssetId } : {}),
+          dataVersionId: dataVersion.id,
+          seed: config.seed ?? DEFAULT_SEED,
+          metrics: classicalRunMetrics([{ partition: config.evaluateOn, metrics }]),
+          history: [],
+          epochsCompleted: 0,
+          codeHash,
+          ...(capsule ? { capsule } : {}),
+        },
+      },
+      config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+    );
 
     const evaluation = upsertStepAsset(
       {

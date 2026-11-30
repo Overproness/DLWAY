@@ -23,6 +23,7 @@ import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { cn } from "@/lib/utils";
 import { Callout, CenterMessage, HubButton, Tag } from "./ui/hub";
 import { formatBytes, formatCompact, formatNumber, formatPctDelta, formatVersionDate } from "./ui/format";
+import { IntegrityPill } from "./IntegrityPill";
 
 /** What a version was made from, in words, when that isn't simply "the version before it": a restored copy says which version it holds, and a
  *  version built on an older one than the one just before it (a branch) says so. Undefined for an ordinary step forward. */
@@ -210,6 +211,7 @@ export function VersionsPanel({
                   <span className="font-mono text-[11px] text-muted-foreground/70" title="Stored size of this version. A version made by Transform, Splits or PrepFlow is compressed Parquet, much smaller than a CSV of the same rows.">
                     {formatBytes(v.stats.totalBytes)}
                   </span>
+                  <IntegrityPill versionId={v.id} />
                   {isFrom && !isTo ? (
                     <span className="ml-auto font-mono text-[10px] text-primary">compare base</span>
                   ) : !isTo ? (

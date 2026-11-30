@@ -5,6 +5,8 @@ import { requireUser } from "@/lib/api-auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { assertSafeExternalUrl, allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
 import { generateStructured } from "@/lib/ai/providers/transport";
+import { isLocalEndpoint } from "@/lib/ai/providers/registry";
+import { postChat } from "@/lib/copilot/provider-adapter";
 import { errorEnvelope } from "@/lib/ai/errors";
 
 export const runtime = "nodejs";
@@ -46,21 +48,19 @@ async function openAICompatible(settings: AISettings, messages: ChatMessage[], s
     return Response.json({ error: `Invalid AI provider base URL: ${validated.error}` }, { status: 400 });
   }
   const endpoint = `${base}/chat/completions`;
-  const upstream = await fetch(endpoint, {
-    redirect: "error", signal,
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${settings.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
+  const upstream = await postChat(
+    endpoint,
+    { redirect: "error", signal, method: "POST", headers: { Authorization: `Bearer ${settings.apiKey}`, "Content-Type": "application/json" } },
+    {
       model: settings.model,
       messages,
       stream: true,
       temperature: settings.temperature ?? 0.2,
       max_tokens: settings.maxTokens ?? 2048,
-    }),
-  });
+    },
+    // A model on this machine is asked not to think first: the chat shows only the answer, so thinking would be a long silence.
+    isLocalEndpoint(settings.provider, settings.baseUrl) ? { reasoning_effort: "none" } : {},
+  );
 
   if (!upstream.ok) {
     return Response.json(

@@ -6,6 +6,7 @@ import { fingerprint, newId } from "./hash";
 import type { ContentHash } from "@/lib/dataHub/model/types";
 import { aiOffReason } from "@/lib/ai/switches";
 import type { ResearchSession, PaperDocument, ResearchSpec, ExtractionRecord, GenerationManifest, ResearchRun } from "./types";
+import type { VerificationRecord } from "@/lib/repro/verify/verdict";
 
 export const RESEARCH_CHANGED = "studio:researchChanged";
 export function notifyResearch(projectId: string): void { if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(RESEARCH_CHANGED, { detail: { projectId } })); }
@@ -50,6 +51,14 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
 }
 export async function saveRun(run: ResearchRun): Promise<void> { assertResearchOwner(run.projectId); const db = await openStudioDb(); const key = `research:run:${run.projectId}:${run.id}`; const previous = await get<{ value: ResearchRun }>(db, "kv", key); if (previous?.value.status === "completed") throw new Error("Completed runs are immutable."); await put(db, "kv", { key, projectId: run.projectId, value: runSchema.parse(run) }); notifyResearch(run.projectId); }
 export async function listRuns(projectId: string): Promise<ResearchRun[]> { return (await getAll<{ key: string; value: ResearchRun }>(await openStudioDb(), "kv")).filter(row => row.key.startsWith(`research:run:${projectId}:`)).map(row => runSchema.parse(row.value)); }
+/** The verdicts on a run that was done again, oldest first. They are kept beside the run, which is itself never changed once completed. */
+export async function listVerifications(projectId: string, runId: string): Promise<VerificationRecord[]> { return (await get<{ value: VerificationRecord[] }>(await openStudioDb(), "kv", `research:verifications:${projectId}:${runId}`))?.value ?? []; }
+export async function saveVerification(projectId: string, runId: string, record: VerificationRecord): Promise<void> {
+  assertResearchOwner(projectId);
+  const kept = (await listVerifications(projectId, runId)).filter(item => item.repeatedRunId !== record.repeatedRunId || record.repeatedRunId === null);
+  await put(await openStudioDb(), "kv", { key: `research:verifications:${projectId}:${runId}`, projectId, value: [...kept, record].slice(-20) });
+  notifyResearch(projectId);
+}
 /**
  * Deletes one research session and what only it owns: its extractions, tasks, specification
  * revisions, generations and runs (with their figure publications and usage ledger), and the papers
@@ -88,7 +97,8 @@ export async function deleteResearchSession(sessionId: string): Promise<void> {
 
   const kvKeys = [
     `research:usage:${sessionId}`,
-    ...ownRuns.flatMap(run => [`research:run:${projectId}:${run.id}`, `research:figures:${projectId}:${run.id}`]),
+    `research:paper:${projectId}:${sessionId}`,
+    ...ownRuns.flatMap(run => [`research:run:${projectId}:${run.id}`, `research:figures:${projectId}:${run.id}`, `research:verifications:${projectId}:${run.id}`, `research:annotations:${projectId}:${run.id}`]),
     ...orphaned.map(doc => `research:pages:${doc.id}`),
   ];
   const rows: [string, string[]][] = [

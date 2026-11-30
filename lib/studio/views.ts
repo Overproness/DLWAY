@@ -12,6 +12,7 @@ export type StudioView =
   | "git"
   | "copilot"
   | "model"
+  | "experiments"
   | "data"
   | "connections"
   | "prepflow"
@@ -31,6 +32,7 @@ const VIEW_PATHS: Record<StudioView, string> = {
   git: "explorer/source-control",
   copilot: "explorer/copilot",
   model: "model-builder",
+  experiments: "experiments",
   data: "datahub",
   connections: "datahub/connections",
   prepflow: "datahub/prepflow",
@@ -49,6 +51,7 @@ export const VIEW_TITLES: Record<StudioView, string> = {
   git: "Source Control",
   copilot: "AI Copilot",
   model: "Model Builder",
+  experiments: "Experiments",
   data: "Data Hub",
   connections: "Connections",
   prepflow: "PrepFlow",

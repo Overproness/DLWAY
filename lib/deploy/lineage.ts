@@ -1,6 +1,7 @@
 // Which data a model was trained on, from what the project records. A model saved from Model Builder says so itself (its dataset and the version of it); a model a pipeline's Train step made does
-// not: the step records the version on the training run behind the model, and the version's dataset on the version. Everything in Deployment that starts from "the data this model learned from"
-// (its ranges, the preprocessing it was fitted behind, the held-out rows) asks here, so that a model from either place is found.
+// not: the step records the version on the training run behind the model, and the version's dataset on the version. A classical model from the Builder records neither: its dataset version is one of
+// the assets it was made from (its inputs). Everything that starts from "the data this model learned from" (its ranges, the preprocessing it was fitted behind, the held-out rows) asks here, so that a
+// model from any of these places is found.
 
 import { getAsset } from "@/lib/project-store";
 
@@ -29,6 +30,8 @@ export function trainedOn(projectId: string, modelAssetId: string): TrainedOn {
       if (versionId && datasetId) break;
     }
   }
+  // A classical model of the Builder: the dataset version it was made from.
+  if (!versionId) versionId = model.inputs.find((id) => getAsset(id, projectId)?.type === "datasetVersion");
   datasetId ??= versionId ? text(getAsset(versionId, projectId)?.metadata?.datasetId) : undefined;
   return { versionId, datasetId };
 }

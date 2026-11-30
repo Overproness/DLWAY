@@ -1,0 +1,76 @@
+{
+  "device": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+  "totalBytes": 6441926656,
+  "torch": "2.14.1+cu126",
+  "cuda": "12.6",
+  "allocConf": null,
+  "sysmemFallback": {
+    "supported": true,
+    "fastGBps": 31.219171016805166,
+    "allocatedGb": 10,
+    "exceedsCard": true,
+    "spilledGBps": 3.2556591656318528,
+    "slowdown": 9.589201273391344
+  },
+  "cap": {
+    "bytes": 5129161932,
+    "applied": true
+  },
+  "realError": {
+    "batch": 65536,
+    "type": "OutOfMemoryError",
+    "text": "OutOfMemoryError: CUDA out of memory. Tried to allocate 512.00 MiB. GPU 0 has a total capacity of 6.00 GiB of which 353.00 MiB is free. Process 10416 has 17179869184.00 GiB memory in use. Process 13684 has 17179869184.00 GiB memory in use. Process 37240 has 17179869184.00 GiB memory in use. Process 17792 has 17179869184.00 GiB memory in use. Process 19372 has 17179869184.00 GiB memory in use. Process 30052 has 17179869184.00 GiB memory in use. Process 81820 has 17179869184.00 GiB memory in use. Process 12600 has 17179869184.00 GiB memory in use. Process 18932 has 17179869184.00 GiB memory in use. Process 49392 has 17179869184.00 GiB memory in use. Process 57468 has 17179869184.00 GiB memory in use. Including non-PyTorch memory, this process has 17179869184.00 GiB memory in use. 4.78 GiB allowed; Of the allocated memory 4.64 GiB is allocated by PyTorch, and 25.11 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)",
+    "classified": "oom",
+    "isOutOfMemoryError": true,
+    "requestedBytes": 536870912
+  },
+  "guardedStep": {
+    "batch": 65536,
+    "settledMicroBatch": 32768,
+    "recoveries": 2,
+    "actions": [
+      "retry",
+      "split"
+    ],
+    "effectiveBatchKept": true,
+    "guardedSeconds": 7.016062999842688,
+    "manualSeconds": 3.4486735998652875,
+    "overheadSeconds": 3.567389399977401,
+    "maxWeightDifference": 0.0,
+    "allocatedAfterBytes": 957531648,
+    "firstMessage": "Ran out of GPU memory at step 1 with much of it held but unused. Freed it and tried the same step again."
+  },
+  "checkpointing": {
+    "batch": 32768,
+    "plain": {
+      "secondsPerStep": 1.5701104400213808,
+      "peakBytes": 3643314176
+    },
+    "checkpointed": {
+      "secondsPerStep": 2.0826391000300646,
+      "peakBytes": 2838007808
+    },
+    "slowdown": 1.3264284135335758,
+    "memorySaved": 0.22103676188698806
+  },
+  "otherProgram": {
+    "withHolder": {
+      "heldGb": 3.0,
+      "freeBytes": 3421409280,
+      "capBytes": 4184724889,
+      "settledMicroBatch": 16384,
+      "recoveries": 3,
+      "seconds": 224.6729726998601
+    },
+    "diagnosis": {
+      "heldGb": 3.0,
+      "otherProcessesBytes": 1061683200,
+      "message": "Ran out of GPU memory and nothing smaller was left to try.",
+      "namesAnotherProgram": false
+    }
+  },
+  "expandableSegments": {
+    "requested": null,
+    "supportedOnThisOs": false
+  }
+}

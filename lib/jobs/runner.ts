@@ -18,6 +18,11 @@ export function registerJobHandler(kind: JobKind, handler: JobHandler): void {
   handlers.set(kind, handler);
 }
 
+/** Whether a kind of job can run now: its screen has registered what runs it. */
+export function hasJobHandler(kind: JobKind): boolean {
+  return handlers.has(kind);
+}
+
 export function setMaxConcurrentJobs(n: number): void {
   maxConcurrent = Math.max(1, n);
   tick();
@@ -64,7 +69,8 @@ function tick(): void {
   const state = useJobStore.getState();
   const queued = state.jobOrder
     .map((id) => state.jobs[id])
-    .filter((j): j is Job => !!j && j.state === "queued")
+    // A queued job that is held (a download after a reload) waits for Resume.
+    .filter((j): j is Job => !!j && j.state === "queued" && j.pause !== "paused")
     .sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
 
   for (const job of queued) {
@@ -144,6 +150,16 @@ export function cancelJob(id: string): void {
  *  about. A failed step is retried by starting a new run. */
 export function isRetryableKind(kind: JobKind): boolean {
   return kind !== "pipelineStep" && !LIVE_WORK_KINDS.has(kind);
+}
+
+/** Lets a held queued job (a download held by a reload) start. False when it cannot yet, because what runs it is not open (the Data Hub's imports need the Data Hub). */
+export function resumeHeldJob(id: string): boolean {
+  const job = useJobStore.getState().jobs[id];
+  if (!job || job.state !== "queued" || job.pause !== "paused") return false;
+  if (!handlers.has(job.kind)) return false;
+  useJobStore.getState().updateJob(id, { pause: undefined });
+  tick();
+  return true;
 }
 
 /** Re-queues a failed or cancelled job for another attempt. No-op for any other state. */

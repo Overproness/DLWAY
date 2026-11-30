@@ -2,11 +2,14 @@ import type { AgentCallbacks, ToolContext, UsageTotals, CostEstimate } from "./t
 import { copilotAuthHeaders, SIGN_IN_MESSAGE } from "./authHeaders";
 import type { CopilotProvider } from "./providerRoute";
 import { estimateCostUsd } from "./models";
+import { isLocalEndpoint } from "@/lib/ai/providers/registry";
 import { parseSSEStream } from "./sse";
 import { buildSystemPrompt, type SystemPromptParams } from "./system-prompt";
 import { getToolDefinitions, executeTool, TOOL_CLASSIFICATION, type ToolAvailability } from "./tools";
 import { resolveExitPlan } from "./tools/plan";
 import { aiOffReason } from "@/lib/ai/switches";
+import { isOfflineAi } from "@/lib/ai/offline";
+import { localAgentEvents, offlineCopilotTarget } from "./offlineLocal";
 
 export const DEFAULT_MAX_ITERATIONS = 25;
 
@@ -42,24 +45,10 @@ export const NOOP_LOOP_CALLBACKS: AgentLoopCallbacks = {
   onError() {},
 };
 
-export async function streamRequest(
-  req: {
-    apiKey: string;
-    model: string;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    system: any[];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    messages: any[];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    tools: any[];
-    maxTokens: number;
-    /** Route to another service than Anthropic's own: an Anthropic-compatible endpoint, or (Phase 14, optional) an OpenAI-compatible backend. */
-    provider?: CopilotProvider;
-    baseUrl?: string;
-  },
-  callbacks: AgentLoopCallbacks,
-  signal: AbortSignal,
-): Promise<StreamResult> {
+type StreamRequest = Parameters<typeof streamRequest>[0];
+
+/** The events of one request through DLWAY's Copilot route, which passes it to the provider set up in Settings. */
+async function routeEvents(req: StreamRequest, signal: AbortSignal) {
   const response = await fetch("/api/studio/copilot/agent", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await copilotAuthHeaders()) },
@@ -81,12 +70,36 @@ export async function streamRequest(
     const data = await response.json().catch(() => null);
     throw new Error(data?.error ?? `Agent request failed with status ${response.status}`);
   }
+  return parseSSEStream(response.body);
+}
+
+export async function streamRequest(
+  req: {
+    apiKey: string;
+    model: string;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    system: any[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    messages: any[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    tools: any[];
+    maxTokens: number;
+    /** Route to another service than Anthropic's own: an Anthropic-compatible endpoint, or (Phase 14, optional) an OpenAI-compatible backend. */
+    provider?: CopilotProvider;
+    baseUrl?: string;
+  },
+  callbacks: AgentLoopCallbacks,
+  signal: AbortSignal,
+): Promise<StreamResult> {
+  // With Offline AI on, the model on this computer answers, called from the page itself; the provider set up in Settings is not used.
+  const local = offlineCopilotTarget();
+  const events = local ? await localAgentEvents(local, req, signal) : await routeEvents(req, signal);
 
   const blocks: ContentBlock[] = [];
   let stopReason: string | null = null;
   const usage: UsageTotals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
-  for await (const event of parseSSEStream(response.body)) {
+  for await (const event of events) {
     if (event === "DONE") break;
 
     switch (event.type) {
@@ -145,6 +158,8 @@ export async function streamRequest(
       case "message_delta": {
         stopReason = event.delta?.stop_reason ?? stopReason;
         if (event.usage) {
+          // A chat-completions service reports its input count only at the end, with the rest.
+          if (typeof event.usage.input_tokens === "number" && event.usage.input_tokens > 0) usage.inputTokens = event.usage.input_tokens;
           if (typeof event.usage.output_tokens === "number") usage.outputTokens = event.usage.output_tokens;
           if (typeof event.usage.cache_read_input_tokens === "number") usage.cacheReadTokens = event.usage.cache_read_input_tokens;
           if (typeof event.usage.cache_creation_input_tokens === "number") usage.cacheWriteTokens = event.usage.cache_creation_input_tokens;
@@ -174,8 +189,15 @@ async function runSingleTool(
   ctx: ToolContext,
   callbacks: AgentLoopCallbacks,
   interactionMode: InteractionModeRef,
+  /** The tools this request offered. A model can name any tool it likes; only these run (plan mode and restricted subagents rely on it). */
+  offered: ReadonlySet<string>,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> {
+  if (!offered.has(toolUse.name)) {
+    const refusal = { content: `The tool "${toolUse.name}" is not available in this request. Use only the tools listed.`, isError: true };
+    callbacks.onToolCallResult(toolUse.id, refusal);
+    return { type: "tool_result", tool_use_id: toolUse.id, content: refusal.content, is_error: true };
+  }
   // Scope requestPermission so the UI can correlate an approval prompt back
   // to the tool_use block that triggered it (e.g. to attach a diff preview).
   const scopedCtx: ToolContext = {
@@ -215,6 +237,7 @@ async function executeToolBatch(
   ctx: ToolContext,
   callbacks: AgentLoopCallbacks,
   interactionMode: InteractionModeRef,
+  offered: ReadonlySet<string>,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any[]> {
   if (ctx.abortSignal.aborted) {
@@ -233,11 +256,11 @@ async function executeToolBatch(
   const resultMap = new Map<string, any>();
   await Promise.all(
     readOnly.map(async (t) => {
-      resultMap.set(t.id, await runSingleTool(t, ctx, callbacks, interactionMode));
+      resultMap.set(t.id, await runSingleTool(t, ctx, callbacks, interactionMode, offered));
     }),
   );
   for (const t of rest) {
-    resultMap.set(t.id, await runSingleTool(t, ctx, callbacks, interactionMode));
+    resultMap.set(t.id, await runSingleTool(t, ctx, callbacks, interactionMode, offered));
   }
 
   return toolUses.map((t) => resultMap.get(t.id));
@@ -373,7 +396,9 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
         signal,
       );
 
-      messages.push({ role: "assistant", content: response.content });
+      // Reasoning from a chat-completions model carries no signature and cannot be sent back to any provider; it was shown as it arrived.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      messages.push({ role: "assistant", content: response.content.filter((b: any) => !(b.type === "thinking" && !b.signature)) });
       totalUsage.inputTokens += response.usage.inputTokens;
       totalUsage.outputTokens += response.usage.outputTokens;
       totalUsage.cacheReadTokens += response.usage.cacheReadTokens;
@@ -385,7 +410,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
         const toolUses = response.content.filter((b: any) => b.type === "tool_use");
         if (toolUses.length === 0) break;
 
-        const results = await executeToolBatch(toolUses, ctx, callbacks, interactionMode);
+        const results = await executeToolBatch(toolUses, ctx, callbacks, interactionMode, new Set(tools.map((t) => t.name)));
         messages.push({ role: "user", content: results });
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -411,7 +436,8 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
 
   if (signal.aborted && status === "done") status = "aborted";
 
-  const totalCost = estimateCostUsd(totalUsage.inputTokens, totalUsage.outputTokens, totalUsage.cacheReadTokens, model);
+  // A model on this machine costs nothing, whatever its name would price at.
+  const totalCost = isOfflineAi() || (params.provider && isLocalEndpoint(params.provider, params.baseUrl)) ? 0 : estimateCostUsd(totalUsage.inputTokens, totalUsage.outputTokens, totalUsage.cacheReadTokens, model);
   const cost: CostEstimate = { inputCost: 0, outputCost: 0, cacheReadCost: 0, totalCost, modelId: model };
 
   if (status === "done") {

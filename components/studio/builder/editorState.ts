@@ -7,6 +7,7 @@ import { connectionRefusal } from "./hubGraph";
 import { getDefaultConfig, getLayerDef } from "./layerRegistry";
 import { autoLayout, canConnect, duplicateNodes, findTail, freeSpot, insertOnConnection, pasteNodes, placeBelow, removeNodes } from "./graph";
 import { COLUMN_GAP, ROW_GAP } from "./nodeMeta";
+import { applyGraphFix, type FixIds, type GraphFix } from "./shapes";
 import type { Area } from "./graph";
 import type { BuilderNodeData, Connection, ModelGraph } from "./types";
 
@@ -59,6 +60,8 @@ export type EditorAction =
   | { type: "move"; positions: Record<string, { x: number; y: number }> }
   /** The graph after several edits made together (memory fixes) — one undo step; the selection and the view stay. */
   | { type: "edit"; graph: ModelGraph }
+  /** A fix the shape engine offered (set a field, put a layer on a connection, take one out): one undo step. `ids` name what it may add. */
+  | { type: "fix"; fix: GraphFix; ids: FixIds }
   | { type: "layout" }
   /** `fromCanvas`: the canvas is saying what the person picked on it, and shows it already. */
   | { type: "select"; ids: string[]; fromCanvas?: boolean }
@@ -160,6 +163,14 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
 
     case "add":
       return addItems(state, action.items, action.center);
+
+    case "fix": {
+      const graph = applyGraphFix(state.graph, action.fix, action.ids);
+      if (!graph) return state;
+      const added = action.fix.kind === "insert" ? [action.ids.node] : [];
+      const next = record(state, graph);
+      return { ...next, selected: added.length ? added : keepExisting(state.selected, graph), selectionRevision: added.length ? state.selectionRevision + 1 : state.selectionRevision };
+    }
 
     case "insert": {
       const { item } = action;

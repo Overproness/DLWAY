@@ -186,7 +186,7 @@ if st.button(app.strings["run"], type="primary"):
     try:
         values = given()
         outside = app.out_of_range(values) if isinstance(values, dict) else []
-        st.session_state["answer"] = {"results": list(model.predict(values).values()), "outside": outside}
+        st.session_state["answer"] = {"results": list(model.predict(values).values()), "outside": outside, "given": values}
     except Exception as error:
         st.session_state["answer"] = {"error": str(error)}
 
@@ -200,6 +200,19 @@ else:
         show(result, position)
     if answer["outside"]:
         st.warning(fill(app.strings["outsideRange"], {"fields": ", ".join(answer["outside"])}))
+    if app.offers_why and st.button("Why?"):
+        try:
+            with st.spinner("Working out why…"):
+                why = app.explain(model, answer["given"])
+            st.caption("How far each part moved the answer for " + str(why["about"]) + ".")
+            if why["kind"] == "picture":
+                st.image(why["picture"], width=320)
+            else:
+                import pandas as pd
+
+                st.dataframe(pd.DataFrame(App.why_rows(why), columns=["Part", "Effect"]), hide_index=True)
+        except Exception as error:
+            st.error(str(error))
 `;
 
 const BATCH = String.raw`

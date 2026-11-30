@@ -26,6 +26,8 @@ export interface SignatureField {
   max?: number;
   /** What the form starts with: the median seen in training. */
   default?: string | number | boolean;
+  /** The category seen most often in training. A page's "Why?" compares what was entered with it (numbers compare with the median above). */
+  typical?: string;
   required: boolean;
 }
 

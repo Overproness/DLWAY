@@ -59,8 +59,9 @@ const finding = (id: string, severity: Severity, message: string): Finding => ({
 const plural = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
 
 /** The column holding a train / val partition, when the data has one with those values. */
-export function findSplitColumn(dataset: DatasetChoice): string | null {
-  const name = dataset.headers.find((header) => header.trim().toLowerCase() === "split");
+export function findSplitColumn(dataset: DatasetChoice & { mlSchema?: { roles?: { name: string; role: string }[] } }): string | null {
+  // The column the Schema Editor marks as the split comes first, then one named "split".
+  const name = dataset.mlSchema?.roles?.find((role) => role.role === "split" && dataset.headers.includes(role.name))?.name ?? dataset.headers.find((header) => header.trim().toLowerCase() === "split");
   if (!name) return null;
   const values = new Set(dataset.records.map((record) => String(record[name] ?? "").trim().toLowerCase()));
   return values.has("train") && values.has("val") ? name : null;

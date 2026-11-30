@@ -15,6 +15,7 @@ export const FEEDBACK_MODULES = [
   { id: "projects", label: "Projects" },
   { id: "explorer", label: "Explorer (code editor)" },
   { id: "model-builder", label: "Model Builder" },
+  { id: "experiments", label: "Experiments" },
   { id: "data-hub", label: "Data Hub" },
   { id: "prepflow", label: "PrepFlow (preprocessing)" },
   { id: "pipelines", label: "Pipelines" },
@@ -44,6 +45,8 @@ export function feedbackModuleForView(view: StudioView): FeedbackModuleId {
       return "ai-copilot";
     case "model":
       return "model-builder";
+    case "experiments":
+      return "experiments";
     case "data":
     case "connections":
       return "data-hub";

@@ -1,3 +1,5 @@
+import { parseDelimited } from '@/lib/dataHub/parse/csv';
+import { researchIntegrity } from './integrity';
 import { useRemoteRuntimeStore } from '@/lib/runtime/remoteRuntimeStore';
 import { currentProjectFiles } from '../generation/publish';
 import { validateFilePaths } from '../generation/compile';
@@ -8,6 +10,7 @@ import { RESEARCH_LIMITS } from '../limits';
 import { putBlob } from '@/lib/dataHub/storage/opfs';
 import { RunEventReader } from './events';
 import type { GenerationManifest, ResearchSpec, ResearchRun } from '../types';
+import type { FrozenRun } from './browser';
 
 function encode(bytes: Uint8Array): string { let value = ''; for (let start = 0; start < bytes.length; start += 32768) value += String.fromCharCode(...bytes.subarray(start, start + 32768)); return btoa(value); }
 function decode(base64: string): Uint8Array { return Uint8Array.from(atob(base64), value => value.charCodeAt(0)); }
@@ -31,14 +34,23 @@ export function nativeSnapshotCode(files: Record<string, string>, projectId: str
     '    path=root/name; path.parent.mkdir(parents=True,exist_ok=True)',
     '    if path.exists(): assert path.read_text(encoding="utf-8")==content, "Snapshot changed; use a fresh run ID"',
     '    else: path.write_text(content,encoding="utf-8")',
-    'def execute(args):',
+    'def execute(args, restartable=False):',
     '    proc=subprocess.Popen([sys.executable,*args],cwd=root,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8")',
     '    try:',
     '        for line in proc.stdout: print(line,end="",flush=True)',
-    '        assert proc.wait()==0, "Generated command failed"',
+    '        code=proc.wait()',
+    // Exit code 3 is the out-of-memory guard asking to be run again from the last checkpoint (a CUDA context that is no longer usable): a continuation, not a failure.
+    '        if restartable and code==3: return 3',
+    '        assert code==0, "Generated command failed"',
+    '        return 0',
     '    finally:',
     '        if proc.poll() is None: proc.terminate(); proc.wait(timeout=10)',
-    ...(reconcileOnly ? [] : ['execute(["train.py","--config",' + JSON.stringify('configs/' + (mode === 'smoke' ? 'smoke' : 'effective') + '.json') + ',"--run-id",' + JSON.stringify(runId) + (target === 'pytorch' ? ',"--segment-epochs","2"' + (resume ? ',"--resume"' : '') : '') + '])']),
+    ...(reconcileOnly ? [] : target === 'pytorch' ? [
+      'train_args=["train.py","--config",' + JSON.stringify('configs/' + (mode === 'smoke' ? 'smoke' : 'effective') + '.json') + ',"--run-id",' + JSON.stringify(runId) + ',"--segment-epochs","2"]',
+      'restarts=0',
+      'while execute(train_args+(["--resume"] if ' + (resume ? 'True' : 'restarts') + ' else []),True)==3:',
+      '    restarts+=1; assert restarts<=2, "The run was restarted after running out of GPU memory more often than allowed"',
+    ] : ['execute(["train.py","--config",' + JSON.stringify('configs/' + (mode === 'smoke' ? 'smoke' : 'effective') + '.json') + ',"--run-id",' + JSON.stringify(runId) + '])']),
     'path=root/"runs"/' + JSON.stringify(runId) + '/"run.json"',
     'run=json.loads(path.read_text()); config=json.loads((root/"configs"/' + JSON.stringify(mode === 'smoke' ? 'smoke.json' : 'effective.json') + ').read_text())',
     reconcileOnly ? 'if False:' : target === 'sklearn' ? 'if True:' : 'if run.get("trainingComplete",run.get("completedEpochs",0)>=config["values"]["epochs"]) and run["status"] != "completed":',
@@ -61,20 +73,27 @@ export function nativeSnapshotCode(files: Record<string, string>, projectId: str
 }
 
 /** Explicit generated-code action. It sends only the frozen snapshot, never the editor workspace. */
-export async function runNative(generation: GenerationManifest, spec: ResearchSpec, mode: 'smoke' | 'full', signal: AbortSignal, report: (message: string) => void, previous?: ResearchRun, reconcileOnly = false, recordRun?: (id: string) => Promise<void>): Promise<ResearchRun> {
+export async function runNative(generation: GenerationManifest, spec: ResearchSpec, mode: 'smoke' | 'full', signal: AbortSignal, report: (message: string) => void, previous?: ResearchRun, reconcileOnly = false, recordRun?: (id: string) => Promise<void>, frozen?: FrozenRun): Promise<ResearchRun> {
   assertResearchOwner(spec.projectId);
   const remote = useRemoteRuntimeStore.getState();
   if (remote.status !== 'ready' || !remote.config) throw new Error('Connect a Python runtime using Remote Compute first.');
   if (generation.target === 'tfjs' || generation.status !== 'committed') throw new Error('Publish a native project first.');
   if (previous && (previous.generationId !== generation.id || previous.specHash !== spec.hash || previous.projectId !== spec.projectId || previous.sessionId !== spec.sessionId || previous.mode !== mode)) throw new Error('Continue the original frozen native snapshot.');
-  const all = previous ? generation.files : currentProjectFiles(spec.projectId);
+  // A frozen run (a verification, or one of several seeds) sends the generation as it was frozen, with the configuration given written into it.
+  const all = previous || frozen ? generation.files : currentProjectFiles(spec.projectId);
   const files = Object.fromEntries(Object.keys(generation.files).map(path => [path, all[path] ?? generation.files[path]]));
-  const doc = previous ? { specHash: previous.specHash, experimentId: previous.experimentId, values: previous.config } : JSON.parse(files['configs/' + (mode === 'smoke' ? 'smoke' : 'effective') + '.json']);
-  if (mode === 'full' && typeof doc.values.dataPath === 'string' && all[doc.values.dataPath]) { validateFilePaths({ [doc.values.dataPath]: '' }); files[doc.values.dataPath] = all[doc.values.dataPath]; }
+  const configPath = 'configs/' + (mode === 'smoke' ? 'smoke' : 'effective') + '.json';
+  if (frozen && !previous) files[configPath] = JSON.stringify({ ...JSON.parse(files[configPath]), values: frozen.config }, null, 2);
+  const doc = previous ? { specHash: previous.specHash, experimentId: previous.experimentId, values: previous.config } : JSON.parse(files[configPath]);
+  const verifyOf = frozen?.verifyOf ?? previous?.environment.verifyOf;
+  const group = frozen?.group ?? previous?.environment.group;
+  // A frozen run's data may have been bound in the project rather than written into the generation; the run's data hash then says whether it is the same.
+  const bound = frozen && typeof doc.values.dataPath === 'string' && all[doc.values.dataPath] === undefined ? currentProjectFiles(spec.projectId) : all;
+  if (mode === 'full' && typeof doc.values.dataPath === 'string' && bound[doc.values.dataPath]) { validateFilePaths({ [doc.values.dataPath]: '' }); files[doc.values.dataPath] = bound[doc.values.dataPath]; }
   if (doc.specHash !== spec.hash) throw new Error('Config/spec mismatch. Regenerate this project.');
   const id = previous?.id ?? newId('run');
   const code = nativeSnapshotCode(files, spec.projectId, id, mode, !!previous, generation.target, reconcileOnly);
-  const placeholder = previous ? { ...previous, status: 'running' as const, environment: { ...previous.environment, segmentState: 'executing' } } : runSchema.parse({ schemaVersion: 1, id, projectId: spec.projectId, sessionId: spec.sessionId, experimentId: doc.experimentId, generationId: generation.id, specHash: spec.hash, configHash: await fingerprint(doc.values), codeHash: await fingerprint(Object.fromEntries(Object.entries(files).filter(([path]) => /\.(py|mjs)$/.test(path)))), dataHash: '0'.repeat(64), config: doc.values, mode, runtime: generation.target === 'sklearn' ? 'native-sklearn' : 'native-pytorch', environment: { remoteRoot: '.dlway-research/' + spec.projectId + '/' + id }, status: 'running', history: [], metrics: [], classes: [], confusion: [], predictions: [], artifacts: [], checks: [], diagnostic: null, startedAt: Date.now(), finishedAt: null });
+  const placeholder = previous ? { ...previous, status: 'running' as const, environment: { ...previous.environment, segmentState: 'executing' } } : runSchema.parse({ schemaVersion: 1, id, projectId: spec.projectId, sessionId: spec.sessionId, experimentId: doc.experimentId, generationId: generation.id, specHash: spec.hash, configHash: await fingerprint(doc.values), codeHash: await fingerprint(Object.fromEntries(Object.entries(files).filter(([path]) => /\.(py|mjs)$/.test(path)))), dataHash: '0'.repeat(64), config: doc.values, mode, runtime: generation.target === 'sklearn' ? 'native-sklearn' : 'native-pytorch', environment: { remoteRoot: '.dlway-research/' + spec.projectId + '/' + id, ...(verifyOf ? { verifyOf } : {}), ...(group ? { group } : {}) }, status: 'running', history: [], metrics: [], classes: [], confusion: [], predictions: [], artifacts: [], checks: [], diagnostic: null, startedAt: Date.now(), finishedAt: null });
   await saveRun(placeholder);
   await recordRun?.(id);
   let pending = '', manifest: ResearchRun | null = null, failure = '', receivedBytes = 0;
@@ -115,6 +134,16 @@ export async function runNative(generation: GenerationManifest, spec: ResearchSp
       artifact.blobHash = (await putBlob(spec.projectId, new Blob([new Uint8Array(content.bytes).buffer]))).hash; artifact.location = 'browser';
     }
     if (accepted.status === 'running') accepted.environment.segmentState = 'paused';
+    if (verifyOf) accepted.environment.verifyOf = verifyOf;
+    if (group) accepted.environment.group = group;
+    // The bound data of a finished full run is checked beside it (integrity.ts), when it is a CSV kept in the project.
+    const dataPath = typeof doc.values.dataPath === 'string' ? doc.values.dataPath : '';
+    const boundText: unknown = dataPath ? files[dataPath] : undefined;
+    if (mode === 'full' && accepted.status === 'completed' && typeof boundText === 'string' && dataPath.endsWith('.csv')) {
+      const table = parseDelimited(boundText, ',', { inferTypes: false });
+      const integrity = await researchIntegrity(table.rows.map(row => Object.fromEntries(table.headers.map((header, i) => [header, row[i] ?? null]))), accepted.config);
+      if (integrity) accepted.integrity = integrity;
+    }
     await saveRun(accepted); return accepted;
   } catch (error) {
     assertResearchOwner(spec.projectId);

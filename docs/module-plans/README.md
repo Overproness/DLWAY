@@ -4,23 +4,23 @@ Implementation plans for the top modules picked from *DLWAY Competitive Landscap
 
 The list is the report's P0 and P1 modules plus M22, in the report's own order (§7.1 first). M2 ("Will it fit?" pre-flight) is skipped at the team's request.
 
-| # | Module | Built today (audit of 31 Oct 2026) | Plan |
+| # | Module | Built today (30 Nov 2026) | Plan |
 |---|---|---|---|
-| 1 | M3 Dual-runtime project handoff | ~25% | [M3-dual-runtime-handoff.md](M3-dual-runtime-handoff.md) |
-| 2 | M1 Live shape inference | ~60% (shapes shown, but approximate and never checked) | [M1-live-shape-inference.md](M1-live-shape-inference.md) |
+| 1 | M3 Dual-runtime project handoff | all phases; 30 Nov: attention, spatial and alpha dropout, fused activations, table-to-picture input and large picture sets in the runner. The Desktop window not clicked through | [M3-dual-runtime-handoff.md](M3-dual-runtime-handoff.md) |
+| 2 | M1 Live shape inference | built 24 Nov (engine checked against TF.js, canvas, fixes; seen in a browser 26 Nov) | [M1-live-shape-inference.md](M1-live-shape-inference.md) |
 | 3 | ~~M2 "Will it fit?" pre-flight~~ | ~55% | skipped |
-| 4 | M7 Automatic CUDA OOM recovery | 0% (CUDA training exists on kernels: Fine-Tune LoRA, Research native) | [M7-oom-recovery.md](M7-oom-recovery.md) |
-| 5 | M4 Reproducibility capsule + Verify | ~25% (Research runs are capsules; nothing can re-run and compare) | [M4-reproducibility-capsule.md](M4-reproducibility-capsule.md) |
-| 6 | M8 Leakage & data-health scanner | ~30% (leakage prevented by grouped/time splits; never detected) | [M8-leakage-and-data-health.md](M8-leakage-and-data-health.md) |
-| 7 | M9 Paper → Baseline scaffold | ~65% (Research module built; no paper-vs-ours table, no image data path) | [M9-paper-to-baseline.md](M9-paper-to-baseline.md) |
-| 8 | M11 Static web-app export | ~85% (built; never tried on real accounts or phones; classical/native models excluded) | [M11-static-web-app-export.md](M11-static-web-app-export.md) |
-| 9 | M5 Local tracker + multi-seed statistics | ~45% (run lists in six places; full stats library never applied to runs) | [M5-experiment-tracker.md](M5-experiment-tracker.md) |
-| 10 | M6 .py/.ipynb + ONNX export | ~50% (Keras/sklearn and fine-tune exports work; the PyTorch generator is unused and can't run; ONNX only via Deployment) | [M6-code-and-onnx-export.md](M6-code-and-onnx-export.md) |
-| 11 | M10 Training X-ray | 0% (metrics channel, node-named layers and canvas badges to build on) | [M10-training-xray.md](M10-training-xray.md) |
-| 12 | M12 Offline canvas copilot | ~35% (mature agents and policy; no offline model route; can't edit the open canvas) | [M12-offline-canvas-copilot.md](M12-offline-canvas-copilot.md) |
-| 13 | M13 Automatic error analysis | ~30% (calibration, lift, threshold and fairness functions written and tested, used by no screen; no per-row predictions) | [M13-error-analysis.md](M13-error-analysis.md) |
-| 14 | M14 Low-resource / low-bandwidth mode | ~25% (offline Python cache exists; no resumable downloads; Kaggle capped at 150 MB; no checkpoints without a folder) | [M14-low-resource-mode.md](M14-low-resource-mode.md) |
-| 15 | M22 Basic explainability | ~65% (tabular SHAP is thorough and tested; image models silently left out; text refused) | [M22-explainability.md](M22-explainability.md) |
+| 4 | M7 Automatic CUDA OOM recovery | Phases 0 to 3, and the half-batch offer after a lost GPU (29 Nov); not run on a LoRA model or a Kaggle T4 | [M7-oom-recovery.md](M7-oom-recovery.md) |
+| 5 | M4 Reproducibility capsule + Verify | Phases 0 to 6; 29–30 Nov: pipeline, classical and browser Fine-Tune capsules, pipeline Verify, git state, held-out answers. Not: re-verifying a kernel fine-tune (needs a live kernel; it is not seeded) | [M4-reproducibility-capsule.md](M4-reproducibility-capsule.md) |
+| 6 | M8 Leakage & data-health scanner | built (29 Nov) except calibrating the thresholds, which needs datasets with known leaks and a person's judgement | [M8-leakage-and-data-health.md](M8-leakage-and-data-health.md) |
+| 7 | M9 Paper → Baseline scaffold | every part that can be built (30 Nov): pictures, augmentation, variants, baselines, GPU runs, benchmark download, card PDF. Not: demo papers, a gold set and the extraction evaluation (they need a person) | [M9-paper-to-baseline.md](M9-paper-to-baseline.md) |
+| 8 | M11 Static web-app export | 30 Nov: WebGPU as a choice, classical models behind their preparation, Deploy for Research runs. Not: the real-account campaign on other browsers and slow networks | [M11-static-web-app-export.md](M11-static-web-app-export.md) |
+| 9 | M5 Local tracker + multi-seed statistics | built (29 Nov) | [M5-experiment-tracker.md](M5-experiment-tracker.md) |
+| 10 | M6 .py/.ipynb + ONNX export | built (29 Nov); attention is left out of the portable format on purpose | [M6-code-and-onnx-export.md](M6-code-and-onnx-export.md) |
+| 11 | M10 Training X-ray | built (30 Nov) except measuring the overhead on the nine templates and a probe in Research's runtime | [M10-training-xray.md](M10-training-xray.md) |
+| 12 | M12 Offline canvas copilot | built (30 Nov): Copilot and Studio Agent with a local model while Offline AI is on, the in-browser model from a mirror, 63 edit and 30 explain tasks. The new screens not clicked | [M12-offline-canvas-copilot.md](M12-offline-canvas-copilot.md) |
+| 13 | M13 Automatic error analysis | built (29 Nov); reviewing explanations by hand and the demo need a person | [M13-error-analysis.md](M13-error-analysis.md) |
+| 14 | M14 Low-resource / low-bandwidth mode | built (30 Nov); the browser spikes and the field test not | [M14-low-resource-mode.md](M14-low-resource-mode.md) |
+| 15 | M22 Basic explainability | built (30 Nov) except explaining a model over token ids whose tokeniser is a PrepFlow step, and a sanity study on real image models | [M22-explainability.md](M22-explainability.md) |
 
 The "built today" figures are rough judgments from reading the code, not measurements.
 

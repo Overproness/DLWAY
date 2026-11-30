@@ -82,8 +82,10 @@ export function typeDeclarations(manifest: BundleManifest): string {
     "  dispose(): void;",
     "}",
     "",
-    `/** Loads the model served at \`base\` (the folder holding dlway.json). Pass the ${libraryOfManifest(manifest).name} you import. */`,
-    `export function load(base?: string, options?: { ${libraryOfManifest(manifest).global}?: unknown; onProgress?: (message: string, fraction?: number) => void }): Promise<Model>;`,
+    libraryOfManifest(manifest).id === "none"
+      ? "/** Loads the model served at `base` (the folder holding dlway.json). */"
+      : `/** Loads the model served at \`base\` (the folder holding dlway.json). Pass the ${libraryOfManifest(manifest).name} you import.${libraryOfManifest(manifest).webgpu ? ` It runs on WebGPU where the browser has it${libraryOfManifest(manifest).id === "tfjs" ? " (and the TensorFlow.js is the page's global `tf`, which the WebGPU back end adds itself to)" : ""} and the sample answers match there; \`webgpu: false\` keeps it on the usual engine.` : ""} */`,
+    `export function load(base?: string, options?: { ${libraryOfManifest(manifest).id === "none" ? "" : `${libraryOfManifest(manifest).global}?: unknown; `}${libraryOfManifest(manifest).webgpu ? "webgpu?: boolean; " : ""}onProgress?: (message: string, fraction?: number) => void }): Promise<Model>;`,
     "",
   ].join("\n");
 }

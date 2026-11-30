@@ -5,6 +5,7 @@
 import { deployProvider } from "@/lib/deploy/storage";
 import { registerStorageProvider } from "./providers";
 import { assetsProvider } from "./builtin/assets";
+import { checkpointsProvider } from "./builtin/checkpoints";
 import { datasetsProvider } from "./builtin/datasets";
 import { deploymentProvider } from "./builtin/deployment";
 import { pipelinesProvider } from "./builtin/pipelines";
@@ -13,7 +14,7 @@ import { researchProvider } from "./builtin/research";
 
 /** Registers the built-in providers. Safe to call again: a provider is replaced by its id. */
 export function registerBuiltinStorageProviders(): void {
-  for (const provider of [datasetsProvider, pipelinesProvider, researchProvider, deploymentProvider, deployProvider, recordsProvider, assetsProvider, unusedFilesProvider]) registerStorageProvider(provider);
+  for (const provider of [datasetsProvider, checkpointsProvider, pipelinesProvider, researchProvider, deploymentProvider, deployProvider, recordsProvider, assetsProvider, unusedFilesProvider]) registerStorageProvider(provider);
 }
 
 registerBuiltinStorageProviders();

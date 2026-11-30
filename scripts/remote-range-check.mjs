@@ -6,7 +6,7 @@
 // The local run stands in for a bucket that hands out links signed for GET only (the S3 presigned-URL
 // behaviour: HEAD is refused) and checks the shipped worker against the original one. A passing run shows
 // `count(*)` transferring a few KB instead of the whole file. With --url the same two queries run against
-// the real link, which is how P0 of datahub_cloud_storage_plan.md is measured.
+// the real link, which is how in-place reads from buckets and Hugging Face were measured (29 Nov 2026).
 //
 // Needs Playwright's bundled Chromium (see the browser-QA notes) and playwright-core from D:/dlway-qa-tools.
 

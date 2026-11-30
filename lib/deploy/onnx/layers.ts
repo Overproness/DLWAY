@@ -243,6 +243,25 @@ const concatenate: Converter = (ctx, inputs) => {
   return [{ name: ctx.g.one("Concat", inputs.map((t) => t.name), { axis: attr.int(axis) }, `${ctx.layer.name}/concat`), shape, type: inputs[0].type }];
 };
 
+// The two layers attention is built from here (tfCodeGenerator's ATTENTION_HELPER): a scale, and a batched matrix product.
+const rescaling: Converter = (ctx, [x]) => {
+  const scale = Number(ctx.layer.config.scale ?? 1), offset = Number(ctx.layer.config.offset ?? 0);
+  let name = ctx.g.one("Mul", [x.name, ctx.g.scalar(scale)], {}, `${ctx.layer.name}/scale`);
+  if (offset) name = ctx.g.one("Add", [name, ctx.g.scalar(offset)], {}, `${ctx.layer.name}/offset`);
+  return [{ ...x, name }];
+};
+
+/** Keras's Dot of two rank-3 tensors, on the axes attention uses: [2, 2] multiplies by the second one turned, [2, 1] as they are. */
+const dot: Converter = (ctx, inputs) => {
+  const [a, b] = inputs;
+  const raw = ctx.layer.config.axes;
+  const axes = (Array.isArray(raw) ? raw : [raw, raw]).map((axis: unknown, i: number) => (Number(axis) < 0 ? Number(axis) + inputs[i].shape.length : Number(axis)));
+  if (inputs.length !== 2 || a.shape.length !== 3 || b.shape.length !== 3 || ctx.layer.config.normalize || axes[0] !== 2 || (axes[1] !== 1 && axes[1] !== 2)) fail(ctx, "this kind of Dot product is not one the exporter can write");
+  const second = axes[1] === 2 ? ctx.g.one("Transpose", [b.name], { perm: attr.ints([0, 2, 1]) }, `${ctx.layer.name}/turn`) : b.name;
+  const shape = [a.shape[0], a.shape[1], axes[1] === 2 ? b.shape[1] : b.shape[2]];
+  return [{ name: ctx.g.one("MatMul", [a.name, second], {}, `${ctx.layer.name}/matmul`), shape, type: a.type }];
+};
+
 // ── Normalisation ────────────────────────────────────────────────────────────
 
 const batchNormalization: Converter = (ctx, [x]) => {
@@ -641,6 +660,8 @@ export const CONVERTERS: Record<string, Converter> = {
   Maximum: merge("Max"),
   Minimum: merge("Min"),
   Concatenate: concatenate,
+  Rescaling: rescaling,
+  Dot: dot,
   BatchNormalization: batchNormalization,
   LayerNormalization: layerNormalization,
   Conv1D: convolution(1),

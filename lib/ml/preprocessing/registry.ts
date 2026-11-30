@@ -9,6 +9,23 @@ export function registerTransform(t: Transform): void {
   registry.set(t.id, t);
 }
 
+/** Puts a transform in the registry, replacing one of the same id. For the steps a person writes, which change while they are edited; a built-in id is never replaced. */
+export function replaceCustomTransform(t: Transform): void {
+  const existing = registry.get(t.id);
+  if (existing && existing.category !== "custom") throw new Error(`"${t.id}" is a built-in step and cannot be replaced.`);
+  registry.set(t.id, t);
+}
+
+/** Takes a custom step out of the registry (a built-in step cannot be removed). */
+export function unregisterCustomTransform(id: string): void {
+  if (registry.get(id)?.category === "custom") registry.delete(id);
+}
+
+/** The ids of the steps people wrote. */
+export function customTransformIds(): string[] {
+  return [...registry.values()].filter((t) => t.category === "custom").map((t) => t.id);
+}
+
 export function getTransform(id: string): Transform | undefined {
   return registry.get(id);
 }

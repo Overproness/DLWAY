@@ -6,15 +6,19 @@
 // written from that graph, so a setting here and a block there are one path. The graph can be opened
 // on the builder's canvas, to be edited there.
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { hubGraphFromSettings, hubScriptFromGraph, type HubSettings } from "../builder/hubGraph";
 import { openHubGraphInBuilder } from "../builder/hubGraphAsset";
 import { HubButton } from "../datahub/ui/hub";
+import { TextLeakNote } from "./TextLeakNote";
 import { Card, SectionHeader } from "../research/kit";
 import { HubSettingsCard, SCRIPT_TASKS } from "./SetupPanels";
 import { ScriptGenPanel } from "./ScriptGenPanel";
-import { KernelRunCard } from "./KernelSetup";
+import { KernelRunCard, useOomRecovery } from "./KernelSetup";
+import { rememberedSplit } from "@/lib/fineTune/kernel/records";
+import { findSplitColumn } from "@/lib/fineTune/plan";
+import { getProjectAssets } from "@/lib/project-store";
 import type { FineTuneController } from "./useFineTune";
 
 /** The task, text column and label column the script is built with: what the person chose, else what the data suggests. */
@@ -59,12 +63,30 @@ export function HubScriptSection({ ft }: { ft: FineTuneController }) {
     return result.ok ? result.bundle : null;
   }, [graph, dataSource, hubScript.epochs, hubScript.batchSize, outputName, hubDetail]);
 
+  // What to do when the GPU runs out of memory, and whether to start at the split an earlier run on this GPU finished at.
+  const [oomRecovery, setOomRecovery] = useOomRecovery();
+  const [startSmall, setStartSmall] = useState(true);
+  const gpu = ft.kernel.preflight.state === "ready" ? ft.kernel.preflight.info.gpu : null;
+
   // The same script, written to run as a job on a kernel: it reports to a file, stops when asked, and keeps its adapter apart.
-  const kernelBundle = useMemo(() => {
+  const kernelBase = useMemo(() => {
     if (!graph || !dataSource) return null;
-    const result = hubScriptFromGraph(graph, { epochs: hubScript.epochs, batchSize: hubScript.batchSize, outputDir: "output", kernel: true }, dataSource, hubDetail ?? null);
+    const result = hubScriptFromGraph(graph, { epochs: hubScript.epochs, batchSize: hubScript.batchSize, outputDir: "output", kernel: true, oomRecovery }, dataSource, hubDetail ?? null);
     return result.ok ? result.bundle : null;
-  }, [graph, dataSource, hubScript.epochs, hubScript.batchSize, hubDetail]);
+  }, [graph, dataSource, hubScript.epochs, hubScript.batchSize, hubDetail, oomRecovery]);
+  const remembered = useMemo(
+    () => (hub && kernelBase ? rememberedSplit(getProjectAssets(), { baseModelName: hub.selection.modelId, gpu, maxLength: kernelBase.maxLength }) : null),
+    // The project's runs change when a run ends; a run in progress changes what is offered when it is over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hub, kernelBase, gpu, ft.running],
+  );
+  const startAt = remembered && remembered.effectiveBatch === hubScript.batchSize && startSmall && oomRecovery !== "off" ? remembered : null;
+  const kernelBundle = useMemo(() => {
+    if (!graph || !dataSource || !kernelBase) return null;
+    if (!startAt) return kernelBase;
+    const result = hubScriptFromGraph(graph, { epochs: hubScript.epochs, batchSize: hubScript.batchSize, outputDir: "output", kernel: true, oomRecovery, microBatch: startAt.microBatch }, dataSource, hubDetail ?? null);
+    return result.ok ? result.bundle : kernelBase;
+  }, [graph, dataSource, kernelBase, startAt, hubScript.epochs, hubScript.batchSize, hubDetail, oomRecovery]);
   const startOnKernel = kernelBundle
     ? () =>
         void ft.kernel.start({
@@ -76,8 +98,12 @@ export function HubScriptSection({ ft }: { ft: FineTuneController }) {
           datasetAssetId: ft.datasetAssetId,
           hyperparams: { epochs: hubScript.epochs, batchSize: hubScript.batchSize, learningRate: hubScript.learningRate, loraR: hubScript.loraR, loraAlpha: hubScript.loraAlpha, loraDropout: hubScript.loraDropout, maxLength: kernelBundle.maxLength },
           classNames: kernelBundle.classNames,
+          data: dataSource ? { name: dataSource.name, headers: dataSource.headers, records: dataSource.records, textColumn: kernelBundle.textColumn, labelColumn: kernelBundle.labelColumn, splitColumn: findSplitColumn(dataSource) } : undefined,
         })
     : null;
+
+  // Texts in both training and validation rows, said before a kernel run (only with a split column: otherwise the script holds rows out itself).
+  const splitColumn = useMemo(() => (dataSource ? findSplitColumn(dataSource) : null), [dataSource]);
 
   const openGraph = () => {
     if (!graph) return;
@@ -88,7 +114,15 @@ export function HubScriptSection({ ft }: { ft: FineTuneController }) {
   return (
     <>
       {hub && dataSource && <HubSettingsCard ft={ft} task={task} textColumn={textColumn} labelColumn={labelColumn} />}
-      {hub && dataSource && <KernelRunCard ft={ft} onStart={startOnKernel} rowCount={dataSource.records.length} />}
+      {hub && dataSource && textColumn && splitColumn && <TextLeakNote headers={dataSource.headers} records={dataSource.records} textColumn={textColumn} labelColumn={labelColumn} splitColumn={splitColumn} />}
+      {hub && dataSource && (
+        <KernelRunCard
+          ft={ft}
+          onStart={startOnKernel}
+          rowCount={dataSource.records.length}
+          memory={{ policy: oomRecovery, onPolicy: setOomRecovery, remembered, startSmall: !!startAt, onStartSmall: setStartSmall, batchSize: hubScript.batchSize }}
+        />
+      )}
       <Card className="space-y-3 p-4">
         <SectionHeader
           title="Script"

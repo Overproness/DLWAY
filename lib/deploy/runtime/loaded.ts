@@ -38,8 +38,10 @@ export interface TestReport {
 export interface LoadedModel {
   manifest: BundleManifest;
   signature: ModelSignature;
-  /** What runs the model: the TF.js backend in use ("webgl", "webgpu", "wasm", "cpu"), or "onnx-wasm" for ONNX Runtime. */
+  /** What runs the model: the TF.js backend in use ("webgl", "webgpu", "wasm", "cpu"), or "onnx-wasm" or "onnx-webgpu" for ONNX Runtime. */
   backend: string;
+  /** Set when the page was published with WebGPU and the model is not running on it: why (gpu.ts). */
+  engineNote?: string;
   parameterCount: number;
   /** The raw rows the model answers with, one per output. */
   predictRaw(input: PredictInput): Promise<number[][]>;
@@ -61,6 +63,8 @@ export interface Engine {
   predictRaw(input: PredictInput): Promise<number[][]>;
   predictZeros(shape: number[]): Promise<number[][]>;
   predictTensor(input: RawTensor): Promise<number[][]>;
+  /** The rows with the class each output chose by the model's own rule, where that rule is not "the largest score". */
+  predictDecided?(input: PredictInput): Promise<{ rows: number[][]; chosen: (number | null)[] }>;
   dispose(): void;
 }
 
@@ -85,13 +89,20 @@ export function finishModel(manifest: BundleManifest, source: FileSource, engine
   const { signature } = manifest;
 
   const predict = async (input: PredictInput) => {
-    const rows = await engine.predictRaw(input);
+    const decided = engine.predictDecided ? await engine.predictDecided(input) : null;
+    const rows = decided ? decided.rows : await engine.predictRaw(input);
     if (rows.length !== signature.outputs.length) {
       throw new Error(`The model answered with ${rows.length} output${rows.length === 1 ? "" : "s"}, but its signature lists ${signature.outputs.length}.`);
     }
     const results: Record<string, OutputResult> = {};
     rows.forEach((row, i) => {
-      const result = decodeOutput(signature.outputs[i], row);
+      const output = signature.outputs[i];
+      let result = decodeOutput(output, row);
+      const chosen = decided?.chosen[i];
+      if (chosen !== undefined && chosen !== null && result.kind === "classes" && output.kind === "classes") {
+        const label = output.labels[chosen] ?? result.label;
+        result = { ...result, label, confidence: row[chosen] ?? result.confidence, top: [...result.top.filter((entry) => entry.label === label), ...result.top.filter((entry) => entry.label !== label)] };
+      }
       results[result.name in results ? `${result.name}_${i}` : result.name] = result;
     });
     return results;

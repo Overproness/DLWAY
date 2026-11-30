@@ -261,4 +261,12 @@ describe("the job", () => {
     await expect(workflow.researchOcrJob(ctxFor({ mode: "vision", pages: [1] }).ctx)).rejects.toThrow(/turned off, or this run was not confirmed/);
     await expect(workflow.researchOcrJob(ctxFor({ mode: "vision", pages: [], confirmed: true }).ctx)).rejects.toThrow(/No pages were chosen/);
   });
+
+  it("needs only the confirmation for a reader that keeps the page on this computer, and a connected server for one", async () => {
+    await storeSource([localPage(1)]);
+    const workflow = await import("@/lib/research/workflow");
+    await allow(false);
+    await expect(workflow.researchOcrJob(ctxFor({ mode: "vision", reader: "computer", pages: [1] }).ctx)).rejects.toThrow(/was not confirmed/);
+    await expect(workflow.researchOcrJob(ctxFor({ mode: "vision", reader: "computer", pages: [1], confirmed: true }).ctx)).rejects.toThrow(/No model on this computer is connected/);
+  });
 });

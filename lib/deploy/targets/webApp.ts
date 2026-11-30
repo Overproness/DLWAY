@@ -66,6 +66,11 @@ export function readme(manifest: BundleManifest, spec: AppSpec): string {
     "Open `index.html` from that address. A browser will not run it from a file on disk; for that, use the single-file page.",
     "The model runs on the visitor's device. Nothing they enter is sent anywhere.",
     ...(onnx ? ["The first visit downloads ONNX Runtime's engine (about 13 MB from jsDelivr, under a pinned version); the browser keeps it after that."] : []),
+    ...(library.webgpu
+      ? [
+          `On a browser with WebGPU, the page also fetches ${library.webgpu.name} (${onnx ? "about 24 MB, in place of the 13 MB engine" : "about 320 KB"}, from jsDelivr under a pinned version and hash), runs the sample inputs in \`tests.json\` on it, and uses it if every answer matches. Anywhere else, or if one does not, the model runs on ${onnx ? "WebAssembly" : "WebGL"}. The page's details say which.`,
+        ]
+      : []),
     ...(spec.offline ? ["", "The page keeps itself in the browser after the first visit, so it works with no network, and a browser may offer to install it."] : []),
     "",
     "## Put it in another page",
@@ -80,7 +85,7 @@ export function readme(manifest: BundleManifest, spec: AppSpec): string {
     "## Use it from your own code",
     "",
     "```html",
-    libraryTag(library),
+    ...(library.url ? [libraryTag(library)] : []),
     `<script src="${RUNTIME_PATH}"></script>`,
     "<script>",
     '  DLWAY.load("./").then(async (model) => {',
@@ -93,9 +98,11 @@ export function readme(manifest: BundleManifest, spec: AppSpec): string {
     "## Files",
     "",
     "- `index.html` and `app.json`: the page, and what it shows. Edit `app.json` or the HTML and CSS as you like.",
-    ...(onnx
-      ? [`- \`${manifest.model.url}\`: the model, as an ONNX file. Any ONNX runtime loads it without DLWAY (\`onnxruntime-web\` in a browser, \`onnxruntime\` in Python). This page runs it on ${library.name}.`]
-      : ["- `model/model.json` and its `.bin` files: the model, in the standard TensorFlow.js format. `tf.loadLayersModel('model/model.json')` loads it without DLWAY."]),
+    ...(manifest.model.format === "classical"
+      ? [`- \`${manifest.model.url}\`: the model, as JSON (a ${manifest.model.algorithm.replace(/_/g, " ")}). The runtime scores it itself.`]
+      : onnx
+        ? [`- \`${manifest.model.url}\`: the model, as an ONNX file. Any ONNX runtime loads it without DLWAY (\`onnxruntime-web\` in a browser, \`onnxruntime\` in Python). This page runs it on ${library.name}.`]
+        : ["- `model/model.json` and its `.bin` files: the model, in the standard TensorFlow.js format. `tf.loadLayersModel('model/model.json')` loads it without DLWAY."]),
     "- `dlway.json`: what the model takes and gives, and the hash of every file.",
     "- `tests.json`: sample inputs with the answers DLWAY got, which any copy must reproduce.",
     "- `runtime/`: the code that runs it.",

@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { SchemaProvider } from "@/components/studio/schema/SchemaContext";
 import { usePrepFlowStore } from "@/lib/ml/preprocessing/prepFlowStore";
 import { getTransform } from "@/lib/ml/preprocessing/registry";
+import { useCustomSteps } from "@/lib/ml/preprocessing/customSteps/store";
 import {
   inputNodeIdsInOrder,
   sourceDatasetIdsFeeding,
@@ -66,6 +67,7 @@ export const NodeConfigPanel = memo(function NodeConfigPanel({
   const node = usePrepFlowStore((s) =>
     s.graph?.nodes.find((n) => n.id === nodeId),
   );
+  useCustomSteps((s) => s.revision);
   const transform =
     node?.data.kind === "step"
       ? getTransform(node.data.transformId)

@@ -193,6 +193,16 @@ describe("datasetToDataSource", () => {
       expect(engine.dropFile).toHaveBeenCalled();
     });
 
+    it("gives each read of a version a file name of its own, so two at once do not drop each other's file", async () => {
+      const { datasetToDataSource, dataset, version } = await engineReadDataset("Twice", { rowCount: 2 });
+      const { engine } = fakeEngine({ columns: [{ name: "n", type: "Int64" }], rows: [[1], [2]] });
+      const [a, b] = await Promise.all([datasetToDataSource(dataset, version, async () => engine), datasetToDataSource(dataset, version, async () => engine)]);
+      expect([a?.access, b?.access]).toEqual(["inline", "inline"]);
+      const names = (engine.registerFile as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0]);
+      expect(names).toHaveLength(2);
+      expect(new Set(names).size).toBe(2);
+    });
+
     it("reads a version with no recorded row count when the count is within the ceiling", async () => {
       const { datasetToDataSource, dataset, version } = await engineReadDataset("Small unknown", { rowCount: null });
       const { engine, query } = fakeEngine({ columns: [{ name: "n", type: "Int64" }], rows: [[2]] });

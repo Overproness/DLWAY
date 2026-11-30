@@ -22,6 +22,9 @@ import { HubButton, ProgressBar, Segmented } from "../../datahub/ui/hub";
 import { Beeswarm, DependencePlot, PermutationBars, SummaryBars, Waterfall } from "./plots";
 import { KernelShapPanel } from "./KernelShapPanel";
 import { LocalPanel } from "./LocalPanel";
+import { ImageExplainPanel } from "./ImageExplainPanel";
+import { RegionsPanel } from "./RegionsPanel";
+import { WordsPanel } from "./WordsPanel";
 
 type View = "summary" | "beeswarm" | "dependence" | "row";
 
@@ -89,7 +92,8 @@ export function ExplainView({ projectId, dataset, active = true }: { projectId: 
   // What the person can choose depends on the model and the open dataset.
   useEffect(() => {
     let live = true;
-    if (!active || !modelId || !dataset) {
+    // A head on a text or a picture encoder is explained one input at a time (WordsPanel, RegionsPanel), and a picture model by where it looks: none works on the rows of a table.
+    if (!active || !modelId || !dataset || model?.kind === "images" || model?.kind === "text-head" || model?.kind === "picture-head") {
       queueMicrotask(() => live && setSetup(null));
       return () => {
         live = false;
@@ -110,7 +114,7 @@ export function ExplainView({ projectId, dataset, active = true }: { projectId: 
     return () => {
       live = false;
     };
-  }, [active, projectId, modelId, dataset, part, neuralMethod]);
+  }, [active, projectId, modelId, model?.kind, dataset, part, neuralMethod]);
 
   // The explanation kept with the model, when it has one. It is read again when a job saves a new one.
   const savedHash = useMemo(() => {
@@ -204,10 +208,31 @@ export function ExplainView({ projectId, dataset, active = true }: { projectId: 
     return summaryOf(getAsset(explanationAssetId(modelId), projectId));
   }, [modelId, projectId, tick]);
 
+  // A model that reads pictures is explained by where it looks, not by SHAP over feature columns.
+  if (model?.kind === "images") return <ImageExplainPanel projectId={projectId} models={models} model={model} onChooseModel={setChosen} dataset={dataset} />;
+
+  if (model?.kind === "text-head" || model?.kind === "picture-head") {
+    return (
+      <div className="space-y-4">
+        <label className={`${labelClass} w-56`}>
+          Model
+          <select className={selectClass} value={modelId} onChange={(e) => setChosen(e.target.value)} aria-label="Model to explain">
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} · {m.algorithm}
+              </option>
+            ))}
+          </select>
+        </label>
+        {model.kind === "text-head" ? <WordsPanel key={modelId} projectId={projectId} modelId={modelId} dataset={dataset} /> : <RegionsPanel key={modelId} projectId={projectId} modelId={modelId} dataset={dataset} />}
+      </div>
+    );
+  }
+
   if (models.length === 0) {
     return (
       <p className="rounded-md border border-dashed p-4 text-xs text-muted-foreground">
-        There is no model to explain yet. Train one in <strong>Model Builder</strong> (a classical model, or a neural network on a table of numbers). It is kept in this project and appears here.
+        There is no model to explain yet. Train one in <strong>Model Builder</strong> (a classical model, a neural network on a table of numbers, or a model that reads pictures) or tune a head on a text or picture encoder in <strong>Fine-Tune</strong>. It is kept in this project and appears here.
       </p>
     );
   }

@@ -4,6 +4,7 @@ import { useAccountStore } from "@/lib/account-store";
 import { applyCachedAiPolicy, initializeAiPolicy, installAiNetworkGuard, refreshAiPolicy } from "@/lib/ai/policy-client";
 import { abortAiFeature, getAiPolicySnapshot, publishAiPolicy } from "@/lib/ai/policy-state";
 import { isAiEnabled } from "@/lib/ai/switches";
+import { installDataMeter } from "@/lib/net/dataUsage";
 import { subscribeProject, getActiveProjectId } from "@/lib/project-store";
 export function AiRuntime() {
   const userId = useAccountStore(state => state.user?.id);
@@ -13,7 +14,12 @@ export function AiRuntime() {
     window.addEventListener("studio:storageVersionChanged", changed);
     return () => window.removeEventListener("studio:storageVersionChanged", changed);
   }, []);
-  useEffect(() => installAiNetworkGuard(), []);
+  // The data meter wraps fetch after the guard does, so it is put back first.
+  useEffect(() => {
+    const stopGuard = installAiNetworkGuard();
+    const stopMeter = installDataMeter();
+    return () => { stopMeter(); stopGuard(); };
+  }, []);
   useEffect(() => {
     let disposed = false, completion: { dispose(): void } | null = null, unsubscribe = () => {};
     void Promise.all([import("@/lib/workspace-store"), import("@/lib/ai/inline-completions")]).then(([{ onMonacoReady }, { registerAiInlineCompletions }]) => {

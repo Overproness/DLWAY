@@ -7,6 +7,7 @@
 import { Download, Loader2, Server, Trash2 } from "lucide-react";
 import { HubButton, Tag } from "../datahub/ui/hub";
 import { RunChart, formatMetric } from "../builder/RunChart";
+import type { RecoveryEntry } from "@/lib/fineTune/kernel/protocol";
 import type { RunView } from "./runView";
 
 export interface KernelHandlers {
@@ -84,10 +85,69 @@ export function KernelControls({ view, onStop, handlers }: { view: RunView; onSt
 export function StepLoss({ view }: { view: RunView }) {
   const steps = view.kernel?.steps ?? [];
   if (steps.length < 2) return null;
+  // A dashed line where the run ran out of memory and went on at another split.
+  const markers = (view.kernel?.recoveries ?? []).flatMap((entry) => (entry.type === "recovery" ? [{ epoch: entry.step, label: entry.message }] : []));
   return (
     <div>
       <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/80">Training loss by step</p>
-      <RunChart metric="step loss" series={[{ key: "train", points: steps.map((step) => ({ epoch: step.step, value: step.loss })) }]} height={150} />
+      <RunChart metric="step loss" series={[{ key: "train", points: steps.map((step) => ({ epoch: step.step, value: step.loss })) }]} height={150} markers={markers} />
+    </div>
+  );
+}
+
+const PHASE_WORDS: Record<string, string> = { forward: "the forward pass", backward: "the backward pass", optimizer: "the optimizer's step", eval: "evaluation", micro: "a pass" };
+
+/** One line for each time the run ran out of memory: where, and what it did about it. */
+export function recoveryLines(recoveries: readonly RecoveryEntry[]): { key: string; text: string; changesNumbers: boolean }[] {
+  const lines: { key: string; text: string; changesNumbers: boolean }[] = [];
+  let pending: Extract<RecoveryEntry, { type: "oom" }> | null = null;
+  recoveries.forEach((entry, index) => {
+    if (entry.type === "oom") {
+      pending = entry;
+      return;
+    }
+    const where = pending && pending.step === entry.step ? `ran out of memory in ${PHASE_WORDS[pending.phase] ?? pending.phase}` : "ran out of memory";
+    const lost = entry.lostSteps === 0 ? "nothing lost" : entry.lostSteps === null ? "went back to a checkpoint" : `${entry.lostSteps} steps redone`;
+    const to = entry.to ? ` · continued at ${entry.to.microBatch} × ${entry.to.accumulation}` : "";
+    lines.push({ key: `${index}`, text: `Step ${entry.step} · ${where}${to} · ${entry.changesNumbers ? "the numbers change" : lost}`, changesNumbers: entry.changesNumbers });
+    pending = null;
+  });
+  return lines;
+}
+
+/** What happened to the run's memory, under the chart: the list of recoveries, and the diagnosis when nothing fit. */
+export function RecoveryList({ view }: { view: RunView }) {
+  const kernel = view.kernel;
+  if (!kernel) return null;
+  const lines = recoveryLines(kernel.recoveries);
+  if (lines.length === 0 && !kernel.memoryFailure) return null;
+  return (
+    <div className="space-y-2">
+      {lines.length > 0 && (
+        <div>
+          <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/80">What happened to the GPU&apos;s memory</p>
+          <ul aria-label="Out-of-memory recoveries" className="space-y-1">
+            {lines.map((line) => (
+              <li key={line.key} className="flex items-start gap-2 text-[12px] leading-snug text-foreground/85">
+                <span aria-hidden className={`mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full ${line.changesNumbers ? "bg-hub-danger" : "bg-hub-warn"}`} />
+                {line.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {kernel.memoryFailure && (
+        <div role="alert" className="rounded-[10px] border border-hub-danger/40 bg-hub-danger/[0.05] px-3 py-2.5">
+          <p className="text-[12.5px] font-medium leading-snug text-foreground">{kernel.memoryFailure.message}</p>
+          {kernel.memoryFailure.suggestions.length > 0 && (
+            <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[12px] leading-snug text-muted-foreground">
+              {kernel.memoryFailure.suggestions.map((suggestion) => (
+                <li key={suggestion}>{suggestion}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -147,7 +207,17 @@ export function kernelFacts(view: RunView): { label: string; value: string; mono
   const kernel = view.kernel;
   if (!kernel) return [];
   const where = kernel.filesOnKernel ? `${kernel.label} · ${kernel.folder}` : `${kernel.label} · its files were removed`;
-  return [{ label: "Kernel", value: where, mono: true }];
+  const facts = [{ label: "Kernel", value: where, mono: true }];
+  const recovered = kernel.recoveries.filter((entry) => entry.type === "oom").length;
+  if (recovered > 0 && kernel.finalSettings) {
+    const { microBatch, accumulation, checkpointing, precision } = kernel.finalSettings;
+    facts.push({
+      label: "Memory",
+      value: `Ran out of memory ${recovered} ${recovered === 1 ? "time" : "times"} and finished with ${microBatch} rows at a time × ${accumulation} per step${checkpointing ? ", activation checkpointing on" : ""}${precision !== "fp32" ? `, ${precision}` : ""}.`,
+      mono: false,
+    });
+  }
+  return facts;
 }
 
 export function KernelBadge({ view }: { view: RunView }) {

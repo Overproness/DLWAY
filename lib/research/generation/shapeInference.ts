@@ -3,7 +3,7 @@ import type { ArchitectureSpec, GenerationTarget, Operation } from "../types";
 
 export interface CompiledOperation { operation: Operation; inputShapes: number[][]; shape: number[]; }
 export interface CompiledArchitecture { inputShape: number[]; operations: CompiledOperation[]; outputShape: number[]; layout: ArchitectureSpec["layout"]; }
-export const SUPPORTED_OPERATIONS = ["dense", "conv2d", "maxpool2d", "avgpool2d", "flatten", "relu", "tanh", "sigmoid", "softmax", "dropout", "batchnorm", "add", "concat", "globalavgpool2d"];
+export const SUPPORTED_OPERATIONS = ["dense", "conv2d", "maxpool2d", "avgpool2d", "flatten", "relu", "tanh", "sigmoid", "softmax", "dropout", "batchnorm", "add", "concat", "globalavgpool2d", "pad_channels"];
 
 function numberParam(op: Operation, key: string, fallback?: number): number {
   const value = op.params[key] ?? fallback;
@@ -31,7 +31,7 @@ export function inferShapes(architecture: ArchitectureSpec, target: GenerationTa
     if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(op.id) || ids.has(op.id)) throw new Error(`Invalid or duplicate operation ID: ${op.id}`);
     ids.add(op.id);
     if (!SUPPORTED_OPERATIONS.includes(op.kind)) throw new Error(`${op.id}: unsupported operation ${op.kind}.`);
-    const fields: Record<string, string[]> = { dense: ['units', 'bias'], conv2d: ['filters', 'kernelSize', 'stride', 'padding', 'bias'], maxpool2d: ['kernelSize', 'stride', 'padding'], avgpool2d: ['kernelSize', 'stride', 'padding'], dropout: ['rate'], batchnorm: ['epsilon', 'momentum', 'affine'], concat: ['axis'] };
+    const fields: Record<string, string[]> = { dense: ['units', 'bias'], conv2d: ['filters', 'kernelSize', 'stride', 'padding', 'bias'], maxpool2d: ['kernelSize', 'stride', 'padding'], avgpool2d: ['kernelSize', 'stride', 'padding'], dropout: ['rate'], batchnorm: ['epsilon', 'momentum', 'affine'], concat: ['axis'], pad_channels: ['channels', 'stride'] };
     const unknown = Object.keys(op.params).filter(key => !(fields[op.kind] ?? []).includes(key));
     if (unknown.length) throw new Error(`${op.id}: parameters have no verified mapping: ${unknown.join(', ')}.`);
     if (op.inputs.length === 0 || op.inputs.some(input => !["input", ...architecture.operations.map(o => o.id)].includes(input))) throw new Error(`${op.id}: missing input port.`);
@@ -68,6 +68,17 @@ export function inferShapes(architecture: ArchitectureSpec, target: GenerationTa
         if (next.kind === "conv2d") shape[c] = count(next, "filters");
         if (shape.some(n => n <= 0)) throw new Error(`${next.id}: kernel produces an empty tensor.`);
         if (target === "tfjs" && typeof padding === "number" && padding !== 0) throw new Error(`${next.id}: numeric padding is native-only.`);
+        break;
+      }
+      case "pad_channels": {
+        // ResNet's "option A" shortcut: every stride-th pixel is kept, and channels of zeros are added after the ones there are.
+        if (shape.length !== 3) throw new Error(`${next.id}: expected an image tensor.`);
+        const c = architecture.layout === "NCHW" ? 0 : 2, h = architecture.layout === "NCHW" ? 1 : 0;
+        const channels = count(next, "channels"), stride = count(next, "stride", 1);
+        if (channels < shape[c]) throw new Error(`${next.id}: zero padding cannot remove channels (${shape[c]} in, ${channels} out).`);
+        shape[h] = Math.ceil(shape[h] / stride);
+        shape[h + 1] = Math.ceil(shape[h + 1] / stride);
+        shape[c] = channels;
         break;
       }
       case "flatten": shape.splice(0, shape.length, shape.reduce((a, b) => a * b, 1)); break;

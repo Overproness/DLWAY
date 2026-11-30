@@ -253,7 +253,7 @@ loadPyodideInstance().catch((err) => {
 });
 
 self.onmessage = async (e) => {
-  const { type, code, id, packages, dataIn, dataInName, captureVar } = e.data;
+  const { type, code, id, packages, dataIn, dataInName, captureVar, loadPackages } = e.data;
 
   if (type === "run") {
     interrupted = false;
@@ -270,6 +270,17 @@ self.onmessage = async (e) => {
       // these, so this is a no-op for that caller.
       if (dataIn !== undefined) {
         pyodide.globals.set(dataInName || "df", pyodide.toPy(dataIn));
+      }
+
+      // A step a person wrote asks for the packages its imports need (numpy, pandas…): they are fetched before it runs.
+      if (loadPackages) {
+        try {
+          await pyodide.loadPackagesFromImports(code);
+        } catch (err) {
+          self.postMessage({ type: "error", text: "Could not load a package the code imports: " + String(err), id });
+          self.postMessage({ type: "done", id });
+          return;
+        }
       }
 
       // Wrap matplotlib to capture figures as base64 PNGs

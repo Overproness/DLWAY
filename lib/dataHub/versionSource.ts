@@ -50,8 +50,9 @@ export async function listDatasetVersions(projectId: string, datasetId: string):
 }
 
 /** The dataset as it was at `versionId`, as the flat DataSource the training code reads. Null when the
- *  version cannot be read (gone, still building, too large to hold as rows, its bytes missing). */
-export async function readDatasetVersionSource(projectId: string, datasetId: string, versionId: string): Promise<DataSource | null> {
+ *  version cannot be read (gone, still building, too large to hold as rows, its bytes missing).
+ *  `using` is an engine the caller already has open: it is read with and left open. */
+export async function readDatasetVersionSource(projectId: string, datasetId: string, versionId: string, using?: EngineHandle): Promise<DataSource | null> {
   const store = useDatasetStore.getState();
   if (store.projectId !== projectId) return null;
   const dataset = store.datasets[datasetId];
@@ -63,6 +64,7 @@ export async function readDatasetVersionSource(projectId: string, datasetId: str
   let failed = false;
   // Created only if the version's bytes need parsing, and closed as soon as the read is done.
   const getEngine = async (): Promise<EngineHandle | null> => {
+    if (using) return using;
     if (engine) return engine;
     if (failed) return null;
     try {

@@ -35,7 +35,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useTheme } from "next-themes";
 import { canvasToolProps, useCanvasTool, useNarrowSelectionOnClick } from "../canvas/canvasTool";
-import { BuilderEdge, type BuilderEdgeData } from "./BuilderEdge";
+import { BuilderEdge, type BuilderEdgeData, type EdgeShapeView } from "./BuilderEdge";
 import { FrameNode, LayerNode, NoteNode, type BuilderNodeFlowData } from "./BuilderNode";
 import { canConnect } from "./graph";
 import { getLayerDef } from "./layerRegistry";
@@ -102,6 +102,10 @@ interface FlowCanvasProps {
   onInsertOn: (connectionId: string) => void;
   /** A double-click on empty canvas: choose a layer to put at that point. */
   onAddAt: (position: { x: number; y: number }) => void;
+  /** What flows through each connection and what is wrong with it, by connection id (shapes/). */
+  edgeShapes?: ReadonlyMap<string, EdgeShapeView>;
+  /** Write every connection's shape on it, not only the hovered and the broken. */
+  showShapes?: boolean;
 }
 
 export const FlowCanvas = memo(function FlowCanvas({
@@ -118,6 +122,8 @@ export const FlowCanvas = memo(function FlowCanvas({
   onDropLayer,
   onInsertOn,
   onAddAt,
+  edgeShapes,
+  showShapes,
 }: FlowCanvasProps) {
   const { screenToFlowPosition } = useReactFlow();
   const { resolvedTheme } = useTheme();
@@ -207,7 +213,7 @@ export const FlowCanvas = memo(function FlowCanvas({
   );
 
   const removeConnection = useCallback((id: string) => onRemove([], [id]), [onRemove]);
-  const edgeData = useMemo<BuilderEdgeData>(() => ({ editable, onDelete: removeConnection, onInsert: onInsertOn }), [editable, removeConnection, onInsertOn]);
+  const edgeData = useMemo<BuilderEdgeData>(() => ({ editable, onDelete: removeConnection, onInsert: onInsertOn, showShapes: !!showShapes }), [editable, removeConnection, onInsertOn, showShapes]);
   const edges = useMemo<Edge<BuilderEdgeData>[]>(
     () =>
       connections.map((connection) => ({
@@ -218,9 +224,9 @@ export const FlowCanvas = memo(function FlowCanvas({
         targetHandle: String(connection.toPort),
         type: "default",
         selected: selectedEdges.has(connection.id),
-        data: edgeData,
+        data: edgeShapes?.has(connection.id) ? { ...edgeData, info: edgeShapes.get(connection.id) } : edgeData,
       })),
-    [connections, edgeData, selectedEdges],
+    [connections, edgeData, edgeShapes, selectedEdges],
   );
 
   const handleDrop = useCallback(

@@ -1,0 +1,107 @@
+{
+  "formatVersion": 1,
+  "kind": "dlway-bundle",
+  "name": "binary-model",
+  "model": {
+    "format": "tfjs-layers",
+    "url": "model/model.json",
+    "name": "binary-model"
+  },
+  "signature": {
+    "version": 1,
+    "input": {
+      "kind": "tabular",
+      "fields": [
+        {
+          "name": "x",
+          "label": "X",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 1,
+          "default": 0.5
+        },
+        {
+          "name": "y",
+          "label": "Y",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 1,
+          "default": 0.4
+        }
+      ]
+    },
+    "outputs": [
+      {
+        "kind": "binary",
+        "name": "prediction",
+        "labels": [
+          "no",
+          "yes"
+        ],
+        "threshold": 0.5
+      }
+    ]
+  },
+  "runtime": {
+    "version": "3ae841439483",
+    "backend": "tfjs",
+    "tfjs": {
+      "version": "4.22.0",
+      "url": "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js",
+      "integrity": "sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwcUQpVtgbENTgZ8TBbnPjZre"
+    }
+  },
+  "tests": {
+    "url": "tests.json",
+    "count": 6
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "size": 1935,
+      "hash": "sha256-657fa14065b1de8dae9e7b12fe9353fb1b80bcb97bbb0e2073de694d8414e58a"
+    },
+    {
+      "path": "app.json",
+      "size": 3927,
+      "hash": "sha256-4eb3f0dbe59c2e1548ff652e0e33b40617683891da64e32bc3fe2e9c1fb7e0ae"
+    },
+    {
+      "path": "index.html",
+      "size": 872,
+      "hash": "sha256-fc384bbf0656e829052b2c1ca6b1bafa74a17120d2e629c66055fb0f4bb12c55"
+    },
+    {
+      "path": "model/group1-shard1of1.bin",
+      "size": 100,
+      "hash": "sha256-7a24b1505675e16f1ddeec76ae094d64a774f98b1e4b720a3766302a8168a475"
+    },
+    {
+      "path": "model/model.json",
+      "size": 1440,
+      "hash": "sha256-4e92c76609d504eb7f9cfa970d39281ca9e09f7cdac46b6b24b02110054223ed"
+    },
+    {
+      "path": "runtime/dlway-runtime.js",
+      "size": 79041,
+      "hash": "sha256-c4cca5ea3b805853bac5ce860301679ea73fd05e33d9c91e992f00f54bbf349f"
+    },
+    {
+      "path": "runtime/dlway-runtime.mjs",
+      "size": 78545,
+      "hash": "sha256-a3d4e7e9a1167f47015e8a9909a50b639502e65624744785dd59938da1b62240"
+    },
+    {
+      "path": "runtime/dlway-widget.js",
+      "size": 1857,
+      "hash": "sha256-11392624c91b3fb7869b43351224f9de9bdfdb83f7773bd339e59a44563ed5a6"
+    },
+    {
+      "path": "tests.json",
+      "size": 708,
+      "hash": "sha256-3ac7ebbfb523c8c6788f95cc6babba78a10523bd453fee75b7e17f1a0ced0222"
+    }
+  ]
+}

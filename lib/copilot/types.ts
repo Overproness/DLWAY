@@ -385,6 +385,8 @@ export interface PyodideBridge {
   stop(): void;
   /** Current Pyodide lifecycle status (e.g. `"ready"`, `"loading"`). */
   status: string;
+  /** Resolves true once the runtime can run code, false if it could not start. */
+  whenReady?(): Promise<boolean>;
   /**
    * Install pip packages into the Pyodide environment.
    * @param packages - Package names (pip-format).

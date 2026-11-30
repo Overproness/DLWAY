@@ -1,0 +1,1 @@
+{"formatVersion":1,"tolerance":{"abs":0.001,"rel":0.001},"cases":[{"kind":"zeros","label":"all zeros","shape":[6],"expected":[[0]]}]}

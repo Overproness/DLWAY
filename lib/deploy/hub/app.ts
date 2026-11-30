@@ -104,5 +104,8 @@ export function defaultHubAppSpec(source: HubSource, name: string, license = "")
     card: { summary: `${source.modelId}, a model from the Hugging Face Hub, run in the visitor's browser with transformers.js.`, intendedUse: "", limits: "", license },
     strings: { ...DEFAULT_STRINGS, privacy: `Runs on your device. What you enter is not sent anywhere. ${where}` },
     offline: false,
+    // A Hugging Face page has its own shell, which has no timing panel.
+    speedCheck: false,
+    explain: false,
   };
 }

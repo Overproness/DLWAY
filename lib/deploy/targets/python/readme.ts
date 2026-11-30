@@ -5,11 +5,15 @@ import { describeInput, describeOutput } from "../../runtime/describe";
 import { PYTHON_PINS } from "./pins";
 import { pythonBackend, type PythonTargetId } from "./common";
 
-const filesFor = (onnx: boolean) => [
+const MODEL_LINE = {
+  onnx: "- `model/model.onnx`: the model, as an ONNX file. `dlway_runtime.py` runs it on ONNX Runtime.",
+  keras: "- `model/`: the model in TensorFlow.js's layers format. `dlway_runtime.py` rebuilds it on Keras and copies the weights in.",
+  classical: "- `model/classical.json`: the model as DLWAY saved it. `dlway_classical.py` scores it, with the same rules the Studio scores it by.",
+};
+
+const filesFor = (backend: keyof typeof MODEL_LINE) => [
   "- `dlway.json`: what the model takes and gives, with the hash of every file of the model.",
-  onnx
-    ? "- `model/model.onnx`: the model, as an ONNX file. `dlway_runtime.py` runs it on ONNX Runtime."
-    : "- `model/`: the model in TensorFlow.js's layers format. `dlway_runtime.py` rebuilds it on Keras and copies the weights in.",
+  MODEL_LINE[backend],
   "- `tests.json`: sample inputs with the answers DLWAY got for them.",
   "- `app.json`: the page's words, controls and examples. Edit it to change the app.",
   "- `dlway_runtime.py`, `dlway_app.py`, `selftest.py`: the runtime, what the apps share, and the self-test.",
@@ -54,14 +58,16 @@ const WHAT: Record<PythonTargetId, { title: string; run: string[]; extra: string
 
 export function readmeFor(target: PythonTargetId, bundle: BuiltBundle): string {
   const { signature } = bundle.manifest;
-  const onnx = pythonBackend(bundle.manifest) === "onnx";
+  const backend = pythonBackend(bundle.manifest);
   const what = WHAT[target];
   return [
     `# ${bundle.name} as ${what.title}`,
     "",
-    onnx
+    backend === "onnx"
       ? "Made by DLWAY from a model trained in the browser. The model is an ONNX file and runs on ONNX Runtime: TensorFlow is not needed."
-      : "Made by DLWAY from a model trained in the browser. The model runs on Keras, from the layers and weights TensorFlow.js saved.",
+      : backend === "classical"
+        ? "Made by DLWAY from a classical model trained in the browser. It is scored in Python itself, with numpy only."
+        : "Made by DLWAY from a model trained in the browser. The model runs on Keras, from the layers and weights TensorFlow.js saved.",
     "",
     "## What it takes and gives",
     "",
@@ -70,15 +76,17 @@ export function readmeFor(target: PythonTargetId, bundle: BuiltBundle): string {
     "",
     "## Run it",
     "",
-    onnx
+    backend === "onnx"
       ? `Python 3.10 to 3.13. It was tested with Python ${PYTHON_PINS.python} and ONNX Runtime ${PYTHON_PINS.onnxruntime}, a small install.`
-      : `Python 3.10 to 3.13. It was tested with Python ${PYTHON_PINS.python}, TensorFlow ${PYTHON_PINS.tensorflow} and tf-keras ${PYTHON_PINS.tfKeras} (Keras 3 cannot read the layers TensorFlow.js writes, which is why the model runs on tf-keras). TensorFlow is a large install, a few hundred megabytes.`,
+      : backend === "classical"
+        ? "Python 3.10 to 3.13, with numpy: a small install."
+        : `Python 3.10 to 3.13. It was tested with Python ${PYTHON_PINS.python}, TensorFlow ${PYTHON_PINS.tensorflow} and tf-keras ${PYTHON_PINS.tfKeras} (Keras 3 cannot read the layers TensorFlow.js writes, which is why the model runs on tf-keras). TensorFlow is a large install, a few hundred megabytes.`,
     "",
     ...what.run,
     "",
     "## What is in this folder",
     "",
-    ...filesFor(onnx),
+    ...filesFor(backend),
     ...what.extra,
     "- `requirements.txt`: the libraries, at the versions this was tested with.",
     "",

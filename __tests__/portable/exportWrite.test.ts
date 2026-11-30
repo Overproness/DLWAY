@@ -96,7 +96,7 @@ describe("building the portable project", () => {
   });
 
   it("returns the compiler's diagnostics, and no files, for a design that is not portable", async () => {
-    const lstm = withNode(graph, { id: "lstm1", type: "lstm", config: {} }, ["n1"]);
+    const lstm = withNode(graph, { id: "lstm1", type: "conv1d", config: {} }, ["n1"]);
     const result = await buildPortableProject(input({ design: { id: "mg_1", name: "x", graph: lstm, training: {} } }));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.diagnostics.map((d) => [d.nodeId, d.code])).toEqual([["lstm1", "unsupported-layer"]]);

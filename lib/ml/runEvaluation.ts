@@ -11,6 +11,8 @@
 // itself is unaffected.
 
 import { getAsset, upsertAsset, type ProjectAsset } from "@/lib/project-store";
+import { track } from "@/lib/analytics/track";
+import { asSeed } from "@/lib/repro/seed";
 import { HOLD_OUT_HELPER } from "@/components/studio/builder/tfCodeGenerator";
 import { classificationMetrics, regressionMetrics } from "./metrics";
 import { scoreSummary, type ScoreSummary } from "./scoreMetrics";
@@ -23,11 +25,23 @@ import { scoreClassicalRecords } from "./classical/score";
 import { predictRows } from "@/lib/pipelines/ml/predictRows";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { savePartitions } from "./runPartitions";
+import { tryBuildRowPredictions } from "./errors/rowPredictions";
+import { predictionsHashOf, predictionsMetadata, putRowPredictions } from "./errors/store";
+import { analyseInBackground } from "./errors/auto";
+import type { RowPredictions } from "./errors/types";
 
 export type RunPartition = "train" | "val" | "test";
 type Row = Record<string, unknown>;
 
 const PARTITIONS: RunPartition[] = ["train", "val", "test"];
+
+/** The seed a neural run's script drew its hold-out from. It is kept on the run that made the model (its `splitSeed` when a group shared a split, else `runSeed`, else `seed`), not on the model. */
+export function trainingSeedOf(projectId: string, model: Pick<ProjectAsset, "id" | "metadata">): number | undefined {
+  const runId = model.metadata?.trainingRunId;
+  const run = typeof runId === "string" ? getAsset(runId, projectId) : null;
+  const settings = (run?.metadata?.hyperparams ?? model.metadata?.hyperparams ?? {}) as { splitSeed?: unknown; runSeed?: unknown; seed?: unknown };
+  return asSeed(settings.splitSeed) ?? asSeed(settings.runSeed) ?? asSeed(settings.seed);
+}
 
 export interface PartitionedRows {
   train: number[];
@@ -42,7 +56,7 @@ const isMissing = (v: unknown): boolean => v === null || v === undefined || (typ
 /** Which rows are train, validation and test, as the neural-network script decided: the "split" column when the data has one; otherwise a fixed
  *  random hold-out of 20% for validation (a "val" split that is empty gets the same hold-out of the train rows). `holdOutColumn` is the label
  *  column to balance the hold-out on, or null for a number. */
-export function partitionDatasetRows(records: readonly Row[], headers: readonly string[], holdOutColumn: string | null): PartitionedRows {
+export function partitionDatasetRows(records: readonly Row[], headers: readonly string[], holdOutColumn: string | null, seed?: number): PartitionedRows {
   const hasSplit = headers.includes("split");
   let train: number[] = [];
   let val: number[] = [];
@@ -56,9 +70,9 @@ export function partitionDatasetRows(records: readonly Row[], headers: readonly 
   let basis: PartitionedRows["basis"] = hasSplit ? "split column" : "hold-out";
   if (val.length === 0) {
     // The script's own helper, run on the train rows (each tagged with its position) so the same rows are held out.
-    const holdOut = new Function(`${HOLD_OUT_HELPER}\nreturn __holdOut;`)() as (rows: Row[], column: string | null, fraction: number) => { train: Row[]; val: Row[] };
+    const holdOut = new Function(`${HOLD_OUT_HELPER}\nreturn __holdOut;`)() as (rows: Row[], column: string | null, fraction: number, seed?: number) => { train: Row[]; val: Row[] };
     const tagged = train.map((index) => ({ ...(holdOutColumn ? { [holdOutColumn]: records[index][holdOutColumn] } : {}), __index: index }));
-    const held = holdOut(tagged, holdOutColumn, 0.2);
+    const held = holdOut(tagged, holdOutColumn, 0.2, seed);
     train = held.train.map((r) => r.__index as number);
     val = held.val.map((r) => r.__index as number);
     if (hasSplit) basis = "split column";
@@ -74,19 +88,23 @@ interface PartitionScore {
   rows: { scored: number; excludedMissingTarget: number; excludedUnknownLabel: number };
   metrics: ReturnType<typeof classificationMetrics> | ReturnType<typeof regressionMetrics>;
   scores?: ScoreSummary;
+  /** What the model predicted for each scored row, kept beside the counts so the rows it got wrong can be listed (lib/ml/errors). */
+  predictions?: RowPredictions;
 }
 
-function writeEvaluations(
+async function writeEvaluations(
   projectId: string,
   model: ProjectAsset,
   scored: PartitionScore[],
-  common: { taskType: string; targetColumn: string; algorithm?: string; basis: string; inputs: string[]; head?: string },
-): ProjectAsset[] {
+  common: { taskType: string; targetColumn: string; algorithm?: string; basis: string; inputs: string[]; head?: string; datasetRows?: number },
+): Promise<ProjectAsset[]> {
   const out: ProjectAsset[] = [];
   for (const part of scored) {
+    const id = evaluationId(model.id, part.partition);
+    const kept = part.predictions ? await putRowPredictions(projectId, part.predictions, predictionsHashOf(getAsset(id, projectId)?.metadata) ?? undefined) : null;
     const asset = upsertAsset(
       {
-        id: evaluationId(model.id, part.partition),
+        id,
         type: "evaluationRun",
         name: `${model.name}${common.head ? ` [${common.head}]` : ""}: ${part.partition} evaluation`,
         status: "ready",
@@ -104,12 +122,16 @@ function writeEvaluations(
           rows: part.rows,
           metrics: part.metrics,
           ...(part.scores ? { scores: part.scores } : {}),
+          ...(kept ? predictionsMetadata(kept) : {}),
+          // How many rows the data had, so a row's position can be trusted only on a dataset of the same size (see lib/ml/errors).
+          ...(common.datasetRows !== undefined ? { datasetRows: common.datasetRows } : {}),
         },
       },
       projectId,
     );
     if (asset) out.push(asset);
   }
+  analyseInBackground(projectId, out.map((asset) => asset.id));
   return out;
 }
 
@@ -150,6 +172,7 @@ export async function recordClassicalRun(input: ClassicalRunInput): Promise<RunE
   // The same model trained again on the same rows with the same seed is the same file: reuse its asset instead of adding a copy.
   const registered = await registerClassicalModel(input.projectId, file, { module: "modelBuilder", inputs: input.inputs ?? [], reuseExisting: true, metadata: { source: "run" } });
   if (!registered) return none("The model could not be registered in the project.");
+  track("model_trained", { kind: "classical" });
   let modelAsset = registered.asset;
   // The script's own split is kept with the model, so it can be explained later on the rows it did not learn from.
   if (payload.partitions) {
@@ -166,32 +189,44 @@ export async function recordClassicalRun(input: ClassicalRunInput): Promise<RunE
     let excludedMissingTarget = 0;
     let excludedUnknownLabel = 0;
     const kept: Row[] = [];
+    const keptAt: number[] = [];
     for (const index of indices) {
       const row = input.records[index];
       if (!row) continue;
       const value = row[target];
       if (isMissing(value)) excludedMissingTarget++;
       else if (regression ? Number.isNaN(Number(value)) : !classes.includes(String(value))) excludedUnknownLabel++;
-      else kept.push(row);
+      else {
+        kept.push(row);
+        keptAt.push(index);
+      }
     }
     if (kept.length === 0) continue;
     const result = scoreClassicalRecords(file, kept);
     const rows = { scored: kept.length, excludedMissingTarget, excludedUnknownLabel };
     if (result.task === "regression") {
-      scored.push({ partition, rows, metrics: regressionMetrics(kept.map((r) => Number(r[target])), result.values) });
+      const actualValues = kept.map((r) => Number(r[target]));
+      scored.push({ partition, rows, metrics: regressionMetrics(actualValues, result.values), predictions: tryBuildRowPredictions({ task: "regression", keys: keptAt, actual: actualValues, predicted: result.values }) });
     } else {
       const actual = kept.map((r) => classes.indexOf(String(r[target])));
-      scored.push({ partition, rows, metrics: classificationMetrics(actual, result.predicted, classes), scores: scoreSummary(result.probabilities, actual, classes) });
+      scored.push({
+        partition,
+        rows,
+        metrics: classificationMetrics(actual, result.predicted, classes),
+        scores: scoreSummary(result.probabilities, actual, classes),
+        predictions: tryBuildRowPredictions({ task: "classification", classes, keys: keptAt, actual, predicted: result.predicted, scores: result.probabilities }),
+      });
     }
   }
   if (scored.length === 0) return { ok: false, message: "The model was saved, but there were no usable rows to score it on.", evaluations: [], model: modelAsset };
 
-  const evaluations = writeEvaluations(input.projectId, modelAsset, scored, {
+  const evaluations = await writeEvaluations(input.projectId, modelAsset, scored, {
     taskType: file.task,
     targetColumn: target,
     algorithm: file.algorithm,
     basis: "reported by the script",
     inputs: input.inputs ?? [],
+    datasetRows: input.records.length,
   });
   return { ok: true, message: `Scored on ${scored.map((s) => s.partition).join(", ")}.${built.note ? ` ${built.note}` : ""}`, evaluations, model: modelAsset };
 }
@@ -229,7 +264,7 @@ export async function recordNeuralRunEvaluations(input: NeuralRunInput): Promise
   if (!targetColumn) return none("The model does not record what it predicts, so it cannot be scored.");
   const regression = head.taskType === "regression";
   const holdOutColumn = (artifact.heads?.find((h) => h.taskType !== "regression")?.targetColumn ?? (regression ? null : targetColumn)) || null;
-  const partitions = partitionDatasetRows(input.records, input.headers, holdOutColumn);
+  const partitions = partitionDatasetRows(input.records, input.headers, holdOutColumn, trainingSeedOf(input.projectId, model));
   if (!input.headers.includes(targetColumn)) return none(`The data has no "${targetColumn}" column, which the model predicts.`);
 
   const scored: PartitionScore[] = [];
@@ -237,13 +272,13 @@ export async function recordNeuralRunEvaluations(input: NeuralRunInput): Promise
     const indices = partitions[partition];
     let excludedMissingTarget = 0;
     let excludedUnknownLabel = 0;
-    const kept: { row: Row; label: string | number }[] = [];
+    const kept: { row: Row; label: string | number; index: number }[] = [];
     for (const index of indices) {
       const row = input.records[index];
       const value = row[targetColumn];
       if (isMissing(value)) excludedMissingTarget++;
       else if (regression ? Number.isNaN(Number(value)) : !head.classNames.includes(String(value))) excludedUnknownLabel++;
-      else kept.push({ row, label: value as string | number });
+      else kept.push({ row, label: value as string | number, index });
     }
     if (kept.length === 0) continue;
     input.onProgress?.(`Scoring the ${partition} rows…`);
@@ -258,7 +293,9 @@ export async function recordNeuralRunEvaluations(input: NeuralRunInput): Promise
     }
     const rows = { scored: kept.length, excludedMissingTarget, excludedUnknownLabel };
     if (regression) {
-      scored.push({ partition, rows, metrics: regressionMetrics(kept.map((k) => Number(k.label)), outputs.map((o) => decodeRegression(o))) });
+      const actualValues = kept.map((k) => Number(k.label));
+      const predictedValues = outputs.map((o) => decodeRegression(o));
+      scored.push({ partition, rows, metrics: regressionMetrics(actualValues, predictedValues), predictions: tryBuildRowPredictions({ task: "regression", keys: kept.map((k) => k.index), actual: actualValues, predicted: predictedValues }) });
     } else {
       const actual = kept.map((k) => head.classNames.indexOf(String(k.label)));
       const decoded = outputs.map((o) => decodeClassification(o, head.classNames));
@@ -267,15 +304,17 @@ export async function recordNeuralRunEvaluations(input: NeuralRunInput): Promise
         rows,
         metrics: classificationMetrics(actual, decoded.map((d) => d.index), head.classNames),
         scores: scoreSummary(decoded.map((d) => d.probabilities), actual, head.classNames),
+        predictions: tryBuildRowPredictions({ task: "classification", classes: head.classNames, keys: kept.map((k) => k.index), actual, predicted: decoded.map((d) => d.index), scores: decoded.map((d) => d.probabilities) }),
       });
     }
   }
   if (scored.length === 0) return none("There were no usable rows to score the model on.");
-  const evaluations = writeEvaluations(input.projectId, model, scored, {
+  const evaluations = await writeEvaluations(input.projectId, model, scored, {
     taskType: head.taskType,
     targetColumn,
     basis: partitions.basis,
     inputs: input.inputs ?? [],
+    datasetRows: input.records.length,
     ...(head.multi && head.name ? { head: head.name } : {}),
   });
   return { ok: true, message: `Scored on ${scored.map((s) => s.partition).join(", ")}.`, evaluations, model };

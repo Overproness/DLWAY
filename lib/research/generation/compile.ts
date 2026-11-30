@@ -1,11 +1,13 @@
 import type { EffectiveConfig, Experiment, GenerationTarget, ResearchSpec, GenerationManifest } from "../types";
-import { specSchema } from "../schemas";
+import { specSchema, completeArchitecture } from "../schemas";
 import { configuredArchitecture, resolveConfig, validateConfig } from "../config/resolve";
+import { REGISTRY } from "../datasets/registry";
 import { parameterDefinitions } from "../config/definitions";
 import { inferShapes, type CompiledArchitecture } from "./shapeInference";
 import { fingerprint, newId, sha256 } from "../hash";
 import { RESEARCH_VERSIONS } from "../limits";
 import { NATIVE_RUNTIME, NATIVE_PLOTS } from "./templates/native";
+import { OOM_GUARD_PY } from "@/lib/training/oom/guardPy";
 import { TFJS_RUNTIME, TFJS_CLI } from "./templates/browser";
 import { CLASSICAL_RUNTIME } from './templates/classical';
 import { SVG_PLOTS } from './templates/svg';
@@ -25,6 +27,8 @@ export function portableConfigSchema(experiment: Experiment, target: GenerationT
   const rules = definitions.filter(def => def.when).map(def => ({ if: { properties: { [def.when!.path]: { enum: def.when!.values } }, required: [def.when!.path] }, then: { required: [def.id] } }));
   return { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object", properties, required: definitions.filter(def => !def.when).map(def => def.id), additionalProperties: false, ...(rules.length ? { allOf: rules } : {}) };
 }
+/** ResNet's "option A" shortcut: every stride-th pixel, then zero channels after the ones there are. */
+const PAD_CHANNELS = `class PadChannels(nn.Module):\n    def __init__(self, channels, stride):\n        super().__init__()\n        self.channels, self.stride = int(channels), int(stride)\n\n    def forward(self, x):\n        x = x[:, :, ::self.stride, ::self.stride]\n        return nn.functional.pad(x, (0, 0, 0, 0, 0, self.channels - x.shape[1]))\n\n\n`;
 function nativeModel(compiled: CompiledArchitecture): string {
   const modules: string[] = [], forward = ["        values = {'input': x}"];
   const expressions = new Map<string, string[]>([['input', compiled.inputShape.map(String)]]);
@@ -39,6 +43,14 @@ function nativeModel(compiled: CompiledArchitecture): string {
       case "maxpool2d": case "avgpool2d":
         if (op.params.padding === "same") throw new Error(`${op.id}: native pooling same padding is not a verified mapping; specify numeric/valid padding.`);
         layerCode = `nn.${op.kind === "maxpool2d" ? "MaxPool2d" : "AvgPool2d"}(${p("kernelSize")}, stride=${p("stride")}, padding=(0 if ${p("padding")} == 'valid' else ${p("padding")}), ceil_mode=False${op.kind === "avgpool2d" ? ", count_include_pad=True" : ", dilation=1, return_indices=False"})`; break;
+      case "pad_channels": {
+        layerCode = `PadChannels(${p("channels")}, ${p("stride")})`;
+        const h = compiled.layout === "NCHW" ? 1 : 0, channel = compiled.layout === "NCHW" ? 0 : 2;
+        outputExpression[h] = `((${inputExpression[h]} + ${p("stride")} - 1) // ${p("stride")})`;
+        outputExpression[h + 1] = `((${inputExpression[h + 1]} + ${p("stride")} - 1) // ${p("stride")})`;
+        outputExpression[channel] = p("channels");
+        break;
+      }
       case "flatten": layerCode = "nn.Flatten(start_dim=1, end_dim=-1)"; outputExpression = ['(' + inputExpression.join(' * ') + ')']; break;
       case "relu": layerCode = "nn.ReLU(inplace=False)"; break;
       case "sigmoid": layerCode = "nn.Sigmoid()"; break;
@@ -59,17 +71,19 @@ function nativeModel(compiled: CompiledArchitecture): string {
       outputExpression[axis] = '(' + op.inputs.map(input => expressions.get(input)![axis]).join(' + ') + ')';
     }
     expressions.set(op.id, outputExpression);
-    if (layerCode) { modules.push(`        self.layers[${JSON.stringify(op.id)}] = ${layerCode}`); forward.push(`        values[${JSON.stringify(op.id)}] = self.layers[${JSON.stringify(op.id)}](values[${JSON.stringify(op.inputs[0])}])`); }
+    if (layerCode) { modules.push(`        self.layers[${JSON.stringify(op.id)}] = ${layerCode}`); forward.push(`        values[${JSON.stringify(op.id)}] = self._call(${JSON.stringify(op.id)}, values[${JSON.stringify(op.inputs[0])}])`); }
     else if (op.kind === "add") forward.push(`        values[${JSON.stringify(op.id)}] = ${op.inputs.map(input => `values[${JSON.stringify(input)}]`).join(" + ")}`);
     else if (op.kind === "concat") forward.push(`        values[${JSON.stringify(op.id)}] = torch.cat([${op.inputs.map(input => `values[${JSON.stringify(input)}]`).join(", ")}], dim=${p("axis")} + 1)`);
   }
   const out = compiled.operations[compiled.operations.length - 1].operation.id;
-  return `import torch\nfrom torch import nn\n\nclass Model(nn.Module):\n    def __init__(self, c):\n        super().__init__()\n        self.layers = nn.ModuleDict()\n${modules.join("\n")}\n        for layer in self.layers.values():\n            if isinstance(layer, (nn.Linear, nn.Conv2d)):\n                nn.init.xavier_uniform_(layer.weight, gain=1.0)\n                if layer.bias is not None: nn.init.zeros_(layer.bias)\n\n    def forward(self, x):\n${forward.join("\n")}\n        return values[${JSON.stringify(out)}]\n`;
+  const helpers = compiled.operations.some(({ operation }) => operation.kind === "pad_channels") ? PAD_CHANNELS : "";
+  return `import torch\nfrom torch import nn\nfrom torch.utils.checkpoint import checkpoint\n\n${helpers}class Model(nn.Module):\n    # Set by the out-of-memory guard (src/dlway_oom.py) when one example at a time still does not fit: each layer is recomputed in the backward pass instead of kept.\n    dlway_checkpointing = False\n\n    def __init__(self, c):\n        super().__init__()\n        self.layers = nn.ModuleDict()\n${modules.join("\n")}\n        for layer in self.layers.values():\n            if isinstance(layer, (nn.Linear, nn.Conv2d)):\n                nn.init.xavier_uniform_(layer.weight, gain=1.0)\n                if layer.bias is not None: nn.init.zeros_(layer.bias)\n\n    def _call(self, name, x):\n        layer = self.layers[name]\n        if self.dlway_checkpointing and self.training and torch.is_grad_enabled() and any(p.requires_grad for p in layer.parameters()):\n            return checkpoint(layer, x, use_reentrant=False, preserve_rng_state=True)\n        return layer(x)\n\n    def forward(self, x):\n${forward.join("\n")}\n        return values[${JSON.stringify(out)}]\n`;
 }
 export async function compileProject(specInput: ResearchSpec, experimentId: string, target: GenerationTarget, boundFiles: Record<string, string> = {}): Promise<GenerationManifest> {
   const spec = specSchema.parse(specInput), experiment = spec.experiments.find(exp => exp.id === experimentId);
   if (!experiment) throw new Error("Selected experiment is missing.");
   if (spec.conflicts.some(c => c.experimentId === experimentId && c.severity === "blocking" && !c.resolvedAt)) throw new Error("Resolve blocking source conflicts before generation.");
+  if (!completeArchitecture(experiment.architecture)) throw new Error("This experiment's network was not read completely (it needs an input size, layers and an output), so no project can be generated for it.");
   if (experiment.task === "unsupported" || target === 'sklearn' && experiment.task !== 'classical_classification' || target !== 'sklearn' && experiment.task === 'classical_classification') throw new Error("Select the verified target for this experiment family.");
   const { config, provenance, definitions } = resolveConfig(experiment, target); const errors = validateConfig(experiment, target, config);
   const unmapped = Object.keys(experiment.parameters).filter(path => !definitions.some(def => def.id === path));
@@ -108,7 +122,13 @@ export async function compileProject(specInput: ResearchSpec, experimentId: stri
     for (const command of ['train', 'evaluate', 'predict']) files[command + '.py'] = 'from src.runtime import ' + command + '\nif __name__ == "__main__":\n    ' + command + '()\n';
     files['README.md'] = '# ' + spec.title + '\n\nExplicit logistic-regression baseline; Python 3.11+ and scikit-learn 1.9.1.\n\nInstall requirements in an isolated environment, then run:\n\npython train.py --config configs/smoke.json --run-id smoke\npython evaluate.py --run-id smoke\npython plot_results.py --run-id smoke\n\nFull runs require the configured CSV, feature order, class order and paper splits. Fit runs only on training rows. Reload only checkpoints produced by your trusted generated project: joblib files can execute code when loaded.\n';
   } else if (target === "pytorch") {
-    Object.assign(files, { "src/__init__.py": "", "src/model.py": nativeModel(compiled), "src/runtime.py": NATIVE_RUNTIME, "plot_results.py": NATIVE_PLOTS, "requirements.txt": "torch>=2.6,<3\nnumpy>=1.26,<3\nmatplotlib>=3.8,<4\npillow>=10.3,<13\njsonschema>=4.20,<5\n", "requirements-dev.txt": "pytest>=8,<10\n" });
+    Object.assign(files, { "src/__init__.py": "", "src/model.py": nativeModel(compiled), "src/dlway_oom.py": OOM_GUARD_PY, "src/runtime.py": NATIVE_RUNTIME, "plot_results.py": NATIVE_PLOTS, "requirements.txt": "torch>=2.6,<3\nnumpy>=1.26,<3\nmatplotlib>=3.8,<4\npillow>=10.3,<13\njsonschema>=4.20,<5\n", "requirements-dev.txt": "pytest>=8,<10\n" });
+    // A benchmark the running machine downloads itself: where it is, at which revision, and each file's hash (M9, §4.4).
+    const source = REGISTRY.find(entry => entry.id === config.datasetSource);
+    if (source?.source) {
+      files["configs/dataset-source.json"] = json({ id: source.id, repo: source.source.id, revision: source.source.revision, files: source.files, columns: source.columns, classNames: source.classNames, split: source.split });
+      files["requirements.txt"] += "pyarrow>=15\n";
+    }
     for (const [name, functions] of Object.entries({ data: "load_data", preprocessing: "fit_preprocessing, transform", losses: "model_loss, loss_value", metrics: "metric_def", checkpoints: "save_checkpoint", reproducibility: "seed_runtime", run_events: "emit" })) files[`src/${name}.py`] = `from .runtime import ${functions}\n`;
     for (const command of ["train", "evaluate", "predict"]) files[`${command}.py`] = `from src.runtime import ${command}\nif __name__ == '__main__':\n    ${command}()\n`;
     files["README.md"] = `# ${spec.title}\n\nPython 3.11+, CPU PyTorch. Install in a new environment. CUDA installation is an explicit environment choice.\n\n\`\`\`sh\npython -m venv .venv\n# Activate .venv for your operating system.\npython -m pip install -r requirements.txt\npython train.py --config configs/smoke.json --run-id smoke\npython evaluate.py --run-id smoke --split test\npython plot_results.py --run-id smoke\n\`\`\`\n\nFor a full run, bind dataPath, features, label, classOrder and paper splits in configs/effective.json; then:\n\n\`\`\`sh\npython train.py --config configs/effective.json --run-id paper-run\npython evaluate.py --run-id paper-run --split test\npython plot_results.py --run-id paper-run\n\`\`\`\n\nPrediction: python predict.py --run-id paper-run --input numeric-tensors.json --output predictions.json. Input is an array of tensors with the model's input dimensions.\n\nSegmented training: add --segment-epochs 1 and use --resume for subsequent incomplete segments. Completed run IDs cannot be overwritten. Import runs/<id>/run.json into Research to generate editable charts. No AI credentials are needed.\n`;

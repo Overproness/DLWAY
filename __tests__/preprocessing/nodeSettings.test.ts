@@ -49,7 +49,8 @@ const input: DataFrame = {
 describe("node presentation coverage", () => {
   const transforms = getTransformsForSurface("prepflow");
   it("covers every palette node explicitly, with no orphan definitions", () => {
-    expect(transforms).toHaveLength(92);
+    // 92 until the sensor-signal (13), computer-vision (7) and texture and shape (2) steps were added.
+    expect(transforms).toHaveLength(114);
     expect(
       transforms.filter((t) => !NODE_DEFINITIONS[t.id]).map((t) => t.id),
     ).toEqual([]);

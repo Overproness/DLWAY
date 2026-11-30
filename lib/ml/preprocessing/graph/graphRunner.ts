@@ -101,8 +101,8 @@ export async function runStepOnMainThread(
 ): Promise<StepRun | null> {
   if (transform.multiInput) {
     if (inputs.length < 2) return null; // join/union need both ports wired
-    const state = transform.fitMulti!(inputs, params as never);
-    const result = transform.transformMulti!(inputs, params as never, state);
+    const state = transform.fitMulti ? transform.fitMulti(inputs, params as never) : undefined;
+    const result = transform.fitMultiAsync ? (await transform.fitMultiAsync(inputs, params as never)).result : transform.transformMulti!(inputs, params as never, state as never);
     return {
       df: result.df,
       log: result.diagnostics,

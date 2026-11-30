@@ -17,6 +17,8 @@ import { Callout, Dot, Hint, HubButton, SectionLabel, Tag, type HubTone } from "
 import { formatRelativeTime, plural } from "../datahub/ui/format";
 import { LearningCurve } from "./charts";
 import { DatasetBinding } from "./DatasetBinding";
+import { PaperDataset } from "./PaperDataset";
+import { REGISTRY } from "@/lib/research/datasets/registry";
 import { Card, CheckItem, ChoiceGroup, CodeBlock, Disclosure, EmptyState, FileButton, MonoChip, PageColumn, Switch, type CheckState } from "./kit";
 import { TARGET_LABEL, TARGET_SHORT, shortId, validationMeta } from "./labels";
 import { projectProgress } from "./progress";
@@ -84,6 +86,7 @@ export function GenerateStage({ r }: { r: ResearchController }) {
       const { config } = resolveConfig(experiment, target);
       return {
         path: typeof config.dataPath === "string" ? config.dataPath : "",
+        benchmark: typeof config.datasetSource === "string" ? (REGISTRY.find((entry) => entry.id === config.datasetSource)?.name ?? "") : "",
         features: Array.isArray(config.features) ? config.features.length : 0,
         classes: Array.isArray(config.classOrder) ? config.classOrder.length : 0,
       };
@@ -139,9 +142,10 @@ export function GenerateStage({ r }: { r: ResearchController }) {
           <Step number={2} title="Data for full runs" summary="Smoke checks use synthetic data. A full run needs the complete dataset, copied into the project so the run stays reproducible.">
             <DataStatus data={data} files={files} browser={target === "tfjs"} classification={experiment.task.includes("classification")} tabular={experiment.task !== "image_classification"} />
             <div className="mt-4 space-y-3">
+              <PaperDataset name={experiment.dataset.name} native={r.target === "pytorch" && experiment.task === "image_classification"} />
               <div>
                 <p className="mb-1.5 text-[12px] font-medium text-foreground/90">From Data Hub</p>
-                <DatasetBinding busy={r.busy} onBind={(datasetId, versionId) => void r.bindDataset(datasetId, versionId)} />
+                <DatasetBinding busy={r.busy} pictures={target === "tfjs" && experiment.task === "image_classification"} onBind={(datasetId, versionId) => void r.bindDataset(datasetId, versionId)} />
               </div>
               {target === "tfjs" && (
                 <div>
@@ -344,7 +348,7 @@ function DataStatus({
   classification,
   tabular,
 }: {
-  data: { path: string; features: number; classes: number } | null;
+  data: { path: string; features: number; classes: number; benchmark: string } | null;
   files: Record<string, string>;
   /** Browser runs read the rows from the project's files; native runs may use a path on the machine. */
   browser: boolean;
@@ -365,7 +369,9 @@ function DataStatus({
   const source = receipt?.datasetId ? (datasets[receipt.datasetId]?.name ?? receipt.datasetId) : null;
 
   const checks: { state: CheckState; title: string; detail?: ReactNode }[] = [
-    data.path
+    data.benchmark
+      ? { state: "done", title: `${data.benchmark} is downloaded by the runtime`, detail: "The machine that runs it downloads the pinned files, checks each one against its hash and keeps them for next time. The official test set is the test set." }
+      : data.path
       ? {
           state: copied || !browser ? "done" : "warn",
           title: copied ? "Dataset bound" : "Data path set",
@@ -384,10 +390,9 @@ function DataStatus({
         }
       : { state: "todo", title: "No data bound", detail: "Full runs are refused until a dataset is bound. Smoke checks are unaffected." },
   ];
-  if (tabular) {
-    checks.push({ state: data.features ? "done" : "todo", title: data.features ? `${plural(data.features, "feature column")} in order` : "Feature columns not set" });
-    if (classification) checks.push({ state: data.classes ? "done" : "todo", title: data.classes ? `${plural(data.classes, "class", "classes")} in order` : "Class order not set" });
-  }
+  if (tabular) checks.push({ state: data.features ? "done" : "todo", title: data.features ? `${plural(data.features, "feature column")} in order` : "Feature columns not set" });
+  // A browser run of a picture model reads the class order too; a native one reads it on its machine.
+  if (classification && (tabular || browser)) checks.push({ state: data.classes ? "done" : "todo", title: data.classes ? `${plural(data.classes, "class", "classes")} in order` : "Class order not set" });
   return (
     <ul className="space-y-2.5">
       {checks.map((check) => (
@@ -474,7 +479,7 @@ function RunPanel({ r, generation, refused }: { r: ResearchController; generatio
             points={[
               "The bound dataset and the effective configuration",
               "Evaluates every held-out row",
-              generation.target === "pytorch" ? "Trains in two-epoch segments you can resume" : generation.target === "sklearn" ? "Fits on the training rows only" : "Runs in a browser worker on the CPU",
+              generation.target === "pytorch" ? "Trains in two-epoch segments you can resume" : generation.target === "sklearn" ? "Fits on the training rows only" : "Runs in a browser worker: the CPU, or the graphics card when the device is gpu",
             ]}
             action={
               <HubButton variant="solid" disabled={blocked} onClick={() => run("full")}>
@@ -528,7 +533,7 @@ function RunChoice({ title, points, action }: { title: string; points: string[];
 function Ladder({ r }: { r: ResearchController }) {
   const spec = r.spec!;
   const { generation } = r;
-  const progress = projectProgress(spec, generation, r.runs, r.publications);
+  const progress = projectProgress(spec, generation, r.runs, r.publications, r.verifications, r.paper);
 
   const rungs: { state: CheckState; title: string; detail: string }[] = [
     {
@@ -550,6 +555,24 @@ function Ladder({ r }: { r: ResearchController }) {
       state: progress.fullRuns ? "done" : "todo",
       title: "Full run completed",
       detail: progress.fullRuns ? `${plural(progress.fullRuns, "run")} on bound data` : "No completed run on bound data",
+    },
+    {
+      state: progress.verifiedRuns ? "done" : progress.failedVerifications ? "warn" : "todo",
+      title: "Verified",
+      detail: progress.verifiedRuns
+        ? `${plural(progress.verifiedRuns, "full run")} done again with the same result`
+        : progress.failedVerifications
+          ? "A repeat did not come out the same: see Results"
+          : "No full run has been done again to check it (Results, Verify)",
+    },
+    {
+      state: progress.compared ? "done" : progress.incomparable ? "warn" : "todo",
+      title: "Compared with the paper",
+      detail: progress.compared
+        ? progress.verdicts.join(", ")
+        : progress.incomparable
+          ? "Not comparable: see why in Results"
+          : "Confirm a reported number in Review, then run it",
     },
     {
       state: progress.figures ? "done" : "todo",

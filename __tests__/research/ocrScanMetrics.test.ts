@@ -95,6 +95,23 @@ describe("textQuality", () => {
 });
 
 describe("analyzeOperators", () => {
+  it("counts the glyphs painted invisibly, with the painting mode kept and restored like the rest of the graphics state", () => {
+    const MODE = 82;
+    const SHOW = 44;
+    const withText: OperatorCodes = { ...codes, renderingMode: MODE, texts: new Set([SHOW]) };
+    const glyphs = (n: number) => [Array.from({ length: n }, () => ({})), -250];
+    const ops: [number, unknown][] = [[SHOW, [glyphs(1)[0]]], [SAVE, null], [MODE, [3]], [SHOW, [glyphs(9)[0]]], [RESTORE, null], [SHOW, [[{}, 120, {}]]]];
+    const result = analyzeOperators(ops.map(([fn]) => fn), ops.map(([, args]) => args), withText, LETTER);
+    expect(result.invisibleText).toBeCloseTo(9 / 12);
+  });
+
+  it("calls a full-page picture with its text painted invisibly a scan with a layer of its own, even a long one", () => {
+    const base = { chars: 4000, textQuality: 1 };
+    expect(classifyPage({ ...base, imageCoverage: 1, invisibleText: 1 })).toBe("hidden-text");
+    expect(classifyPage({ ...base, imageCoverage: 0.4, invisibleText: 1 })).toBeNull();
+    expect(classifyPage({ ...base, imageCoverage: 1, invisibleText: 0.2 })).toBeNull();
+  });
+
   it("finds a full-page scan and its resolution", () => {
     // 2550 x 3300 pixels drawn over the whole 8.5 x 11 inch page: 300 dpi.
     const result = run([[SAVE, null], [TRANSFORM, [612, 0, 0, 792, 0, 0]], [IMAGE, ["img_1", 2550, 3300]], [RESTORE, null]]);
@@ -148,7 +165,7 @@ describe("analyzeOperators", () => {
 
   it("finds nothing on a page of text and lines", () => {
     const result = run([[SAVE, null], [TEXT, ["Hello"]], [RESTORE, null]]);
-    expect(result).toEqual({ coverage: 0, dpi: undefined });
+    expect(result).toEqual({ coverage: 0, dpi: undefined, invisibleText: 0 });
   });
 
   it("is not thrown by a restore with nothing saved or a malformed matrix", () => {

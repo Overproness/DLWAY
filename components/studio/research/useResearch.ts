@@ -17,8 +17,18 @@ import { cancelJob, retryJob } from "@/lib/jobs/runner";
 import type { Job } from "@/lib/jobs/types";
 import { acceptExternalConfig, applyParameter, resolveConfig } from "@/lib/research/config/resolve";
 import { runBrowser } from "@/lib/research/execution/browser";
+import { prepareResearchVerification, recordResearchVerification, verifyResearchRun, type ResearchVerificationPlan } from "@/lib/repro/verify/research";
+import type { VerificationRecord } from "@/lib/repro/verify/verdict";
+import { emptyPaperFacts, loadPaperFacts, savePaperFacts } from "@/lib/research/paper/store";
+import { emptyAnswer, paperRows, sameExperimentRevisions } from "@/lib/research/paper/compare";
+import { DEFAULT_TRAINING, type PersistedModelGraph } from "@/components/studio/builder/types";
+import { createAssetId, getAsset as getProjectAsset, getProjectAssets, upsertAsset } from "@/lib/project-store";
+import { saveModelGraph } from "@/lib/ml/modelDesigns";
+import { runSeedGroup, DEFAULT_SEEDS } from "@/lib/research/execution/seeds";
+import type { PaperFacts, PaperProtocolAnswer, ReportedEntry } from "@/lib/research/types";
 import { figurePublication, publishRunFigures, type FigurePublication } from "@/lib/research/figures/coordinator";
 import { compileProject } from "@/lib/research/generation/compile";
+import { isLocalEndpoint } from "@/lib/research/extraction/local";
 import { currentProjectFiles, publishGeneration, recoverPublication } from "@/lib/research/generation/publish";
 import { mergeGeneratedFiles, type FileConflict } from "@/lib/research/generation/regenerate";
 import { newId } from "@/lib/research/hash";
@@ -39,6 +49,7 @@ import {
   listDocuments,
   listGenerations,
   listRuns,
+  listVerifications,
   listSessions,
   listSpecs,
   recoverInterruptedRuns,
@@ -60,6 +71,7 @@ import type {
   ResearchSession,
   ResearchSpec,
 } from "@/lib/research/types";
+import type { PageReaderKind } from "@/lib/research/ingestion/localReaders";
 import { enqueueAnalysis, enqueueFigures, enqueueOcr, enqueueVisionReading, registerResearchJobs, type OcrRequest } from "@/lib/research/workflow";
 import { useRemoteRuntimeStore } from "@/lib/runtime/remoteRuntimeStore";
 import { requestOpenView } from "@/lib/studioNavigation";
@@ -100,6 +112,8 @@ export interface ProviderSummary {
   shareImages: boolean;
   /** Whether the connection's model has been shown to read images. */
   imageInput: ImageInputStatus;
+  /** The model runs on this machine or network: nothing is charged, so analysis is not capped. */
+  local: boolean;
 }
 
 /** A request to read pages of a source with the user's AI provider, waiting for the person to confirm it. */
@@ -126,6 +140,7 @@ function readProvider(): ProviderSummary {
     currencyBudget: settings.costTracking.dailyBudget !== null || settings.costTracking.monthlyBudget !== null,
     shareImages: stored?.research.shareImages ?? false,
     imageInput: imageInputStatus(activeProviderProfile(stored)),
+    local: isLocalEndpoint(settings.provider, settings.baseUrl),
   };
 }
 
@@ -179,6 +194,9 @@ export function useResearch(projectId: string) {
   const [pendingPublications, setPendingPublications] = useState<GenerationManifest[]>([]);
   const [runs, setRuns] = useState<ResearchRun[]>([]);
   const [publications, setPublications] = useState<Record<string, FigurePublication>>({});
+  const [verifications, setVerifications] = useState<Record<string, VerificationRecord[]>>({});
+  const [paper, setPaper] = useState<PaperFacts>(emptyPaperFacts);
+  const [sameRevisions, setSameRevisions] = useState<Record<string, Set<string>>>({});
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [provider, setProvider] = useState<ProviderSummary>(readProvider);
 
@@ -240,7 +258,10 @@ export function useResearch(projectId: string) {
       .filter((run) => run.sessionId === selected?.id)
       .sort((a, b) => b.startedAt - a.startedAt);
     const published = await Promise.all(sessionRuns.map(async (run) => [run.id, await figurePublication(projectId, run.id)] as const));
+    const verdicts = await Promise.all(sessionRuns.map(async (run) => [run.id, await listVerifications(projectId, run.id)] as const));
     const used = selected ? await researchUsage(selected.id) : null;
+    const paperFacts = selected ? await loadPaperFacts(projectId, selected.id) : emptyPaperFacts();
+    const same = latestSpec ? await sameExperimentRevisions(latestSpec, await listSpecs(projectId)) : {};
     // A newer refresh is already reading; let it be the one that lands.
     if (sequence !== refreshSeq.current) return;
 
@@ -256,7 +277,10 @@ export function useResearch(projectId: string) {
     }
     setRuns(sessionRuns);
     setPublications(Object.fromEntries(published.filter((entry): entry is readonly [string, FigurePublication] => !!entry[1])));
+    setVerifications(Object.fromEntries(verdicts.filter(([, records]) => records.length > 0)));
     setUsage(used);
+    setPaper(paperFacts);
+    setSameRevisions(same);
     if (resume.current) {
       resume.current = false;
       setStage(resumeStage(latestSpec, committed, sessionRuns));
@@ -361,6 +385,13 @@ export function useResearch(projectId: string) {
     setMessage(text);
   };
 
+  /** Writes a change to the paper's numbers or answers; nothing about the specification changes. */
+  const changePaper = (change: (facts: PaperFacts) => PaperFacts) =>
+    action(async () => {
+      if (!session) return;
+      await savePaperFacts(projectId, session.id, change(await loadPaperFacts(projectId, session.id)));
+    });
+
   // ── Generation ────────────────────────────────────────────────────────────
 
   const publish = async (next: GenerationManifest, accepted: ResearchSpec) => {
@@ -422,7 +453,9 @@ export function useResearch(projectId: string) {
     if (!frozenGeneration || !frozenSpec) throw new Error("The original run snapshot is unavailable. Restore its Research archive before continuing.");
     const { runNative } = await import("@/lib/research/execution/native");
     const next = await runNative(frozenGeneration, frozenSpec, run.mode, signal, reportNative, run, reconcileOnly);
-    if (next.status === "completed") enqueueFigures(run.projectId, run.sessionId, next.id);
+    // A repeat made to verify another run publishes nothing: it leaves its verdict beside the run it repeats.
+    if (next.environment.verifyOf) await recordResearchVerification(run.projectId, next);
+    else if (next.status === "completed") enqueueFigures(run.projectId, run.sessionId, next.id);
   };
 
   /** Starts reading the scanned pages of what was just added, unless this device is set to wait to be asked. */
@@ -454,6 +487,9 @@ export function useResearch(projectId: string) {
     pendingPublications,
     runs,
     publications,
+    verifications,
+    paper,
+    sameRevisions,
     usage,
     provider,
     jobs,
@@ -596,15 +632,15 @@ export function useResearch(projectId: string) {
       if (!session) return;
       enqueueOcr(projectId, session.id, source, request);
     },
-    /** The reading of pages with the user's AI provider that is waiting for a person to confirm it, if any. */
+    /** The reading of pages with a model that is waiting for a person to confirm it, if any. */
     vision,
     askVision: (source: PaperDocument, pages?: number[]) => setVision({ documentId: source.id, pages }),
     closeVision: () => setVision(null),
-    /** Starts reading `pages` with the AI provider. Only called once the person confirmed, with page images allowed. */
-    confirmVision: (source: PaperDocument, pages: number[], turn: 0 | 90 | 180 | 270) => {
-      if (!session || !readProvider().shareImages || !pages.length) return;
+    /** Starts reading `pages` with a model. Only called once the person confirmed; the provider also needs page images allowed. */
+    confirmVision: (source: PaperDocument, pages: number[], turn: 0 | 90 | 180 | 270, reader: PageReaderKind = "provider") => {
+      if (!session || (reader === "provider" && !readProvider().shareImages) || !pages.length) return;
       setVision(null);
-      enqueueVisionReading(projectId, session.id, source, pages, turn);
+      enqueueVisionReading(projectId, session.id, source, pages, turn, reader);
     },
     /** Replaces the blocks of one page with the corrected ones. */
     editPage: (documentId: string, pageNumber: number, edits: BlockEdit[]) =>
@@ -721,6 +757,41 @@ export function useResearch(projectId: string) {
     },
     setTarget: setPreferredTarget,
 
+    // ── Variants (M9, §4.6) ─────────────────────────────────────────────────
+
+    /** Opens the experiment's network as an ordinary design in the Model Builder, linked to it. */
+    editAsVariant: (experimentId: string) =>
+      action(async () => {
+        const experiment = spec?.experiments.find((e) => e.id === experimentId);
+        if (!experiment || !session) return;
+        const { designFromExperiment } = await import("@/lib/research/variants");
+        const { graph, training } = designFromExperiment(experiment, target);
+        const asset = saveModelGraph(projectId, null, { graph, training: { ...DEFAULT_TRAINING, ...training } as typeof DEFAULT_TRAINING, gridSnap: true, viewport: { x: 0, y: 0, zoom: 0.65 } }, { activate: true, newId: createAssetId("modelGraph") });
+        if (!asset) throw new Error("The design could not be saved in the project.");
+        upsertAsset({ ...asset, metadata: { ...asset.metadata, researchVariantOf: { sessionId: session.id, experimentId } } }, projectId);
+        requestOpenView({ view: "model" });
+      }),
+    /** The designs opened as variants of an experiment. */
+    variantDesigns: (experimentId: string) =>
+      getProjectAssets(projectId)
+        .filter((a) => a.type === "modelGraph" && (a.metadata.researchVariantOf as { sessionId?: string; experimentId?: string } | undefined)?.experimentId === experimentId && (a.metadata.researchVariantOf as { sessionId?: string }).sessionId === session?.id)
+        .map((a) => ({ id: a.id, name: a.name, updatedAt: a.updatedAt })),
+    /** Brings a design back as a new experiment: the same data and protocol, the design's network. */
+    saveVariant: (experimentId: string, assetId: string) =>
+      action(async () => {
+        if (!spec || !session) return;
+        const parent = spec.experiments.find((e) => e.id === experimentId);
+        const graph = getProjectAsset(assetId, projectId)?.metadata.graph as PersistedModelGraph | undefined;
+        if (!parent || !graph) throw new Error("The design or its experiment is gone.");
+        const { addVariant, architectureFromDesign } = await import("@/lib/research/variants");
+        const { architecture, issues } = architectureFromDesign(parent, graph, target);
+        if (!architecture) throw new Error(issues.join(" "));
+        const { spec: next, experiment } = addVariant(spec, parent.id, architecture, target);
+        const accepted = await saveSpec({ ...next, id: newId("spec"), hash: "", revision: spec.revision + 1, createdAt: Date.now() });
+        await updateSession(await getSession(session.id), { latestSpecId: accepted.id, selectedExperimentId: experiment.id });
+        setMessage(`Added “${experiment.title}”. Generate it to run it; the paper's experiment is unchanged.`);
+      }),
+
     // ── Configuration and generation ────────────────────────────────────────
 
     applyConfiguration: (experiment: Experiment) => action(async () => commitConfiguration(experiment)),
@@ -767,10 +838,17 @@ export function useResearch(projectId: string) {
       action(async () => {
         if (!chosenExperiment) return;
         const { bindDataset } = await import("@/lib/research/execution/dataset");
-        const bound = await bindDataset(projectId, datasetId, versionId, target);
-        const draft = { ...chosenExperiment, parameters: resolveConfig(chosenExperiment, target).provenance };
-        await commitConfiguration(applyParameter(draft, "dataPath", bound.path, "Pinned complete Data Hub version " + versionId), bound.files);
-        setMessage("Pinned complete data copied. Set feature, target and class order in Configuration before a full run.");
+        // A browser run of an image model binds the pictures themselves; a native one reads image folders on its machine.
+        const pictures = chosenExperiment.task === "image_classification" && target === "tfjs" ? { inputShape: chosenExperiment.architecture.inputShape, onProgress: (done: number, total: number) => setMessage(`Reading pictures: ${done.toLocaleString()} of ${total.toLocaleString()}…`) } : undefined;
+        const bound = await bindDataset(projectId, datasetId, versionId, target, pictures);
+        let draft = applyParameter({ ...chosenExperiment, parameters: resolveConfig(chosenExperiment, target).provenance }, "dataPath", bound.path, "Pinned complete Data Hub version " + versionId);
+        if (bound.pictures) {
+          draft = applyParameter(draft, "label", "label", "The picture table's label column");
+          draft = applyParameter(draft, "splitColumn", bound.pictures.split ? "split" : "", "The picture table's split column");
+          draft = applyParameter(draft, "classOrder", bound.pictures.classes, "The classes of the bound training pictures, in order");
+        }
+        await commitConfiguration(draft, bound.files);
+        setMessage(bound.pictures ? `Bound ${bound.rows.length.toLocaleString()} pictures in ${bound.pictures.classes.length} classes. ${bound.pictures.notes.join(" ")} Check the class order in Configuration.` : "Pinned complete data copied. Set feature, target and class order in Configuration before a full run.");
       }),
     bindJsonRows: (file: File) =>
       action(async () => {
@@ -845,6 +923,79 @@ export function useResearch(projectId: string) {
         setStage("Results");
       }),
     exportRun: (run: ResearchRun) => download(JSON.stringify(run, null, 2), run.id + ".json"),
+
+    // ── The paper's numbers ─────────────────────────────────────────────────
+
+    setReportedStatus: (id: string, status: ReportedEntry["status"]) => changePaper((facts) => ({ ...facts, reported: facts.reported.map((entry) => (entry.id === id ? { ...entry, status } : entry)) })),
+    /** Adds a number, or replaces one a person corrected: a correction is the person's own, and confirmed. */
+    saveReported: (entry: ReportedEntry) => changePaper((facts) => ({ ...facts, reported: facts.reported.some((item) => item.id === entry.id) ? facts.reported.map((item) => (item.id === entry.id ? entry : item)) : [...facts.reported, entry] })),
+    saveProtocolAnswer: (experimentId: string, change: Partial<PaperProtocolAnswer>) =>
+      changePaper((facts) => {
+        const current = facts.protocols.find((item) => item.experimentId === experimentId) ?? emptyAnswer(experimentId);
+        return { ...facts, protocols: [...facts.protocols.filter((item) => item.experimentId !== experimentId), { ...current, ...change, experimentId }] };
+      }),
+    /** Grouped bars on the Dashboard, the paper's comparable numbers beside ours (M9, §4.3). */
+    addPaperFigure: (experimentId: string) =>
+      action(async () => {
+        if (!spec) return;
+        const { paperFigureRows, publishPaperFigure } = await import("@/lib/research/figures/paperFigure");
+        await publishPaperFigure(spec, experimentId, paperFigureRows(paperRows(spec, paper, runs, generation, experimentId, sameRevisions), runs), runs);
+        requestOpenView({ view: "dashboard" });
+      }),
+    /** The fixed battery of simple models on the bound data (M9, §4.7), kept beside the paper's facts and never compared with them. */
+    runBaselines: () =>
+      action(async (signal) => {
+        if (!generation || !spec || !session) return;
+        const { runBaselines } = await import("@/lib/research/baselines/client");
+        const found = await runBaselines(generation, spec, signal, (done, total, label) => setMessage(`Baseline ${done + 1} of ${total}: ${label}…`));
+        const facts = await loadPaperFacts(projectId, session.id);
+        const experimentId = found[0]?.experimentId;
+        await savePaperFacts(projectId, session.id, { ...facts, baselines: [...(facts.baselines ?? []).filter((b) => b.experimentId !== experimentId), ...found] });
+        setMessage(`${found.length} simple baselines trained. They are not from the paper.`);
+      }),
+    /** Full runs with seeds s, s+1, s+2 of the generated project, sharing a group the comparison reads. */
+    runSeeds: () =>
+      action(async (signal) => {
+        if (!generation || !spec) return;
+        const native = generation.target !== "tfjs";
+        startLive("full", native ? "native" : "browser");
+        try {
+          const done = await runSeedGroup(generation, spec, DEFAULT_SEEDS, signal, {
+            row: observe,
+            text: reportNative,
+            started: (index, count) => {
+              liveRows.current = [];
+              setMessage(`Seed ${index + 1} of ${count}…`);
+            },
+          });
+          const first = done.find((run) => run.status === "completed");
+          if (first) {
+            enqueueFigures(projectId, spec.sessionId, first.id);
+            setRunFocus(first.id);
+          }
+          setStage("Results");
+          setMessage(`${done.filter((run) => run.status === "completed").length} of ${done.length} seeded runs completed.`);
+        } finally {
+          stopLive();
+        }
+      }),
+
+    // ── Verification ────────────────────────────────────────────────────────
+
+    /** What has to be true before a run can be done again; runs nothing. */
+    checkVerification: (run: ResearchRun): Promise<ResearchVerificationPlan | null> => prepareResearchVerification(projectId, run.id),
+    verifyRun: (plan: ResearchVerificationPlan) =>
+      action(async (signal) => {
+        startLive(plan.run.mode, plan.run.runtime.startsWith("native-") ? "native" : "browser");
+        try {
+          const { record } = await verifyResearchRun(plan, signal, { row: observe, text: reportNative });
+          setRunFocus(plan.run.id);
+          setStage("Results");
+          setMessage(record ? record.summary : "The repeat is paused between segments. Resume it from Results to finish the check.");
+        } finally {
+          stopLive();
+        }
+      }),
 
     // ── Figures ─────────────────────────────────────────────────────────────
 

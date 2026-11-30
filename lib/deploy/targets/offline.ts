@@ -37,13 +37,18 @@ export function webManifest(spec: AppSpec): string {
   );
 }
 
-/** The service worker. `cacheKey` names the cache after the bundle's content, so a new release opens a new cache and the old one is dropped. `library` is what the page loads from a CDN: its script, and for ONNX Runtime the engine files it fetches by itself. */
-export function serviceWorker(cacheKey: string, paths: string[], library: string | string[] = TFJS_URL): string {
+/**
+ * The service worker. `cacheKey` names the cache after the bundle's content, so a new release opens a new cache and the old one is dropped. `library` is what the page loads from a CDN:
+ * its script, and for ONNX Runtime the engine files it fetches by itself. `whenFetched` are files only some visitors fetch (a WebGPU build, on a device with WebGPU): they are kept the
+ * first time a visit fetches them, not downloaded by every visitor when the worker is installed.
+ */
+export function serviceWorker(cacheKey: string, paths: string[], library: string | string[] = TFJS_URL, whenFetched: string[] = []): string {
   return [
     "// Keeps this page and its model so that it works with no network after the first visit. Written by DLWAY.",
     `const CACHE = ${JSON.stringify(`dlway-${cacheKey}`)};`,
     `const FILES = ${JSON.stringify(["./", ...paths])};`,
     `const LIBRARY = ${JSON.stringify(Array.isArray(library) ? library : [library])};`,
+    ...(whenFetched.length > 0 ? [`const WHEN_FETCHED = ${JSON.stringify(whenFetched)};`] : []),
     "self.addEventListener('install', (event) => {",
     "  event.waitUntil(",
     "    caches.open(CACHE).then(async (cache) => {",
@@ -57,7 +62,15 @@ export function serviceWorker(cacheKey: string, paths: string[], library: string
     "});",
     "self.addEventListener('fetch', (event) => {",
     "  if (event.request.method !== 'GET') return;",
-    "  event.respondWith(caches.match(event.request, { ignoreVary: true, ignoreSearch: true }).then((hit) => hit || fetch(event.request)));",
+    ...(whenFetched.length > 0
+      ? [
+          "  const keep = WHEN_FETCHED.includes(event.request.url);",
+          "  event.respondWith(caches.match(event.request, { ignoreVary: true, ignoreSearch: true }).then((hit) => hit || fetch(event.request).then((response) => {",
+          "    if (keep && response.ok) { const copy = response.clone(); event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy))); }",
+          "    return response;",
+          "  })));",
+        ]
+      : ["  event.respondWith(caches.match(event.request, { ignoreVary: true, ignoreSearch: true }).then((hit) => hit || fetch(event.request)));"]),
     "});",
     "",
   ].join("\n");

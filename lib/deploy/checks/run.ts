@@ -9,7 +9,8 @@ import { asMemoryFiles } from "../bundle/files";
 import { zeroShape } from "../bundle/tests";
 import { memorySource } from "../runtime/files";
 import { loadModel } from "../runtime/model";
-import type { LoadedModel } from "../runtime/loaded";
+import { compareRows, type LoadedModel } from "../runtime/loaded";
+import type { RecordedAnswers } from "../native";
 import type { Tf } from "../runtime/prep";
 import type { Finding, SignatureOutput } from "../signature/types";
 import { scoreHeldOut, type HeldOutInput } from "../heldOut/score";
@@ -19,12 +20,14 @@ import type { PrepSource } from "../prep/lower";
 export type CheckStatus = "passed" | "failed" | "warning" | "skipped";
 
 export interface CheckResult {
-  id: "signature" | "loads" | "outputs" | "tests" | "prep" | "model" | "runs" | "precision" | "access" | "licence" | "size" | "files" | "weights" | "onnx" | "heldOut";
+  id: "signature" | "loads" | "outputs" | "tests" | "prep" | "model" | "runs" | "precision" | "access" | "licence" | "size" | "files" | "weights" | "onnx" | "heldOut" | "native";
   label: string;
   status: CheckStatus;
   message: string;
   /** A failed blocking check stops a build being published. */
   blocking: boolean;
+  /** For the held-out check: the score it measured (accuracy, or R² for a number), so the Size & speed table can show it without reading the sentence. */
+  value?: number;
 }
 
 export interface CheckReport {
@@ -95,12 +98,14 @@ export interface CheckInput {
   prep?: PrepSource;
   /** Rows the model was not trained on, and the score recorded for them, to hold the bundle's own score to. Absent: the check is left out; a string: it is skipped, for this reason. */
   heldOut?: HeldOutInput | string;
+  /** What a model trained outside the browser answered for a few rows: the bundle's copy is held to them. */
+  recorded?: RecordedAnswers | null;
   /** Checks made elsewhere that belong in the report: the one that holds an ONNX export to TensorFlow.js's numbers runs in a sandboxed frame, not here. */
   extra?: CheckResult[];
 }
 
 /** Runs every check on a built bundle. Never throws: a check that cannot run is a failed check, with the reason. */
-export async function runChecks({ bundle, tf, load, findings, prep, heldOut, extra = [] }: CheckInput): Promise<CheckReport> {
+export async function runChecks({ bundle, tf, load, findings, prep, heldOut, recorded, extra = [] }: CheckInput): Promise<CheckReport> {
   const results: CheckResult[] = [];
 
   // 1. The signature: nothing the model takes or gives is unknown.
@@ -149,13 +154,37 @@ export async function runChecks({ bundle, tf, load, findings, prep, heldOut, ext
       results.push(result("tests", "Reproduces the Studio's answers", "passed", `All ${report.total} sample inputs gave the answers the Studio got.`));
     }
 
+    // 4a. A model trained elsewhere: this copy answers its recorded rows as the original did.
+    if (recorded) {
+      const label = "Answers as the run that trained it";
+      let worst = 0;
+      let off = 0;
+      for (let i = 0; i < recorded.inputs.length; i++) {
+        const rows = await model.predictTensor({ data: recorded.inputs[i], shape: recorded.shape });
+        const compared = compareRows([rows[0]], [recorded.outputs[i]], recorded.tolerance);
+        if (!compared.shapeOk) {
+          off = recorded.inputs.length;
+          worst = Infinity;
+          break;
+        }
+        if (compared.worst > 0) {
+          off++;
+          worst = Math.max(worst, compared.worst);
+        }
+      }
+      results.push(off === 0
+        ? result("native", label, "passed", `All ${recorded.inputs.length} rows the ${recorded.runtime} run answered come out the same here.`, recorded.blocking)
+        : result("native", label, recorded.blocking ? "failed" : "warning", `${off} of ${recorded.inputs.length} rows the ${recorded.runtime} run answered come out differently here${Number.isFinite(worst) ? `, by up to ${worst.toPrecision(2)}` : " (the answers have another shape)"}.${recorded.blocking ? "" : " The weights are stored at lower precision, which can change answers."}`, recorded.blocking));
+    }
+
     // 4b. The bundle, given rows it was not trained on, scores about what the Evaluate step recorded for the model. Never blocks: a warning says the preparation may differ.
     if (heldOut !== undefined) {
       const label = "Scores like its evaluation";
       if (typeof heldOut === "string") results.push(result("heldOut", label, "skipped", heldOut, false));
       else {
         const scored = await scoreHeldOut(model, heldOut);
-        results.push(result("heldOut", label, scored.status === "passed" ? "passed" : scored.status === "warning" ? "warning" : "skipped", scored.message, false));
+        const outcome = result("heldOut", label, scored.status === "passed" ? "passed" : scored.status === "warning" ? "warning" : "skipped", scored.message, false);
+        results.push(scored.value !== undefined ? { ...outcome, value: scored.value } : outcome);
       }
     }
   } catch (error) {

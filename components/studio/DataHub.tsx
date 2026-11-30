@@ -16,6 +16,7 @@ import type { TemplateDetectionResult } from "@/lib/dataHub/structure/detectTemp
 import { SchemaEditor } from "@/components/studio/datahub/SchemaEditor";
 import { ERDCanvas } from "@/components/studio/datahub/erd/ERDCanvas";
 import { ProfileView, type ProfileTab } from "@/components/studio/datahub/ProfileView";
+import type { SplitMode } from "@/lib/dataHub/transform/rowSplit";
 import { AddDataWizard, type AddDataSource } from "@/components/studio/datahub/AddDataWizard";
 import { DataHubCommandPalette } from "@/components/studio/datahub/DataHubCommandPalette";
 import { ConnectionsScreen } from "@/components/studio/datahub/database/ConnectionsScreen";
@@ -39,9 +40,11 @@ import { withScopedFiles } from "@/lib/dataHub/engine/scopedFiles";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { DatasetVersion, DatasetAsset } from "@/lib/dataHub/model/types";
-import { putBlob, releaseBlob } from "@/lib/dataHub/storage/opfs";
+import { gcProject, putBlob, releaseBlob } from "@/lib/dataHub/storage/opfs";
 import { ingestFolderAsDataset, type FolderIngestFile } from "@/lib/dataHub/ingestFolderDataset";
 import type { HfImportJobInput } from "@/lib/huggingface/importJob";
+import type { BucketImportJobInput } from "@/lib/objectStore/importJob";
+import type { PullInput } from "@/lib/objectStore/updates";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import { registerJobHandler, cancelJob } from "@/lib/jobs/runner";
 import { createByteReporter } from "@/lib/jobs/throughput";
@@ -52,6 +55,7 @@ import { PipelineUsageNotice } from "@/components/studio/pipelines/PipelineUsage
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
 import { downloadKaggleDataset } from "@/lib/kaggle/downloadDataset";
+import { WAITING_FOR_CONNECTION } from "@/lib/net/downloads/fetchFile";
 import type { JobContext } from "@/lib/jobs/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -81,6 +85,8 @@ import { openCursorForSource } from "@/lib/dataHub/cursor";
 import type { DroppedFile } from "@/lib/dataHub/dropEntries";
 import "@/lib/dataHub/formats";
 import { detectFileFormat } from "@/lib/dataHub/formats/detectFile";
+import { describeArchiveImport, nameList, sortArchiveEntries } from "@/lib/dataHub/archiveMedia";
+import { createPacer, getImportPace } from "@/lib/net/importPace";
 import {
   acceptInputAttribute,
   acceptPickerTypes,
@@ -203,6 +209,34 @@ function formatBytes(bytes: number): string {
 
 const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB guard to avoid reading huge files into memory.
 const MAX_ARCHIVE_DEPTH = 3; // caps zip-in-zip-in-zip recursion
+const MEDIA_READ_PARALLEL = 4; // pictures of an archive stored and read at once (one at a time in the gentle pace)
+
+/** A picture, sound or scan to be read into a row of a media table. `read` makes its File when its turn comes; `done` runs once its bytes are stored. */
+interface MediaSource {
+  formatId: string;
+  folder?: string;
+  read: () => File;
+  done?: () => void;
+}
+
+/**
+ * Lets go of the stored copies of files whose rows will not be kept (the import was cancelled or failed part-way), so nothing is left in the project's store. Letting go only marks a
+ * file as wanted by nothing; the sweep that follows is what deletes it, so it is run here, once, rather than leaving the files in the browser until some later delete happens to.
+ */
+async function releaseMediaItems(items: { row: { media_ref?: unknown } }[]): Promise<void> {
+  const projectId = getActiveProject()?.id;
+  // A few hundred at a time: a set of 25,000 files should not queue 25,000 writes at once.
+  for (let at = 0; at < items.length; at += 200) {
+    await Promise.all(
+      items.slice(at, at + 200).map((it) => {
+        const key = String(it.row.media_ref);
+        deleteBlob(key).catch(() => {});
+        return projectId ? releaseBlob(projectId, key).catch(() => {}) : Promise.resolve();
+      }),
+    );
+  }
+  if (projectId) await gcProject(projectId).catch(() => {});
+}
 
 interface DataHubViewProps {
   dataRegistry: DataRegistry;
@@ -309,9 +343,11 @@ export const DataHubView = memo(function DataHubView({
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [structureManagerDatasetId, setStructureManagerDatasetId] = useState<string | null>(null);
   const [structureManagerDetection, setStructureManagerDetection] = useState<TemplateDetectionResult | undefined>();
-  const openStructureManager = useCallback((datasetId: string | null, detection?: TemplateDetectionResult) => {
+  const [structureManagerSplit, setStructureManagerSplit] = useState<{ mode: SplitMode; column?: string; identicalOn?: string[] } | undefined>();
+  const openStructureManager = useCallback((datasetId: string | null, detection?: TemplateDetectionResult, split?: { mode: SplitMode; column?: string; identicalOn?: string[] }) => {
     setStructureManagerDatasetId(datasetId);
     setStructureManagerDetection(detection);
+    setStructureManagerSplit(split);
   }, []);
   const [schemaEditorDatasetId, setSchemaEditorDatasetId] = useState<string | null>(null);
   const [erdCanvasOpen, setErdCanvasOpen] = useState(false);
@@ -1321,11 +1357,12 @@ export const DataHubView = memo(function DataHubView({
       folder: string | undefined,
       formatId: string,
       // The caller's own job context — importFileJob's single-media-file branch passes its own
-      // ctx directly (this file already IS the job); the folder/drop batch callers each wrap a
-      // call in their own "import" job (see runMediaImportJob) since they need a per-file
-      // progress entry without addFile's own registration side effect (they merge many files into
-      // ONE manifest dataset afterward instead of registering each one individually).
+      // ctx directly (this file already IS the job); readMediaBatch passes one whose progress
+      // lines are muted, since it reports the whole set (many files become ONE manifest dataset
+      // afterward instead of one registered dataset each).
       ctx: JobContext,
+      // `quiet`: a batch of thousands (an archive's pictures) reports its failures once at the end, not one toast per file.
+      options?: { quiet?: boolean },
     ): Promise<MediaBatchItem | null> => {
       const id = genId();
       let mediaKey = `media-${id}`;
@@ -1438,7 +1475,7 @@ export const DataHubView = memo(function DataHubView({
         };
         return { row: manifestRow, extraHeaders, loaded };
       } catch (err) {
-        if (!ctx.signal.aborted) {
+        if (!ctx.signal.aborted && !options?.quiet) {
           const message = err instanceof Error ? err.message : String(err);
           toast({ title: "Failed to load media file", description: message });
         }
@@ -1456,12 +1493,12 @@ export const DataHubView = memo(function DataHubView({
     [workerParseMediaMeta, toast],
   );
 
-  // Wraps a single media file (encountered while walking a folder/drop batch, so it must NOT go
-  // through addFile's own registration) in its own real "import" job, mirroring addFile's
-  // enqueue-and-await pattern exactly — see importFileJob's `mediaOnly` input branch below.
-  const runMediaImportJob = useCallback(
-    (file: File, folder: string | undefined, formatId: string): Promise<MediaBatchItem | null> => {
+  // The pictures, sounds and scans of a dropped or picked folder, read as ONE background job into ONE table (see readMediaBatch), not a job and a dataset for each file. Resolves with
+  // the dataset's table once it is registered, or null when it was cancelled or failed (the Jobs screen has the details).
+  const runMediaBatchJob = useCallback(
+    (name: string, sources: MediaSource[], onJob?: (jobId: string) => void): Promise<LoadedFile | null> => {
       const jobId = genId();
+      onJob?.(jobId);
       const projectId = getActiveProject()?.id ?? "";
       return new Promise((resolve) => {
         const unsubscribe = useJobStore.subscribe((state) => {
@@ -1469,7 +1506,7 @@ export const DataHubView = memo(function DataHubView({
           if (!job) return;
           if (job.state === "done") {
             unsubscribe();
-            resolve((job.resultRefs as { item: MediaBatchItem } | undefined)?.item ?? null);
+            resolve((job.resultRefs as { loaded?: LoadedFile } | undefined)?.loaded ?? null);
           } else if (job.state === "failed" || job.state === "cancelled") {
             unsubscribe();
             resolve(null);
@@ -1479,8 +1516,8 @@ export const DataHubView = memo(function DataHubView({
           id: jobId,
           projectId,
           kind: "import",
-          title: file.name,
-          input: { mediaOnly: true, file, folder, formatId },
+          title: `${name} (${sources.length.toLocaleString()} files)`,
+          input: { mediaBatch: true, name, sources },
         });
       });
     },
@@ -1535,6 +1572,55 @@ export const DataHubView = memo(function DataHubView({
     [],
   );
 
+  // Reads a set of pictures, sounds or scans into manifest rows inside ONE job: the rows of one table, not one job and one dataset a file. Used for the media of an archive and for
+  // a dropped or picked folder. A few files are stored and read at once (one at a time when the pace is gentle), the page is handed back every few files, and the job reports the
+  // whole set. Cancelling, or a failure part-way, lets go of the stored copies of the files read so far, so nothing is left behind.
+  const readMediaBatch = useCallback(
+    async (ctx: JobContext, sources: MediaSource[]): Promise<{ items: MediaBatchItem[]; unreadable: number; unreadableNames: string[] }> => {
+      const items: MediaBatchItem[] = [];
+      const total = sources.length;
+      let unreadable = 0;
+      const unreadableNames: string[] = [];
+      const pacer = createPacer(getImportPace, ctx.signal);
+      // Each file's own progress lines are left out: this job reports the whole set.
+      const rowCtx: JobContext = { ...ctx, report: () => {} };
+      const emptyFile = new File([], "");
+      try {
+        for (let i = 0; i < total; ) {
+          ctx.signal.throwIfAborted();
+          const batch = sources.slice(i, i + (getImportPace() === "gentle" ? 1 : MEDIA_READ_PARALLEL));
+          const built = await Promise.all(
+            batch.map(async (source) => {
+              const file = source.read();
+              const item = await buildMediaManifestRow(file, source.folder, source.formatId, rowCtx, { quiet: true });
+              source.done?.();
+              return { item, name: file.name };
+            }),
+          );
+          for (const { item, name } of built) {
+            // Only the first row keeps its file and table: the rest are rows, and the files are in the project's store.
+            if (item) items.push(items.length === 0 ? item : { ...item, loaded: { ...item.loaded, file: emptyFile, parsed: undefined } });
+            else {
+              unreadable++;
+              unreadableNames.push(name);
+            }
+          }
+          const before = i;
+          i += batch.length;
+          if (Math.floor(i / 10) !== Math.floor(before / 10) || i === total) {
+            ctx.report({ stage: "Reading files…", unit: "files", done: i, total, pct: (i / total) * 100 });
+          }
+          for (let n = 0; n < batch.length; n++) await pacer.tick();
+        }
+      } catch (err) {
+        await releaseMediaItems(items);
+        throw err;
+      }
+      return { items, unreadable, unreadableNames };
+    },
+    [buildMediaManifestRow],
+  );
+
   // Picks a dataset name for a merged batch: the shared top-level folder
   // segment if every item came from the same root, otherwise a generic
   // fallback (drag-and-drop has no single canonical root the way a directory
@@ -1582,8 +1668,11 @@ export const DataHubView = memo(function DataHubView({
       // Ignored entirely for any other format, and for the recursive archive-entries path (which
       // never passes this) — the wizard's panel only ever shows for a single, non-archive file.
       parseOverrides?: ParseTextOptions,
+      // Told the id of the import job as soon as it exists, so a caller can show its progress and cancel it.
+      onJob?: (jobId: string) => void,
     ): Promise<{ loaded: LoadedFile; id: string; datasetIds?: string[] }> => {
       const jobId = genId();
+      onJob?.(jobId);
       const projectId = getActiveProject()?.id ?? "";
       return new Promise((resolve) => {
         if (signal?.aborted) {
@@ -1643,12 +1732,13 @@ export const DataHubView = memo(function DataHubView({
     [addFile, toast],
   );
 
-  // AddDataWizard's own addFile prop is deliberately narrower (file, folder?, parseOverrides?) —
-  // it never needs archiveDepth (a recursive-extraction-only concept) or signal (the wizard has
-  // no cancel affordance of its own yet) — this just re-orders onto the real function's own
-  // positional params.
+  // AddDataWizard's own addFile prop is deliberately narrower (file, folder?, parseOverrides?, options?) —
+  // it never needs archiveDepth (a recursive-extraction-only concept) — this just re-orders onto the
+  // real function's own positional params. `options.signal` is the wizard's Cancel for that file;
+  // `options.onJob` hands it the job's id so it can show the job's progress.
   const addFileFromWizard = useCallback(
-    (file: File, folder?: string, parseOverrides?: ParseTextOptions) => addFile(file, folder, 0, undefined, parseOverrides),
+    (file: File, folder?: string, parseOverrides?: ParseTextOptions, options?: { signal?: AbortSignal; onJob?: (jobId: string) => void }) =>
+      addFile(file, folder, 0, options?.signal, parseOverrides, options?.onJob),
     [addFile],
   );
 
@@ -1656,10 +1746,12 @@ export const DataHubView = memo(function DataHubView({
     async (ctx: JobContext): Promise<Record<string, unknown> | void> => {
       const rawInput = ctx.job.input as
         | { file: File; folder?: string; archiveDepth: number; parseOverrides?: ParseTextOptions }
-        | { mediaOnly: true; file: File; folder?: string; formatId: string }
+        | { mediaBatch: true; name: string; sources: MediaSource[] }
         | { folderDataset: true; datasetName: string; files: FolderIngestFile[] }
         | { kaggleImport: true; ownerSlug: string; datasetSlug: string }
         | HfImportJobInput
+        | BucketImportJobInput
+        | PullInput
         | { bundleImport: true; file: File };
       if ("bundleImport" in rawInput) {
         const projectId = getActiveProject()?.id;
@@ -1688,6 +1780,42 @@ export const DataHubView = memo(function DataHubView({
         });
         return { folderResult: { datasetId: result.datasetId } };
       }
+      if ("bucketPull" in rawInput) {
+        const projectId = getActiveProject()?.id;
+        if (!projectId) throw new Error("No active project, open a project before pulling from a cloud bucket.");
+        const { runBucketPull } = await import("@/lib/objectStore/updates");
+        const result = await runBucketPull(ctx, rawInput, { projectId });
+        return { folderResult: { datasetId: result.datasetId } };
+      }
+      if ("bucketImport" in rawInput) {
+        const projectId = getActiveProject()?.id;
+        if (!projectId) throw new Error("No active project, open a project before importing from a cloud bucket.");
+        if (rawInput.mode === "live") {
+          // Query in place: nothing is copied; the rows are counted from the files' footers when the engine can reach them.
+          const [{ runBucketLink }, { registerRemote }] = await Promise.all([import("@/lib/objectStore/linkJob"), import("@/lib/dataHub/engine/registerRemote")]);
+          const result = await runBucketLink(ctx, rawInput, {
+            countRows: async (remote) => {
+              // a scoped engine drops the files it registered when it closes
+              const engine = withScopedFiles(await createEngine());
+              try {
+                const sql = await registerRemote(engine, remote, `bucket-count-${Date.now()}`, { signal: ctx.signal });
+                const counted = await engine.query(`SELECT count(*) AS n FROM ${sql}`);
+                return Number(counted.rows[0]?.[0] ?? 0);
+              } finally {
+                await engine.close().catch(() => {});
+              }
+            },
+          });
+          return { folderResult: { datasetId: result.datasetId } };
+        }
+        const { runBucketImport } = await import("@/lib/objectStore/importJob");
+        const result = await runBucketImport(ctx, rawInput, {
+          projectId,
+          addFile: async (file, signal) => ({ id: (await addFile(file, undefined, 0, signal)).id || null }),
+          ingestFolder: ingestFolderAsDataset,
+        });
+        return { folderResult: { datasetId: result.datasetId } };
+      }
       if ("kaggleImport" in rawInput) {
         // The whole Kaggle flow — download (previously a blocking fetch inside
         // KaggleImportPanel's own modal, closing only once fully done) — now runs as one real
@@ -1698,7 +1826,7 @@ export const DataHubView = memo(function DataHubView({
         ctx.report({ stage: "Downloading from Kaggle…" });
         // Created on the first chunk, once Content-Length (when the server sends one) is known.
         let reportDownload: ((bytes: number) => void) | null = null;
-        const { file, versionNumber, upstreamLastUpdated, licenseName } = await downloadKaggleDataset(
+        const { file, versionNumber, upstreamLastUpdated, licenseName, release } = await downloadKaggleDataset(
           rawInput.ownerSlug,
           rawInput.datasetSlug,
           () => useAccountStore.getState().getValidToken(),
@@ -1707,10 +1835,13 @@ export const DataHubView = memo(function DataHubView({
             reportDownload ??= createByteReporter(ctx.report, { total, stage: "Downloading from Kaggle…" });
             reportDownload(bytes);
           },
+          () => ctx.report({ stage: WAITING_FOR_CONNECTION, bytesPerSec: undefined, etaSec: undefined }),
         );
 
         ctx.report({ stage: "Importing…" });
         const { loaded, id, datasetIds } = await addFile(file, undefined, 0, ctx.signal);
+        // The archive has been read into the library; the partial files it was fetched into are not needed any more. (When it was not, they stay, so running the import again does not download it again.)
+        if (loaded) await release?.().catch(() => {});
         if (loaded && id) {
           const kaggleRef = { ownerSlug: rawInput.ownerSlug, datasetSlug: rawInput.datasetSlug, versionNumber, upstreamLastUpdated, licenseName, fileName: file.name, importedAt: Date.now() };
           // emitToRegistry has no extra-metadata hook, so the Kaggle provenance tag is applied as
@@ -1748,14 +1879,16 @@ export const DataHubView = memo(function DataHubView({
         }
         return { loaded, id, datasetIds };
       }
-      if ("mediaOnly" in rawInput) {
-        // A folder/drop-batch media file (see runMediaImportJob) — just the raw manifest-row
-        // build, no format re-detection and no registerMediaResult: the batch caller collects
-        // these across many files and merges them into ONE manifest dataset itself.
-        const mediaInput = rawInput;
-        const item = await buildMediaManifestRow(mediaInput.file, mediaInput.folder, mediaInput.formatId, ctx);
-        if (!item) throw new Error("Failed to load media file");
-        return { item };
+      if ("mediaBatch" in rawInput) {
+        // The media files of a dropped or picked folder (see runMediaBatchJob): read into rows, merged into ONE table and registered once.
+        const { items, unreadable, unreadableNames } = await readMediaBatch(ctx, rawInput.sources);
+        if (unreadable > 0) {
+          toast({ title: `${unreadable.toLocaleString()} of ${rawInput.sources.length.toLocaleString()} files could not be read`, description: `${nameList(unreadableNames)} ${unreadable === 1 ? "is" : "are"} not in the dataset. The ${unreadable === 1 ? "file is" : "files are"} still where you picked ${unreadable === 1 ? "it" : "them"} from.` });
+        }
+        if (items.length === 0) throw new Error("None of the files could be read.");
+        const merged = items.length === 1 ? items[0].loaded : buildMergedMediaLoaded(items, rawInput.name);
+        registerMediaResult(merged);
+        return { loaded: merged, id: merged.id };
       }
       if ("folderDataset" in rawInput) {
         // "This whole folder is one structured ML dataset" (see addFolderDataset below) — a
@@ -1866,24 +1999,60 @@ export const DataHubView = memo(function DataHubView({
           const entries = await extractArchive(file, formatId, undefined, ctx.signal);
           ctx.report({ stage: "Parsing…" });
           const baseName = archiveBaseName(file.name);
+          // Pictures, sound and scans become the rows of ONE table, the way a dropped folder of them does: a zip of 25,000 photos is one dataset with 25,000 rows, not 25,000
+          // datasets (and 25,000 jobs, each redrawing the screen). Everything else in the archive is imported file by file as before.
+          const sorted = sortArchiveEntries(entries, splitEntryPath);
+          const pacer = createPacer(getImportPace, ctx.signal);
           let firstLoaded: LoadedFile | null = null;
           let firstId = "";
           const datasetIds: string[] = [];
-          for (const entry of entries) {
-            // Checked once per entry, the same granularity ingestFolderAsDataset's own per-file
-            // signal check already uses — a cancel arriving between entries stops the remaining
-            // recursive addFile calls immediately rather than working through every entry first.
-            ctx.signal.throwIfAborted();
-            const { dir, base } = splitEntryPath(entry.path);
-            if (!base) continue;
-            const entryFolder = joinFolderPath(folder, baseName, dir);
-            const entryFile = new File([entry.data as BlobPart], base);
-            const result = await addFile(entryFile, entryFolder, archiveDepth + 1, ctx.signal);
-            if (result.loaded && !firstLoaded) {
-              firstLoaded = result.loaded;
-              firstId = result.id;
+
+          // The pictures come first, as rows only: nothing is shown in the library until the whole set is read, so cancelling during the long part adds nothing.
+          const { items, unreadableNames } = await readMediaBatch(
+            ctx,
+            sorted.media.map(({ entry, dir, base, formatId: entryFormat }) => ({
+              formatId: entryFormat,
+              folder: joinFolderPath(folder, baseName, dir),
+              read: () => new File([entry.data as BlobPart], base),
+              // The bytes are in the project's store now: let go of this copy so a big set does not sit in memory twice.
+              done: () => void (entry.data = new Uint8Array(0)),
+            })),
+          );
+          // The other files, each a dataset of its own: named afterwards, so the person decides what to keep (nothing in the archive is dropped without a word).
+          const separate: string[] = [];
+          try {
+            // Then the rest of the archive, file by file as before.
+            for (const { entry, dir, base } of sorted.others) {
+              // Checked once per entry, the same granularity ingestFolderAsDataset's own per-file
+              // signal check already uses — a cancel arriving between entries stops the remaining
+              // recursive addFile calls immediately rather than working through every entry first.
+              ctx.signal.throwIfAborted();
+              const entryFolder = joinFolderPath(folder, baseName, dir);
+              const entryFile = new File([entry.data as BlobPart], base);
+              const result = await addFile(entryFile, entryFolder, archiveDepth + 1, ctx.signal);
+              if (result.loaded) separate.push(dir ? `${dir}/${base}` : base);
+              if (result.loaded && !firstLoaded) {
+                firstLoaded = result.loaded;
+                firstId = result.id;
+              }
+              datasetIds.push(...(result.datasetIds ?? (result.id ? [result.id] : [])));
+              await pacer.tick();
             }
-            datasetIds.push(...(result.datasetIds ?? (result.id ? [result.id] : [])));
+            ctx.signal.throwIfAborted();
+          } catch (err) {
+            await releaseMediaItems(items);
+            throw err;
+          }
+
+          const notice = describeArchiveImport({ archive: file.name, mediaRows: items.length, unreadable: unreadableNames, separate, skipped: sorted.skipped });
+          if (notice) toast(notice);
+          if (items.length > 0) {
+            const merged = buildMergedMediaLoaded(items, baseName);
+            registerMediaResult(merged);
+            // The picture table leads: it is what the archive is, and what the person opens first.
+            firstLoaded = merged;
+            firstId = merged.id;
+            datasetIds.unshift(merged.id);
           }
           return {
             loaded: firstLoaded ?? (null as unknown as LoadedFile),
@@ -2397,6 +2566,8 @@ export const DataHubView = memo(function DataHubView({
       extractArchive,
       onDataRegistryChange,
       buildMediaManifestRow,
+      buildMergedMediaLoaded,
+      readMediaBatch,
       registerMediaResult,
     ],
   );
@@ -2432,8 +2603,9 @@ export const DataHubView = memo(function DataHubView({
   }, [toast]);
 
   /** Enqueues an "hfImport" job and resolves with the dataset it created (null on failure). */
-  const addHuggingFaceDataset = useCallback((input: HfImportJobInput): Promise<{ datasetId: string } | null> => {
+  const addHuggingFaceDataset = useCallback((input: HfImportJobInput, onJob?: (jobId: string) => void): Promise<{ datasetId: string } | null> => {
     const jobId = genId();
+    onJob?.(jobId);
     const projectId = getActiveProject()?.id ?? "";
     return new Promise((resolve) => {
       const unsubscribe = useJobStore.subscribe((state) => {
@@ -2458,9 +2630,32 @@ export const DataHubView = memo(function DataHubView({
     });
   }, []);
 
+  /** Enqueues a "bucketImport" job and resolves with the dataset it created (null on failure). The input names the connection; the key is read when the job runs. */
+  const addBucketDataset = useCallback((input: BucketImportJobInput, onJob?: (jobId: string) => void): Promise<{ datasetId: string } | null> => {
+    const jobId = genId();
+    onJob?.(jobId);
+    const projectId = getActiveProject()?.id ?? "";
+    return new Promise((resolve) => {
+      const unsubscribe = useJobStore.subscribe((state) => {
+        const job = state.jobs[jobId];
+        if (!job) return;
+        if (job.state === "done") {
+          unsubscribe();
+          const folderResult = (job.resultRefs as { folderResult?: { datasetId: string } } | undefined)?.folderResult;
+          resolve(folderResult ? { datasetId: folderResult.datasetId } : null);
+        } else if (job.state === "failed" || job.state === "cancelled") {
+          unsubscribe();
+          resolve(null);
+        }
+      });
+      useJobStore.getState().enqueue({ id: jobId, projectId, kind: "import", title: input.datasetName, input });
+    });
+  }, []);
+
   const addFolderDataset = useCallback(
-    (datasetName: string, files: FolderIngestFile[]): Promise<{ datasetId: string } | null> => {
+    (datasetName: string, files: FolderIngestFile[], onJob?: (jobId: string) => void): Promise<{ datasetId: string } | null> => {
       const jobId = genId();
+      onJob?.(jobId);
       const projectId = getActiveProject()?.id ?? "";
       return new Promise((resolve) => {
         const unsubscribe = useJobStore.subscribe((state) => {
@@ -2559,7 +2754,7 @@ export const DataHubView = memo(function DataHubView({
         // class-labeled images (train/cats/*.jpg, train/dogs/*.jpg) becomes
         // ONE trainable N-row dataset instead of N one-row datasets — see
         // buildMergedMediaLoaded.
-        const mediaBatch: MediaBatchItem[] = [];
+        const mediaSources: MediaSource[] = [];
         // Matches dropEntries.ts's DataTransfer-drop walker: generous enough that no realistic
         // extracted-zip/Kaggle folder structure hits the depth cap, with a total-file safety
         // valve (independent of depth) so a pathologically wide tree can't run away either.
@@ -2594,8 +2789,7 @@ export const DataHubView = memo(function DataHubView({
                 fid === "nifti" ||
                 fid === "dicom";
               if (isMediaFile) {
-                const result = await runMediaImportJob(file, folderPath, fid);
-                if (result) mediaBatch.push(result);
+                mediaSources.push({ formatId: fid, folder: folderPath, read: () => file });
               } else {
                 const { loaded } = await addFile(file, folderPath);
                 if (loaded) loadedResults.push(loaded);
@@ -2614,13 +2808,10 @@ export const DataHubView = memo(function DataHubView({
           });
         }
 
-        if (mediaBatch.length === 1) {
-          registerMediaResult(mediaBatch[0].loaded);
-          loadedResults.unshift(mediaBatch[0].loaded);
-        } else if (mediaBatch.length > 1) {
-          const merged = buildMergedMediaLoaded(mediaBatch, dirHandle.name);
-          registerMediaResult(merged);
-          loadedResults.unshift(merged);
+        // The pictures of the folder are one dataset, read by one job (cancellable and pausable as one).
+        if (mediaSources.length > 0) {
+          const merged = await runMediaBatchJob(dirHandle.name, mediaSources);
+          if (merged) loadedResults.unshift(merged);
         }
 
         const firstLoaded = loadedResults[0];
@@ -2709,7 +2900,7 @@ export const DataHubView = memo(function DataHubView({
     async (dropped: DroppedFile[]) => {
       setIsLoading(true);
       const loadedResults: LoadedFile[] = [];
-      const mediaBatch: MediaBatchItem[] = [];
+      const mediaSources: MediaSource[] = [];
       for (const { file, folderPath, handle } of dropped) {
         if (file.name.toLowerCase().endsWith(".dlway")) {
           const imported = await importBundleFile(file);
@@ -2725,8 +2916,7 @@ export const DataHubView = memo(function DataHubView({
           fid === "audio" ||
           fid === "video";
         if (isMediaFile) {
-          const result = await runMediaImportJob(file, folderPath, fid);
-          if (result) mediaBatch.push(result);
+          mediaSources.push({ formatId: fid, folder: folderPath, read: () => file });
         } else {
           const { loaded, id, datasetIds } = await addFile(file, folderPath);
           if (loaded) loadedResults.push(loaded);
@@ -2739,19 +2929,11 @@ export const DataHubView = memo(function DataHubView({
           }
         }
       }
-      if (mediaBatch.length === 1) {
-        registerMediaResult(mediaBatch[0].loaded);
-        loadedResults.unshift(mediaBatch[0].loaded);
-      } else if (mediaBatch.length > 1) {
-        // Drag-and-drop has no single canonical root the way a directory
-        // picker's dirHandle.name does — resolve a sensible batch name.
-        const batchName = resolveBatchName(
-          mediaBatch.map((it) => it.loaded.folder),
-          mediaBatch.length,
-        );
-        const merged = buildMergedMediaLoaded(mediaBatch, batchName);
-        registerMediaResult(merged);
-        loadedResults.unshift(merged);
+      if (mediaSources.length > 0) {
+        // Drag-and-drop has no single canonical root the way a directory picker's dirHandle.name does: resolve a sensible batch name.
+        const batchName = resolveBatchName(mediaSources.map((source) => source.folder), mediaSources.length);
+        const merged = await runMediaBatchJob(batchName, mediaSources);
+        if (merged) loadedResults.unshift(merged);
       }
       const firstLoaded = loadedResults[0];
       if (firstLoaded) {
@@ -2763,7 +2945,7 @@ export const DataHubView = memo(function DataHubView({
       }
       setIsLoading(false);
     },
-    [addFile, importBundleFile, toast, runMediaImportJob, registerMediaResult, buildMergedMediaLoaded],
+    [addFile, importBundleFile, toast, runMediaBatchJob],
   );
 
   const selectFile = (f: LoadedFile) => {
@@ -2836,7 +3018,19 @@ export const DataHubView = memo(function DataHubView({
 
   // Another view can ask for one dataset to be shown (a pipeline's output, from its run details). The request is kept until the
   // library has that dataset, then opened the way a click in the library would.
-  const [initialOpenRequest] = useState(() => (typeof window === "undefined" ? null : (consumeOpenViewRequest("data")?.target?.datasetId ?? null)));
+  const [initialRequest] = useState(() => (typeof window === "undefined" ? null : consumeOpenViewRequest("data")));
+  const initialOpenRequest = initialRequest?.target?.datasetId ?? null;
+  // "Get this dataset" from Research: the Add data wizard on Hugging Face, with the dataset open.
+  const [hfRepo, setHfRepo] = useState<string | undefined>(() => (initialRequest?.payload as { huggingFace?: string } | undefined)?.huggingFace);
+  const askForHuggingFace = useCallback((repo: string) => {
+    setHfRepo(repo);
+    setAddDataSource("huggingface");
+    setAddDataWizardOpen(true);
+  }, []);
+  const initialHf = (initialRequest?.payload as { huggingFace?: string } | undefined)?.huggingFace;
+  useEffect(() => {
+    if (initialHf) queueMicrotask(() => askForHuggingFace(initialHf));
+  }, [initialHf, askForHuggingFace]);
   const openRequestRef = useRef<string | null>(initialOpenRequest);
   const [openRequestTick, setOpenRequestTick] = useState(0);
   const openByIdRef = useRef(handleOpenDatasetById);
@@ -2845,14 +3039,17 @@ export const DataHubView = memo(function DataHubView({
   });
   useEffect(() => {
     const onOpenView = () => {
-      const datasetId = consumeOpenViewRequest("data")?.target?.datasetId;
+      const request = consumeOpenViewRequest("data");
+      const repo = (request?.payload as { huggingFace?: string } | undefined)?.huggingFace;
+      if (repo) askForHuggingFace(repo);
+      const datasetId = request?.target?.datasetId;
       if (!datasetId) return;
       openRequestRef.current = datasetId;
       setOpenRequestTick((tick) => tick + 1);
     };
     window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
     return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
-  }, []);
+  }, [askForHuggingFace]);
   useEffect(() => {
     const datasetId = openRequestRef.current;
     if (!datasetId || !datasetsInStore[datasetId]) return;
@@ -3096,6 +3293,7 @@ export const DataHubView = memo(function DataHubView({
         onRunSql={runNativeSql}
         onSaveQueryAsDataset={saveQueryAsDataset}
         onLoadWrites={loadConnectionWrites}
+        onAddCloudBucket={() => openAddData("cloud")}
         onSelectConnection={(connection) => {
           setSelectedConnectionId(connection.id);
           setDatabaseSchema(connection.schemaCache ?? null);
@@ -3520,10 +3718,12 @@ export const DataHubView = memo(function DataHubView({
       {addDataWizardOpen && (
         <AddDataWizard
           initialSource={addDataSource ?? undefined}
+          initialHfRepo={addDataSource === "huggingface" ? hfRepo : undefined}
           onClose={() => setAddDataWizardOpen(false)}
           addFile={addFileFromWizard}
           addFolderDataset={addFolderDataset}
           addHuggingFaceDataset={addHuggingFaceDataset}
+          addBucketDataset={addBucketDataset}
           importBundleFile={importBundleFile}
           onOpenDatabasePanel={openDatabasePanel}
           onOpenStructureManager={openStructureManager}
@@ -3543,6 +3743,7 @@ export const DataHubView = memo(function DataHubView({
             onUploadFiles={() => void handleOpenFiles()}
             onImportKaggle={() => openAddData("kaggle")}
             onImportUrl={() => openAddData("url")}
+            onImportCloud={() => openAddData("cloud")}
             onOpenConnections={openDatabasePanel}
             onOpenJobs={() => setJobsOpen(true)}
             onOpenModel={() => setErdCanvasOpen(true)}
@@ -3567,6 +3768,7 @@ export const DataHubView = memo(function DataHubView({
             onOpenTransform={(datasetId, seedSteps) => void handleOpenTransformForDataset(datasetId, seedSteps)}
             onOpenSchema={setSchemaEditorDatasetId}
             onOpenStructure={openStructureManager}
+            onOpenSplit={(datasetId, split) => openStructureManager(datasetId, undefined, split)}
           />
         )}
         {schemaEditorDatasetId && (
@@ -3577,7 +3779,7 @@ export const DataHubView = memo(function DataHubView({
           />
         )}
         {structureManagerDatasetId && (
-          <StructureManager datasetId={structureManagerDatasetId} initialDetection={structureManagerDetection} onClose={() => openStructureManager(null)} />
+          <StructureManager datasetId={structureManagerDatasetId} initialDetection={structureManagerDetection} initialSplit={structureManagerSplit} onClose={() => openStructureManager(null)} />
         )}
         {erdCanvasOpen && <ERDCanvas onClose={() => setErdCanvasOpen(false)} />}
         {transformWindowOpen && transformWindowSource && (
@@ -3656,6 +3858,7 @@ export const DataHubView = memo(function DataHubView({
           onAddFolder={() => folderDatasetInputRef.current?.click()}
           onImportFromUrl={() => openAddData("url")}
           onImportFromKaggle={() => openAddData("kaggle")}
+          onImportFromCloud={() => openAddData("cloud")}
           onOpenConnections={openDatabasePanel}
           onOpenJobs={() => setJobsOpen(true)}
           onOpenModel={() => setErdCanvasOpen(true)}

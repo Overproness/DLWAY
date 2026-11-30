@@ -564,6 +564,11 @@ function appendActivity(
   ].slice(0, MAX_ACTIVITY);
 }
 
+/** A line in the project's activity for something that left the project, such as an export. */
+export function noteActivity(projectId: string | null | undefined, action: string, message: string, assetId?: string) {
+  mutateProject(projectId, (project) => appendActivity(project, action, message.slice(0, 200), assetId));
+}
+
 function mutateProject(
   projectId: string | null | undefined,
   mutate: (project: StudioProject) => void,
@@ -806,22 +811,29 @@ export function upsertAsset(
   return result;
 }
 
+/** Takes one asset out of a project's graph (its links, its place as the active one). The caller writes the project and notes it in the activity. */
+function dropAsset(project: StudioProject, assetId: string): ProjectAsset | null {
+  const asset = project.assets[assetId];
+  if (!asset) return null;
+  // A run that came from the project folder would be imported again by the next look at the folder; remember that it was removed.
+  const fromFolder = asset.type === "trainingRun" ? portableRunIdOf(asset.metadata) : null;
+  if (fromFolder) dismissRun(project.id, fromFolder);
+  Object.values(project.assets).forEach((candidate) => {
+    candidate.inputs = candidate.inputs.filter((id) => id !== assetId);
+    candidate.outputs = candidate.outputs.filter((id) => id !== assetId);
+  });
+  Object.entries(project.active).forEach(([kind, id]) => {
+    if (id === assetId) delete project.active[kind as ActiveAssetKind];
+  });
+  delete project.assets[assetId];
+  return asset;
+}
+
 export function removeAsset(assetId: string, projectId?: string): boolean {
   let removed = false;
   mutateProject(projectId, (project) => {
-    const asset = project.assets[assetId];
+    const asset = dropAsset(project, assetId);
     if (!asset) return;
-    // A run that came from the project folder would be imported again by the next look at the folder; remember that it was removed.
-    const fromFolder = asset.type === "trainingRun" ? portableRunIdOf(asset.metadata) : null;
-    if (fromFolder) dismissRun(project.id, fromFolder);
-    Object.values(project.assets).forEach((candidate) => {
-      candidate.inputs = candidate.inputs.filter((id) => id !== assetId);
-      candidate.outputs = candidate.outputs.filter((id) => id !== assetId);
-    });
-    Object.entries(project.active).forEach(([kind, id]) => {
-      if (id === assetId) delete project.active[kind as ActiveAssetKind];
-    });
-    delete project.assets[assetId];
     appendActivity(
       project,
       "asset.removed",
@@ -831,6 +843,35 @@ export function removeAsset(assetId: string, projectId?: string): boolean {
     removed = true;
   });
   return removed;
+}
+
+/**
+ * Removes many assets with ONE write of the project and one notice to the screens that listen, where calling `removeAsset` for each writes and announces each time (a
+ * screen showing hundreds of datasets redrew once per dataset). The activity log gets one line for the lot. Returns how many were there to remove.
+ */
+export function removeAssets(assetIds: readonly string[], projectId?: string): number {
+  let count = 0;
+  mutateProject(projectId, (project) => {
+    for (const id of new Set(assetIds)) if (dropAsset(project, id)) count++;
+    if (count > 0) appendActivity(project, "asset.removed", `Removed ${count} asset${count === 1 ? "" : "s"}`);
+  });
+  return count;
+}
+
+/** Sets the status of many assets with one write (what `archiveAsset` and `upsertAsset({ ...asset, status })` do one at a time). Returns how many changed. */
+export function setAssetsStatus(assetIds: readonly string[], status: ProjectAsset["status"], projectId?: string): number {
+  let count = 0;
+  mutateProject(projectId, (project) => {
+    const now = Date.now();
+    for (const id of new Set(assetIds)) {
+      const asset = project.assets[id];
+      if (!asset || asset.status === status) continue;
+      project.assets[id] = { ...asset, status, updatedAt: now, version: asset.version + 1 };
+      count++;
+    }
+    if (count > 0) appendActivity(project, "asset.updated", `Marked ${count} asset${count === 1 ? "" : "s"} ${status}`);
+  });
+  return count;
 }
 
 export function archiveAsset(
@@ -1064,6 +1105,8 @@ export async function deleteProject(id: string) {
     await Promise.allSettled([...collectBlobKeys(project)].map((key) => deleteBlob(key)));
   }
   await deleteDiskHandle(id).catch(() => {});
+  // Progress saved in this browser by training runs (lib/ml/browserCheckpoints.ts).
+  await import("@/lib/ml/browserCheckpoints").then((m) => m.deleteProjectCheckpoints(id)).catch(() => {});
   await unlinkAllDatasetSources(id).catch(() => {});
   // The project's rows in the dataset, file, recipe, job and pipeline stores: small, and never reclaimed otherwise.
   await import("@/lib/storage/projectRecords")

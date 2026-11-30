@@ -121,7 +121,7 @@ export function stampOf(records: readonly Record<string, DataHubCell>[]): string
   return `live-${records.length}-${(hash >>> 0).toString(36)}`;
 }
 
-function asSource(table: LiveTable): InlineDataSource {
+export function asSource(table: LiveTable): InlineDataSource {
   return {
     id: table.id,
     name: table.name,

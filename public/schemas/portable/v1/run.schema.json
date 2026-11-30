@@ -342,6 +342,54 @@
       ],
       "additionalProperties": {}
     },
+    "recoveries": {
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "oom",
+              "recovery"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    "finalTraining": {
+      "type": "object",
+      "properties": {
+        "microBatch": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "accumulation": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "checkpointing": {
+          "type": "boolean"
+        },
+        "precision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "microBatch",
+        "accumulation",
+        "checkpointing",
+        "precision"
+      ],
+      "additionalProperties": {}
+    },
     "writer": {
       "type": "object",
       "properties": {

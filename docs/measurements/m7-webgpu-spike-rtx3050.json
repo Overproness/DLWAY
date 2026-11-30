@@ -1,0 +1,64 @@
+{
+  "tfjs": "4.22.0",
+  "chunkMb": 256,
+  "limitGb": 9,
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.0.0 Safari/537.36",
+  "environment": {
+    "hasWebGpu": true,
+    "secureContext": true,
+    "adapter": {
+      "vendor": "nvidia",
+      "architecture": "ampere",
+      "description": "",
+      "device": "",
+      "maxBufferSize": 2147483648,
+      "maxStorageBufferBindingSize": 2147483644
+    }
+  },
+  "trials": [
+    {
+      "backend": "webgpu",
+      "backendSet": true,
+      "active": "webgpu",
+      "allocatedMb": 5888,
+      "seconds": 23.777800000190734,
+      "thrown": {
+        "name": "AbortError",
+        "message": "Failed to execute 'mapAsync' on 'GPUBuffer': A valid external Instance reference no longer exists."
+      },
+      "uncapturedErrors": [
+        "ID3D12Device::CreateCommittedResource\n - While calling [Device].CreateBuffer([BufferDescriptor]).\n    at CheckOutOfMemoryHRESULTImpl (..\\..\\third_party\\dawn\\src\\dawn\\native\\d3d\\D3DError.cpp:127)\n\nBackend messages:\n * Device removed reason: S_OK (0x00000000)\n"
+      ],
+      "lost": [
+        {
+          "reason": "unknown",
+          "message": "A valid external Instance reference no longer exists."
+        }
+      ],
+      "stoppedBecause": "an exception reached the page",
+      "tensorsAfterDispose": 23,
+      "afterwards": {
+        "works": true,
+        "backend": "webgpu"
+      }
+    },
+    {
+      "backend": "webgl",
+      "hung": "the page did not answer within 150 s"
+    }
+  ],
+  "consoleTail": [
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: too many errors, no more errors will be reported to the console for this context."
+  ]
+}

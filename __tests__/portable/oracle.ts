@@ -3,7 +3,8 @@
 
 import * as tf from "@tensorflow/tfjs";
 import { expect } from "vitest";
-import { tfLayer, topoSort } from "@/components/studio/builder/tfCodeGenerator";
+import { ATTENTION_HELPER, tfLayers, topoSort } from "@/components/studio/builder/tfCodeGenerator";
+import { stableWeightName } from "@/lib/portable/weights/convert";
 import type { ModelGraph } from "@/components/studio/builder/types";
 import { lowerGraph, type Lowered } from "@/lib/portable/ir/fromBuilderGraph";
 import type { Ir } from "@/lib/portable/schema";
@@ -40,18 +41,23 @@ export function build(graph: ModelGraph): Built {
   const symbolic = new Map<string, tf.SymbolicTensor>([[inputNode.id, input]]);
   for (const node of topoSort(graph.nodes, graph.connections)) {
     if (NOT_LAYERS.has(node.type)) continue;
-    const layer = new Function("tf", `return ${tfLayer(node, false)};`)(tf) as tf.layers.Layer;
     const sources = graph.connections.filter((c) => c.toNode === node.id).sort((a, b) => a.toPort - b.toPort).map((c) => symbolic.get(c.fromNode)!);
-    symbolic.set(node.id, layer.apply(sources.length > 1 ? sources : sources[0]) as tf.SymbolicTensor);
+    let value: tf.SymbolicTensor | tf.SymbolicTensor[] = sources.length > 1 ? sources : sources[0];
+    for (const text of tfLayers(node, false)) value = (new Function("tf", `${ATTENTION_HELPER}
+return ${text};`)(tf) as tf.layers.Layer).apply(value) as tf.SymbolicTensor;
+    symbolic.set(node.id, value as tf.SymbolicTensor);
   }
   const model = tf.model({ inputs: input, outputs: symbolic.get(lowered.output!.nodeId)! });
   const ir = { irVersion: 1, input: lowered.input, ops: lowered.ops, output: { id: lowered.output!.opId, kind: "values" }, parameters: lowered.parameters } as unknown as Ir;
   return { lowered, ir, model, symbolic, inputShape };
 }
 
-/** TF.js's variables of a layer, by the last part of their name (`kernel`, `bias`, `gamma`, …). */
+/** TF.js's variables of a layer, by the last part of their name (`kernel`, `bias`, `gamma`, …), or `forward/kernel` for a bidirectional layer's halves. */
 export function variablesOf(model: tf.LayersModel, layerName: string): Map<string, tf.LayerVariable> {
-  return new Map(model.getLayer(layerName).weights.map((w) => [w.name.split("/").pop()!.replace(/_\d+$/, ""), w]));
+  return new Map(model.getLayer(layerName).weights.map((w) => {
+    const side = /\/(forward|backward)\/([^/]+)$/.exec(stableWeightName(w.name));
+    return [side ? `${side[1]}/${side[2].replace(/_\d+$/, "")}` : w.name.split("/").pop()!.replace(/_\d+$/, ""), w];
+  }));
 }
 
 export function randomize(model: tf.LayersModel, next: () => number) {
@@ -112,6 +118,17 @@ export const ORACLE_GRAPHS: [name: string, graph: ModelGraph][] = [
       g = withNode(g, { id: "bn", type: "batch_norm", config: {} }, ["sum"]);
       return withNode(g, { id: "head", type: "dense", config: { units: 2, activation: "softmax" } }, ["bn"]);
     })(),
+  ],
+  [
+    "recurrent layers: a bidirectional LSTM stacked twice, a GRU, then a SimpleRNN to Dense",
+    chain(
+      ["input", { shape: "15" }], ["reshape", { shape: "5,3" }], ["lstm", { hidden_size: 4, num_layers: 2, bidirectional: "true", return_sequences: "true" }], ["gru", { hidden_size: 5, return_sequences: "true" }],
+      ["layer_norm"], ["simple_rnn", { hidden_size: 3 }], ["dense", { units: 3, activation: "softmax" }],
+    ),
+  ],
+  [
+    "a GRU read step by step, flattened",
+    chain(["input", { shape: "4,2" }], ["gru", { hidden_size: 3, bidirectional: "true", return_sequences: "true" }], ["flatten"], ["dense", { units: 2, activation: "softmax" }]),
   ],
   [
     "LayerNorm over the channels of a feature map",

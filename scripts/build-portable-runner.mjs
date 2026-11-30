@@ -22,10 +22,12 @@ const match = /PYTHON_CANONICAL = String\.raw`([\s\S]*?)`;/.exec(hashSource);
 if (!match) throw new Error("PYTHON_CANONICAL was not found in lib/portable/hash.ts");
 const canonical = match[1].replace(/\n+$/, "");
 
-const names = (await readdir(SOURCE)).filter((name) => name.endsWith(".py")).sort();
+// The out-of-memory guard has one source, lib/training/oom/python/dlway_oom.py, and goes into the runner folder as it is.
+const GUARD = join(root, "lib", "training", "oom", "python", "dlway_oom.py");
+const names = [...(await readdir(SOURCE)).filter((name) => name.endsWith(".py")), "dlway_oom.py"].sort();
 const files = {};
 for (const name of names) {
-  let text = (await readFile(join(SOURCE, name), "utf8")).replace(/\r\n/g, "\n");
+  let text = (await readFile(name === "dlway_oom.py" ? GUARD : join(SOURCE, name), "utf8")).replace(/\r\n/g, "\n");
   if (text.includes("# @@PYTHON_CANONICAL@@")) text = text.replace("# @@PYTHON_CANONICAL@@", canonical);
   if (text.includes("@@")) throw new Error(`${name} has a placeholder that was not filled`);
   files[name] = text;

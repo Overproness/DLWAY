@@ -10,6 +10,7 @@ import {
   resumeQueue,
   getRunnerStats,
   resetJobRunnerForTests,
+  resumeHeldJob,
 } from "../../lib/jobs/runner";
 import { cancelJobById } from "../../lib/jobs/enqueueAndAwait";
 import type { JobContext } from "../../lib/jobs/types";
@@ -305,5 +306,29 @@ describe("job runner", () => {
     const job = useJobStore.getState().enqueue({ projectId: "p1", kind: "import", title: "a", input: {} });
     await flush();
     expect(useJobStore.getState().jobs[job.id].state).toBe("done");
+  });
+});
+
+describe("a held job", () => {
+  beforeEach(() => {
+    resetStore();
+    resetJobRunnerForTests();
+  });
+
+  it("is not started by the scheduler until it is resumed", async () => {
+    const ran: string[] = [];
+    registerJobHandler("import", async (ctx) => void ran.push(ctx.job.id));
+    useJobStore.getState().hydrate([
+      { id: "held", projectId: "p", kind: "import", title: "Kaggle", state: "queued", pause: "paused", priority: 0, progress: { unit: "bytes", done: 0 }, attempts: 1, logs: [], input: { kaggleImport: true }, createdAt: 1, updatedAt: 1 },
+    ]);
+    const stop = startScheduler();
+    await flush();
+    expect(ran).toEqual([]);
+    expect(useJobStore.getState().jobs.held.state).toBe("queued");
+    resumeHeldJob("held");
+    await flush(10);
+    expect(ran).toEqual(["held"]);
+    expect(useJobStore.getState().jobs.held.state).toBe("done");
+    stop();
   });
 });

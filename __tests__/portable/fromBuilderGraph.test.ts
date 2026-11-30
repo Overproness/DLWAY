@@ -41,7 +41,8 @@ describe("the table of layer types", () => {
   });
 
   it("gives a reason for an unknown type, and none for a portable one", () => {
-    expect(notPortableReason("lstm")).toMatch(/Recurrent/);
+    expect(notPortableReason("bidirectional")).toMatch(/recurrent wrapper/);
+    expect(notPortableReason("lstm")).toBeNull();
     expect(notPortableReason("dense")).toBeNull();
     expect(notPortableReason("teleporter")).toMatch(/not a layer this builder knows/);
     expect(isPortableLayerType("conv2d")).toBe(true);
@@ -60,6 +61,7 @@ describe("every op of the v1 subset", () => {
       ["global_avg_pool2d"],
     ),
     flatten: chain(["input", { shape: "4,4,2" }], ["flatten"], ["dense", { units: 3, activation: "none" }]),
+    recurrent: chain(["input", { shape: "18" }], ["reshape", { shape: "-1,3" }], ["lstm", { hidden_size: 4, return_sequences: "true" }], ["gru", { hidden_size: 4, return_sequences: "true" }], ["simple_rnn", { hidden_size: 4 }]),
     merge: (() => {
       let g = chain(["input", { shape: "4" }], ["dense", { units: 3, activation: "none" }]);
       g = withNode(g, { id: "b", type: "dense", config: { units: 3, activation: "none" } }, ["n0"]);
@@ -100,8 +102,8 @@ describe("every op of the v1 subset", () => {
   });
 
   it("writes the numbers the browser uses where the canvas leaves them off", () => {
-    const { ops } = lowerGraph(chain(["input", { shape: "6" }], ["batch_norm", { momentum: 0 }], ["layer_norm"], ["leaky_relu", { negative_slope: 0 }]));
-    expect(ops[0].params).toEqual({ epsilon: 0.001, runningAverageDecay: 0.99 });
+    const { ops } = lowerGraph(chain(["input", { shape: "6" }], ["batch_norm"], ["layer_norm"], ["leaky_relu", { negative_slope: 0 }]));
+    expect(ops[0].params).toEqual({ epsilon: 0.001, runningAverageDecay: 0.9 });
     expect(ops[1].params).toEqual({ epsilon: 0.001 });
     expect(ops[2].params).toEqual({ negativeSlope: 0.01 });
   });
@@ -161,7 +163,7 @@ describe("what keeps a design from being portable", () => {
   });
 
   it("reports each of several blocked nodes once", () => {
-    const graph = chain(["input", { shape: "4,4,1" }], ["conv3d"], ["lstm"], ["dense", { units: 2 }]);
+    const graph = chain(["input", { shape: "4,4,1" }], ["conv3d"], ["conv1d"], ["dense", { units: 2 }]);
     expect(portabilityOf(graph).blockedNodeIds.sort()).toEqual(["n1", "n2"]);
   });
 
@@ -170,10 +172,10 @@ describe("what keeps a design from being portable", () => {
     expect(portabilityOf(g).blockers).toMatchObject([{ nodeId: "n1", code: "frozen-layer" }]);
   });
 
-  it.each(["leaky_relu", "silu"])("blocks a fused %s activation, which TensorFlow.js cannot build", (activation) => {
-    const found = portabilityOf(chain(["input", { shape: "4" }], ["dense", { units: 3, activation }])).blockers;
-    expect(found).toMatchObject([{ nodeId: "n1", code: "browser-cannot-build" }]);
-    expect(found[0].message).toMatch(/separate/);
+  it.each(["leaky_relu", "silu"])("carries a fused %s activation as the activation after the layer, as the browser builds it", (activation) => {
+    const lowered = lowerGraph(chain(["input", { shape: "4" }], ["dense", { units: 3, activation }]));
+    expect(portabilityOf(chain(["input", { shape: "4" }], ["dense", { units: 3, activation }])).portable).toBe(true);
+    expect(lowered.ops.map((op) => op.kind)).toEqual(["dense", activation]);
   });
 
   it("blocks an activation the IR does not have", () => {
@@ -202,11 +204,13 @@ describe("what keeps a design from being portable", () => {
     expect(portabilityOf(chain(["input", { shape: "4" }], ["dropout", { p: 1 }])).blockers).toMatchObject([{ code: "bad-setting" }]);
   });
 
-  it("blocks a graph with no Input, with two, with a sequence-shaped one, or with a loop", () => {
+  it("blocks a graph with no Input, with two, with a four-axis one, or with a loop", () => {
     expect(portabilityOf(chain(["dense", { units: 2 }])).blockers.map((d) => d.code)).toContain("no-input");
     const two = withNode(chain(["input", { shape: "4" }], ["dense", { units: 2 }]), { id: "i2", type: "input", config: { shape: "4" } }, []);
     expect(portabilityOf(two).blockers).toMatchObject([{ code: "many-inputs", nodeId: "i2" }]);
-    expect(portabilityOf(chain(["input", { shape: "12,4" }], ["dense", { units: 2 }])).blockers.map((d) => d.code)).toEqual(["bad-input-shape"]);
+    expect(portabilityOf(chain(["input", { shape: "2,3,4,5" }], ["dense", { units: 2 }])).blockers.map((d) => d.code)).toEqual(["bad-input-shape"]);
+    // a sequence is carried, but a Dense layer cannot read it as it is
+    expect(portabilityOf(chain(["input", { shape: "12,4" }], ["dense", { units: 2 }])).blockers.map((d) => d.code)).toEqual(["shape"]);
     const loop = chain(["input", { shape: "4" }], ["dense", { units: 2 }], ["dense", { units: 2 }]);
     loop.connections.push({ id: "back", fromNode: "n2", fromPort: 0, toNode: "n1", toPort: 1 });
     expect(portabilityOf(loop).blockers.map((d) => d.code)).toEqual(["cycle"]);
@@ -246,21 +250,31 @@ describe("what keeps a design from being portable", () => {
 describe("notes: where the browser does something other than what the canvas shows", () => {
   const noteCodes = (g: ModelGraph) => codes(portabilityOf(g).notes);
 
-  it("says a MaxPool2D stride that differs from its kernel is ignored, and builds the stride the browser uses", () => {
+  it("builds a pooling layer's Stride as the browser does, and the window's own size when there is none", () => {
     const g = chain(["input", { shape: "8,8,1" }], ["max_pool2d", { kernel_size: 3, stride: 1 }]);
-    expect(noteCodes(g)).toContain("browser-ignores-stride");
     expect(portabilityOf(g).portable).toBe(true);
-    expect(lowerGraph(g).ops[0].params).toMatchObject({ kernel: [3, 3], stride: [3, 3] });
-    expect(noteCodes(chain(["input", { shape: "8,8,1" }], ["max_pool2d", { kernel_size: 2, stride: 2 }]))).not.toContain("browser-ignores-stride");
+    expect(noteCodes(g)).not.toContain("browser-ignores-stride");
+    expect(lowerGraph(g).ops[0].params).toMatchObject({ kernel: [3, 3], stride: [1, 1] });
+    const none = chain(["input", { shape: "8,8,1" }], ["avg_pool2d", { kernel_size: 2 }]);
+    delete none.nodes[1].config.stride;
+    expect(lowerGraph(none).ops[0].params).toMatchObject({ kernel: [2, 2], stride: [2, 2] });
   });
 
-  it("says Concatenate's Dim is ignored and joins on the last axis", () => {
+  it("joins on the last axis, and refuses an Axis the portable format cannot carry", () => {
     let g = chain(["input", { shape: "4,4,1" }], ["conv2d", { out_channels: 2, kernel_size: 1 }]);
     g = withNode(g, { id: "b", type: "conv2d", config: { out_channels: 3, kernel_size: 1 } }, ["n0"]);
-    g = withNode(g, { id: "cat", type: "concatenate", config: { dim: 1 } }, ["n1", "b"]);
-    expect(noteCodes(g)).toContain("browser-ignores-dim");
+    g = withNode(g, { id: "cat", type: "concatenate", config: { axis: -1 } }, ["n1", "b"]);
     expect(lowerGraph(g).ops.at(-1)!.params).toEqual({ axis: 2 });
     expect(lowerGraph(g).output!.shape).toEqual([4, 4, 5]);
+    // Axis 3 is the last axis of a 4 × 4 × c example (the batch is axis 0), and is the same thing.
+    const last = { ...g, nodes: g.nodes.map((n) => (n.id === "cat" ? { ...n, config: { axis: 3 } } : n)) };
+    expect(lowerGraph(last).ops.at(-1)!.params).toEqual({ axis: 2 });
+    // A design saved before the field was renamed has a Dim, which the browser never read.
+    const old = { ...g, nodes: g.nodes.map((n) => (n.id === "cat" ? { ...n, config: { dim: 1 } } : n)) };
+    expect(portabilityOf(old).portable).toBe(true);
+    const height = { ...g, nodes: g.nodes.map((n) => (n.id === "cat" ? { ...n, config: { axis: 1 } } : n)) };
+    expect(portabilityOf(height).portable).toBe(false);
+    expect(portabilityOf(height).blockers.map((b) => b.message).join(" ")).toContain("joins on axis 1");
   });
 
   it("says Adam's weight decay and the loss's label smoothing are ignored", () => {
@@ -271,10 +285,10 @@ describe("notes: where the browser does something other than what the canvas sho
     expect(lowerGraph(g).optimizer).toMatchObject({ kind: "adam", weightDecay: 0 });
   });
 
-  it("says a batch-norm Momentum is passed on as TensorFlow.js reads it", () => {
+  it("reads a batch-norm Momentum as PyTorch does, so TensorFlow.js keeps the rest", () => {
     const g = chain(["input", { shape: "4" }], ["batch_norm", { momentum: 0.1 }]);
-    expect(noteCodes(g)).toContain("momentum");
-    expect(lowerGraph(g).ops[0].params).toEqual({ epsilon: 0.001, runningAverageDecay: 0.1 });
+    expect(noteCodes(g)).not.toContain("momentum");
+    expect(lowerGraph(g).ops[0].params).toEqual({ epsilon: 0.001, runningAverageDecay: 0.9 });
   });
 
   it("says a size typed into a normalisation layer is overruled by the layer before it", () => {
@@ -292,12 +306,12 @@ describe("notes: where the browser does something other than what the canvas sho
   });
 });
 
-describe("the nine templates", () => {
+describe("the ten templates", () => {
   const verdict = (name: string) => portabilityOf(template(name));
 
-  it("has exactly these nine", () => {
+  it("has exactly these ten", () => {
     expect(TEMPLATES.map((t) => t.name)).toEqual([
-      "Simple CNN (MNIST)", "ResNet Block", "LSTM Text Classifier", "Transformer Encoder", "Hugging Face text classifier", "Head on a text encoder", "Autoencoder", "GPT-style Decoder", "GAN",
+      "Simple CNN (MNIST)", "ResNet Block", "LSTM Text Classifier", "Transformer Encoder", "Hugging Face text classifier", "Head on a text encoder", "Head on a picture encoder", "Autoencoder", "GPT-style Decoder", "GAN",
     ]);
   });
 
@@ -307,13 +321,12 @@ describe("the nine templates", () => {
     expect(v.portable).toBe(true);
   });
 
-  it("blocks the LSTM template on its LSTM and its Embedding", () => {
+  it("blocks the LSTM template on its Embedding", () => {
     const g = template("LSTM Text Classifier");
     const v = verdict("LSTM Text Classifier");
     const typeOf = (id?: string) => g.nodes.find((n) => n.id === id)?.type;
     expect(v.portable).toBe(false);
-    expect(v.blockers.map((d) => typeOf(d.nodeId)).sort()).toEqual(["embedding", "lstm"]);
-    expect(v.blockers.find((d) => typeOf(d.nodeId) === "lstm")!.message).toMatch(/Recurrent/);
+    expect(v.blockers.map((d) => typeOf(d.nodeId)).sort()).toEqual(["embedding"]);
   });
 
   it("blocks the Transformer and GPT templates on their attention blocks", () => {
@@ -327,8 +340,8 @@ describe("the nine templates", () => {
     }
   });
 
-  it("blocks both Hugging Face templates on their Hugging Face blocks", () => {
-    for (const name of ["Hugging Face text classifier", "Head on a text encoder"]) {
+  it("blocks the three Hugging Face templates on their Hugging Face blocks", () => {
+    for (const name of ["Hugging Face text classifier", "Head on a text encoder", "Head on a picture encoder"]) {
       const v = verdict(name);
       expect(v.portable, name).toBe(false);
       expect(v.blockers.some((d) => /Hugging Face/.test(d.message)), name).toBe(true);
@@ -357,18 +370,18 @@ describe("editing a portable design into a non-portable one", () => {
   it("flips the verdict on the very next evaluation, with the reason on the new node", () => {
     const before = template("Simple CNN (MNIST)");
     expect(portabilityOf(before).portable).toBe(true);
-    // Put an LSTM between the Flatten and the first Dense, as someone would on the canvas.
+    // Put a Conv1D between the Flatten and the first Dense, as someone would on the canvas.
     const flatten = before.nodes.find((n) => n.type === "flatten")!;
     const dense = before.connections.find((c) => c.fromNode === flatten.id)!;
     const after: ModelGraph = {
-      nodes: [...before.nodes, { id: "lstm1", type: "lstm", x: 0, y: 0, config: getDefaultConfig("lstm") }],
+      nodes: [...before.nodes, { id: "lstm1", type: "conv1d", x: 0, y: 0, config: getDefaultConfig("conv1d") }],
       connections: before.connections.map((c) => (c === dense ? { ...c, fromNode: "lstm1" } : c)).concat({ id: "x", fromNode: flatten.id, fromPort: 0, toNode: "lstm1", toPort: 0 }),
     };
     const v = portabilityOf(after);
     expect(v.portable).toBe(false);
     expect(v.blockers).toHaveLength(1);
     expect(v.blockers[0]).toMatchObject({ nodeId: "lstm1", code: "unsupported-layer" });
-    expect(v.blockers[0].message).toMatch(/Recurrent/);
+    expect(v.blockers[0].message).toMatch(/convolution/);
     // And back again.
     expect(portabilityOf({ nodes: before.nodes, connections: before.connections }).portable).toBe(true);
   });
@@ -473,9 +486,10 @@ describe("compiling a whole IR", () => {
     it("without an Output head", () => expect(why(chain(["input", { shape: "3" }], ["dense", { units: 2, activation: "softmax" }]), tabular(3, ["a", "b"])).map((d) => d.code)).toEqual(["no-target"]));
     it("when the target is not a column", () => expect(why(headed(chain(["input", { shape: "3" }], ["dense", { units: 2, activation: "softmax" }]), "nope"), tabular(3, ["a", "b"])).map((d) => d.code)).toEqual(["target-missing"]));
     it("when the Input is not the number of feature columns", () => expect(why(mlp(), tabular(5, ["a", "b"])).map((d) => d.code)).toEqual(["input-data-mismatch"]));
-    it("when images are asked of a table", () => {
+    it("when an image-shaped input does not hold the table's columns (when it does, each row is reshaped)", () => {
       const g = headed(chain(["input", { shape: "3,3,1" }], ["flatten"], ["dense", { units: 2, activation: "softmax" }]));
-      expect(why(g, tabular(9, ["a", "b"])).map((d) => d.code)).toEqual(["input-data-mismatch"]);
+      expect(why(g, tabular(8, ["a", "b"])).map((d) => d.code)).toEqual(["input-data-mismatch"]);
+      expect(compile(g, tabular(9, ["a", "b"])).ok).toBe(true);
     });
     it("when the last layer has the wrong number of units", () => {
       const found = why(headed(chain(["input", { shape: "3" }], ["dense", { units: 5, activation: "softmax" }])), tabular(3, ["a", "b"]));
@@ -498,7 +512,7 @@ describe("compiling a whole IR", () => {
     });
     it("when a classification has one class", () => expect(why(mlp(), tabular(3, ["a"])).map((d) => d.code)).toContain("classes"));
     it("when the design itself is not portable, passing its diagnostics on", () => {
-      const g = headed(chain(["input", { shape: "3" }], ["dense", { units: 4 }], ["lstm"], ["dense", { units: 2, activation: "softmax" }]));
+      const g = headed(chain(["input", { shape: "3" }], ["dense", { units: 4 }], ["conv1d"], ["dense", { units: 2, activation: "softmax" }]));
       expect(why(g, tabular(3, ["a", "b"])).map((d) => [d.nodeId, d.code])).toEqual([["n2", "unsupported-layer"]]);
     });
   });
@@ -539,13 +553,14 @@ describe("agreement with the hand-written fixtures", () => {
     expect(ir.data).toEqual(fixture.data);
   });
 
-  it("says why the digits-cnn graph, which reads an 8×8 image from a table's columns, cannot be trained in the browser", () => {
+  it("compiles the digits-cnn graph, which reads an 8×8 image from a table's columns, now that the browser reshapes each row", () => {
     const graph = read("digits-cnn", "graph.json");
     const fixture = read("digits-cnn", "ir.json");
     const dataset = tabular(64, fixture.data.classes, "digit");
     dataset.headers = [...fixture.data.features, "digit"];
-    const result = compile(graph, dataset);
-    expect(result.ok).toBe(false);
-    expect(codes(result.ok ? [] : result.diagnostics)).toEqual(["input-data-mismatch"]);
+    dataset.records = fixture.data.classes.map((label: string, i: number) => Object.fromEntries(dataset.headers.map((h, k) => [h, k === dataset.headers.length - 1 ? label : (i + k) % 7])));
+    const { ir } = mustCompile(compile(graph, dataset));
+    expect(ir.input).toEqual(fixture.input);
+    expect(ir.data.features).toEqual(fixture.data.features);
   });
 });

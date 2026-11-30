@@ -22,6 +22,9 @@ function startWorker(storage = new Map<string, Map<string, string>>(), network: 
   const fetched: string[] = [];
   const handlers: Record<string, Handler> = {};
   const caches = {
+    async has(name: string) {
+      return storage.has(name);
+    },
     async open(name: string) {
       const files = storage.get(name) ?? storage.set(name, new Map()).get(name)!;
       return {
@@ -109,6 +112,36 @@ describe("what the worker answers for", () => {
     const answer = await w.request(WHEEL);
     expect(answer!.status).toBe(404);
     expect(w.storage.get("dlway-python-v1")?.size ?? 0).toBe(0);
+  });
+});
+
+describe("the Studio's libraries", () => {
+  const TFJS = "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js";
+  const MONACO = "https://cdn.jsdelivr.net/npm/monaco-editor@0.55.1/min/vs/loader.js";
+  const OTHER = "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.21.0/dist/tf.min.js";
+
+  it("are passed through, and not kept, until keeping has been asked for", async () => {
+    const w = startWorker(undefined, { [TFJS]: "tf" });
+    expect(await (await w.request(TFJS))!.text()).toBe("tf");
+    expect(await (await w.request(TFJS))!.text()).toBe("tf");
+    expect(w.fetched).toEqual([TFJS, TFJS]);
+    expect(w.storage.has("dlway-runtime-v1")).toBe(false);
+  });
+
+  it("are kept on first use and served from the copy once the cache exists; other versions are left alone", async () => {
+    const storage = new Map([["dlway-runtime-v1", new Map<string, string>()]]);
+    const w = startWorker(storage, { [TFJS]: "tf", [MONACO]: "monaco" });
+    for (const url of [TFJS, MONACO, TFJS, MONACO]) expect((await w.request(url))!.status).toBe(200);
+    expect(w.fetched).toEqual([TFJS, MONACO]);
+    expect([...storage.get("dlway-runtime-v1")!.keys()]).toEqual([TFJS, MONACO]);
+    expect(await w.request(OTHER)).toBeNull();
+  });
+
+  it("are not refused by a locked Python run", async () => {
+    const storage = new Map([["dlway-runtime-v1", new Map([[TFJS, "tf"]])]]);
+    const w = startWorker(storage);
+    await w.message({ type: "strict", id: "run-1", keys: [RUNTIME], until: Date.now() + 60_000 });
+    expect(await (await w.request(TFJS))!.text()).toBe("tf");
   });
 });
 

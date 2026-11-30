@@ -175,6 +175,10 @@ describe("ml.trainClassical", () => {
     expect(metrics.accuracy).toBeCloseTo(2 / 3);
     // Only the small summary is kept, not the tree itself.
     expect(asset.metadata.details).toEqual({ algorithm: "decision_tree_id3", featureHeaders: ["sepal_length", "sepal_width"], featureImportance: classificationPayload.featureImportance, classes });
+    // The step also leaves a run, so Experiments lists it with the figures of the rows it was scored on.
+    const [run1] = env.projectStore.getAssetsByType("trainingRun", "proj-1");
+    expect(run1).toMatchObject({ module: "modelBuilder", metadata: { source: "pipeline", engine: "classical", kind: "train", algorithm: "decision_tree_id3", epochsCompleted: 0 } });
+    expect((run1.metadata.metrics as Record<string, number>).testAccuracy).toBeCloseTo(2 / 3);
   });
 
   it("scores the validation rows instead when asked", async () => {

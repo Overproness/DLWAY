@@ -4,7 +4,8 @@ Loads a DLWAY bundle (the folder holding dlway.json, model/ and tests.json) and 
 it reads what the model takes and gives from dlway.json, turns what you give it into the numbers the model reads, runs the model, and reads
 the answer back as labels and probabilities. Its tests are the bundle's own test cases: sample inputs with the answers DLWAY got for them.
 
-The model runs on ONNX Runtime when the bundle holds an ONNX file (model/model.onnx), and on Keras when it holds TensorFlow.js layers (model/model.json).
+The model runs on ONNX Runtime when the bundle holds an ONNX file (model/model.onnx), on Keras when it holds TensorFlow.js layers (model/model.json), and a classical
+model (model/classical.json) is scored by dlway_classical.py, which needs numpy only.
 
     from dlway_runtime import load
     model = load(".")                       # the folder this file is in, by default
@@ -27,6 +28,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+import dlway_classical
 import dlway_prep
 
 RUNTIME_VERSION = "2"
@@ -464,6 +466,18 @@ def decode_output(output: dict, row: List[float]) -> dict:
 # -- The model ----------------------------------------------------------------
 
 
+def _choose(results: Dict[str, dict], output: dict, row: List[float], chosen: Optional[int]) -> Dict[str, dict]:
+    """A classical model's own rule (a threshold, a forest's vote) names the class, which the largest score might not."""
+    name = next(iter(results))
+    result = results[name]
+    if chosen is None or chosen < 0 or result.get("kind") != "classes" or output.get("kind") != "classes":
+        return results
+    label = output["labels"][chosen] if chosen < len(output["labels"]) else result["label"]
+    top = [e for e in result["top"] if e["label"] == label] + [e for e in result["top"] if e["label"] != label]
+    results[name] = {**result, "label": label, "confidence": row[chosen] if chosen < len(row) else result["confidence"], "top": top}
+    return results
+
+
 class KerasEngine:
     """Runs a model that was rebuilt on Keras from the layers TensorFlow.js saved."""
 
@@ -497,6 +511,36 @@ class OnnxEngine:
         return [np.asarray(t)[0].reshape(-1).astype(float).tolist() for t in answered]
 
 
+class ClassicalEngine:
+    """Scores a classical model's saved file (dlway_classical.py): its own rule chooses the class, and its scores are what the Studio shows."""
+
+    name = "classical"
+
+    def __init__(self, file: dict, signature: dict):
+        self.file = file
+        self.fields = signature["input"].get("fields", [])
+        # Behind its fitted preparation: the fields are the raw columns, and the program makes the model's own columns of them (as the page does).
+        self.prep = signature["input"].get("prep")
+        self.parameter_count = dlway_classical.count_numbers(file["model"])
+
+    def score(self, record: Dict[str, Any]):
+        return dlway_classical.score_encoded(self.file, dlway_classical.encode_record(self.file["encoding"], record))
+
+    def values(self, values: Dict[str, Any]):
+        """The row and the chosen class for what a person entered."""
+        if self.prep:
+            raw = {field["name"]: raw_cell(field, values.get(field["name"])) for field in self.fields}
+            numbers = dlway_prep.run_program(self.prep, raw)
+            return self.score({name: numbers[i] for i, name in enumerate(self.prep["output"])})
+        return self.score(dlway_classical.record_of(self.file, self.fields, values))
+
+    def run(self, batch: np.ndarray) -> List[List[float]]:
+        headers = self.file["encoding"]["headers"]
+        numbers = [float(v) for v in np.asarray(batch).reshape(-1)]
+        row, _ = self.score({h: numbers[i] if i < len(numbers) else 0.0 for i, h in enumerate(headers)})
+        return [row]
+
+
 class Model:
     """A loaded bundle: ask it things with predict(), and check it with run_tests()."""
 
@@ -508,7 +552,7 @@ class Model:
 
     @property
     def backend(self) -> str:
-        """What runs the model: "onnx" (ONNX Runtime) or "keras"."""
+        """What runs the model: "onnx" (ONNX Runtime), "keras" or "classical"."""
         return self.engine.name
 
     @property
@@ -529,6 +573,8 @@ class Model:
 
     def predict_raw(self, value: Any) -> List[List[float]]:
         """The rows the model answers with, one per output, before they are read as labels."""
+        if isinstance(self.engine, ClassicalEngine) and isinstance(value, dict) and "tensor" not in value:
+            return [self.engine.values(value)[0]]
         return self._run(input_array(self.input, value))
 
     def predict_zeros(self, shape: List[int]) -> List[List[float]]:
@@ -539,6 +585,10 @@ class Model:
 
     def predict(self, value: Any) -> Dict[str, dict]:
         """The model's answer, read by its signature and keyed by each output's name."""
+        if isinstance(self.engine, ClassicalEngine) and isinstance(value, dict) and "tensor" not in value:
+            row, chosen = self.engine.values(value)
+            results = self.decode([row])
+            return _choose(results, self.outputs[0], row, chosen)
         return self.decode(self.predict_raw(value))
 
     def decode(self, rows: List[List[float]]) -> Dict[str, dict]:
@@ -625,6 +675,11 @@ def load(path: Optional[str] = None) -> Model:
     root = Path(path) if path else Path(__file__).resolve().parent
     manifest = read_manifest(root)
     verify_model_files(root, manifest)
+    if manifest["model"].get("format") == "classical":
+        file = _read_json(root / manifest["model"]["url"])
+        if file.get("format") != "dlway-classical-model" or file.get("formatVersion") != 1:
+            raise ValueError(f"{manifest['model']['url']} is not a classical model this runtime reads.")
+        return Model(root, manifest, ClassicalEngine(file, manifest["signature"]))
     if manifest["model"].get("format") == "onnx":
         return Model(root, manifest, OnnxEngine(_onnx_session(root / manifest["model"]["url"]), manifest["model"].get("onnx", {})))
     return Model(root, manifest, _load_keras(root, manifest))

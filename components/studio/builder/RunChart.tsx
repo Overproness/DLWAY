@@ -49,7 +49,13 @@ export function formatMetric(value: number): string {
   return String(Number(value.toPrecision(4)));
 }
 
-export function RunChart({ metric, series, height }: { metric: string; series: ChartSeries[]; height: number }) {
+/** Something that happened at a point on the x axis: a dashed line down the chart, with its words on hover. */
+export interface ChartMarker {
+  epoch: number;
+  label: string;
+}
+
+export function RunChart({ metric, series, height, markers }: { metric: string; series: ChartSeries[]; height: number; markers?: ChartMarker[] }) {
   const [containerRef, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
 
@@ -143,6 +149,14 @@ export function RunChart({ metric, series, height }: { metric: string; series: C
                 {epoch}
               </text>
             ))}
+            {markers
+              ?.filter((marker) => marker.epoch >= first && marker.epoch <= last)
+              .map((marker, index) => (
+                <g key={`${marker.epoch}-${index}`}>
+                  <line x1={x(marker.epoch)} x2={x(marker.epoch)} y1={MARGIN.top} y2={MARGIN.top + plotHeight} stroke="var(--hub-warn)" strokeWidth={1.5} strokeDasharray="4 3" />
+                  <title>{marker.label}</title>
+                </g>
+              ))}
             {hover !== null && <line x1={hoverX} x2={hoverX} y1={MARGIN.top} y2={MARGIN.top + plotHeight} stroke="hsl(var(--foreground) / 0.35)" strokeWidth={1} />}
             {drawn.map(({ key, runs, end, byEpoch }) => (
               <g key={key}>

@@ -19,6 +19,11 @@ import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTab
 import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
 import { replacePartitions } from "../data/replacePartitions";
 import { replacePartitionsInEngine } from "../data/replacePartitionsSql";
+import { replacePartitionsPartitioned, type ExistingTable } from "../data/replacePartitionsPartitioned";
+import { publishPartitionedVersion } from "../assets/publishPartitionedVersion";
+import { isPartitionManifestAsset } from "@/lib/dataHub/partitions/manifest";
+import { readManifest } from "@/lib/dataHub/partitions/read";
+import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { replacePartitionsAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
@@ -29,6 +34,70 @@ export interface ReplacePartitionsAdapterConfig {
   partitionColumn: string;
   /** The table being kept; defaults to a dedicated dataset for this step. */
   output?: DatasetOutputPolicy;
+  /** "partitioned": the table is kept as one Parquet file per partition, so a run writes only the partitions it replaces (and never reads the rest). */
+  storage?: "single" | "partitioned";
+}
+
+/** The partitioned way: only the partitions that arrive are written; every other one is the same file as before. */
+async function replaceIntoPartitions(ctx: ExecuteContext<ReplacePartitionsAdapterConfig>, engine: EngineHandle, incomingVersion: DatasetVersion, destinationId: string): Promise<ExecuteResult> {
+  const { config } = ctx;
+  const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+  const current = await resolveDatasetVersion(config.projectId, destinationId, { policy: "latestReady" });
+  const hasData = current.ok && !!current.version.primaryAssetPath && (current.version.stats.rowCount ?? 1) > 0;
+
+  let existing: ExistingTable = { kind: "none" };
+  try {
+    if (current.ok && hasData) {
+      const primary = await useDatasetStore.getState().getAsset(current.version.treeId, current.version.primaryAssetPath!);
+      if (primary && isPartitionManifestAsset(primary)) existing = { kind: "partitioned", manifest: await readManifest(config.projectId, primary) };
+      else existing = { kind: "single", ref: await registerDatasetVersionTable(config.projectId, current.version, engine, `pipe-partitions-${ctx.runId}-${ctx.nodeId}-table`) };
+    }
+  } catch (err) {
+    return fail(`The table being updated can't be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  let incomingRef: string;
+  try {
+    incomingRef = await registerDatasetVersionTable(config.projectId, incomingVersion, engine, `pipe-partitions-${ctx.runId}-${ctx.nodeId}-in`);
+  } catch (err) {
+    return fail(`The rows can't be read in the engine: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const merged = await replacePartitionsPartitioned({ projectId: config.projectId, engine, incomingRef, existing, partitionColumn: config.partitionColumn });
+  if (!merged.ok) return fail(merged.message);
+  try {
+    const reference = (versionId: string, rows: number): ArtifactReference => ({
+      kind: "Dataset",
+      projectId: config.projectId,
+      assetId: destinationId,
+      versionId,
+      producedByOperationId: "data.replacePartitions",
+      completeness: "full",
+      label: `${rows.toLocaleString()} rows · ${merged.manifest.columns.length} columns · ${merged.manifest.partitions.length} partitions`,
+    });
+    if (current.ok && merged.unchanged) {
+      const note = `Nothing to change: ${merged.replaced.toLocaleString()} partition${merged.replaced === 1 ? "" : "s"} already held exactly these rows (${merged.existingRows.toLocaleString()} rows, v${current.version.versionNumber}).`;
+      return { ok: true, outputs: { output: reference(current.version.id, merged.existingRows) }, diagnostics: [note], note };
+    }
+    const version = await publishPartitionedVersion({
+      projectId: config.projectId,
+      datasetId: destinationId,
+      manifest: merged.manifest,
+      createdBy: "transform",
+      label: `Partitions: ${merged.replaced} replaced, ${merged.added} added`,
+      inputVersionIds: [incomingVersion.id, ...(current.ok && hasData ? [current.version.id] : [])],
+      commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+      engine,
+    });
+    const extras = [
+      merged.converted ? "the table was one file and is now kept in partitions" : "",
+      merged.addedColumns.length > 0 ? `new column${merged.addedColumns.length === 1 ? "" : "s"}: ${merged.addedColumns.join(", ")}` : "",
+      `${merged.filesWritten.toLocaleString()} partition file${merged.filesWritten === 1 ? "" : "s"} written, ${(merged.manifest.partitions.length - merged.filesWritten).toLocaleString()} kept as they were`,
+    ].filter(Boolean);
+    const note = `${merged.replaced.toLocaleString()} partition${merged.replaced === 1 ? "" : "s"} replaced (${merged.rowsRemoved.toLocaleString()} rows out), ${merged.added.toLocaleString()} added: ${merged.rowsAdded.toLocaleString()} rows in; the table now has ${merged.rows.toLocaleString()} rows (${extras.join("; ")}).`;
+    return { ok: true, outputs: { output: reference(version.id, merged.rows) }, diagnostics: [note], note };
+  } finally {
+    await merged.cleanup();
+  }
 }
 
 /** A table larger than this is merged in the engine rather than held as JavaScript rows. */
@@ -131,6 +200,30 @@ export const replacePartitionsAdapter: OperationAdapter<ReplacePartitionsAdapter
     if (!engine) return fail("replacePartitionsAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
     const input = ctx.inputs.data;
+    // The partitioned way reads the incoming rows only through the engine: no row-count ceiling, nothing held as JavaScript rows.
+    if (config.storage === "partitioned") {
+      const incomingVersion = input?.assetId && input.versionId ? await resolveDatasetVersion(config.projectId, input.assetId, { policy: "pinned", versionId: input.versionId }) : null;
+      if (!incomingVersion?.ok) return fail(incomingVersion?.message ?? 'The "data" input isn\'t connected to a step that produced a dataset.');
+      const name = (await getDatasetRow(config.projectId, input.assetId!))?.name ?? "dataset";
+      let destinationId: string;
+      try {
+        destinationId = (
+          await resolveOutputDataset({
+            projectId: config.projectId,
+            definitionId: ctx.definitionId,
+            nodeId: ctx.nodeId,
+            policy: config.output,
+            origin: "transform",
+            defaultName: `${name} (partitioned)`,
+            inputDatasetIds: [input.assetId!],
+            inheritMlSchemaFrom: input.assetId!,
+          })
+        ).datasetId;
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err));
+      }
+      return replaceIntoPartitions(ctx, engine, incomingVersion.version, destinationId);
+    }
     // How many rows are coming in, known before they are read as rows: a batch past the JS merge's ceiling is merged in the engine instead.
     const inputVersion = input?.assetId && input.versionId ? await resolveDatasetVersion(config.projectId, input.assetId, { policy: "pinned", versionId: input.versionId }) : null;
     const incomingRowsKnown = inputVersion?.ok ? inputVersion.version.stats.rowCount : null;

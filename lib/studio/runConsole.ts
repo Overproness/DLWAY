@@ -38,6 +38,10 @@ export interface RunConsole {
   epochs: RunEpoch[];
   /** The last structured result that was not a per-epoch report (a classical model's metrics). */
   result: Record<string, unknown> | null;
+  /** What the run ran on and the seed it was seeded with, as the worker said at the start (backend, TensorFlow.js version, flags, seed). Null for a run that said nothing. */
+  runInfo: Record<string, unknown> | null;
+  /** The X-ray probe's frames (lib/xray), one per epoch, when the run was started with X-ray on. */
+  xray: Record<string, unknown>[];
   startedAt: number | null;
   finishedAt: number | null;
 }
@@ -54,6 +58,8 @@ const EMPTY: RunConsole = {
   lines: [],
   epochs: [],
   result: null,
+  runInfo: null,
+  xray: [],
   startedAt: null,
   finishedAt: null,
 };
@@ -102,15 +108,27 @@ export function beginRun(runner: "tfjs" | "python", command: string, projectId: 
     lines: [`$ ${command}`],
     epochs: [],
     result: null,
+    runInfo: null,
+    xray: [],
     startedAt: Date.now(),
     finishedAt: null,
   });
+}
+
+/** What the worker said of the run it began (the same message more than once when the script seeds itself): the parts add up. */
+export function reportRunInfo(info: Record<string, unknown>): void {
+  if (!info || typeof info !== "object") return;
+  commit({ ...snapshot, runInfo: { ...(snapshot.runInfo ?? {}), ...info } });
 }
 
 /** A dlway.reportMetrics payload from the running script. */
 export function reportRunMetrics(metrics: unknown): void {
   if (!metrics || typeof metrics !== "object") return;
   const payload = metrics as Record<string, unknown>;
+  if (payload.kind === "xray") {
+    commit({ ...snapshot, xray: [...snapshot.xray, payload] });
+    return;
+  }
   if (payload.kind !== "epoch") {
     commit({ ...snapshot, result: payload });
     return;
@@ -190,6 +208,8 @@ export interface RunExtras {
   /** What the run belongs to, fixed by whoever started it (lib/ml/runContext.ts). The editor binds a
    *  run without one to the project that is open when it starts. */
   context?: import("@/lib/ml/runContext").RunContext | null;
+  /** The run writes nothing to the project folder (no model file, no checkpoint): a verification repeats a run and must not overwrite what it repeats. */
+  isolated?: boolean;
 }
 
 /** Hand the editor freshly generated source to run. `dataset` is what the code was generated for

@@ -1,6 +1,6 @@
 # M11 — Share a model as a static web app
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Largely built (26 November 2026; see the last section). The rest of this document is the plan as written.
 
 **Written:** 1 November 2026, from the code on branch `claude/jolly-goldberg-qz7b6w` and from the Deployment module's own plan, [deployment_module_plan.md](../../deployment_module_plan.md), whose phases 0–8 are marked built (13–17 October 2026) with explicit "Not exercised" lists. Every "today" claim in §2 was read from the code or from those status notes.
 
@@ -105,7 +105,7 @@ In Targets, under the format choices, one table measured on this device for this
 | TF.js WebGL · 16-bit | 0.8 MB | 12 MB | 0.912 | 175 ms | 3.0 ms | max diff 4e-4 |
 | TF.js WebGL · 8-bit | 0.4 MB | 12 MB | 0.909 | 176 ms | 3.0 ms | max diff 6e-3 |
 | ONNX Runtime WASM · 32-bit | 1.6 MB (+13 MB engine) | … | 0.912 | … | … | parity ✓ |
-| ONNX Runtime WebGPU · 32-bit (§4.4) | … (+26 MB engine) | … | … | … | … | parity ✓ |
+| ONNX Runtime WebGPU · 32-bit (§4.4) | … (+23.7 MB engine) | … | … | … | … | parity ✓ |
 
 *(Illustrative values.)*
 
@@ -249,7 +249,7 @@ Deployment routes for an imported native run (TF.js conversion or ONNX), signatu
 |---|---|---|
 | D1 | QR and Share panel only for published URLs | **Yes.** DLWAY hosts nothing (decided 10 October); a preview can't be reached from another device. **Decided 1 Nov 2026: as recommended.** |
 | D2 | "Speed on this device" in published pages | **Off by default; the author turns it on per deployment.** It never sends anything. **Decided 1 Nov 2026: as recommended.** |
-| D3 | ONNX Runtime WebGPU | **Spike first; offer only where measured ≥ 1.5× faster than both WASM and TF.js WebGL**, capability-gated loading, WASM fallback. **Decided 1 Nov 2026: as recommended.** |
+| D3 | ONNX Runtime WebGPU | **Spike first; offer only where measured ≥ 1.5× faster than both WASM and TF.js WebGL**, capability-gated loading, WASM fallback. **Decided 1 Nov 2026: as recommended.** **Changed by the person 30 Nov 2026, after the measurement (§18): no speed rule; WebGPU is a choice per deployment, off by default, for TF.js and ONNX Runtime alike (§19).** |
 | D4 | Classical models in the page | **A small `classical` engine using the Studio's own scoring code**, not ONNX Runtime (13 MB) in the browser; ONNX for Python apps. **Decided 1 Nov 2026: as recommended.** |
 | D5 | Accounts for the campaign | **Team-owned Hugging Face and GitHub test accounts**, never personal ones. **Decided 1 Nov 2026: as recommended.** |
 | D6 | Devices for the campaign | **One mid-range Android phone (Chrome) and one iPhone (Safari)**, plus Firefox and Safari desktop. **Decided 1 Nov 2026: as recommended.** |
@@ -339,3 +339,63 @@ lib/deploy/card.ts                     capsule / integrity / reproduction facts
 components/studio/deployment/{TargetsTab,FormatCard,PublishTab,ClassicalModelsNote,StartPanel}.tsx
 deployment_module_plan.md              campaign results; "Not exercised" lists updated
 ```
+
+---
+
+## 14. Implementation status (26 November 2026)
+
+**How this was found out.** Another session built part of this module and left it uncommitted; this section is from reading that code and the tests beside it, and from running the parts named below. The Deployment screen itself was not clicked through in a browser in this pass, except the Share card's QR code, which is now drawn by new code.
+
+**Built by the other session (found in the working tree).**
+- **Size and speed table:** `lib/deploy/sizeSpeed.ts` (per engine and precision: download, memory, held-out score, first and median prediction, drift against full precision, the suggestion row that is never applied), `components/studio/deployment/SpeedTable.tsx`, tests `__tests__/deploy/sizeSpeed.test.ts`.
+- **"Speed on this device" and the result code:** `lib/deploy/runtime/deviceCheck.ts` (the check inside a published page), `lib/deploy/share/code.ts` (the versioned `DL1~…` code with a check, for pasting into the table), `__tests__/deploy/shareCode.test.ts`.
+- **The Share card** (link, QR, iframe and web-component snippets, social card) already existed in `Destinations.tsx`.
+
+**Built in this pass.**
+- **Phase 1, QR:** `lib/deploy/share/qr.ts`, the plan's dependency-free generator (byte mode, level M, versions 1 to 10, 213 bytes, an SVG drawing with the quiet zone; a longer address is refused with a sentence). The Share card uses it in place of the `qrcode` package's canvas call (the package stays for two-factor setup). `__tests__/deploy/qr.test.ts` (45 tests): for every version from 1 to 10 and every one of the eight masks, the matrix equals the one Python's `qrcode` package makes (fixtures in `__tests__/fixtures/qr/`, made by `scripts/make-qr-fixtures.py`); a reader written from the standard (format bits, unmasking, Reed-Solomon syndromes of every block, the bytes) decodes what the encoder makes; the mask chosen is the one with the lowest penalty by the standard's four rules, written out a second time in the test. **A finding:** the first reference, `segno`, was set aside because in byte mode it puts a stray all-zero codeword before the pad codewords, which decodes but is not what ISO/IEC 18004 writes.
+- **Phase 5, provenance on the card (M4 and M8 parts):** `CardFacts.provenance` and a "Provenance" section of the model card (`lib/deploy/card.ts`, `facts.ts`): the capsule's hash and seed (and "not seeded, so it cannot be repeated exactly"), the last time the run was done again and the verdict with its date, and what the check of the data knew before training (score, band, blocking findings, "trained anyway"). Each line only when recorded. `__tests__/deploy/cardProvenance.test.ts`.
+
+**Not built.**
+- **Phase 0, the verification campaign** (a real Hugging Face and GitHub account, an Android phone and an iPhone, other browsers, slow networks): needs accounts and devices.
+- **Phase 2, ONNX Runtime Web on WebGPU.** The spike's first half is answered by the M7 measurements (WebGPU works on this laptop: an RTX 3050 and the Intel graphics both gave an adapter, and TensorFlow.js trained on it to the same numbers as the CPU, `docs/measurements/m4-backend-spread-report.md`); what was not measured is ONNX Runtime's own WebGPU engine against its WebAssembly engine and TF.js WebGL on the plan's models, nor on a phone, so D3 stays undecided and nothing is offered.
+- ~~Phase 3, classical models as pages~~ and ~~Phase 4, native models through M3's runs~~: built on 27 November, see §15. ~~Python targets for classical models~~: built on 29 November, see below.
+- **The M9 line of the card** ("a reproduction of …, compared with the paper") and the card line for a Research model.
+
+## 15. Classical pages and native runs (27 November 2026)
+
+**Classical models as pages (Phase 3, web targets).** `lib/deploy/runtime/classical.ts` scores the saved file with `lib/ml/classical/score.ts`, bundled into the runtime build (66 KB `dlway-runtime.js`); manifest `format: "classical"`, `backend: "classical"`, no library script, no CDN. `lib/deploy/classical/signature.ts` reads fields from the file (categories from the fitted trees, stumps and neighbour rows) and the data profile. The page's label is the model's own rule (`Engine.predictDecided`), not the largest score. The Deployment screen deploys them from the start screen (`useClassical.ts`); Python targets, ONNX and the speed table are hidden for them. Tests `__tests__/deploy/classical.test.ts`: twelve families, 40 random rows each, label and numbers equal to the Studio's, sample inputs reproduce; the built page and the single file were run in headless Chromium (answers correct, no request leaves the page). Not built: Python targets (ONNX or pure-Python scorer), raw inputs behind fitted preprocessing.
+
+**Native runs (Phase 4).** The runner writes `sample_predictions.json` (up to 32 rows and its answers, with the weights' hash); importing keeps them on the run; Deployment (`lib/deploy/native.ts`, check `native`) holds the converted copy to them (2e-3 absolute or 1%, blocking for float32 weights; reported only for lower precision). The signature already came from the IR's data section (feature and class names on the imported model). The card gains **Where it was trained**. Tested in `__tests__/portable/roundTrip.test.ts` with the runner on the CPU (tabular and image), including that wrong recorded answers block. Not built: a route through ONNX instead of TensorFlow.js.
+
+**In a browser (27 November, later):** a random forest trained in the Builder deployed and answered in the sandboxed preview. **A bug found and fixed:** a classical model of the Builder records its dataset version only among the assets it was made from, which `trainedOn` did not read, so its page had no ranges, no starting values and no examples; it reads them now (`lib/deploy/lineage.ts`), and so does error analysis. A dataset that was never profiled gave no ranges; **now Deployment profiles it itself** (the user asked for it), with the Data Hub's own code, kept in memory so the Data Hub's records are unchanged (`lib/deploy/profile.ts`). Not clicked: deploying a native (Python-trained) run.
+
+**A native run deployed (29 November).** A folder trained by the runner (CPU) was imported into a signed-in Studio and deployed: the checks reproduced all 32 recorded answers, and the preview gave Python's answer for one of them (c, 90.2%). "Scores like its evaluation" is skipped for such a model, since the folder's data is not a Data Hub dataset; for the same reason its fields have no range or starting value.
+
+**Classical models in Python (29 November).** The four Python targets now take classical models, and the Hugging Face Space and Streamlit destinations are offered for them. **Deviation from §4.5 / D4:** instead of ONNX with a pure-Python fallback, one pure-Python scorer (`lib/deploy/python/dlway_classical.py`, a line-for-line port of `score.ts`, with JavaScript's number, string and key-order rules where they differ) is used for every family: it needs numpy only, works with text columns, and keeps one code path. `__tests__/deploy/classicalPython.test.ts` runs the generated API folder in real Python for each of twelve families and requires the Studio's label and score on 60 random rows (to 1e-10), and the bundle's sample inputs to reproduce. Not run with Streamlit or Gradio installed, and not deployed to a host.
+
+## 16. Checked by the user (29 November 2026)
+
+The person who owns the project ran the phone part of the Phase 0 campaign: a published page with **Speed on this device** turned on, opened on an Android phone in Chrome and on an iPhone in Safari, the check run on each, and the `DL1~…` code pasted into **Measured on other devices** in Deployment → Targets. It worked on both. Still not run: other desktop browsers (Firefox, Safari), slow networks, and the other checks of the campaign.
+
+## 17. Classical models behind their fitted preparation (29 November 2026)
+
+The last open part of Phase 3. A classical model trained on data a fitted preprocessing made is found its preparation the same way a network is (`findPrep` up the model's lineage), lowered to a program whose output is the model's own columns, and its signature asks for the raw columns with the program attached (`resolveClassicalSignature(…, prep)`, with the "raw-inputs" finding and the Inputs tab's **What visitors enter** switch). The classical runtime runs the program before scoring (`lib/deploy/runtime/classical.ts`), and so does the Python engine (`ClassicalEngine.values` in `dlway_runtime.py`, with `dlway_prep.run_program`). Only a model whose columns are all numbers is put behind the program; one that reads text columns keeps asking for them as they are. Tests: `__tests__/deploy/classicalPrep.test.ts` (fields, program, the page's answer equals the Studio's for the prepared row, the bundle's checks pass) and a case in `classicalPython.test.ts` run in real Python (40 random raw rows, the same label and score). The deploy runtime was rebuilt. **Not clicked in a browser** (it needs a pipeline that fits a preparation and a classical model trained on its output).
+
+## 18. The ONNX Runtime WebGPU measurement (29 November 2026)
+
+Phase 2's measurement, made: `docs/measurements/m11-ort-webgpu-report.md` (script `scripts/ort-webgpu-spike.mjs`, models from `__tests__/live/ortSpikeFixtures.live.test.ts`), on the RTX 3050 and the integrated Intel UHD. All four engines give the same answers (within 6 × 10⁻⁸). One input at a time, ONNX Runtime WebAssembly is the fastest or level (WebGPU costs a few ms a call); 32 inputs at once, WebGPU scores a 96 × 96 picture model 6 to 10 times faster. **Suggestion for D3: offer nothing yet** (every page answers one input at a time), and offer WebGPU for picture models when a batch-scoring page exists. Phones, Firefox, Safari and larger models are not measured. D3 itself is left to the person.
+
+## 19. WebGPU as a choice per deployment (30 November 2026)
+
+Decided by the person after §18: "give the user the option to have WebGPU engine support in their page or not." So nothing is offered or withheld by a speed rule; the deployment has a **WebGPU** choice (Targets → How the model runs, and the card of an imported ONNX file), **off by default**, with the measured costs and speeds written beside it.
+
+- **What a page does with it on** (`lib/deploy/runtime/gpu.ts`, `model.ts`): the page still loads its usual library first. Where `navigator.gpu` gives an adapter, the runtime loads the WebGPU build the manifest names (`runtime.webgpu`, pinned with an integrity hash in `lib/deploy/pins.ts`): TF.js's WebGPU back end (`@tensorflow/tfjs-backend-webgpu` 4.22.0, 318 KB; not installed in the Studio, its hash checked against the npm tarball and by `__tests__/live/webgpuPins.live.test.ts`) or ONNX Runtime's WebGPU build (`ort.webgpu.min.js`, whose engine is the **asyncify** pair, 22.6 MB in all; `engineSizes.ts` had named the jsep files, which this build does not fetch). It starts the model there and runs the bundle's sample inputs; only if every one matches at the bundle's tolerance does it use it. No WebGPU, a refused script, a model that will not start, or one answer off: the page runs as it would without the option and `engineNote` says why (shown under Hardware in the page's details). The model's files are read once for both attempts. ONNX Runtime's build is taken off the global it puts itself on, so the page's own `ort` stays as it was.
+- **Only pages ask for it.** `mountApp` and `DLWAY.load` try WebGPU by default; `loadModel` does not, so the Studio's checks, the ONNX gate's frame and the preview (which passes `webgpu: false`) always run the usual engine. A page handed its own ONNX Runtime settings is not moved off them.
+- **Offline pages** keep the WebGPU files when a visit fetches them with the page's worker running (`WHEN_FETCHED` in `sw.js`), not at install, so a visitor without WebGPU never downloads them.
+- **The card, README and type declarations** say it; the Size & speed table shows the ONNX Runtime WebGPU row with its download and says WebGPU is not timed in the preview.
+- **Checked:** `__tests__/deploy/webgpu.test.ts` (pins against the installed files, the runtime section, the manifest/README/service worker, and the page side with a faked browser: TF.js on a stand-in WebGPU back end, ONNX Runtime with onnxruntime-node standing in for the WebGPU build, wrong answers and refused scripts falling back, the model read once, the Studio never asking); `scripts/deploy-webgpu-smoke.mjs` on five bundles (`__tests__/deploy/webgpuFixture.test.ts`) in Edge on the RTX 3050 and in Chromium on the Intel UHD: `webgpu` / `onnx-webgpu` with every sample passing and answers within 6 × 10⁻⁸ of the CPU's, `webgl` / `onnx-wasm` with a note and no WebGPU file fetched when WebGPU is taken away, nothing fetched for a page without the option, and the offline picture pages still on WebGPU with the network cut; `scripts/deploy-webgpu-ui-smoke.mjs` in the Studio (off by default, on rebuilds with the back end in `dlway.json` and the README, the downloaded site runs on `webgpu`, off removes it).
+- **Not checked:** phones, Firefox and Safari, and a device whose WebGPU gives different answers (the fallback for that is tested with a stand-in only).
+
+## 20. Research runs, and their line on the card (30 November 2026)
+
+Research runs could not be deployed, so the M9 card line had nothing to be on. **Results → Deploy** now makes a completed full browser run's checkpoint into a model of the project (`lib/research/deployRun.ts`): the run's fitted mean and scale become a fixed first layer (a diagonal Dense over a table's columns, or a 1 × 1 convolution over a picture's channels), logits get a softmax, and the network is rebuilt from its own layers, so the page asks for raw data. The model keeps "a reproduction of “…” (experiment), compared with the paper: …" from the comparable rows, and the card's Provenance says it. A picture run normalised per pixel is refused with the reason. Tests `__tests__/research/deployRun.test.ts` (the wrapped network answers as the run's own on the scaled values, after saving and loading, with branches). **Not clicked in a browser.** Native (Python) Research runs are not offered.

@@ -10,6 +10,7 @@
 import { describeFolderError, readBytesFrom, writeFileInto, type WrittenFile } from "@/lib/pipelines/portability/projectFolder";
 import type { BuiltProject } from "./export";
 import { sha256 } from "./hash";
+import { migrateProject } from "./migrate";
 import { projectCompatibility, projectSchema, type Project } from "./schema";
 
 export type FileStatus = "new" | "same" | "ours" | "edited" | "foreign";
@@ -61,7 +62,10 @@ export async function readProjectIndex(root: FileSystemDirectoryHandle): Promise
   const compatibility = projectCompatibility(json);
   if (compatibility === "invalid") throw new PortableWriteError("INDEX_INVALID", "dlway.json is in the project folder, but it is not a DLWAY portable project index, so it was left alone.");
   if (compatibility === "newer") throw new PortableWriteError("INDEX_NEWER", "This project was written by a newer version of the portable format than this Studio understands, so it was left alone. Update the Studio.");
-  const parsed = projectSchema.safeParse(json);
+  // An older format is brought up to this one before it is read (today there is only one, so this changes nothing).
+  const migrated = migrateProject(json);
+  if (!migrated.ok) throw new PortableWriteError(migrated.reason === "newer" ? "INDEX_NEWER" : "INDEX_INVALID", migrated.message);
+  const parsed = projectSchema.safeParse(migrated.json);
   if (!parsed.success) throw new PortableWriteError("INDEX_INVALID", `dlway.json is not valid (${parsed.error.issues[0]?.path.join(".") || "root"}: ${parsed.error.issues[0]?.message}), so it was left alone.`);
   return parsed.data;
 }

@@ -9,6 +9,7 @@ import { fedFeatureColumns, isImageManifest, needsTarget } from "./datasetHints"
 import { headDatasetShell, headGraphToModelGraph, hubFamily, hubGraphProblems, isHubGraph, type HubContext } from "./hubGraph";
 import { getLayerDef } from "./layerRegistry";
 import { nodeTitle } from "./nodeMeta";
+import { inferGraphShapes, shapeContextFor, type GraphFix, type ShapeReport } from "./shapes";
 import { collectOutputHeads, computeLabelValues, topoSort } from "./tfCodeGenerator";
 import type { BuilderNodeData, ModelGraph, SharedDataset } from "./types";
 
@@ -21,8 +22,41 @@ export interface GraphProblem {
   fails?: boolean;
   /** The layer the problem is about; selecting the problem selects it. */
   nodeId?: string;
-  /** A one-field repair the list can apply. */
+  /** A one-field repair the list can apply. Kept for the checks that predate the shape engine; `fixes` is the whole list. */
   fix?: { label: string; nodeId: string; key: string; value: string | number };
+  /** The ways to mend it by editing the graph, best first: set a field, let a field follow its input, put a layer on a connection, take one out. */
+  fixes?: GraphFix[];
+  /** The shape engine's code (E1 to E9), when the problem is one of its. */
+  code?: string;
+  /** The connection that carries what is wrong: it turns red on the canvas. */
+  connectionId?: string;
+  /** A second line of why. */
+  detail?: string;
+}
+
+/** Every way a problem can be mended: its `fixes`, or the one-field `fix` as a fix of its own. */
+export function fixesOf(problem: GraphProblem): GraphFix[] {
+  if (problem.fixes && problem.fixes.length > 0) return problem.fixes;
+  return problem.fix ? [{ kind: "set", label: problem.fix.label, nodeId: problem.fix.nodeId, key: problem.fix.key, value: problem.fix.value }] : [];
+}
+
+/** The shape engine's issues as problems: the same list, badges and pre-train question as every other. */
+function shapeProblems(report: ShapeReport): GraphProblem[] {
+  return report.issues.map((issue) => {
+    const first = issue.fixes.find((fix) => fix.kind === "set" || fix.kind === "auto");
+    return {
+      id: issue.id,
+      severity: issue.severity,
+      message: issue.message,
+      fails: issue.fails,
+      nodeId: issue.nodeId,
+      code: issue.code,
+      ...(issue.connectionId ? { connectionId: issue.connectionId } : null),
+      ...(issue.detail ? { detail: issue.detail } : null),
+      ...(issue.fixes.length > 0 ? { fixes: issue.fixes } : null),
+      ...(first && (first.kind === "set" || first.kind === "auto") ? { fix: { label: first.label, nodeId: first.nodeId, key: first.key, value: first.value } } : null),
+    };
+  });
 }
 
 /** The layer whose output the single Output head's expectations apply to: the last layer with a
@@ -50,7 +84,8 @@ export interface HubValidation extends HubContext {
   dimension?: number | null;
 }
 
-export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null, encoder: HubValidation = {}): GraphProblem[] {
+/** `report` is the shape engine's answer for this graph when the caller already has it (the canvas does, for the connections); otherwise it is worked out here. */
+export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null, encoder: HubValidation = {}, report?: ShapeReport): GraphProblem[] {
   const { nodes, connections } = graph;
   if (nodes.length === 0) return [];
   // A head on an encoder is two checks. The blocks (a Text input, a Pretrained model) and how they meet the data are hubGraph.ts's; the
@@ -88,6 +123,10 @@ export function validateGraph(graph: ModelGraph, dataset?: SharedDataset | null,
   }
 
   if (hub) return [...problems, ...hubGraphProblems(graph, dataset)];
+
+  // What the layers do to the shape of what flows through them: a connection that cannot work, a layer the browser cannot build. Not on a cycle, which has no order.
+  if (!problems.some((problem) => problem.id === "cycle")) problems.push(...shapeProblems(report ?? inferGraphShapes(graph, shapeContextFor(dataset, nodes))));
+
   if (!dataset) return problems;
 
   for (const node of nodes) {

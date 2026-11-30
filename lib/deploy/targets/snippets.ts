@@ -48,8 +48,8 @@ function readAnswer(manifest: BundleManifest, variable: string): string {
 export function snippets(manifest: BundleManifest, url = "./"): Snippet[] {
   const input = exampleInputCode(manifest.signature.input);
   const library = libraryOfManifest(manifest);
-  const load = `load(${JSON.stringify(url)}, { ${library.global} })`;
-  const imports = [library.importLine, 'import { load } from "./runtime/dlway-runtime.mjs";'];
+  const load = library.id === "none" ? `load(${JSON.stringify(url)})` : `load(${JSON.stringify(url)}, { ${library.global} })`;
+  const imports = [library.importLine, 'import { load } from "./runtime/dlway-runtime.mjs";'].filter(Boolean);
   return [
     {
       id: "js",

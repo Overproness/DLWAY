@@ -100,6 +100,40 @@ describe("lib/studio/trainingQueue.ts", () => {
     uninstallOpfsShim();
   });
 
+  it("waits for a pipeline step that holds TensorFlow.js (the scoring of the run before) instead of failing with the runner's refusal", async () => {
+    const { queue, handed, finish, entry, v1, v2 } = await freshEnv();
+    const { tryAcquireTfjs } = await import("../../../lib/runtime/tfjsLease");
+    queue.enqueueTraining(entry(v1, 1, "iris-net-v1"));
+    await vi.waitFor(() => expect(handed).toHaveLength(1));
+    queue.enqueueTraining(entry(v2, 2, "iris-net"));
+    // the first run ends, and a pipeline step takes TensorFlow.js to score its model before the queue gets to the second
+    const lease = tryAcquireTfjs("pipeline", "Scoring a trained model");
+    expect(lease.ok).toBe(true);
+    await finish({ modelName: "iris-net-v1" });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    // the second waits: it was not handed to the runner, and it has not failed
+    expect(handed).toHaveLength(1);
+    expect(queue.getTrainingQueue().map((e) => e.status)).toEqual(["starting"]);
+    if (lease.ok) lease.release();
+    await vi.waitFor(() => expect(handed).toHaveLength(2));
+    expect(handed[1].code).toContain("iris-net");
+    expect(queue.getTrainingQueue().map((e) => e.status)).toEqual(["running"]);
+    await finish({ modelName: "iris-net" });
+    await vi.waitFor(() => expect(queue.getTrainingQueue()).toHaveLength(0));
+  });
+
+  it("goes back to the queue, not to failed, when the runner refuses a run in the moment between asking and starting", async () => {
+    const { queue, handed, finish, entry, v1 } = await freshEnv();
+    queue.enqueueTraining(entry(v1, 1, "iris-net"));
+    await vi.waitFor(() => expect(handed).toHaveLength(1));
+    // the runner's own refusal, as the Code editor reports it
+    await finish({ keep: false, lines: ["[error] a pipeline (Scoring a trained model) is using TensorFlow.js right now — try again when it finishes. Running both at once would fight over the GPU's memory."] });
+    await vi.waitFor(() => expect(handed).toHaveLength(2));
+    expect(queue.getTrainingQueue().map((e) => e.status)).toEqual(["running"]);
+    await finish({ modelName: "iris-net" });
+    await vi.waitFor(() => expect(queue.getTrainingQueue()).toHaveLength(0));
+  });
+
   it("trains two models on two versions one after the other, each kept against the version it read", async () => {
     const { projectStore, queue, handed, finish, entry, v1, v2 } = await freshEnv();
     queue.enqueueTraining(entry(v1, 1, "iris-net-v1"));
@@ -196,5 +230,78 @@ describe("lib/studio/trainingQueue.ts", () => {
     await vi.waitFor(() => expect(handed).toHaveLength(1));
     expect(queue.clearTrainingQueue("proj-1")).toBe(1);
     expect(queue.getTrainingQueue().map((e) => e.status)).toEqual(["running"]);
+  });
+
+  it("keeps the waiting runs across a reload, listed as held, and starts none of them until the person says go", async () => {
+    const { runConsole, queue, handed, entry, v1, v2 } = await freshEnv();
+    runConsole.beginRun("tfjs", "node busy.js", "proj-1"); // the runner is busy, so both runs wait
+    queue.enqueueTraining(entry(v1, 1, "iris-net-v1"));
+    queue.enqueueTraining(entry(v2, 2, "iris-net"));
+    queue.enqueueTraining(entry(v2, 2, "elsewhere", { projectId: "proj-2" }));
+    expect(queue.getTrainingQueue().map((e) => e.status)).toEqual(["queued", "queued", "queued"]);
+
+    // The page is closed and opened again: nothing is in memory but what was written down.
+    queue.resetTrainingQueueForTests();
+    runConsole.publishRunConsole({ running: false });
+    expect(queue.getTrainingQueue().map((e) => [e.modelName, e.status])).toEqual([["iris-net-v1", "held"], ["iris-net", "held"], ["elsewhere", "held"]]);
+    expect(queue.heldTrainingFor(queue.getTrainingQueue(), "proj-1")).toHaveLength(2);
+
+    // The runner is free and the project is open, and still nothing starts by itself.
+    queue.pumpTrainingQueue();
+    await settle();
+    expect(handed).toHaveLength(0);
+
+    // The person says go: this project's runs join the queue and train in the order they were asked for. The other project's stay held.
+    expect(queue.startHeldTraining("proj-1")).toBe(2);
+    await vi.waitFor(() => expect(handed).toHaveLength(1));
+    expect(handed[0].code).toContain("iris-net-v1");
+    expect(handed[0].dataset.records).toHaveLength(4);
+    expect(queue.getTrainingQueue().map((e) => [e.modelName, e.status])).toEqual([["iris-net-v1", "running"], ["iris-net", "queued"], ["elsewhere", "held"]]);
+  });
+
+  it("drops the held runs when the person says no, and they do not come back", async () => {
+    const { runConsole, queue, entry, v1 } = await freshEnv();
+    runConsole.beginRun("tfjs", "node busy.js", "proj-1");
+    queue.enqueueTraining(entry(v1, 1, "iris-net-v1"));
+    queue.resetTrainingQueueForTests();
+    expect(queue.heldTrainingFor(queue.getTrainingQueue(), "proj-1")).toHaveLength(1);
+    expect(queue.discardHeldTraining("proj-1")).toBe(1);
+    expect(queue.getTrainingQueue()).toEqual([]);
+    queue.resetTrainingQueueForTests();
+    expect(queue.getTrainingQueue()).toEqual([]);
+  });
+
+  it("does not keep a run that was going, or one that failed or was stopped: only what is still to do", async () => {
+    const { queue, handed, finish, entry, v1, v2 } = await freshEnv();
+    queue.enqueueTraining(entry(v1, 1, "stopped-one"));
+    await vi.waitFor(() => expect(handed).toHaveLength(1));
+    await finish({ keep: false, lines: ["[error] Stopped by user."] });
+    await vi.waitFor(() => expect(queue.getTrainingQueue()[0].status).toBe("cancelled"));
+    queue.enqueueTraining(entry(v2, 2, "going-one"));
+    await vi.waitFor(() => expect(handed).toHaveLength(2));
+    expect(queue.getTrainingQueue().map((e) => e.status)).toEqual(["cancelled", "running"]);
+
+    queue.resetTrainingQueueForTests();
+    expect(queue.getTrainingQueue()).toEqual([]);
+  });
+
+  it("takes a held run out when asked, and clearing a project's waiting runs clears its held ones too", async () => {
+    const { runConsole, queue, entry, v1, v2 } = await freshEnv();
+    runConsole.beginRun("tfjs", "node busy.js", "proj-1");
+    queue.enqueueTraining(entry(v1, 1, "one"));
+    queue.enqueueTraining(entry(v2, 2, "two"));
+    queue.resetTrainingQueueForTests();
+    const [first] = queue.getTrainingQueue();
+    expect(queue.cancelQueuedTraining(first.id)).toBe(true);
+    expect(queue.clearTrainingQueue("proj-1")).toBe(1);
+    expect(queue.getTrainingQueue()).toEqual([]);
+  });
+
+  it("is not thrown by a browser with no storage, or by what it holds being unreadable", async () => {
+    const { queue, entry, v1 } = await freshEnv();
+    queue.resetTrainingQueueForTests(null);
+    expect(() => queue.enqueueTraining(entry(v1, 1, "nowhere to write"))).not.toThrow();
+    queue.resetTrainingQueueForTests({ getItem: () => "{ not json", setItem: () => { throw new Error("full"); }, removeItem: () => undefined });
+    expect(queue.getTrainingQueue()).toEqual([]);
   });
 });

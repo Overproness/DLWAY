@@ -19,8 +19,8 @@ export const PrivacyCard = memo(function PrivacyCard() {
     <Card className="p-6">
       <h3 className="mb-1 text-sm font-semibold">Usage analytics</h3>
       <p className="mb-4 text-xs text-muted-foreground">
-        DLWAY records which parts of the app are opened, how long each is used, which buttons are clicked and which errors appear, so we can fix what trips people up. It never records your files, datasets,
-        code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only.
+        DLWAY records which parts of the app are opened, how long each is used, which site sent you here, which buttons are clicked, which errors appear and the main things people get done (such as making a project or training a model), so we can fix what trips people up and see what is used. It never records your files, datasets,
+        code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. It does not change the daily count of how many accounts were used, which our server makes and which has no names and no details of what anyone did.
       </p>
       <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-border p-3">
         <span className="min-w-0">

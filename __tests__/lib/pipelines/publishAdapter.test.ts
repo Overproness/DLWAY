@@ -234,3 +234,149 @@ describe("deploy.publish", () => {
     expect(await problem(config(hubDeployment.asset.id))).toMatch(/published from the Deployment section/);
   });
 });
+
+// ── After sending it: is it up, and if not, put the earlier release back ─────────────────────────
+
+/** What the Hugging Face API says about a Space, one answer per question; the last one repeats. */
+function spaceStages(...answers: (string | Error | { status: number })[]) {
+  let asked = 0;
+  const fetchImpl = vi.fn(async (): Promise<Response> => {
+    const answer = answers[Math.min(asked++, answers.length - 1)];
+    if (answer instanceof Error) throw answer;
+    if (typeof answer === "object" && "status" in answer) return new Response("{}", { status: answer.status });
+    return new Response(JSON.stringify({ runtime: { stage: answer, ...(answer === "BUILD_ERROR" ? { errorMessage: "requirements.txt not found" } : {}) } }), { status: 200 });
+  });
+  return { fetchImpl, asked: () => asked };
+}
+const verified = (deploymentId: string, onUnhealthy?: "keep" | "rollBack", services: Record<string, unknown> = {}): ExecuteContext<PublishAdapterConfig> => ({
+  ...ctxFor({ ...config(deploymentId), verify: { waitSeconds: 30, ...(onUnhealthy ? { onUnhealthy } : {}) } }),
+  runtimeServices: { deployRuntimeReader, healthIntervalMs: 5000, healthSleep: async () => {}, ...services },
+});
+
+describe("deploy.publish, checked after it is sent", () => {
+  beforeEach(() => {
+    installLocalStorageShim();
+    installOpfsShim();
+    runs.attended = true;
+    hub.createRepo.mockClear();
+    hub.commit.mockClear();
+  });
+  afterEach(() => {
+    uninstallLocalStorageShim();
+    uninstallOpfsShim();
+  });
+
+  it("ends when the place says it is running, saying so", async () => {
+    const env = await freshEnv();
+    await signIn(env);
+    const { deployment } = await deployed(env);
+    const stages = spaceStages("RUNNING");
+    const result = await env.publishAdapter.execute(verified(deployment.asset.id, undefined, { healthFetch: stages.fetchImpl }));
+    expect(result.reason).toBeUndefined();
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics.join(" ")).toContain("Checked: The Space is running.");
+    expect(String((stages.fetchImpl.mock.calls[0] as unknown[])[0])).toMatch(/^https:\/\/huggingface\.co\/api\/spaces\/ana-ml\//);
+  });
+
+  it("keeps asking while the Space builds, and goes on when it is running", async () => {
+    const env = await freshEnv();
+    await signIn(env);
+    const { deployment } = await deployed(env);
+    const stages = spaceStages("BUILDING", "APP_STARTING", "RUNNING");
+    const result = await env.publishAdapter.execute(verified(deployment.asset.id, undefined, { healthFetch: stages.fetchImpl }));
+    expect(result.ok).toBe(true);
+    expect(stages.asked()).toBe(3);
+  });
+
+  it("puts the release that was live before back when the new one fails to build, and fails the step with the reason", async () => {
+    const env = await freshEnv();
+    await signIn(env);
+    const { deployment } = await deployed(env);
+    const first = await env.publishAdapter.execute(ctxFor(config(deployment.asset.id)));
+    expect(first.ok).toBe(true);
+    const firstReleaseId = env.records.getDeployment("proj-1", deployment.asset.id)!.publications["huggingface-space"]!.releaseId;
+
+    const newer = await registerModel(env);
+    const stages = spaceStages("BUILD_ERROR");
+    const commitsBefore = hub.commit.mock.calls.length;
+    const result = await env.publishAdapter.execute({ ...verified(deployment.asset.id, "rollBack", { healthFetch: stages.fetchImpl }), inputs: { model: newer.ref } });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("the Space failed to build: requirements.txt not found");
+    expect(result.reason).toContain("was put back, so what is live is what was there before");
+    expect(result.diagnostics[0]).toMatch(/^Rolled back\. /);
+    // the new one was sent, and then the earlier one was sent again
+    expect(hub.commit.mock.calls.length - commitsBefore).toBe(2);
+    const after = env.records.getDeployment("proj-1", deployment.asset.id)!;
+    expect(after.publications["huggingface-space"]!.releaseId).toBe(firstReleaseId);
+    // the deployment did not move to a model that did not work
+    expect(after.modelAssetId).toBe(deployment.modelAssetId);
+  });
+
+  it("says there is nothing to go back to when it was the first release", async () => {
+    const env = await freshEnv();
+    await signIn(env);
+    const { deployment } = await deployed(env);
+    const result = await env.publishAdapter.execute(verified(deployment.asset.id, "rollBack", { healthFetch: spaceStages("RUNTIME_ERROR").fetchImpl }));
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("There was no earlier release to put back, so it is still there.");
+    expect(hub.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the new release where it is when told to, and still fails the step", async () => {
+    const env = await freshEnv();
+    await signIn(env);
+    const { deployment } = await deployed(env);
+    await env.publishAdapter.execute(ctxFor(config(deployment.asset.id)));
+    const newer = await registerModel(env);
+    const commitsBefore = hub.commit.mock.calls.length;
+    const result = await env.publishAdapter.execute({ ...verified(deployment.asset.id, "keep", { healthFetch: spaceStages("CONFIG_ERROR").fetchImpl }), inputs: { model: newer.ref } });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("This step is set to leave it in place.");
+    expect(hub.commit.mock.calls.length - commitsBefore).toBe(1);
+  });
+
+  it("is not a reason to take anything down when the question could not be answered", async () => {
+    const env = await freshEnv();
+    await signIn(env);
+    const { deployment } = await deployed(env);
+    const result = await env.publishAdapter.execute(verified(deployment.asset.id, "rollBack", { healthFetch: spaceStages(new Error("network down")).fetchImpl }));
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics.join(" ")).toContain("Not confirmed up: Could not ask: network down");
+    const rateLimited = await env.publishAdapter.execute({ ...verified(deployment.asset.id, "rollBack", { healthFetch: spaceStages({ status: 429 }).fetchImpl }), runId: "run-2", attemptId: "a2" });
+    expect(rateLimited.ok).toBe(true);
+    expect(rateLimited.diagnostics.join(" ")).toContain("Hugging Face answered 429");
+  });
+
+  it("says it had not finished, and does not call that broken, when the wait runs out", async () => {
+    const env = await freshEnv();
+    await signIn(env);
+    const { deployment } = await deployed(env);
+    const stages = spaceStages("BUILDING");
+    const result = await env.publishAdapter.execute(verified(deployment.asset.id, "rollBack", { healthFetch: stages.fetchImpl }));
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics.join(" ")).toContain("It had not finished when the wait ran out");
+    expect(stages.asked()).toBe(7); // 30 s at one question every 5 s, and the first
+  });
+
+  it("asks nothing of a place with no service behind it", async () => {
+    const health = await import("../../../lib/deploy/publish/health");
+    expect(health.hasServiceToAsk("project-folder")).toBe(false);
+    expect(health.hasServiceToAsk("github-repo")).toBe(false);
+    expect(health.hasServiceToAsk("huggingface-model")).toBe(false);
+    const never = vi.fn();
+    expect(await health.checkHealth("project-folder", { target: "x", url: "y" }, { fetchImpl: never as never })).toMatchObject({ state: "unknown" });
+    expect(never).not.toHaveBeenCalled();
+  });
+
+  it("reads GitHub Pages' own build states", async () => {
+    const health = await import("../../../lib/deploy/publish/health");
+    const answer = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+    const target = { target: "ana/site", url: "https://ana.github.io/site/" };
+    expect((await health.checkHealth("github-pages", target, { fetchImpl: answer(200, { status: "built" }) })).state).toBe("healthy");
+    expect((await health.checkHealth("github-pages", target, { fetchImpl: answer(200, { status: "building" }) })).state).toBe("pending");
+    expect((await health.checkHealth("github-pages", target, { fetchImpl: answer(404, {}) })).state).toBe("pending");
+    const errored = await health.checkHealth("github-pages", target, { fetchImpl: answer(200, { status: "errored", error: { message: "Page build failed." } }) });
+    expect(errored.state).toBe("unhealthy");
+    expect(errored.detail).toContain("Page build failed.");
+  });
+});

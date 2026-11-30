@@ -6,6 +6,17 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyMsg = any;
 
+/**
+ * Posts a chat-completions request with some extra fields a server may not know (`reasoning_effort`, `stream_options`).
+ * A server that refuses the request is asked again without them.
+ */
+export async function postChat(endpoint: string, init: Omit<RequestInit, "body">, body: Record<string, unknown>, extras: Record<string, unknown>): Promise<Response> {
+  const response = await fetch(endpoint, { ...init, body: JSON.stringify({ ...body, ...extras }) });
+  if (!Object.keys(extras).length || (response.status !== 400 && response.status !== 422)) return response;
+  await response.body?.cancel().catch(() => {});
+  return fetch(endpoint, { ...init, body: JSON.stringify(body) });
+}
+
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -42,7 +53,8 @@ export function toOpenAIMessages(system: AnyMsg[], messages: AnyMsg[]): OpenAICh
         }));
       out.push({
         role: "assistant",
-        content: text || null,
+        // Null content is only accepted beside tool calls.
+        content: text || (toolCalls.length > 0 ? null : ""),
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       });
       continue;
@@ -96,6 +108,37 @@ const FINISH_REASON_MAP: Record<string, string> = {
   content_filter: "refusal",
 };
 
+/** The events of a chat-completions stream, re-emitted in the shape the agent loop reads. Used by the server route and, with Offline AI on, by the page itself. */
+export async function* anthropicEventsFrom(body: ReadableStream<Uint8Array>): AsyncGenerator<AnyMsg> {
+  const adapter = createOpenAIToAnthropicAdapter();
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        let chunk: unknown;
+        try {
+          chunk = JSON.parse(payload);
+        } catch {
+          continue; // a malformed chunk is skipped
+        }
+        yield* adapter.feed(chunk);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /**
  * Stateful re-emitter: feed it OpenAI streaming chunks, get back Anthropic-shaped
  * SSE event objects (the same shape agent-loop.ts's streamRequest already parses).
@@ -103,6 +146,7 @@ const FINISH_REASON_MAP: Record<string, string> = {
 export function createOpenAIToAnthropicAdapter() {
   let started = false;
   let textBlockIndex: number | null = null;
+  let thinkingBlockIndex: number | null = null;
   const toolCallBlocks = new Map<number, { anthropicIndex: number; id: string; name: string }>();
   let nextBlockIndex = 0;
 
@@ -111,6 +155,8 @@ export function createOpenAIToAnthropicAdapter() {
     textBlockIndex = nextBlockIndex++;
     return [{ type: "content_block_start", index: textBlockIndex, content_block: { type: "text", text: "" } }];
   }
+
+  const tokens = (usage: AnyMsg) => ({ input_tokens: usage?.prompt_tokens ?? 0, output_tokens: usage?.completion_tokens ?? 0 });
 
   return {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -121,7 +167,17 @@ export function createOpenAIToAnthropicAdapter() {
         events.push({ type: "message_start", message: { usage: { input_tokens: 0 } } });
       }
       const delta = chunk.choices?.[0]?.delta;
-      const finishReason = chunk.choices?.[0]?.finish_reason;
+      let finishReason = chunk.choices?.[0]?.finish_reason;
+
+      // A thinking model sends its reasoning in a field of its own. Dropped, a turn that is all reasoning shows nothing.
+      const reasoning = delta?.reasoning ?? delta?.reasoning_content;
+      if (typeof reasoning === "string" && reasoning) {
+        if (thinkingBlockIndex === null) {
+          thinkingBlockIndex = nextBlockIndex++;
+          events.push({ type: "content_block_start", index: thinkingBlockIndex, content_block: { type: "thinking", thinking: "" } });
+        }
+        events.push({ type: "content_block_delta", index: thinkingBlockIndex, delta: { type: "thinking_delta", thinking: reasoning } });
+      }
 
       if (delta?.content) {
         events.push(...ensureTextBlock());
@@ -152,14 +208,20 @@ export function createOpenAIToAnthropicAdapter() {
       }
 
       if (finishReason) {
+        // Some servers on this computer say "stop" for an answer that asks for a tool; read as the end of the turn, the tool would never run.
+        if (finishReason === "stop" && toolCallBlocks.size > 0) finishReason = "tool_calls";
+        if (thinkingBlockIndex !== null) events.push({ type: "content_block_stop", index: thinkingBlockIndex });
         if (textBlockIndex !== null) events.push({ type: "content_block_stop", index: textBlockIndex });
         for (const block of toolCallBlocks.values()) events.push({ type: "content_block_stop", index: block.anthropicIndex });
         events.push({
           type: "message_delta",
           delta: { stop_reason: FINISH_REASON_MAP[finishReason] ?? "end_turn" },
-          usage: { output_tokens: chunk.usage?.completion_tokens ?? 0 },
+          usage: tokens(chunk.usage),
         });
         events.push({ type: "message_stop" });
+      } else if (chunk.usage && !chunk.choices?.length) {
+        // The counts asked for with stream_options arrive after the answer, in a chunk of their own.
+        events.push({ type: "message_delta", delta: {}, usage: tokens(chunk.usage) });
       }
       return events;
     },

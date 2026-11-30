@@ -17,6 +17,12 @@ import { Callout, Dot, Hint, HubButton, SectionLabel, Segmented, Tag, type HubTo
 import { formatBytes, formatDuration, formatRelativeTime, plural } from "../datahub/ui/format";
 import { ConfusionMatrix, LearningCurve } from "./charts";
 import { FigureEditor } from "./FigureEditor";
+import { RunVerification } from "./RunVerification";
+import { ResearchErrorsDialog } from "../ml/errors/ErrorsDialogs";
+import { PaperComparisonPanel } from "./PaperComparisonPanel";
+import { DeployRunButton } from "./DeployRunButton";
+import { BaselinesPanel } from "./BaselinesPanel";
+import { VerdictTag } from "../builder/capsuleViews";
 import { Card, Caution, CopyButton, Disclosure, EmptyState, Facts, MonoChip, PageColumn, SectionHeader, Switch } from "./kit";
 import { figureKindLabel, formatDateTime, formatMetricValue, runStatusMeta, shortId } from "./labels";
 import type { ResearchController } from "./useResearch";
@@ -30,6 +36,27 @@ const FIGURE_STATUS: Record<string, { label: string; tone: HubTone }> = {
   incomparable: { label: "incomparable", tone: "warn" },
 };
 
+/** What the out-of-memory guard did in a run, one line each: where it ran out and what the run continued at. */
+export function memoryLines(recoveries: ResearchRun["recoveries"]): { text: string; changesNumbers: boolean }[] {
+  const lines: { text: string; changesNumbers: boolean }[] = [];
+  let ran: { step?: unknown; phase?: unknown } | null = null;
+  for (const entry of recoveries ?? []) {
+    if (entry.kind === "oom") {
+      ran = entry as { step?: unknown; phase?: unknown };
+      continue;
+    }
+    const to = entry.to as { microBatch?: number; accumulation?: number } | undefined;
+    const changes = entry.changesNumbers === true;
+    const where = ran && ran.step === entry.step ? `ran out of memory in the ${String(ran.phase ?? "forward")} pass` : "ran out of memory";
+    lines.push({
+      text: `Step ${String(entry.step)} · ${where}${to?.microBatch ? ` · continued at ${to.microBatch} × ${to.accumulation ?? 1}` : ""} · ${changes ? "the numbers change" : entry.action === "restart" ? "restarted from the last checkpoint" : "same effective batch"}`,
+      changesNumbers: changes,
+    });
+    ran = null;
+  }
+  return lines;
+}
+
 function runtimeLabel(run: ResearchRun): string {
   if (run.runtime === "native-pytorch") return "Native PyTorch";
   if (run.runtime === "native-sklearn") return "Native scikit-learn";
@@ -40,6 +67,8 @@ export function ResultsStage({ r }: { r: ResearchController }) {
   const selected = r.runs.find((run) => run.id === r.runFocus) ?? r.runs[0];
   return (
     <PageColumn className="space-y-8">
+      <PaperComparisonPanel r={r} />
+      <BaselinesPanel r={r} />
       <div>
         <SectionHeader
           level={2}
@@ -96,6 +125,7 @@ function RunList({ r, selectedId }: { r: ResearchController; selectedId: string 
                   <Dot tone={status.tone} />
                   <span className="font-mono text-[12px] font-semibold text-foreground">{shortId(run.id)}</span>
                   <Tag tone={run.mode === "full" ? "accent" : "neutral"}>{run.mode}</Tag>
+                  {run.environment.verifyOf && <Tag tone="neutral">repeat</Tag>}
                   <span className="ml-auto text-[11px] text-muted-foreground">{formatRelativeTime(run.startedAt)}</span>
                 </span>
                 <span className="mt-1 block truncate text-[11.5px] text-muted-foreground">
@@ -106,6 +136,11 @@ function RunList({ r, selectedId }: { r: ResearchController; selectedId: string 
                     {headline.metric.name} {formatMetricValue(headline.value)}
                   </span>
                 )}
+                {r.verifications[run.id]?.length ? (
+                  <span className="mt-1 block">
+                    <VerdictTag record={r.verifications[run.id].at(-1)!} />
+                  </span>
+                ) : null}
               </button>
             </li>
           );
@@ -126,6 +161,7 @@ function RunDetail({ r, run }: { r: ResearchController; run: ResearchRun }) {
   const publication = r.publications[run.id];
   const figureJob = r.jobs["research-figures-" + run.id];
   const included = spec.figures.filter((figure) => figure.included);
+  const [errorsOpen, setErrorsOpen] = useState(false);
 
   return (
     <article aria-label={`Run ${run.id}`} className="min-w-0 space-y-4">
@@ -139,6 +175,11 @@ function RunDetail({ r, run }: { r: ResearchController; run: ResearchRun }) {
             {status.label}
           </Tag>
           {run.environment.imported === "true" && <Tag tone="neutral">imported</Tag>}
+          {run.recoveries?.some((entry) => entry.changesNumbers === true) ? (
+            <Tag tone="warn">precision changed during the run</Tag>
+          ) : run.recoveries?.some((entry) => entry.kind === "recovery") ? (
+            <Tag tone="accent">recovered from out-of-memory, same effective batch</Tag>
+          ) : null}
           {run.environment.segmentState === "paused" && run.status === "running" && <Tag tone="warn">paused between segments</Tag>}
         </div>
 
@@ -189,6 +230,12 @@ function RunDetail({ r, run }: { r: ResearchController; run: ResearchRun }) {
             <Download aria-hidden className="h-3 w-3" />
             Export run
           </HubButton>
+          {run.status === "completed" && run.mode === "full" && run.predictions.length > 0 && (
+            <HubButton onClick={() => setErrorsOpen(true)} title="Which held-out rows the model gets wrong, and where">
+              Where it fails
+            </HubButton>
+          )}
+          <DeployRunButton r={r} run={run} />
           {run.runtime === "native-pytorch" && run.status === "running" && r.generation && (
             <HubButton variant="solid" disabled={r.busy || !remoteReady} title={remoteReady ? undefined : "Connect the Python runtime first"} onClick={() => void r.resumeNative(run)}>
               Resume next segment
@@ -210,6 +257,8 @@ function RunDetail({ r, run }: { r: ResearchController; run: ResearchRun }) {
         </div>
       </Card>
 
+      {errorsOpen && <ResearchErrorsDialog run={run} onClose={() => setErrorsOpen(false)} />}
+
       {metricNames.length > 0 && (
         <Card className="p-5">
           <div className="mb-3 flex flex-wrap items-center gap-3">
@@ -218,6 +267,24 @@ function RunDetail({ r, run }: { r: ResearchController; run: ResearchRun }) {
             {metricNames.length > 1 && <Segmented size="sm" value={curveMetric} onChange={setCurveMetric} options={metricNames.map((name) => ({ value: name, label: name }))} />}
           </div>
           <LearningCurve rows={run.history} metric={curveMetric} />
+        </Card>
+      )}
+
+      {memoryLines(run.recoveries).length > 0 && (
+        <Card className="p-5">
+          <h4 className="font-display text-[14.5px] font-semibold tracking-tight text-foreground">GPU memory</h4>
+          <p className="mt-0.5 text-[12px] text-muted-foreground">
+            The run ran out of GPU memory and went on.
+            {run.finalTraining ? ` It finished with ${run.finalTraining.microBatch} rows at a time, ${run.finalTraining.accumulation} times per step${run.finalTraining.checkpointing ? ", with activation checkpointing" : ""}${run.finalTraining.precision !== "fp32" ? `, in ${run.finalTraining.precision}` : ""}.` : ""}
+          </p>
+          <ul aria-label="Out-of-memory recoveries" className="mt-2.5 space-y-1">
+            {memoryLines(run.recoveries).map((line, index) => (
+              <li key={index} className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/85">
+                <span aria-hidden className={`mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full ${line.changesNumbers ? "bg-hub-danger" : "bg-hub-warn"}`} />
+                {line.text}
+              </li>
+            ))}
+          </ul>
         </Card>
       )}
 
@@ -279,9 +346,18 @@ function RunDetail({ r, run }: { r: ResearchController; run: ResearchRun }) {
         )}
       </Card>
 
+      <RunVerification r={r} run={run} />
+
       <Card className="space-y-3 p-5">
         <Disclosure summary="Validation and frozen configuration">
           <div className="space-y-3.5">
+            {run.integrity && (
+              <p className={cn("text-[12.5px] leading-snug", run.integrity.blocking.length ? "text-hub-danger" : "text-muted-foreground")}>
+                Data integrity: {run.integrity.score} of 100 on {run.integrity.rows.toLocaleString()} rows.{" "}
+                {run.integrity.blocking.length ? `${run.integrity.blocking.join("; ")}. The numbers of this run are likely too good.` : run.integrity.warnings.length ? run.integrity.warnings.join("; ") : "Nothing found."}
+                {run.integrity.split === "none" ? " The data has no split column, so the checks between training and test did not run." : ""}
+              </p>
+            )}
             {run.checks.length > 0 && (
               <ul className="space-y-1">
                 {run.checks.map((check) => (

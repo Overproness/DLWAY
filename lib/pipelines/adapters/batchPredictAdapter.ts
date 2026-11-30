@@ -22,6 +22,11 @@ import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { columnOf, isMissing, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
+import { publishPartitionedVersion } from "../assets/publishPartitionedVersion";
+import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
+import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
+import { predictInChunks } from "../ml/predictInChunks";
+import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import { DEFAULT_IMAGE_BATCH_SIZE, DEFAULT_PREDICT_BATCH_SIZE, predictImages, predictRows } from "../ml/predictRows";
 import { createThrottle } from "../ml/throttle";
 import { isTransientTfjsFailure, TfjsRunCancelled } from "../ml/tfjsRun";
@@ -54,6 +59,114 @@ function freeColumnName(df: DataFrame, taken: Set<string>, wanted: string): stri
   for (let n = 2; exists(name); n++) name = `${wanted}_${n}`;
   taken.add(name);
   return name;
+}
+
+/** The table is read through the engine a chunk at a time; each chunk's output is one partition of the result, so no step ever holds the table. */
+async function predictBigTable(
+  ctx: ExecuteContext<BatchPredictAdapterConfig>,
+  engine: EngineHandle,
+  where: { modelAsset: NonNullable<ReturnType<typeof getAsset>>; artifact: NonNullable<Awaited<ReturnType<typeof loadModelArtifact>>>; featureNames: string[]; head: Extract<ReturnType<typeof resolveModelHead>, { ok: true }>["head"]; version: DatasetVersion },
+): Promise<ExecuteResult> {
+  const { config } = ctx;
+  const { modelAsset, artifact, featureNames, head, version } = where;
+  const fail = (reason: string, transient = false): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason, ...(transient ? { transient: true } : {}) });
+  const total = version.stats.rowCount!;
+  let tableSql: string;
+  let columns: { name: string; type: string }[];
+  try {
+    tableSql = await registerDatasetVersionTable(config.projectId, version, engine, `pipe-predict-${ctx.runId}-${ctx.nodeId}`);
+    const described = await engine.query(`DESCRIBE SELECT * FROM ${tableSql}`);
+    columns = described.rows.map((r) => ({ name: String(r[0]), type: String(r[1]) }));
+  } catch (err) {
+    return fail(`The data can't be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  ctx.onProgress?.(0, `Predicting ${total.toLocaleString()} row(s) a chunk at a time…`);
+  const progressGate = createThrottle(250);
+  const result = await predictInChunks({
+    projectId: config.projectId,
+    engine,
+    tableSql,
+    totalRows: total,
+    columns,
+    featureNames,
+    artifact,
+    head,
+    includeProbabilities: config.includeProbabilities !== false,
+    onBadRows: config.onBadRows === "fail" ? "fail" : "mark",
+    batchSize: config.batchSize,
+    signal: ctx.cancellationSignal,
+    workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+    label: operationLabel("ml.batchPredict"),
+    onWaiting: (message) => ctx.onProgress?.(null, message),
+    onProgress: (done, all) => {
+      if (progressGate(done === all)) ctx.onProgress?.(done / all, `Predicted ${done.toLocaleString()} of ${all.toLocaleString()} row(s)`);
+    },
+    onOutput: (text, level) => {
+      if (level === "error" || level === "warn") ctx.onLog?.(level, text);
+    },
+  });
+  if (!result.ok) return fail(result.message, result.transient === true);
+
+  let outputDatasetId: string;
+  try {
+    const inputName = (await getDatasetRow(config.projectId, ctx.inputs.data.assetId!))?.name ?? "dataset";
+    outputDatasetId = (
+      await resolveOutputDataset({
+        projectId: config.projectId,
+        definitionId: ctx.definitionId,
+        nodeId: ctx.nodeId,
+        policy: config.output,
+        origin: "transform",
+        defaultName: `${inputName} (predictions)`,
+        inputDatasetIds: [ctx.inputs.data.assetId!],
+      })
+    ).datasetId;
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
+  }
+  const published = await publishPartitionedVersion({
+    projectId: config.projectId,
+    datasetId: outputDatasetId,
+    manifest: result.manifest,
+    createdBy: "transform",
+    label: `${result.scored} predicted by ${modelAsset.name}`,
+    inputVersionIds: [version.id, modelAsset.id],
+    commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+    engine,
+  });
+  const isRegression = head.taskType === "regression";
+  upsertStepAsset(
+    {
+      type: "predictionDataset",
+      name: `${modelAsset.name}, predictions`,
+      status: "ready",
+      module: "modelBuilder",
+      inputs: [modelAsset.id, version.id].filter((id) => !!getAsset(id, config.projectId)),
+      metadata: {
+        source: "pipeline",
+        pipelineRunId: ctx.runId,
+        nodeId: ctx.nodeId,
+        datasetId: outputDatasetId,
+        versionId: published.id,
+        modelAssetId: modelAsset.id,
+        dataVersionId: version.id,
+        rows: { total, predicted: result.scored, unscored: result.unscored },
+        taskType: isRegression ? "regression" : "classification",
+        columns: { prediction: result.names.prediction, status: result.names.status, rowId: result.names.rowId ?? "row_id" },
+        storage: { partitions: result.manifest.partitions.length },
+      },
+    },
+    config.projectId,
+    { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+  );
+  const predictions: ArtifactReference = { kind: "PredictionDataset", projectId: config.projectId, assetId: outputDatasetId, versionId: published.id, producedByOperationId: "ml.batchPredict", completeness: "full" };
+  return {
+    ok: true,
+    outputs: { predictions },
+    diagnostics: [
+      `Predicted ${result.scored.toLocaleString()} of ${total.toLocaleString()} row(s) with "${modelAsset.name}"${result.unscored > 0 ? `; ${result.unscored.toLocaleString()} left unscored for missing or invalid feature values` : ""}. The table is too big to hold as rows, so it was scored a chunk at a time and kept as ${result.manifest.partitions.length.toLocaleString()} partition${result.manifest.partitions.length === 1 ? "" : "s"}.`,
+    ],
+  };
 }
 
 export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = {
@@ -119,6 +232,16 @@ export const batchPredictAdapter: OperationAdapter<BatchPredictAdapterConfig> = 
     const classNames = head.classNames;
     // The columns say which output they came from when the model has several, so two steps can add both to one table.
     const suffix = head.multi ? `_${head.name}` : "";
+
+    // ── A table too big to hold as rows: scored a chunk at a time, written as partitions ──
+    const inputRef = ctx.inputs.data;
+    const inputResolved = inputRef?.assetId && inputRef.versionId ? await resolveDatasetVersion(config.projectId, inputRef.assetId, { policy: "pinned", versionId: inputRef.versionId }) : null;
+    if (inputResolved?.ok && (inputResolved.version.stats.rowCount ?? 0) > ML_MAX_ROWS) {
+      if (encoderRef || images) {
+        return fail(`The data has ${inputResolved.version.stats.rowCount!.toLocaleString()} rows; a model that reads ${encoderRef ? (encoderRef.kind === "image" ? "pictures" : "text") : "images"} can be applied to ${ML_MAX_ROWS.toLocaleString()} rows at most, because every picture or text goes through an encoder one at a time. Only a model that reads table columns is scored a chunk at a time.`);
+      }
+      return predictBigTable(ctx, engine, { modelAsset, artifact, featureNames: featureNames!, head, version: inputResolved.version });
+    }
 
     // ── The rows ─────────────────────────────────────────────────────────────
     const loaded = await loadVersionFrame({

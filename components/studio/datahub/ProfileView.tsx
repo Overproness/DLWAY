@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { VersionsPanel } from "./VersionsPanel";
+import { DatasetOcrBanner } from "./DatasetOcrBanner";
 import { LineageGraph } from "./LineageGraph";
 import {
   Callout,
@@ -59,15 +60,20 @@ import {
 import { formatBytes, formatCompact, formatNumber, formatPercent, formatRelativeTime, formatShortDate } from "./ui/format";
 import { MODALITY_BADGE, ORIGIN_LABEL, modalityOf, qualityFromProfiles, sizeHint } from "./ui/datasetMeta";
 import { HuggingFaceProvenance } from "./HuggingFaceProvenance";
+import { CloudBucketProvenance } from "./CloudBucketProvenance";
 import { ConvertToMeasureDialog } from "./ConvertToMeasureDialog";
 import { withColumnFormats } from "@/lib/dataHub/transform/columnFormats";
 import { DatasetFieldsPanel } from "./DatasetFieldsPanel";
+import { HealthView } from "./HealthView";
+import { IntegrityPill } from "./IntegrityPill";
+import type { SplitMode } from "@/lib/dataHub/transform/rowSplit";
 
-export type ProfileTab = "preview" | "columns" | "files" | "versions" | "lineage";
+export type ProfileTab = "preview" | "columns" | "health" | "files" | "versions" | "lineage";
 
 const TABS: { id: ProfileTab; label: string }[] = [
   { id: "preview", label: "Preview" },
   { id: "columns", label: "Columns" },
+  { id: "health", label: "Health" },
   { id: "files", label: "Files" },
   { id: "versions", label: "Versions" },
   { id: "lineage", label: "Lineage" },
@@ -136,6 +142,7 @@ export function ProfileView({
   onOpenTransform,
   onOpenSchema,
   onOpenStructure,
+  onOpenSplit,
 }: {
   datasetId: string;
   initialTab?: ProfileTab;
@@ -143,6 +150,7 @@ export function ProfileView({
   onOpenTransform: (datasetId: string, seedSteps?: StepSpec[]) => void;
   onOpenSchema: (datasetId: string) => void;
   onOpenStructure: (datasetId: string) => void;
+  onOpenSplit: (datasetId: string, prefill: { mode: SplitMode; column?: string; identicalOn?: string[] }) => void;
 }) {
   const dataset = useDatasetStore((s) => s.datasets[datasetId]);
   const version = useDatasetStore((s) => (dataset ? s.versions[dataset.currentVersionId] : undefined));
@@ -305,6 +313,8 @@ export function ProfileView({
           </Tag>
         )}
         {!tabCrumb && version.hfRef && <HuggingFaceProvenance hfRef={version.hfRef} />}
+        {!tabCrumb && version.bucketRef && <CloudBucketProvenance datasetId={dataset.id} versionId={version.id} bucketRef={version.bucketRef} />}
+        {!tabCrumb && <IntegrityPill versionId={version.id} onClick={() => setActiveTab("health")} />}
         {!tabCrumb && version.kaggleRef && (
           <span className="ml-1.5" title={`Kaggle licence for ${version.kaggleRef.ownerSlug}/${version.kaggleRef.datasetSlug} at import time`}>
             <Tag className="px-2 text-foreground/65">{version.kaggleRef.licenseName ?? "Licence not listed"}</Tag>
@@ -423,7 +433,14 @@ export function ProfileView({
         </div>
       )}
 
-      {activeTab === "versions" ? (
+      {/* kept mounted while the preview reloads or another tab is shown, so a run and its result are not lost */}
+      {getActiveProject()?.id && <DatasetOcrBanner key={datasetId} projectId={getActiveProject()!.id!} datasetId={datasetId} version={version} className={activeTab === "preview" ? "mx-[18px] my-2" : "hidden"} />}
+
+      {activeTab === "health" ? (
+        getActiveProject()?.id ? (
+          <HealthView key={version.id} projectId={getActiveProject()!.id!} datasetId={datasetId} version={version} onOpenTransform={onOpenTransform} onOpenSplit={onOpenSplit} />
+        ) : null
+      ) : activeTab === "versions" ? (
         <VersionsPanel datasetId={datasetId} actionsSlot={rightSlot} onOpenColumns={() => setActiveTab("columns")} />
       ) : activeTab === "lineage" ? (
         <LineageGraph key={lineageColumn ?? ""} datasetId={datasetId} currentVersionId={version.id} initialColumn={lineageColumn} controlsSlot={leftSlot} />

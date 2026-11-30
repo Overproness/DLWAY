@@ -8,6 +8,7 @@
 
 import { KernelBusy, runFolder, type KernelApi, type PollAnswer, type RemoteFile } from "./api";
 import { applyMetricLine, initialProgress, parseMetricLines, type KernelProgress } from "./protocol";
+import { OOM_GUARD_PY } from "@/lib/training/oom/guardPy";
 import { RUNNER_PY } from "./snippets";
 
 export const DEFAULT_POLL_MS = 3000;
@@ -26,6 +27,8 @@ export interface KernelRunFiles {
   datasetName: string;
   /** What starts the script; the real one unless a test brings its own. */
   runner?: string;
+  /** The out-of-memory guard the script imports (`dlway_oom.py`); the real one unless a test brings its own. */
+  guard?: string;
 }
 
 export type Contact = "ok" | "busy" | "lost";
@@ -115,6 +118,7 @@ export class KernelJob {
     this.progress = { ...initialProgress(), message: "Sending the data to the kernel" };
     this.emit();
     await this.api.uploadFile(this.folder, "dataset.csv", files.dataset, signal);
+    await this.api.uploadFile(this.folder, "dlway_oom.py", files.guard ?? OOM_GUARD_PY, signal);
     await this.api.uploadFile(this.folder, "finetune.py", files.script, signal);
     await this.api.uploadFile(this.folder, "runner.py", files.runner ?? RUNNER_PY, signal);
     this.progress = { ...this.progress, message: "Starting on the kernel" };

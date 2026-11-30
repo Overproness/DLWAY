@@ -6,6 +6,7 @@
 // ("the output is unknown: say whether it is classes or a number") or a warning ("this model's feature names were not
 // recorded"), and carries what to do about it.
 
+import { describeChoice, readDecisionThreshold, thresholdForLabels } from "@/lib/ml/errors/decisionThreshold";
 import type { ColumnProfile } from "@/lib/dataHub/eda";
 import type { ColumnType } from "@/lib/ml/preprocessing/types";
 import type { PrepInput, Lowered } from "../prep/lower";
@@ -77,7 +78,7 @@ export function fieldsFor(names: string[], profile: ColumnProfile[] | undefined,
 }
 
 /** One raw column as a field: what it holds, the categories it takes where the preprocessing knows them, and the range it was seen in. */
-function rawField(input: PrepInput, profile: ColumnProfile[] | undefined, corrections: SignatureCorrections | undefined): SignatureField {
+export function rawField(input: PrepInput, profile: ColumnProfile[] | undefined, corrections: SignatureCorrections | undefined): SignatureField {
   const column = profile?.find((c) => c.header === input.name);
   const field: SignatureField = { name: input.name, label: labelOf(input.name), type: "text", required: !input.optional };
   const kind: ColumnType = input.type;
@@ -98,6 +99,8 @@ function rawField(input: PrepInput, profile: ColumnProfile[] | undefined, correc
   } else if (input.options && input.options.length > 0) {
     field.type = "category";
     field.options = input.options;
+    const common = column?.categorical?.topValues[0]?.value;
+    if (common !== undefined && input.options.includes(String(common))) field.typical = String(common);
   }
   const edit = corrections?.fields?.[input.name];
   return edit ? { ...field, ...edit } : field;
@@ -309,6 +312,30 @@ function resolveOutputs(input: ResolveInput, findings: Finding[]): SignatureOutp
 /** Works out a model's signature, and lists what could not be told. */
 export function resolveSignature(input: ResolveInput): ResolvedSignature {
   const findings: Finding[] = [];
-  const signature: ModelSignature = { version: 1, input: resolveInput(input, findings), outputs: resolveOutputs(input, findings) };
+  const signature: ModelSignature = { version: 1, input: resolveInput(input, findings), outputs: applyDecisionThreshold(resolveOutputs(input, findings), input.metadata, findings) };
   return { signature, findings, ready: !findings.some((f) => f.severity === "blocking") };
+}
+
+/** The cut-off chosen in error analysis (lib/ml/errors/decisionThreshold.ts), on the one two-class output it can be about. A page setting (App → Results) still wins over it. */
+function applyDecisionThreshold(outputs: SignatureOutput[], metadata: Record<string, unknown> | undefined, findings: Finding[]): SignatureOutput[] {
+  const choice = readDecisionThreshold(metadata);
+  if (!choice) return outputs;
+  const twoClass = outputs.filter((o) => o.kind === "binary" || (o.kind === "classes" && o.labels.length === 2));
+  if (twoClass.length !== 1) return outputs;
+  const target = twoClass[0];
+  if (target.kind !== "binary") {
+    findings.push({
+      id: "decision-threshold-advice",
+      severity: "info",
+      message: `Error analysis chose the cut-off ${describeChoice(choice)}, but this model answers with two scores and the page names the larger, so the cut-off is advice here. A model with one output (a sigmoid) takes a cut-off.`,
+    });
+    return outputs;
+  }
+  const threshold = thresholdForLabels(choice, target.labels);
+  if (threshold === null) {
+    findings.push({ id: "decision-threshold-class", severity: "warning", message: `Error analysis chose a cut-off for “${choice.positiveClass}”, which is not one of this model's classes (${target.labels.join(", ")}), so 0.50 is used.` });
+    return outputs;
+  }
+  findings.push({ id: "decision-threshold", severity: "info", message: `Uses the cut-off ${describeChoice(choice)}. A setting under App → Results wins over it; the Errors tab can clear it.` });
+  return outputs.map((o) => (o === target ? { ...target, threshold } : o));
 }

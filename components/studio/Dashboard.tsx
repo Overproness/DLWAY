@@ -78,6 +78,7 @@ import {
   AggregateResult,
 } from "./dashboard/aggregateCursor";
 import { aggregateDatabaseDataset } from "@/components/studio/dashboard/aggregate";
+import { streamedRequestFor } from "./dashboard/streamedRequests";
 import { useAccountStore } from "@/lib/account-store";
 import { applyRowFilters, getDistinctValues, slicerRecords } from "./dashboard/filterEngine";
 import type { CalculatedItem } from "./dashboard/calculatedItems";
@@ -1361,32 +1362,10 @@ export function DashboardView({ dataRegistry, active = true }: DashboardViewProp
     // Visuals that group the same table by the same field are asked for together (dashboard/queryBatching.ts): one question with every measure, each visual cut its own columns from the answer.
     const wanted: (AggregationRequest & { isDb: boolean })[] = [];
     widgets.forEach((widget) => {
-      const source = sources.find(
-        (s) => s.id === widget.datasetId,
-      );
-      const isDbSource =
-        source?.access === "inline" &&
-        source.queryBacked &&
-        source.connectionId &&
-        source.tableRef;
-      const isCursorSource = source?.access === "cursor";
-      if (!source || (!isDbSource && !isCursorSource)) return;
-
-      const groupByField = widget.shelves.columns.find(
-        (f) => f.type === "dimension",
-      )?.id;
-      const measureFields = streamedMeasureIds(widget.shelves);
-      if (!groupByField || measureFields.length === 0) return;
-      // A measure needs the rows of each bar, which a streamed or database source does not hand over; the chart says so (chartData.ts).
-      const formulaMeasures = compileMeasures(calculatedFields.filter((cf) => cf.datasetId === widget.datasetId)).byId;
-      if (measureFields.some((id) => formulaMeasures.has(id))) return;
-      // The server-side database sum has no "Number of rows"; those widgets are drawn from the rows loaded here instead.
-      if (isDbSource && measureFields.includes(ROWS_FIELD_ID)) return;
-
-      const cacheKey = `${widget.id}:${groupByField}:${measureFields.join(",")}`;
-      if (aggregateCache[cacheKey] || aggregating.has(cacheKey)) return;
-
-      wanted.push({ key: cacheKey, sourceId: source.id, groupBy: groupByField, measures: measureFields, isDb: !!isDbSource });
+      // The question a chart puts to a database or streamed source is worked out in one place (dashboard/streamedRequests.ts), so a pipeline's dashboard refresh asks the same ones.
+      const request = streamedRequestFor(widget, sources.find((s) => s.id === widget.datasetId), calculatedFields);
+      if (!request || aggregateCache[request.key] || aggregating.has(request.key)) return;
+      wanted.push(request);
     });
     for (const batch of batchAggregations(wanted)) {
       const source = sources.find((s) => s.id === batch.sourceId);
@@ -2256,7 +2235,7 @@ export function DashboardView({ dataRegistry, active = true }: DashboardViewProp
       }
       // not worked out again when the same visual over the same version of the data with the same filters was worked out before (even before this page was opened again)
       const key = resultKey(widget, { conditions: effectiveConditionsFor(widget), parameters: dataParameters.map((p) => [p.currentValue, p.members]), calculatedFields, version: widget.datasetId ? sources.find((s) => s.id === widget.datasetId)?.versionId : null });
-      const result = cachedResult(sharedChartResults, key, widget.datasetId, () => computeWidgetChartData(widget));
+      const result = cachedResult(sharedChartResults, key, widget.datasetId, () => computeWidgetChartData(widget), (value) => value.chartData.length > 0);
       chartDataMemo.set(widget.id, { fp, datasetCache, aggregateCache, calculatedFields, result });
       return result;
     },

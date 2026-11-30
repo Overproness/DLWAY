@@ -13,12 +13,23 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ReactFlowProvider, useReactFlow, useViewport } from "@xyflow/react";
-import { Boxes, Braces, Code2, ListPlus, Lock, Map as MapIcon, Maximize, Minus, PanelLeftOpen, Play, Plus, Redo2, SlidersHorizontal, Square, Undo2, Unlock } from "lucide-react";
+import { Boxes, Braces, Check, Code2, Cpu, ListPlus, Lock, Map as MapIcon, Maximize, Minus, PanelLeftOpen, Play, Plus, Redo2, Ruler, ScanLine, SlidersHorizontal, Square, Undo2, Unlock } from "lucide-react";
+import { worstFor, xrayByNode, xrayFindings } from "@/lib/xray/view";
+import type { XrayFrame } from "@/lib/xray/rules";
+import { exp, XrayDepthStrip } from "./XrayViews";
+import { topoSort } from "./tfCodeGenerator";
 import { toast } from "sonner";
 import { AddToPipelineMenu } from "@/components/studio/pipelines/AddToPipelineMenu";
 import { stepForAsset, suggestedPipelineName } from "@/lib/pipelines/operations/addToPipeline";
 import { readSavedModel } from "@/lib/ml/readSavedModel";
 import { builderRunContext, modelNameForVersion } from "@/lib/ml/runContext";
+import { asSeed, freshSeed } from "@/lib/repro/seed";
+import { looksLikeGpuLoss } from "@/lib/training/gpuLoss";
+import { newGroupId, seedsFor } from "@/lib/experiments/groups";
+import { startFor } from "@/lib/repro/capsule/builder";
+import { summaryOf } from "@/lib/dataHub/integrity/builder";
+import { blockingOf } from "@/lib/dataHub/integrity/scan";
+import { useIntegrity } from "./useIntegrity";
 import { enqueueTraining } from "@/lib/studio/trainingQueue";
 import { assertDatasetAvailable } from "@/lib/dataHub/dependencies";
 import { getActiveProject } from "@/lib/project-store";
@@ -30,11 +41,12 @@ import { CanvasToolSwitch } from "../canvas/CanvasToolSwitch";
 import { useCanvasClipboard, writeClipboardText } from "../canvas/useCanvasClipboard";
 import { formatBytes, formatCompact, plural } from "../datahub/ui/format";
 import { Callout, HubButton } from "../datahub/ui/hub";
-import { CLASSICAL_ALGORITHM_TYPES } from "./classicalCodeGenerator";
+import { CLASSICAL_ALGORITHM_TYPES, isClassicalGraph } from "./classicalCodeGenerator";
 import { outputHeadConfig } from "./datasetHints";
 import { DesignMenu } from "./DesignMenu";
 import { DOCK_MAX_HEIGHT, DOCK_MIN_HEIGHT, Dock, type DockState, type DockTab } from "./Dock";
 import { EmptyCanvas } from "./EmptyCanvas";
+import { type EdgeShapeView } from "./BuilderEdge";
 import { FlowCanvas, type NodeView } from "./FlowCanvas";
 import { findTail } from "./graph";
 import { Inspector } from "./Inspector";
@@ -50,11 +62,18 @@ import { ExportPortableDialog } from "@/components/studio/portable/ExportPortabl
 import { PortabilityBadge } from "./PortabilityBadge";
 import { useActiveDesign } from "./useActiveDesign";
 import { Floating, MOD_KEY, ToolButton, ToolDivider, readStored, writeStored } from "./ui";
+import { CanvasCommandBar } from "./CanvasCommandBar";
+import type { Proposal } from "./canvasProposal";
+import { proposalNodeViews } from "./proposalPreview";
+import { ResumeOffer } from "./BrowserCheckpoints";
+import { HeldQueueOffer } from "./HeldQueue";
 import { isHubType } from "./hubGraph";
 import { useBuilderGraph, type Generated, type HeadSummary, type HubSummary } from "./useBuilderGraph";
 import { useSavedModels } from "./useStartingModel";
 import { useTrainingRun } from "./useTrainingRun";
-import type { GraphProblem } from "./validation";
+import { compactShape, type GraphFix, type NodeShapes } from "./shapes";
+import { useShapeCheck } from "./useShapeCheck";
+import { fixesOf, type GraphProblem } from "./validation";
 
 // The graph's types are used across the Studio (code generators, pipelines, tests) under this
 // module's name.
@@ -62,13 +81,25 @@ export type { BuilderNodeData, Connection, SharedDataset } from "./types";
 export type { CursorSource } from "./Suggestions";
 
 const RAIL_KEY = "dlway:builder:rail";
+/** What a layer's card shows for its shape: the engine's; "?" when it waits on an earlier problem; the approximate one when the engine does not check this graph. */
+/** No shapes are written on the connections of a preview: they are the current graph's, not the proposal's. */
+const NO_EDGE_SHAPES = new Map<string, EdgeShapeView>();
+
+function shapeChip(shapes: NodeShapes | undefined, unchecked: boolean, approximate: number[]): string | null {
+  if (unchecked || !shapes) return formatShape(approximate);
+  if (shapes.output) return compactShape(shapes.output);
+  if (shapes.build === "not-a-layer") return shapes.inputs[0] ? compactShape(shapes.inputs[0]) : formatShape(approximate);
+  return "?";
+}
+
 const MINIMAP_KEY = "dlway:builder:minimap";
+const SHAPES_KEY = "dlway:builder:shapes";
 const DOCK_KEY = "dlway:builder:dock";
 
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 const isDockState = (value: unknown): value is DockState => {
   const state = value as Partial<DockState> | null;
-  return !!state && typeof state.open === "boolean" && typeof state.height === "number" && ["run", "runs", "resources", "problems", "code", "compare", "explain", "tune"].includes(String(state.tab));
+  return !!state && typeof state.open === "boolean" && typeof state.height === "number" && ["run", "runs", "resources", "problems", "code", "compare", "explain", "errors", "tune"].includes(String(state.tab));
 };
 
 interface BuilderCanvasProps {
@@ -97,7 +128,7 @@ function hubCard(type: string, hub: HubSummary | null, head: HeadSummary | null)
   if (head && isHubType(type)) {
     if (type !== "hf_pretrained") return { shape: null };
     // The note shares a column with the title, so it is short; the band says "frozen", and the status line the encoder's size.
-    return { shape: head.dimension ? String(head.dimension) : null, note: "per text", band: "Frozen backbone" };
+    return { shape: head.dimension ? String(head.dimension) : null, note: head.input === "image" ? "per picture" : "per text", band: "Frozen backbone" };
   }
   if (!hub || !isHubType(type)) return null;
   if (type === "hf_pretrained") return { shape: hub.parameters ? formatCompact(hub.parameters) : null, ...(hub.parameters ? { note: "parameters" } : null), ...(hub.hasAdapter ? { band: "Frozen backbone" } : null) };
@@ -129,19 +160,24 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const training = useTrainingRun();
   const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
   const b = useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLocked: training.active, canvas });
+  // Before a run, the data is checked for what makes results look better than they are (lib/dataHub/integrity): copies between training and test, a feature that is the answer, a patient on both sides.
+  const integrity = useIntegrity(dataset, b.graph.nodes, b.training.seed);
   const root = useRef<HTMLDivElement>(null);
   useCanvasToolShortcuts(canvas);
 
   // "Export portable project" from the command palette: this view opens the dialog, since it holds the model as drawn and the dataset it is bound to.
   const { graphId } = useActiveDesign();
-  const [exportOpen, setExportOpen] = useState(() => peekOpenViewRequest("model")?.tab === "portable-export");
+  // "Open in Desktop" (Scale to GPU) is the same dialog with another intent, asked for from the header, the palette or the Train dialog.
+  const portableIntent = (tab: string | undefined): "export" | "desktop" | null => (tab === "portable-export" ? "export" : tab === "portable-desktop" ? "desktop" : null);
+  const [exportIntent, setExportIntent] = useState<"export" | "desktop" | "code" | null>(() => portableIntent(peekOpenViewRequest("model")?.tab));
   useEffect(() => {
-    if (peekOpenViewRequest("model")?.tab === "portable-export") consumeOpenViewRequest("model");
+    if (portableIntent(peekOpenViewRequest("model")?.tab)) consumeOpenViewRequest("model");
     const onRequest = (event: Event) => {
       const request = (event as CustomEvent<OpenViewRequest>).detail;
-      if (request?.view !== "model" || request.tab !== "portable-export") return;
+      const intent = request?.view === "model" ? portableIntent(request.tab) : null;
+      if (!intent) return;
       consumeOpenViewRequest("model");
-      setExportOpen(true);
+      setExportIntent(intent);
     };
     window.addEventListener(OPEN_VIEW_EVENT, onRequest);
     return () => window.removeEventListener(OPEN_VIEW_EVENT, onRequest);
@@ -149,6 +185,9 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
 
   const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, true, isBoolean));
   const [showMinimap, setShowMinimap] = useState(() => readStored(MINIMAP_KEY, false, isBoolean));
+  const [showShapes, setShowShapes] = useState(() => readStored(SHAPES_KEY, false, isBoolean));
+  // TensorFlow.js's second opinion on the shapes, asked for from the Problems tab and when the check before training opens.
+  const shapeCheck = useShapeCheck(b.graph, dataset);
   const [dock, setDockState] = useState<DockState>(() => {
     const stored = readStored<DockState>(DOCK_KEY, { open: false, tab: "run", height: 264 }, isDockState);
     return { ...stored, open: false, height: Math.max(DOCK_MIN_HEIGHT, Math.min(DOCK_MAX_HEIGHT, stored.height)) };
@@ -188,12 +227,36 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
 
   const remoteUnavailable = runtimeTarget === "remote" && remoteRuntimeStatus !== "ready";
   const empty = b.nodes.length === 0;
-  const { nodes, connections, selected, estimate, reachable, problems, portability, overBudget } = b;
+  const { nodes, connections, selected, estimate, reachable, portability, overBudget } = b;
+  // A model TensorFlow.js refused when the checker saw no fault is an error to train on, said in its own words.
+  const problems = useMemo<GraphProblem[]>(
+    () => (shapeCheck.result?.status === "tfjs-refused" ? [...b.problems, { id: "tfjs-refused", severity: "error", fails: true, message: `TensorFlow.js says: ${shapeCheck.result.message} (the shape checker did not find this; it is a gap in DLWAY's checker.)` }] : b.problems),
+    [b.problems, shapeCheck.result],
+  );
   const codeFilename = runtimeTarget === "remote" ? "generated_model.py" : "generated_model.js";
   const classical = useMemo(() => {
     const node = nodes.find((candidate) => CLASSICAL_ALGORITHM_TYPES.has(candidate.type));
     return node ? (getLayerDef(node.type)?.label ?? node.type) : null;
   }, [nodes]);
+
+  // ── The X-ray of the last run with it on (M10) ────────────────────────────
+  const [showXray, setShowXray] = useState(false);
+  const xrayFrames = training.run.xray;
+  const xrayRunning = training.run.running;
+  const xrayEpochs = training.run.epochs;
+  const xrayRows = dataset?.records.length ? Math.round(dataset.records.length * 0.8) : null;
+  const xray = useMemo(() => (xrayFrames.length ? xrayByNode(xrayFrames as unknown as XrayFrame[], nodes) : null), [xrayFrames, nodes]);
+  // The message the last run stopped with, for the canvas bar's "why did training fail?".
+  const runLines = training.run.lines;
+  const lastRunError = useMemo(() => {
+    if (xrayRunning) return null;
+    const line = [...runLines].reverse().find((l) => /^\[error\]/.test(l));
+    return line ? line.replace(/^\[error\]\s*/, "") : null;
+  }, [runLines, xrayRunning]);
+  const xrayFound = useMemo(
+    () => (xrayFrames.length ? xrayFindings({ frames: xrayFrames, epochs: xrayEpochs, nodes, connections, batchSize: b.training.batchSize, rows: xrayRows, running: xrayRunning }) : []),
+    [xrayFrames, xrayEpochs, nodes, connections, b.training.batchSize, xrayRows, xrayRunning],
+  );
 
   // ── What the canvas draws ─────────────────────────────────────────────────
   const view = useMemo<NodeView[]>(() => {
@@ -202,6 +265,9 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
     for (const problem of problems) {
       if (problem.nodeId && (problem.severity === "error" || !worst.has(problem.nodeId))) worst.set(problem.nodeId, problem.severity);
     }
+    // Where TensorFlow.js built a layer differently from the checker, the canvas shows TensorFlow.js's shape.
+    const tfjsShape = new Map<string, string>();
+    if (shapeCheck.result?.status === "differ") for (const difference of shapeCheck.result.differences) tfjsShape.set(difference.nodeId, compactShape(difference.tfjs));
     const unportable = new Map<string, string>();
     for (const blocker of portability.blockers) if (blocker.nodeId && !unportable.has(blocker.nodeId)) unportable.set(blocker.nodeId, blocker.message);
     return nodes.map((node) => {
@@ -221,13 +287,18 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           nodeType: node.type,
           title: nodeTitle(node),
           summary: nodeSummary(node.type, node.config),
-          shape: hubData ? hubData.shape : measured ? formatShape(layer.outputShape) : null,
+          shape: hubData ? hubData.shape : tfjsShape.get(node.id) ?? (measured ? shapeChip(b.shapeReport.nodes.get(node.id), !!b.shapeReport.unchecked, layer.outputShape) : null),
+          ...(tfjsShape.has(node.id) ? { note: "TF.js says" } : null),
           params: !hubData && measured ? layer.params : null,
           ...(hubData?.note ? { note: hubData.note } : null),
           ...(hubData?.band ? { band: hubData.band } : null),
           problem: worst.get(node.id) ?? null,
+          ...(showXray && xray && kind === "layer"
+            ? { xrayLevel: xray.get(node.id)?.level ?? null, xrayText: xray.get(node.id)?.grad != null ? `gradient norm ${exp(xray.get(node.id)!.grad!)}` : undefined, xrayFinding: worstFor(xrayFound, node.id) }
+            : null),
           ...(isFrozen(node) ? { frozen: true } : null),
           ...(unportable.has(node.id) ? { unportable: unportable.get(node.id) } : null),
+          ...(b.shapeReport.nodes.get(node.id)?.build === "skipped" || b.shapeReport.nodes.get(node.id)?.build === "placeholder" ? { build: b.shapeReport.nodes.get(node.id)!.build as "skipped" | "placeholder" } : null),
           ...(node.type === "input" ? { dataset } : null),
           ...(kind === "frame"
             ? { width: Math.max(100, Math.min(2000, Number(node.config.width) || 400)), height: Math.max(100, Math.min(2000, Number(node.config.height) || 300)) }
@@ -235,7 +306,31 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         },
       };
     });
-  }, [b.head, b.hub, dataset, estimate, nodes, portability, problems, reachable, selected]);
+  }, [b.head, b.hub, b.shapeReport, dataset, estimate, nodes, portability, problems, reachable, selected, shapeCheck.result, showXray, xray, xrayFound]);
+
+  const depthLayers = useMemo(
+    () => (showXray && xray ? topoSort(nodes, connections).flatMap((node) => { const entry = xray.get(node.id); return entry ? [{ nodeId: node.id, title: nodeTitle(node), xray: entry }] : []; }) : []),
+    [showXray, xray, nodes, connections],
+  );
+
+  // A proposal from the command bar that is waiting for Apply is drawn in place of the canvas: the graph it would leave, its new layers dashed (proposalPreview.ts).
+  const [preview, setPreview] = useState<Proposal | null>(null);
+  const previewView = useMemo(() => (preview ? proposalNodeViews(preview, dataset) : null), [preview, dataset]);
+
+  // What flows through each connection, and what is wrong with it.
+  const { shapeReport, applyShapeFix: applyEdgeFix } = b;
+  const edgeShapes = useMemo(() => {
+    const views = new Map<string, EdgeShapeView>();
+    for (const [id, edge] of shapeReport.edges) {
+      const issues = shapeReport.issues.filter((issue) => issue.connectionId === id);
+      views.set(id, {
+        shape: edge.shape ? compactShape(edge.shape) : edge.shape === null && !shapeReport.unchecked ? "?" : null,
+        ...(edge.severity ? { severity: edge.severity } : null),
+        issues: issues.map((issue) => ({ id: issue.id, severity: issue.severity, message: issue.message, ...(issue.detail ? { detail: issue.detail } : null), fixes: issue.fixes.map((fix) => ({ label: fix.label, apply: () => applyEdgeFix(fix) })) })),
+      });
+    }
+    return views;
+  }, [shapeReport, applyEdgeFix]);
 
   // ── Selection ─────────────────────────────────────────────────────────────
   const { select, updateConfig } = b;
@@ -247,12 +342,13 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
     },
     [getNode, getZoom, select, setCenter],
   );
+  const { applyShapeFix } = b;
   const applyFix = useCallback(
-    (problem: GraphProblem) => {
-      if (!problem.fix) return;
-      updateConfig(problem.fix.nodeId, { [problem.fix.key]: problem.fix.value });
+    (problem: GraphProblem, fix?: GraphFix) => {
+      const chosen = fix ?? fixesOf(problem)[0];
+      if (chosen) applyShapeFix(chosen);
     },
-    [updateConfig],
+    [applyShapeFix],
   );
 
   const single = selected.length === 1 ? nodes.find((node) => node.id === selected[0]) : undefined;
@@ -300,9 +396,12 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
   const train = useCallback(
     async (confirmed: boolean) => {
       if (!canTrain) return;
-      const blocked = problems.some((problem) => problem.severity === "error" || problem.fails) || (estimate?.warnings.length ?? 0) > 0 || !dataset || overBudget;
+      const dataBlocking = integrity.report ? blockingOf(integrity.report).length > 0 : false;
+      const blocked = problems.some((problem) => problem.severity === "error" || problem.fails) || (estimate?.warnings.length ?? 0) > 0 || !dataset || overBudget || (dataBlocking && !confirmed);
       if (blocked && !confirmed) {
         setPreTrainOpen(true);
+        // The check before training is also the moment to ask TensorFlow.js whether the shapes shown are the ones it builds.
+        if (!shapeCheck.result && !shapeCheck.running) shapeCheck.check();
         return;
       }
       const projectId = getActiveProject()?.id;
@@ -316,17 +415,22 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       }
       // Trained on an older version of the dataset, the model is named for it (modelNameForVersion).
       const runModelName = modelNameForVersion(b.training.modelName, dataset?.versionNumber, dataset?.currentVersionNumber);
-      const nameOverride = runModelName === b.training.modelName ? undefined : { modelName: runModelName };
+      // A run that does not pin its seed gets a new one, and keeps it with the run: that is what lets the run be done again (lib/repro).
+      const runSeed = asSeed(b.training.seed) ?? freshSeed();
+      // Several runs sharing one hold-out: it is drawn from the first run's seed, and every run of the group keeps it.
+      const splitSeed = b.training.sameSplit && (b.training.repeats ?? 1) > 1 && !isClassicalGraph(b.graph.nodes) ? runSeed : undefined;
+      const nameOverride = { ...(runModelName === b.training.modelName ? null : { modelName: runModelName }), seed: runSeed, ...(splitSeed !== undefined ? { splitSeed } : null) };
       let generated: Generated;
       let runDataset: typeof dataset = dataset;
       if (b.head) {
+        const noun = b.head.input === "image" ? "pictures" : "texts";
         const progress = toast.loading("Loading the encoder…");
-        setEmbedding("Reading the texts…");
+        setEmbedding(`Reading the ${noun}…`);
         const prepared = await prepareHeadRun((phase) => {
           const message =
             phase.phase === "loading"
               ? `Loading the encoder${phase.file ? `: ${phase.file.split("/").pop()}` : ""}${typeof phase.progress === "number" ? ` ${Math.round(phase.progress)}%` : ""}`
-              : `Reading the texts with the encoder: ${phase.done.toLocaleString()} of ${phase.total.toLocaleString()}`;
+              : `Reading the ${noun} with the encoder: ${phase.done.toLocaleString()} of ${phase.total.toLocaleString()}`;
           toast.loading(message, { id: progress });
           setEmbedding(message);
         }, undefined, nameOverride);
@@ -339,7 +443,8 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         }
         generated = prepared.generated;
         runDataset = prepared.dataset as typeof dataset;
-        if (prepared.dropped > 0) toast(`${prepared.dropped.toLocaleString()} row${prepared.dropped === 1 ? "" : "s"} with no text or no class were left out.`);
+        if (prepared.dropped > 0) toast(`${prepared.dropped.toLocaleString()} row${prepared.dropped === 1 ? "" : "s"} with no ${b.head.input === "image" ? "picture" : "text"} or no class were left out.`);
+        if (prepared.unreadable > 0) toast(`${prepared.unreadable.toLocaleString()} picture${prepared.unreadable === 1 ? "" : "s"} could not be read (the file is not in this browser's storage), so ${prepared.unreadable === 1 ? "its row was" : "their rows were"} left out.`);
       } else {
         generated = generate(nameOverride);
       }
@@ -365,19 +470,59 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       // The run is bound now to the project, graph (as it is on the canvas) and dataset version it starts with;
       // it may end after the person has opened another project or model.
       const saved = persistGraph();
+      // What was known about the data when the run began, and whether the person went on regardless: kept with the run.
+      const integrityNote = integrity.report ? { integrity: summaryOf(integrity.report, blockingOf(integrity.report).length > 0) } : null;
+      // Several runs from one Train: this is the first of a group, and the others are queued below with the next seeds.
+      const repeats = runtimeTarget === "browser" && !b.head && !!dataset?.datasetId && !!dataset.versionId ? Math.max(1, Math.min(10, Math.floor(b.training.repeats ?? 1))) : 1;
+      const groupId = repeats > 1 ? newGroupId() : null;
+      const shared = groupId && splitSeed !== undefined ? { splitSeed } : null;
+      const design = { nodes: b.graph.nodes, connections: b.graph.connections, training: { ...b.training, modelName: runModelName, runSeed, ...(groupId ? { group: groupId } : null), ...shared, ...integrityNote } };
+      // What this run is made of, for its capsule (lib/repro). A run that cannot describe itself is still a run.
+      const capsule =
+        runtimeTarget === "browser" && !b.head && runDataset
+          ? await startFor({
+              code: generated.code,
+              filename: generated.filename,
+              modelGraphId: saved?.id ?? null,
+              nodes: design.nodes,
+              connections: design.connections,
+              training: design.training as unknown as Record<string, unknown>,
+              dataset: { datasetId: dataset?.datasetId ?? null, versionId: dataset?.versionId ?? null, versionNumber: dataset?.versionNumber ?? null, name: runDataset.name, headers: runDataset.headers, records: runDataset.records as Record<string, unknown>[] },
+            }).catch(() => null)
+          : null;
       const context = builderRunContext({
         modelGraphId: saved?.id ?? null,
-        design: { nodes: b.graph.nodes, connections: b.graph.connections, training: { ...b.training, modelName: runModelName } },
+        design,
         datasetId: dataset?.datasetId ?? null,
         datasetName: dataset?.name ?? null,
         datasetVersionId: dataset?.versionId ?? null,
         datasetVersionNumber: dataset?.versionNumber ?? null,
+        capsule,
       });
-      if (await start(generated.code, generated.filename, runDataset, { ...(startModel ? { startModel } : null), context })) {
+      const started = await start(generated.code, generated.filename, runDataset, { ...(startModel ? { startModel } : null), context });
+      if (started && groupId && dataset?.datasetId && dataset.versionId) {
+        // The rest of the group, one after another, each with its own seed; they are copies of this run's design and settings.
+        for (const seed of seedsFor(runSeed, repeats).slice(1)) {
+          enqueueTraining({
+            projectId,
+            label: `${runModelName} on ${dataset.name}${dataset.versionNumber ? ` v${dataset.versionNumber}` : ""}, seed ${seed}`,
+            modelName: runModelName,
+            modelGraphId: saved?.id ?? null,
+            design: structuredClone({ nodes: b.graph.nodes, connections: b.graph.connections, training: { ...b.training, modelName: runModelName, runSeed: seed, group: groupId, repeats, ...shared } }),
+            datasetId: dataset.datasetId,
+            datasetName: dataset.name,
+            versionId: dataset.versionId,
+            versionNumber: dataset.versionNumber ?? null,
+            currentVersionNumber: dataset.currentVersionNumber ?? null,
+          });
+        }
+        toast.message(`${repeats - 1} more run${repeats === 2 ? "" : "s"} queued with seeds ${seedsFor(runSeed, repeats).slice(1).join(", ")}.`, { description: "They start one after another. The Runs tab shows the group's mean and interval." });
+      }
+      if (started) {
         toast.success(b.head ? "Training the layers on the encoder's vectors, in the browser." : runtimeTarget === "remote" ? "Training sent to the attached Python kernel." : "Training started in the browser.");
       }
     },
-    [b.graph, b.head, prepareHeadRun, persistGraph, b.start.artifact, b.start.name, b.training, canTrain, dataset, estimate, generate, onGenerateCode, openDock, overBudget, problems, runtimeTarget, start],
+    [b.graph, b.head, prepareHeadRun, persistGraph, b.start.artifact, b.start.name, b.training, canTrain, dataset, estimate, generate, integrity.report, onGenerateCode, openDock, overBudget, problems, runtimeTarget, shapeCheck, start],
   );
   const trainNow = useCallback(() => void train(false), [train]);
 
@@ -396,7 +541,8 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       return;
     }
     const runModelName = modelNameForVersion(b.training.modelName, dataset.versionNumber, dataset.currentVersionNumber);
-    const generated = generate(runModelName === b.training.modelName ? undefined : { modelName: runModelName });
+    const runSeed = asSeed(b.training.seed) ?? freshSeed();
+    const generated = generate({ ...(runModelName === b.training.modelName ? null : { modelName: runModelName }), seed: runSeed });
     if (!generated.ok) {
       toast.error(`Training code cannot be generated: ${generated.error}`);
       openDock("problems");
@@ -409,7 +555,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
       label,
       modelName: runModelName,
       modelGraphId: saved?.id ?? null,
-      design: structuredClone({ nodes: b.graph.nodes, connections: b.graph.connections, training: { ...b.training, modelName: runModelName } }),
+      design: structuredClone({ nodes: b.graph.nodes, connections: b.graph.connections, training: { ...b.training, modelName: runModelName, runSeed } }),
       datasetId: dataset.datasetId,
       datasetName: dataset.name,
       versionId: dataset.versionId,
@@ -452,6 +598,41 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
     trainWhenApplied.current = false;
     void train(true);
   }, [graph, batchSize, train]);
+
+  // "Resume from epoch N" (BrowserCheckpoints.tsx): the run starts with the resume setting on, which is there on the next render, and the setting is put back as soon as the
+  // run has been generated. Left on, every later run would start from the end of the last one and train for no epochs.
+  const resumeThenTrain = useRef(false);
+  const setTrainingSettings = b.setTraining;
+  const resumeRun = useCallback(() => {
+    resumeThenTrain.current = true;
+    setTrainingSettings({ resume: true });
+  }, [setTrainingSettings]);
+  const resumeSetting = b.training.resume;
+  useEffect(() => {
+    if (!resumeThenTrain.current || !resumeSetting) return;
+    resumeThenTrain.current = false;
+    trainNow();
+    setTrainingSettings({ resume: false });
+  }, [resumeSetting, trainNow, setTrainingSettings]);
+
+  // After the GPU was lost (M7): the same run again with half the batch, from the checkpoint when there is one. The training starts once the new batch size is in the settings.
+  const gpuLost = !training.active && training.run.finishedAt !== null && training.run.lines.some(looksLikeGpuLoss);
+  const retryAt = useRef<{ batch: number; resume: boolean } | null>(null);
+  const batchSetting = b.training.batchSize;
+  const retrySmaller = useCallback(
+    (batch: number, resume: boolean) => {
+      retryAt.current = { batch, resume };
+      setTrainingSettings({ batchSize: batch, ...(resume ? { resume: true } : null) });
+    },
+    [setTrainingSettings],
+  );
+  useEffect(() => {
+    const asked = retryAt.current;
+    if (!asked || asked.batch !== batchSetting || (asked.resume && !resumeSetting)) return;
+    retryAt.current = null;
+    trainNow();
+    if (asked.resume) setTrainingSettings({ resume: false });
+  }, [batchSetting, resumeSetting, trainNow, setTrainingSettings]);
 
   // ── Keyboard ──────────────────────────────────────────────────────────────
   const { undo, redo, duplicateSelected, selectAll } = b;
@@ -542,6 +723,18 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         <h1 className="mr-1 shrink-0 font-display text-[14px] font-semibold tracking-tight text-foreground">Model Builder</h1>
         <DesignMenu locked={training.active} />
         {!empty && <PortabilityBadge portability={portability} onSelectNode={showNode} />}
+        {!empty && shapeCheck.result?.status === "agree" && (
+          <span title="TensorFlow.js built this model and every layer has the shape and weights shown on the canvas. Any edit puts the question back." className="flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] border border-hub-success/40 bg-hub-success/[0.08] px-2.5 text-[12px] font-medium text-hub-success">
+            <Check aria-hidden className="h-3.5 w-3.5" strokeWidth={2.5} />
+            <span className="hidden @[100rem]:inline">Shapes checked by TF.js</span>
+          </span>
+        )}
+        {!empty && !pinned && !classical && portability.portable && (
+          <HubButton aria-label="Scale to GPU" onClick={() => setExportIntent("desktop")} disabled={training.active} title="Write this model and its data to the project folder and train it on this computer's GPU in DLWAY Desktop">
+            <Cpu aria-hidden className="h-3 w-3" />
+            <span className="hidden @[100rem]:inline">Scale to GPU</span>
+          </HubButton>
+        )}
         <span className="flex-1" />
         {datasetControl}
         <HubButton aria-label="Training" onClick={() => setTrainingOpen(true)} disabled={pinned} title="Epochs, batch size, early stopping and checkpoints">
@@ -587,7 +780,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           </span>
         ) : b.head ? (
           <span
-            title="The encoder reads each text once, in this browser, and the layers after it are trained on what it reads. The encoder's own weights are not changed. It runs here whatever runtime is chosen."
+            title={`The encoder reads each ${b.head.input === "image" ? "picture" : "text"} once, in this browser, and the layers after it are trained on what it reads. The encoder's own weights are not changed. It runs here whatever runtime is chosen.`}
             className="flex h-[28px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-foreground/[0.04] px-2.5 text-xs text-muted-foreground"
           >
             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-hub-success" />
@@ -622,7 +815,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
               training.busyElsewhere
                 ? `A model is still training in “${training.elsewhere}”. It is saved there when it finishes; train this one after.`
                 : b.head
-                ? "Read the texts with the encoder, then train the layers on what it reads, in this browser"
+                ? `Read the ${b.head.input === "image" ? "pictures" : "texts"} with the encoder, then train the layers on what it reads, in this browser`
                 : remoteUnavailable
                 ? `The Jupyter kernel is ${remoteRuntimeStatus}. Wait until it is ready.`
                 : pinned
@@ -666,14 +859,18 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         </div>
       )}
 
+      {!pinned && <HeldQueueOffer />}
+
+      {!pinned && runtimeTarget === "browser" && !classical && !b.hub && !b.head && <ResumeOffer modelName={b.training.modelName} running={training.active} canResume={canTrain} onResume={resumeRun} gpuLost={gpuLost} batchSize={b.training.batchSize} onRetrySmaller={retrySmaller} />}
+
       <div className="flex min-h-0 flex-1">
         {railOpen && <LayerRail disabled={readOnly} onAdd={addFromRail} onLoadTemplate={loadTemplate} onCollapse={foldRail} onQuickAdd={openQuickAdd} />}
 
         <div ref={setCanvas} className="@container relative min-w-0 flex-1 bg-studio-bg/60">
           <FlowCanvas
-            view={view}
-            connections={connections}
-            editable={!readOnly}
+            view={previewView ?? view}
+            connections={preview ? preview.graph.connections : connections}
+            editable={!readOnly && !preview}
             gridSnap={b.gridSnap}
             showMinimap={showMinimap}
             selectionRevision={b.selectionRevision}
@@ -684,9 +881,24 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
             onDropLayer={dropLayer}
             onInsertOn={insertOn}
             onAddAt={addAt}
+            edgeShapes={preview ? NO_EDGE_SHAPES : edgeShapes}
+            showShapes={showShapes && !preview}
           />
+          {showXray && !preview && <XrayDepthStrip layers={depthLayers} onSelect={showNode} />}
+          {preview && (
+            <div className="pointer-events-none absolute left-6 top-[4.5rem] z-10 rounded-md border border-primary/40 bg-background/90 px-2.5 py-1 font-mono text-[11px] text-primary shadow-sm">
+              Previewing a change that is not applied yet: dashed layers are new
+            </div>
+          )}
 
           {empty && <EmptyCanvas disabled={readOnly} onQuickAdd={openQuickAdd} onImport={() => setJsonMode("import")} onLoadTemplate={loadTemplate} />}
+
+          {/* "Tell the canvas…": edits by sentence, checked on a copy and applied as one undo step (canvasProposal.ts). */}
+          {!empty && !b.hub && !b.head && !classical && (
+            <div className="pointer-events-none absolute right-4 top-5 z-20 w-[min(27rem,calc(100%-3rem))]">
+              <CanvasCommandBar graph={graph} selected={selected} dataset={dataset} training={b.training} disabled={readOnly} disabledReason={whyReadOnly} onApply={b.applyProposal} onPreview={setPreview} lastRunError={lastRunError} xray={xrayFound} />
+            </div>
+          )}
 
           {/* The model's name and what it adds up to, on the canvas itself. */}
           <div className="pointer-events-none absolute left-6 top-5 z-10 flex max-w-[calc(100%-3rem)] flex-col items-start gap-3">
@@ -824,6 +1036,22 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
             >
               <MapIcon className="h-3.5 w-3.5" />
             </ToolButton>
+            <ToolButton
+              active={showShapes}
+              onClick={() => {
+                setShowShapes(!showShapes);
+                writeStored(SHAPES_KEY, !showShapes);
+              }}
+              title="Write the shape of what flows through every connection"
+              aria-label="Shapes on connections"
+            >
+              <Ruler className="h-3.5 w-3.5" />
+            </ToolButton>
+            {xray && (
+              <ToolButton active={showXray} onClick={() => setShowXray(!showXray)} title="X-ray: colour each layer by its gradient from the last run's probes" aria-label="X-ray view">
+                <ScanLine className="h-3.5 w-3.5" />
+              </ToolButton>
+            )}
             <ToolDivider />
             <ToolButton onClick={() => void zoomOut({ duration: 120 })} title="Zoom out" aria-label="Zoom out">
               <Minus className="h-3.5 w-3.5" />
@@ -844,10 +1072,12 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           selected={selected}
           inputShape={singleInput ? (estimate?.perLayerParams.get(singleInput.fromNode)?.outputShape ?? null) : null}
           estimate={single ? (estimate?.perLayerParams.get(single.id) ?? null) : null}
+          shapes={single && !b.shapeReport.unchecked ? (b.shapeReport.nodes.get(single.id) ?? null) : null}
           reached={!!single && reachable.has(single.id)}
           problems={single ? problems.filter((problem) => problem.nodeId === single.id) : []}
           dataset={dataset}
           hub={b.hub}
+          head={b.head}
           disabled={readOnly}
           disabledReason={whyReadOnly}
           onUpdate={updateConfig}
@@ -859,6 +1089,7 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           frozenCount={b.frozenCount}
           onClose={() => select([])}
           onApplyFix={applyFix}
+          xray={single && xray?.get(single.id) ? { layer: xray.get(single.id)!, findings: xrayFound.filter((finding) => finding.nodeIds.includes(single.id)) } : null}
         />
       </div>
 
@@ -877,17 +1108,31 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         portability={portability}
         code={b.code}
         hub={b.hub}
+        onExport={pinned || b.hub ? undefined : () => setExportIntent("code")}
         dataset={dataset}
         onApplyTuning={updateConfig}
         connections={connections}
         trainingSettings={b.training}
         onApplyTrainingSettings={b.setTraining}
+        onApplyGraphFix={b.applyShapeFix}
+        onApplyAndCompare={(runId, fix) => {
+          const projectId = getActiveProject()?.id;
+          if (!projectId) return;
+          void import("@/lib/ml/applyAndCompare").then(({ applyAndCompare }) => {
+            const result = applyAndCompare(projectId, runId, fix);
+            if (result.ok) {
+              openDock("runs");
+              toast.success(`Queued ${result.label}.`, { description: "When it ends, the Runs tab shows it against the run before the fix. The open design is unchanged." });
+            } else toast.error(result.reason);
+          });
+        }}
         modelName={b.training.modelName}
         codeFilename={codeFilename}
         pinned={pinned}
         selected={selected}
         canTrain={canTrain}
         onTrain={trainNow}
+        shapeCheck={shapeCheck}
         onSelectNode={showNode}
         onApplyFix={applyFix}
         canEdit={!readOnly}
@@ -910,6 +1155,8 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
           setTrainingOpen(false);
           openDock("code");
         }}
+        onTrainOnGpu={pinned || classical ? undefined : () => setExportIntent("desktop")}
+        gpuBlockedNote={portability.portable ? null : "Browser only for now: see the badge in the header for what keeps this design from running on the GPU."}
       />
       <JsonDialog
         mode={jsonMode}
@@ -936,11 +1183,14 @@ function Workspace({ onGenerateCode, sharedDataset, runtimeTarget = "browser", r
         onShowProblems={() => openDock("problems")}
         onTrain={() => void train(true)}
         onApplyAndTrain={applyAndTrain}
+        integrity={integrity.report}
+        onOpenDataHub={() => requestOpenView({ view: "data" })}
       />
-      {exportOpen && (
+      {exportIntent && (
         <ExportPortableDialog
           open
-          onOpenChange={setExportOpen}
+          intent={exportIntent}
+          onOpenChange={(open) => !open && setExportIntent(null)}
           design={
             graphId && !pinned && nodes.length > 0
               ? { id: graphId, name: b.training.modelName.trim() || "Untitled model graph", graph: { nodes, connections }, training: b.training }

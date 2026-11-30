@@ -9,6 +9,7 @@
 // Pure data plus two small constructors; no React and no storage of its own.
 
 import { getActiveProject } from "@/lib/project-store";
+import type { CapsuleStart } from "@/lib/repro/capsule/schema";
 
 /** The graph and training settings a run was started from, copied so later edits don't change what the run says it used. */
 export interface DesignSnapshot {
@@ -30,13 +31,15 @@ export interface RunContext {
   /** The version of the dataset the run reads, whether the person chose it or it was the newest. */
   datasetVersionId: string | null;
   datasetVersionNumber: number | null;
+  /** What the run is made of (the script, the design, the data's hash, the seed), fixed when it was asked for. The capsule of the run is finished from it when the run ends. */
+  capsule?: CapsuleStart | null;
 }
 
 /** A run from the Code editor: bound to the open project and nothing else. Null when none is open. */
 export function editorRunContext(): RunContext | null {
   const project = getActiveProject();
   if (!project) return null;
-  return { source: "editor", projectId: project.id, modelGraphId: null, design: null, datasetId: null, datasetName: null, datasetVersionId: null, datasetVersionNumber: null };
+  return { source: "editor", projectId: project.id, modelGraphId: null, design: null, datasetId: null, datasetName: null, datasetVersionId: null, datasetVersionNumber: null, capsule: null };
 }
 
 export interface BuilderRunInput {
@@ -46,6 +49,7 @@ export interface BuilderRunInput {
   datasetName: string | null;
   datasetVersionId: string | null;
   datasetVersionNumber: number | null;
+  capsule?: CapsuleStart | null;
 }
 
 /** A run of the Model Builder, bound to the open project and to exactly the graph, settings and
@@ -62,6 +66,7 @@ export function builderRunContext(input: BuilderRunInput): RunContext | null {
     datasetName: input.datasetName,
     datasetVersionId: input.datasetVersionId,
     datasetVersionNumber: input.datasetVersionNumber,
+    capsule: input.capsule ?? null,
   };
 }
 

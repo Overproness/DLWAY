@@ -381,6 +381,20 @@ export const saveFilesAdapterConfigSchema = z.object({
 
 export type SaveFilesAdapterConfigInput = z.infer<typeof saveFilesAdapterConfigSchema>;
 
+/** Save Files with a bucket for a place: the same things to save and the same ways to write them, a saved connection and a folder of the bucket instead of a folder of the project. */
+export const saveToBucketAdapterConfigSchema = saveFilesAdapterConfigSchema.omit({ folder: true, onExisting: true }).extend({
+  /** The saved bucket connection (kept in this browser, never in the pipeline). */
+  connectionId: z.string().min(1, "Choose the bucket to save into."),
+  /** A folder of the bucket the files go under, such as exports/weekly; empty for the top. */
+  prefix: z
+    .string()
+    .max(400)
+    .refine((value) => !value.split("/").some((part) => part.trim() === ".."), "A folder name cannot contain \"..\"."),
+  onExisting: z.enum(["rename", "replace", "fail"]),
+});
+
+export type SaveToBucketAdapterConfigInput = z.infer<typeof saveToBucketAdapterConfigSchema>;
+
 export const runPipelineAdapterConfigSchema = z
   .object({
     projectId: z.string().min(1),
@@ -412,6 +426,23 @@ export const fineTuneModelAdapterConfigSchema = z.object({
 
 export type FineTuneModelAdapterConfigInput = z.infer<typeof fineTuneModelAdapterConfigSchema>;
 
+/** Train a classifier on text or pictures: a pretrained encoder from the Hugging Face Hub reads each row, and a small head is trained on its vectors. */
+export const trainHeadAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  encoderModelId: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/, 'Enter the encoder as a Hugging Face model id such as "Xenova/all-MiniLM-L6-v2".'),
+  encoderKind: z.enum(["text", "image"]),
+  encoderDtype: z.enum(["q8", "fp32"]).optional(),
+  inputColumn: z.string().trim().min(1, "Pick the column that holds the text (or names each picture's file)."),
+  labelColumn: z.string().trim().min(1, "Pick the column that holds the class to predict."),
+  hidden: z.number().int().min(0).max(1024).optional(),
+  epochs: z.number().int().min(1).max(1000).optional(),
+  learningRate: z.number().gt(0).max(1).optional(),
+  batchSize: z.number().int().min(1).max(4096).optional(),
+  modelName: z.string().trim().min(1).max(80).optional(),
+});
+
+export type TrainHeadAdapterConfigInput = z.infer<typeof trainHeadAdapterConfigSchema>;
+
 export const exportFineTuneScriptAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   /** A Hugging Face Hub model id such as "distilbert-base-uncased" or "org/model". */
@@ -436,6 +467,8 @@ export const refreshDashboardAdapterConfigSchema = z.object({
   datasetId: z.string().min(1, "Pick the dataset the dashboard reads."),
   /** Also pin the dashboard to the version this refresh fed. */
   pinDashboard: z.boolean().optional(),
+  /** Also keep the table behind each chart that reads a table kept in a database (asked of the database at the end of the run). On unless false. */
+  includeDatabaseCharts: z.boolean().optional(),
 });
 
 export type RefreshDashboardAdapterConfigInput = z.infer<typeof refreshDashboardAdapterConfigSchema>;
@@ -470,6 +503,14 @@ export const validateDatasetAdapterConfigSchema = z.object({
 });
 
 export type ValidateDatasetAdapterConfigInput = z.infer<typeof validateDatasetAdapterConfigSchema>;
+
+export const checkIntegrityAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  /** The column to predict; left out, the dataset's own target. */
+  targetColumn: z.string().max(200).optional(),
+  onViolation: z.enum(["fail", "warn"]),
+  deep: z.boolean().optional(),
+});
 
 export const newRowsAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
@@ -523,6 +564,8 @@ export const replacePartitionsAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   partitionColumn: z.string().trim().min(1, "Name the column that says which partition a row belongs to.").max(200),
   output: datasetOutputPolicySchema.optional(),
+  /** "partitioned": keep the table as one Parquet file per partition, so a run writes only the partitions it replaces. Absent or "single": one file per version. */
+  storage: z.enum(["single", "partitioned"]).optional(),
 });
 
 export type ReplacePartitionsAdapterConfigInput = z.infer<typeof replacePartitionsAdapterConfigSchema>;
@@ -568,6 +611,44 @@ export const captureWebSocketAdapterConfigSchema = z.object({
   output: datasetOutputPolicySchema.optional(),
 });
 
+export const captureDeviceAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  transport: z.enum(["serial", "simulator", "websocket"]),
+  portKey: z.string().trim().max(20).optional(),
+  baudRate: z.number().int().min(1).max(4_000_000).optional(),
+  dataBits: z.union([z.literal(7), z.literal(8)]).optional(),
+  stopBits: z.union([z.literal(1), z.literal(2)]).optional(),
+  parity: z.enum(["none", "even", "odd"]).optional(),
+  flowControl: z.enum(["none", "hardware"]).optional(),
+  settleSeconds: z.number().min(0).max(30).optional(),
+  sendOnConnect: z.string().max(200).optional(),
+  scenario: z.enum(["motion", "mains", "temperature", "heartbeat"]).optional(),
+  simulatorRateHz: z.number().min(1).max(2000).optional(),
+  simulatorClock: z.boolean().optional(),
+  url: z.string().trim().max(2000).optional(),
+  format: z.enum(["auto", "plotter", "csv", "jsonl"]),
+  delimiter: z.enum([",", "\t", ";", " "]).optional(),
+  columns: z.string().max(1000).optional(),
+  hasHeader: z.boolean().optional(),
+  time: z.enum(["auto", "device", "rate", "computer"]),
+  deviceColumn: z.string().max(60).optional(),
+  deviceUnit: z.enum(["s", "ms", "us"]).optional(),
+  declaredRateHz: z.number().positive().max(1_000_000).optional(),
+  durationSeconds: z.number().int().min(1).max(21_600),
+  maxRecords: z.number().int().min(1).max(1_000_000),
+  session: z.string().max(100).optional(),
+  label: z.string().max(60).optional(),
+  append: z.boolean().optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export const processSignalsAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  prepFlowAssetId: z.string().min(1, "Choose the PrepFlow flow to run."),
+  maxSessionRows: z.number().int().min(1000).max(50_000_000),
+  output: datasetOutputPolicySchema.optional(),
+});
+
 export const callApiAdapterConfigSchema = z.object({
   projectId: z.string().min(1),
   connector: z.object({ baseUrl: z.string().min(1, "Choose or paste a connector: the file that says where the API is and how to read it.") }).passthrough(),
@@ -606,6 +687,19 @@ export const refreshHuggingFaceAdapterConfigSchema = z.object({
 });
 
 export type RefreshHuggingFaceAdapterConfigInput = z.infer<typeof refreshHuggingFaceAdapterConfigSchema>;
+
+export const refreshBucketAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  /** The bucket connection this browser holds (Data Hub → cloud storage). Only its id is kept here — never its key. */
+  connectionId: z.string().trim().min(1, "Choose a bucket connection."),
+  connectionName: z.string().max(200).optional(),
+  key: z.string().trim().min(1, "Enter the file's key in the bucket.").max(1024),
+  whenUnchanged: z.enum(["skip", "pass"]).optional(),
+  restartToken: z.number().int().min(0).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type RefreshBucketAdapterConfigInput = z.infer<typeof refreshBucketAdapterConfigSchema>;
 
 const databaseTableRefSchema = z.object({
   engine: z.string().trim().min(1, "Choose a table.").max(40),
@@ -739,6 +833,15 @@ export const publishAdapterConfigSchema = z
     /** For a Python Space: which app. */
     app: z.enum(["gradio", "streamlit", "api"]).optional(),
     name: z.string().trim().min(1).max(80).optional(),
+    /** After sending it, ask the place whether it is up (a Space that builds, a Pages site that deploys). Absent: the step ends once the files are sent. */
+    verify: z
+      .object({
+        /** How long to keep asking while the place is still building, in seconds. */
+        waitSeconds: z.number().int().min(5).max(1800).optional(),
+        /** What to do when the place says it is not working: put the release that was live before back, or leave the new one where it is. */
+        onUnhealthy: z.enum(["keep", "rollBack"]).optional(),
+      })
+      .optional(),
   })
   .refine((config) => config.destination !== "huggingface-app" || !!config.app, { message: "Choose which app to publish: Gradio, Streamlit or the API.", path: ["app"] });
 

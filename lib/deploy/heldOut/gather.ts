@@ -4,6 +4,8 @@
 
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { engineResultToDataFrame } from "@/lib/dataHub/transform/loadDatasetSource";
+import { partOf } from "@/lib/dataHub/integrity/context";
+import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { frameToRecords } from "@/lib/pipelines/assets/loadVersionFrame";
 import { registerDatasetVersionTable } from "@/lib/pipelines/assets/registerDatasetVersionTable";
 import { resolveDatasetVersion } from "@/lib/pipelines/assets/resolveDatasetVersion";
@@ -112,9 +114,13 @@ export async function gatherHeldOut(input: GatherInput): Promise<Gathered> {
     const partition = recorded.score.partition;
     const noSplit = { ok: false as const, reason: `The data has no "split" column marking which rows are held out, so the bundle cannot be scored on them.` };
     const probe = await handle.query(`SELECT * FROM ${source} LIMIT 0`);
-    if (!probe.columns.some((c) => c.name === "split")) return noSplit;
-    const frame = engineResultToDataFrame(await handle.query(`SELECT * FROM ${source} WHERE "split" = '${partition}'`));
-    const all: HeldOutRow[] = frameToRecords(frame).filter((r) => r.split === partition);
+    // The column marked as the split in the Schema Editor comes first (M8, D3), whatever it calls the parts; then a column named split.
+    const marked = useDatasetStore.getState().datasets[datasetId]?.mlSchema?.roles.find((r) => r.role === "split" && probe.columns.some((c) => c.name === r.name))?.name;
+    const column = marked && marked !== "split" ? marked : "split";
+    if (!probe.columns.some((c) => c.name === column)) return noSplit;
+    const frame = engineResultToDataFrame(await handle.query(column === "split" ? `SELECT * FROM ${source} WHERE "split" = '${partition}'` : `SELECT * FROM ${source}`));
+    const isPart = (value: unknown) => (column === "split" ? value === partition : (partOf(value) === "validation" ? "val" : partOf(value)) === partition);
+    const all: HeldOutRow[] = frameToRecords(frame).filter((r) => isPart(r[column]));
     if (all.length === 0) return { ok: false, reason: `The data marks no rows as ${partition === "test" ? "test" : "validation"} rows.` };
     if (!frame.columns.some((c) => c.name === target)) {
       return { ok: false, reason: `The data has no "${target}" column (the target the model was evaluated on)${raw ? ", so the held-out rows cannot be scored; a step of the preparation renamed it" : ""}.` };

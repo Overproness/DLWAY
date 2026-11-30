@@ -44,7 +44,7 @@ const q = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 
 /** The columns a split needs, as a table: the key, the column of the mode, the balance column and an existing split column. */
 export function columnsNeeded(config: RowSplitConfig, balanceColumn: string | undefined, available: readonly string[]): string[] {
-  const wanted = [config.keyColumn, config.column, balanceColumn, "split"].filter((c): c is string => !!c && available.includes(c));
+  const wanted = [config.keyColumn, config.column, ...(config.identicalOn ?? []), balanceColumn, "split"].filter((c): c is string => !!c && available.includes(c));
   return [...new Set(wanted)];
 }
 
@@ -70,8 +70,9 @@ export async function previewRowSplit(source: RowSplitSource, config: RowSplitCo
   const key = col(config.keyColumn);
   const value = col(config.column);
   const existing = col("split");
+  const identical = config.mode === "grouped" ? (config.identicalOn ?? []).map((name) => col(name)).filter((c): c is NonNullable<typeof c> => !!c) : [];
   const result = assignRowSplit(
-    { rowCount: source.rowCount, key: (i) => (key ? String(key.values[i] ?? i) : String(i)), value: value ? (i) => value.values[i] : undefined, existing: existing ? (i) => existing.values[i] : undefined },
+    { rowCount: source.rowCount, key: (i) => (key ? String(key.values[i] ?? i) : String(i)), value: identical.length ? (i) => JSON.stringify(identical.map((c) => c.values[i] ?? null)) : value ? (i) => value.values[i] : undefined, existing: existing ? (i) => existing.values[i] : undefined },
     config,
   );
   const balance = col(balanceColumn);
@@ -125,6 +126,7 @@ export function rowSplitStep(config: RowSplitConfig): PipelineStep {
       testPercent: percentOf(config.test),
       seed: config.seed,
       ...(config.column ? { column: config.column } : {}),
+      ...(config.identicalOn?.length ? { identicalOn: config.identicalOn } : {}),
       ...(config.keyColumn ? { keyColumn: config.keyColumn } : {}),
       lockTest: !!config.lockTest,
     },

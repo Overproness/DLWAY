@@ -19,6 +19,8 @@ import { HeadChecksCard, HeadDataCard, HeadModeCard, HeadSettingsCard, HeadStart
 import { BaseModelCard, ChecksCard, DatasetCard, MethodCallout, SettingsCard } from "./SetupPanels";
 import { useFineTune, type FineTuneController } from "./useFineTune";
 import type { RunView } from "./runView";
+import { CapsuleStrip } from "../builder/CapsulePanel";
+import { getActiveProject } from "@/lib/project-store";
 
 const STATUS: Record<RunView["status"], { label: string; tone: HubTone }> = {
   running: { label: "running", tone: "accent" },
@@ -105,6 +107,7 @@ function ScriptRecord({ view }: { view: RunView }) {
 
 function RunScreen({ ft, view }: { ft: FineTuneController; view: RunView }) {
   const status = STATUS[view.status];
+  const projectId = getActiveProject()?.id;
   // What a LoRA run on a kernel can be asked to do from here; the live run is looked at again where it is, a recorded one is picked up from its record.
   const kernel = view.method === "lora"
     ? {
@@ -137,6 +140,8 @@ function RunScreen({ ft, view }: { ft: FineTuneController; view: RunView }) {
         <>
           {(view.status === "running" || view.epochs.length > 0) && <ProgressPanel view={view} waiting={ft.waiting} onStop={ft.stop} kernel={kernel} />}
           {view.status !== "running" && <ResultPanel view={view} onTuneAgain={ft.tuneAgain} kernel={kernel} />}
+          {/* What the run recorded of itself (M4); nothing until it has ended and its capsule is written. */}
+          {view.runAssetId && view.status !== "running" && projectId && <CapsuleStrip runId={view.runAssetId} projectId={projectId} canVerify={false} className="px-0" />}
         </>
       )}
     </>

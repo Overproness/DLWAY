@@ -15,6 +15,9 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Search } from "lucide-react";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { useJobStore } from "@/lib/jobs/jobStore";
+import { useRecorder } from "@/lib/dataHub/streaming/recorderService";
+import { SENSOR_DATASET_TAG } from "@/lib/dataHub/streaming/recordingFrame";
+import { useLabs } from "@/lib/studio/labs";
 import type { ProfileJobInput } from "@/lib/jobs/handlers/profile";
 import { getDataHubRibbon, type DataHubGroup } from "@/lib/ml/preprocessing/surfaces";
 import { cn } from "@/lib/utils";
@@ -42,6 +45,7 @@ export interface DataHubCommandPaletteProps {
   onAddFolder: () => void;
   onImportFromUrl: () => void;
   onImportFromKaggle: () => void;
+  onImportFromCloud: () => void;
   onOpenConnections: () => void;
   onOpenJobs: () => void;
   onOpenModel: () => void;
@@ -210,6 +214,9 @@ export function DataHubCommandPalette(props: DataHubCommandPaletteProps) {
       { id: "action:folder", group: "actions", label: "Upload a folder as one dataset", icon: <Glyph>▣</Glyph>, keywords: "coco yolo imagefolder structure", run: props.onAddFolder },
       { id: "action:url", group: "actions", label: "Import from URL", icon: <Glyph>⌗</Glyph>, run: props.onImportFromUrl },
       { id: "action:kaggle", group: "actions", label: "Import from Kaggle", icon: <Glyph>K</Glyph>, run: props.onImportFromKaggle },
+      { id: "action:cloud", group: "actions", label: "Import from a cloud bucket", icon: <Glyph>☁</Glyph>, keywords: "s3 gcs azure r2 minio wasabi backblaze object storage", run: props.onImportFromCloud },
+      { id: "action:record", group: "actions", label: "Record from a sensor…", icon: <Glyph accent>●</Glyph>, hint: "USB board or simulator", keywords: "arduino esp32 serial usb iot sensor stream device record live", run: () => useRecorder.getState().openSetup() },
+      { id: "action:imagelab", group: "actions", label: "Open Image Lab", icon: <Glyph>◩</Glyph>, hint: "edges, thresholds, camera", keywords: "opencv canny sobel edge detection camera webcam threshold blur", run: () => useLabs.getState().openImage() },
       { id: "screen:library", group: "screens", label: "Dataset library", icon: <Glyph>☰</Glyph>, hint: "home", run: props.onGoHome },
       { id: "screen:connections", group: "screens", label: "Connections", icon: <Glyph>⛁</Glyph>, keywords: "database postgres snowflake bigquery", run: props.onOpenConnections },
       { id: "screen:jobs", group: "screens", label: "Jobs", icon: <Glyph>⧗</Glyph>, keywords: "queue uploads progress", run: props.onOpenJobs },
@@ -221,6 +228,9 @@ export function DataHubCommandPalette(props: DataHubCommandPaletteProps) {
       const d = datasets[id];
       if (!d || d.deletedAt) continue;
       const version = versions[d.currentVersionId];
+      if (d.tags?.includes(SENSOR_DATASET_TAG)) {
+        list.push({ id: `signal:${id}`, group: "actions", label: `Open in Signal Lab: ${d.name}`, icon: <Glyph>∿</Glyph>, hint: "filter, spectrum, peaks", keywords: "fft filter spectrum sensor signal processing", scoped: id === currentDatasetId, run: () => useLabs.getState().openSignal(id) });
+      }
       list.push({
         id: `dataset:${id}`,
         group: "datasets",

@@ -7,14 +7,20 @@ import { parseDelimited } from '@/lib/dataHub/parse/csv';
 import { sha256 } from '../hash';
 import { RESEARCH_LIMITS } from '../limits';
 import { assertResearchOwner } from '../repository';
+import { bindPictureRows, pictureShape, type DecodePicture } from './images';
 
 /** Read an immutable version's complete bytes, never the Data Hub preview or sampling buffer. */
-export async function bindDataset(projectId: string, datasetId: string, versionId: string, target: 'tfjs' | 'pytorch' | 'sklearn') {
+/** `pictures`: the experiment reads images, so a table of pictures is bound as their pixels at the model's input size (images.ts). */
+export async function bindDataset(projectId: string, datasetId: string, versionId: string, target: 'tfjs' | 'pytorch' | 'sklearn', pictures?: { inputShape: number[]; decode?: DecodePicture; onProgress?: (done: number, total: number) => void }) {
   assertResearchOwner(projectId);
   const store = useDatasetStore.getState();
   const dataset = store.datasets[datasetId];
   const version = await get<DatasetVersion>(await openStudioDb(), 'versions', versionId);
   if (!dataset || dataset.projectId !== projectId || !version || version.projectId !== projectId || version.datasetId !== datasetId || version.status !== 'ready' || !version.primaryAssetPath) throw new Error('Select a ready tabular dataset version in this project.');
+  if (pictures) {
+    if (target !== 'tfjs') throw new Error('A native run reads image folders on the machine that runs it: set the data path to a folder with train, validation and test folders, one folder per class.');
+    return bindPictures(projectId, datasetId, version, pictures);
+  }
   const asset = await store.getAsset(version.treeId, version.primaryAssetPath);
   if (!asset?.blob || !['csv', 'tsv', 'json', 'derived'].includes(asset.formatId)) throw new Error('This binding supports complete CSV/TSV/JSON assets. Materialize other formats to one of these, or use an explicit native filesystem path.');
   if (asset.blob.size > RESEARCH_LIMITS.artifactBytes) throw new Error('Dataset exceeds the 16 MiB binding limit; export it and run natively.');
@@ -40,5 +46,20 @@ export async function bindDataset(projectId: string, datasetId: string, versionI
   if (new TextEncoder().encode(content).length > RESEARCH_LIMITS.artifactBytes) throw new Error('Portable rows exceed 16 MiB.');
   const path = 'data/bound-' + hash.slice(0, 16) + (target === 'tfjs' ? '.json' : '.csv');
   const binding = { schemaVersion: 1, projectId, datasetId, versionId, treeId: version.treeId, assetPath: asset.path, sourceHash: hash, rowCount: rows.length, dataPath: path, complete: true };
-  return { rows, path, files: { [path]: content, 'research/dataset-binding.json': JSON.stringify(binding, null, 2) + '\n' }, binding };
+  return { rows, path, files: { [path]: content, 'research/dataset-binding.json': JSON.stringify(binding, null, 2) + '\n' }, binding, pictures: undefined };
+}
+
+async function bindPictures(projectId: string, datasetId: string, version: DatasetVersion, pictures: { inputShape: number[]; decode?: DecodePicture; onProgress?: (done: number, total: number) => void }) {
+  const shape = pictureShape(pictures.inputShape);
+  const { readDatasetVersionSource } = await import('@/lib/dataHub/versionSource');
+  const { toBuilderDataset } = await import('@/lib/ml/builderDataset');
+  const source = await readDatasetVersionSource(projectId, datasetId, version.id);
+  if (!source || source.access !== 'inline') throw new Error('The picture table could not be read.');
+  const table = toBuilderDataset(source);
+  const bound = await bindPictureRows(table.records as Record<string, unknown>[], table.headers, shape, pictures);
+  const content = JSON.stringify(bound.rows);
+  const hash = await sha256(new TextEncoder().encode(content));
+  const path = 'data/bound-' + hash.slice(0, 16) + '.json';
+  const binding = { schemaVersion: 1, projectId, datasetId, versionId: version.id, treeId: version.treeId, assetPath: version.primaryAssetPath, sourceHash: hash, rowCount: bound.rows.length, dataPath: path, complete: true, pictures: { ...shape, notes: bound.notes } };
+  return { rows: bound.rows as Record<string, unknown>[], path, files: { [path]: content, 'research/dataset-binding.json': JSON.stringify(binding, null, 2) + '\n' }, binding, pictures: { classes: bound.classes, split: bound.split, notes: bound.notes } };
 }

@@ -61,6 +61,33 @@ const xs = tf.zeros([1, ...artifact.inputShape]);${READ_OUTPUT}  dlway.reportMet
 model.dispose();
 `;
 
+// What the model has learned inside: the output of the layer before its answer (the last layer that is not an output, a dropout or an activation), one vector per row.
+// A layer that gives more than one number per position is flattened. Error analysis groups the rows by these (lib/ml/errors/embeddings.ts).
+const EMBED_SCRIPT = `
+const artifact = dlway.payload.artifact;
+const features = dlway.payload.features;
+const batchSize = dlway.payload.batchSize;
+const model = await dlway.loadModelArtifact(artifact);
+const outputs = new Set(model.outputs.map((o) => o.sourceLayer && o.sourceLayer.name));
+let k = model.layers.length - 1;
+while (k >= 0 && (outputs.has(model.layers[k].name) || /^(Dropout|SpatialDropout1D|SpatialDropout2D|GaussianDropout|AlphaDropout|Activation|Softmax|InputLayer)$/.test(model.layers[k].getClassName()))) k--;
+if (k < 0) throw new Error("The model has no layer before its answer to read.");
+const layer = model.layers[k];
+const inside = tf.model({ inputs: model.inputs, outputs: layer.output });
+dlway.reportMetrics({ kind: "embedding-layer", name: layer.name, className: layer.getClassName() });
+for (let i = 0; i < features.length; i += batchSize) {
+  const xs = tf.tensor2d(features.slice(i, i + batchSize));
+  const out = inside.predict(xs);
+  const flat = out.rank > 2 ? out.reshape([out.shape[0], -1]) : out;
+  const rows = await flat.array();
+  xs.dispose();
+  if (flat !== out) flat.dispose();
+  out.dispose();
+  dlway.reportMetrics({ kind: "predictions", offset: i, predictions: rows });
+}
+model.dispose();
+`;
+
 interface PredictCommon {
   artifact: ModelArtifactFile;
   batchSize?: number;
@@ -89,7 +116,7 @@ export interface PredictImagesInput extends PredictCommon {
   projectId: string;
 }
 
-async function run(script: string, payload: Record<string, unknown>, total: number, input: PredictCommon): Promise<number[][]> {
+async function run(script: string, payload: Record<string, unknown>, total: number, input: PredictCommon, onOther?: (metrics: Record<string, unknown>) => void): Promise<number[][]> {
   const result: (number[] | undefined)[] = new Array(total);
   let done = 0;
   await runInTfjsWorker({
@@ -102,7 +129,10 @@ async function run(script: string, payload: Record<string, unknown>, total: numb
     label: input.label,
     onMetrics: (metrics) => {
       const p = metrics as { kind?: string; offset?: number; predictions?: number[][] };
-      if (p?.kind !== "predictions" || !Array.isArray(p.predictions)) return;
+      if (p?.kind !== "predictions" || !Array.isArray(p.predictions)) {
+        if (p && typeof p === "object") onOther?.(p as Record<string, unknown>);
+        return;
+      }
       const offset = typeof p.offset === "number" ? p.offset : 0;
       p.predictions.forEach((row, i) => {
         if (offset + i < result.length && result[offset + i] === undefined) {
@@ -120,6 +150,15 @@ async function run(script: string, payload: Record<string, unknown>, total: numb
 /** Resolves to one output row per input row. Rejects with the script's error, or TfjsRunCancelled. */
 export function predictRows(input: PredictRowsInput): Promise<number[][]> {
   return run(PREDICT_SCRIPT, { artifact: input.artifact, features: input.features, batchSize: input.batchSize ?? DEFAULT_PREDICT_BATCH_SIZE, headIndex: input.headIndex ?? 0 }, input.features.length, input);
+}
+
+/** What the model has learned inside, per row: the layer before its answer, and its name. A model that reads numeric feature columns only. */
+export async function embedRows(input: PredictRowsInput): Promise<{ rows: number[][]; layer: string }> {
+  let layer = "";
+  const rows = await run(EMBED_SCRIPT, { artifact: input.artifact, features: input.features, batchSize: input.batchSize ?? DEFAULT_PREDICT_BATCH_SIZE }, input.features.length, input, (m) => {
+    if (m.kind === "embedding-layer" && typeof m.name === "string") layer = m.name;
+  });
+  return { rows, layer };
 }
 
 /** One output row for a blank picture of the size the model reads — what a smoke check feeds an image model. */

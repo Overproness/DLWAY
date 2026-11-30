@@ -1,0 +1,142 @@
+{
+  "formatVersion": 1,
+  "kind": "dlway-bundle",
+  "name": "multi-model",
+  "model": {
+    "format": "onnx",
+    "url": "model/model.onnx",
+    "name": "multi-model",
+    "onnx": {
+      "opset": 17,
+      "exporter": "1",
+      "parameters": 46,
+      "inputs": [
+        {
+          "name": "input",
+          "type": "float",
+          "shape": [
+            null,
+            2
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output_0",
+          "type": "float",
+          "shape": [
+            null,
+            3
+          ]
+        },
+        {
+          "name": "output_1",
+          "type": "float",
+          "shape": [
+            null,
+            1
+          ]
+        }
+      ]
+    }
+  },
+  "signature": {
+    "version": 1,
+    "input": {
+      "kind": "tabular",
+      "fields": [
+        {
+          "name": "x",
+          "label": "X",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 1,
+          "default": 0.5
+        },
+        {
+          "name": "y",
+          "label": "Y",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 1,
+          "default": 0.4
+        }
+      ]
+    },
+    "outputs": [
+      {
+        "kind": "classes",
+        "name": "species",
+        "labels": [
+          "low",
+          "mid",
+          "high"
+        ],
+        "form": "softmax",
+        "topK": 5
+      },
+      {
+        "kind": "number",
+        "name": "total",
+        "decimals": 4
+      }
+    ]
+  },
+  "runtime": {
+    "version": "3ae841439483",
+    "backend": "onnx",
+    "onnx": {
+      "version": "1.26.0-dev.20260416-b7804b056c",
+      "url": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0-dev.20260416-b7804b056c/dist/ort.wasm.min.js",
+      "integrity": "sha384-vcmuHpLg/7cMNc2xLbKJNiop7RMdBLCNwpzYYoSUH7uPzww0XCamVUond2+HCzhc"
+    }
+  },
+  "tests": {
+    "url": "tests.json",
+    "count": 6
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "size": 2166,
+      "hash": "sha256-6f6c8772b12e189195d9b67db02b3ecbcf2ea3ea53a88c221fef4006c70194e4"
+    },
+    {
+      "path": "app.json",
+      "size": 3940,
+      "hash": "sha256-9b83f7767b67eca6c39c106682120c5d35c6ff053b7faca1bb5fc07524cfbaf7"
+    },
+    {
+      "path": "index.html",
+      "size": 927,
+      "hash": "sha256-4788d14798bd5c919c1d50b4b7b824b8eaf9dd3ff26878397018126f556c3b87"
+    },
+    {
+      "path": "model/model.onnx",
+      "size": 1251,
+      "hash": "sha256-2a774b990b72d1284d2331f7c3214a724d83feb946cae71b150f9c5eebc4189b"
+    },
+    {
+      "path": "runtime/dlway-runtime.js",
+      "size": 79041,
+      "hash": "sha256-c4cca5ea3b805853bac5ce860301679ea73fd05e33d9c91e992f00f54bbf349f"
+    },
+    {
+      "path": "runtime/dlway-runtime.mjs",
+      "size": 78545,
+      "hash": "sha256-a3d4e7e9a1167f47015e8a9909a50b639502e65624744785dd59938da1b62240"
+    },
+    {
+      "path": "runtime/dlway-widget.js",
+      "size": 1857,
+      "hash": "sha256-11392624c91b3fb7869b43351224f9de9bdfdb83f7773bd339e59a44563ed5a6"
+    },
+    {
+      "path": "tests.json",
+      "size": 1056,
+      "hash": "sha256-67756aacba2eeee3538e993ee1b3e852d4b89f5b51bd7fdcfe58e9df13575958"
+    }
+  ]
+}

@@ -18,6 +18,7 @@
 import "@/lib/ml/preprocessing/transforms/index";
 
 import { getAsset } from "@/lib/project-store";
+import { ensureCustomStepsRegistered } from "@/lib/ml/preprocessing/customSteps/store";
 import { runGraph, type GraphRunCallbacks } from "@/lib/ml/preprocessing/graph/graphRunner";
 import { deserializeGraph, type SerializedGraph } from "@/lib/ml/preprocessing/graph/graphSerialization";
 import { isSourceNode, type NodeResult } from "@/lib/ml/preprocessing/graph/types";
@@ -59,7 +60,7 @@ type LoadedGraph =
   | { ok: true; raw: SavedPrepFlowGraph & { outputNodeId: string }; deserialized: NonNullable<ReturnType<typeof deserializeGraph>>; assetName: string }
   | { ok: false; message: string };
 
-function loadSavedGraph(projectId: string, prepFlowAssetId: string, pinned?: Record<string, unknown>): LoadedGraph {
+export function loadSavedGraph(projectId: string, prepFlowAssetId: string, pinned?: Record<string, unknown>): LoadedGraph {
   const asset = getAsset(prepFlowAssetId, projectId);
   const raw = (pinned?.[prepFlowAssetId] ?? asset?.metadata?.graph) as SavedPrepFlowGraph | undefined;
   if (!raw) return { ok: false, message: `PrepFlow asset "${prepFlowAssetId}" has no saved graph, re-save it from the PrepFlow editor.` };
@@ -67,6 +68,11 @@ function loadSavedGraph(projectId: string, prepFlowAssetId: string, pinned?: Rec
   const deserialized = deserializeGraph(raw);
   if (!deserialized) return { ok: false, message: `PrepFlow asset "${prepFlowAssetId}"'s saved graph is invalid.` };
   return { ok: true, raw: raw as SavedPrepFlowGraph & { outputNodeId: string }, deserialized, assetName: asset?.name ?? "PrepFlow" };
+}
+
+/** The version a source reads: the one the step wired into "after" just made, when it is a version of the same dataset; otherwise what the binding says. */
+export function versionPolicyFor(binding: PrepFlowSourceBinding, after: ArtifactReference | undefined): DatasetVersionPolicy {
+  return after?.kind === "Dataset" && after.assetId === binding.datasetId && after.versionId ? { policy: "pinned", versionId: after.versionId } : binding.policy;
 }
 
 /** Every source node must be bound and no binding may point at a node the graph doesn't have. */
@@ -85,7 +91,9 @@ export const prepFlowGraphAdapter: OperationAdapter<PrepFlowGraphAdapterConfig> 
   operationId: "prepFlow.runGraph",
   operationVersion: 2,
   owningModule: "prepFlow",
-  inputPorts: [],
+  // "after" is optional and changes nothing for a step that does not use it: wire a step that makes a dataset (a recording, an upsert) into it, and this one runs
+  // after it and reads THAT version of the dataset for every source bound to the same dataset, rather than whichever is the latest when this step starts.
+  inputPorts: [{ name: "after", kind: "Dataset", required: false }],
   outputPorts: [{ name: "output", kind: "Dataset", required: true }],
   requiredCapabilities: ["manualExecution"],
   sideEffects: "writes-artifact",
@@ -131,6 +139,8 @@ export const prepFlowGraphAdapter: OperationAdapter<PrepFlowGraphAdapterConfig> 
     const engine = ctx.runtimeServices?.engine as EngineHandle | undefined;
     if (!engine) return fail("prepFlowGraphAdapter requires ctx.runtimeServices.engine (an EngineHandle).");
 
+    // A flow may use steps a person wrote: they are put in the registry first, as the PrepFlow tab does.
+    await ensureCustomStepsRegistered(config.projectId).catch(() => []);
     const graph = loadSavedGraph(config.projectId, config.prepFlowAssetId, ctx.pinnedAssets);
     if (!graph.ok) return fail(graph.message);
     const { raw, deserialized } = graph;
@@ -147,7 +157,7 @@ export const prepFlowGraphAdapter: OperationAdapter<PrepFlowGraphAdapterConfig> 
     const inputVersionIds: string[] = [];
     for (const [index, sourceNode] of sourceNodes.entries()) {
       const binding = config.sources[sourceNode.id];
-      const resolved = await resolveDatasetVersion(config.projectId, binding.datasetId, binding.policy);
+      const resolved = await resolveDatasetVersion(config.projectId, binding.datasetId, versionPolicyFor(binding, ctx.inputs.after));
       if (!resolved.ok) return fail(`Source "${sourceNode.data.datasetName || sourceNode.id}": ${resolved.message}`);
       let tableSql: string;
       try {

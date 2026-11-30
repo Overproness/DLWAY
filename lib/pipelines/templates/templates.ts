@@ -4,6 +4,7 @@
 // the person opens, adjusts and runs.
 
 import { getAsset, type ProjectAsset } from "@/lib/project-store";
+import { listPrepFlowSources } from "../assets/prepFlowSources";
 import { getOperationAdapter } from "../adapters/registry";
 import { nodeFromAsset } from "../operations/nodeFromAsset";
 import { STEP_PALETTE } from "../operations/stepPalette";
@@ -168,6 +169,27 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
     suggestedName: (n) => `Score ${n.data ?? "data"} for the dashboard`,
   },
   {
+    id: "sensor-record-train",
+    name: "Record from a device, then train and evaluate",
+    description:
+      "Records a USB board (or a feed) for a set time, adds the recording to a table as a new session, splits the table into train, validation and test rows, trains a saved model graph and scores it on the test rows. The device, the baud rate and the table are set in the first step. To filter or summarise the recordings first, do it in PrepFlow's signal steps and train on the table it saves.",
+    outline: ["Record from the device", "Split the table", "Train the model graph", "Evaluate on the test rows"],
+    slots: [{ id: "graph", label: "Model graph", help: "A saved Model Builder graph (a neural network) whose inputs are the columns the board sends.", types: ["modelGraph"] }],
+    suggestedName: (n) => `Record and train ${n.graph ?? "model"}`,
+  },
+  {
+    id: "sensor-features-train",
+    name: "Record from a device, make features, then train and evaluate",
+    description:
+      "Records a USB board (or a feed) for a set time and adds the recording to the table your PrepFlow flow reads. The flow then runs on that table, with the new recording in it: filters, spectra, window features, whatever you built. The result is split into train, validation and test rows, a saved model graph is trained on it, and it is scored on the test rows.",
+    outline: ["Record from the device into the flow's table", "Run the PrepFlow flow on it", "Split the result", "Train the model graph", "Evaluate on the test rows"],
+    slots: [
+      { id: "flow", label: "PrepFlow flow", help: "A saved flow that reads one table, the table recordings are added to, and ends in the table to train on (for instance with the signal steps and Window features).", types: ["prepFlow"] },
+      { id: "graph", label: "Model graph", help: "A saved Model Builder graph (a neural network) whose inputs are the columns the flow produces.", types: ["modelGraph"] },
+    ],
+    suggestedName: (n) => `Record, process and train ${n.graph ?? "model"}`,
+  },
+  {
     id: "export-cleaned",
     name: "Export a cleaned dataset to the project folder",
     description: "Reads a dataset, optionally applies a saved cleanup recipe, and saves the result as a file in the project folder (as CSV, whatever it was stored as).",
@@ -298,6 +320,55 @@ export async function buildTemplate(projectId: string, templateId: string, picks
         spots.publish = [5, 0];
       }
       return { ok: true, name, nodes, edges, layout: placed(spots) };
+    }
+
+    if (templateId === "sensor-record-train") {
+      // The recording is the data: nothing is read from a project asset, and the device is left for the person to set (a port needs a click on the run).
+      const train = await trainStep(projectId, picks.graph);
+      if (!train.ok) return train;
+      return {
+        ok: true,
+        name,
+        nodes: [
+          node("record", "data.captureDevice", paletteConfig(projectId, "data.captureDevice")),
+          node("split", "ml.splitDataset", paletteConfig(projectId, "ml.splitDataset")),
+          train.step,
+          node("evaluate", "ml.evaluateModel", paletteConfig(projectId, "ml.evaluateModel")),
+        ],
+        edges: [wire("record", "output", "split", "data"), wire("split", "partitions", "train", "data"), wire("train", "model", "evaluate", "model"), wire("split", "partitions", "evaluate", "data")],
+        layout: placed({ record: [0, 0], split: [1, 0], train: [2, 0], evaluate: [3, 1] }),
+      };
+    }
+
+    if (templateId === "sensor-features-train") {
+      // The recording is added to the table the flow reads, and the flow's own step takes the version that run made (its "after" input), so the order is the data's.
+      const sources = listPrepFlowSources(getAsset(picks.flow, projectId)?.metadata?.graph);
+      if (!sources) return { ok: false, message: "That flow can't be used. It was removed, it has no output step chosen, or it reads no table." };
+      const tables = new Set(sources.map((s) => s.datasetId));
+      if (tables.size !== 1) return { ok: false, message: "That flow reads more than one table, so it is not clear which one the recording belongs to. Choose a flow that reads just the table recordings go into." };
+      const features = await nodeFromAsset(projectId, "prepFlow", picks.flow);
+      if (!features) return { ok: false, message: "That flow can't be used. It may have been removed." };
+      const train = await trainStep(projectId, picks.graph);
+      if (!train.ok) return train;
+      return {
+        ok: true,
+        name,
+        nodes: [
+          node("record", "data.captureDevice", { ...(paletteConfig(projectId, "data.captureDevice") as object), output: { mode: "existing", datasetId: sources[0].datasetId } }),
+          node("features", features.operationId, features.config),
+          node("split", "ml.splitDataset", paletteConfig(projectId, "ml.splitDataset")),
+          train.step,
+          node("evaluate", "ml.evaluateModel", paletteConfig(projectId, "ml.evaluateModel")),
+        ],
+        edges: [
+          wire("record", "output", "features", "after"),
+          wire("features", "output", "split", "data"),
+          wire("split", "partitions", "train", "data"),
+          wire("train", "model", "evaluate", "model"),
+          wire("split", "partitions", "evaluate", "data"),
+        ],
+        layout: placed({ record: [0, 0], features: [1, 0], split: [2, 0], train: [3, 0], evaluate: [4, 1] }),
+      };
     }
 
     if (templateId === "source-refresh-upsert") {

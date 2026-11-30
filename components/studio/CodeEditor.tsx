@@ -19,6 +19,7 @@ import dynamic from "next/dynamic";
 import type { BeforeMount, OnMount } from "@monaco-editor/react";
 import { Loader2, PanelLeftOpen } from "lucide-react";
 import { toast } from "sonner";
+import { track } from "@/lib/analytics/track";
 import { usePythonRuntime } from "@/hooks/use-python-runtime";
 import { useTFJS, type DiskHandles } from "@/hooks/use-tfjs";
 import { useJSSandbox } from "@/hooks/use-js-sandbox";
@@ -42,11 +43,13 @@ import {
   setMonacoInstance,
   takePendingEditorRequests,
 } from "@/lib/workspace-store";
-import { keepTrainedModel, modelSources, recordFolderModel } from "@/lib/ml/modelSaving";
+import { keepTrainedModel, modelSources, recordClassicalTraining, recordFolderModel } from "@/lib/ml/modelSaving";
 import { isValidModelArtifactFile } from "@/lib/ml/modelArtifact";
 import { recordClassicalRun, recordNeuralRunEvaluations } from "@/lib/ml/runEvaluation";
+import { browserCheckpointDir, browserCheckpointsEnabled } from "@/lib/ml/browserCheckpoints";
 import { editorRunContext } from "@/lib/ml/runContext";
 import { listSavedModels, readModelArtifact } from "@/lib/ml/modelRegistry";
+import { scoreFolderModel } from "@/lib/ml/scoreFolderModel";
 import {
   STOP_RUN_EVENT,
   beginRun,
@@ -54,6 +57,7 @@ import {
   publishRunConsole,
   readEpochLines,
   reportRunMetrics,
+  reportRunInfo,
   subscribeRunConsole,
   type EpochLogState,
   type RunDataset,
@@ -972,6 +976,7 @@ export function CodeEditorView({
     showProject({ id: projectId, name, tree: template.fileTree, contents, originals: { ...contents }, activeFile: template.defaultFile, openTabs: template.openTabs, expanded: ["src"] });
     saveRecentProject(key, name, projectId);
     saveProject(ensureProject(projectId, name));
+    track("project_created");
     if (rootDirHandleRef.current) {
       await Promise.all(Object.entries(contents).map(([path, content]) => writeFileToDisk(path, content)));
       toast.success(`"${name}" saved to disk`);
@@ -1455,11 +1460,13 @@ export function CodeEditorView({
       if (data) appendTerminal(`[info] hubData loaded: ${data.records.length} rows · ${data.headers.length} columns from "${data.name}"`);
 
       // The folders go in the worker's first message: the code may save a checkpoint on its first epoch.
-      const diskHandles = await getOrCreateModelDirs();
+      const diskHandles = runExtras?.isolated ? null : await getOrCreateModelDirs();
       const wantsModelPersistence = /dlway\.(saveModel|saveCheckpoint)\(/.test(code);
       // With no folder, a model the code saves is handed back and kept in the browser (lib/ml/modelSaving.ts); only checkpoints need the folder.
       const keepInBrowser = !diskHandles;
-      if (keepInBrowser && wantsModelPersistence) appendTerminal("[info] This project isn't saved to a folder, so the trained model is stored in this browser (see Fine-Tune and Deployment). Checkpoints are only written to a project folder.");
+      // With no folder open, checkpoints (and Resume) use this browser's own storage, unless the person turned that off in Training (lib/ml/browserCheckpoints.ts).
+      const checkpointHandles = !diskHandles && !runExtras?.isolated && /dlway\.(saveCheckpoint|loadCheckpoint)\(/.test(code) && browserCheckpointsEnabled() ? await browserCheckpointDir(runContext?.projectId ?? activeProjectId) : null;
+      if (keepInBrowser && wantsModelPersistence) appendTerminal(`[info] This project isn't saved to a folder, so the trained model is stored in this browser (see Fine-Tune and Deployment). ${checkpointHandles ? "Checkpoints are kept in this browser too (Training → Save progress in this browser)." : "Checkpoints are only written to a project folder."}`);
       const datasetName = data?.name ?? null;
       // The project the scores are filed under is the one the run began in, not whichever is open when it ends.
       const runProjectId = runContext?.projectId ?? activeProjectId;
@@ -1477,15 +1484,22 @@ export function CodeEditorView({
             appendOutput({ kind: "line", text: `[error] ${text}` });
             appendTerminal(`[error] ${text}`);
           },
+          // What the run ran on and the seed it was given: kept with the run (lib/repro/capsule).
+          onRunInfo: (info) => reportRunInfo(info),
           // Per-epoch and result metrics, for the views that watch this run (lib/studio/runConsole.ts).
           onMetrics: (metrics) => {
             sawTraining = true;
             reportRunMetrics(metrics);
             // A classical model's report carries the model it fitted. Keep it, and score it on the train, validation and test rows it used, so
             // it can be compared with the others (Compare models).
-            const report = metrics as { model?: unknown; algorithm?: unknown } | null;
+            const report = metrics as { model?: unknown; algorithm?: unknown; seed?: unknown } | null;
             if (report && typeof report === "object" && report.model && typeof report.algorithm === "string" && data && runProjectId) {
               const sources = modelSources({ filename, datasetName, context: runContext });
+              // Taken now: by the time the model is saved and scored, the next run of a group may have started.
+              const startedAt = getRunConsole().startedAt;
+              const endedAt = Date.now();
+              const algorithm = report.algorithm;
+              const seed = typeof report.seed === "number" ? report.seed : null;
               void recordClassicalRun({
                 projectId: runProjectId,
                 payload: report,
@@ -1494,6 +1508,8 @@ export function CodeEditorView({
                 inputs: [sources.graph?.id, sources.dataset?.id, sources.version?.id].filter((id): id is string => !!id),
                 targetColumn: sources.targetColumn ?? undefined,
               }).then((result) => {
+                // The run itself, for the Runs tab and Experiments.
+                if (result.model) recordClassicalTraining({ model: result.model, algorithm, seed, evaluations: result.evaluations, startedAt, endedAt }, { filename, datasetName, context: runContext });
                 if (result.ok) toast.success(`Saved the model and scored it (${result.message.replace(/\.$/, "")})`, { description: "It appears in Compare models, with the other models trained here." });
                 else appendTerminal(`[info] ${result.message}`);
               });
@@ -1534,6 +1550,24 @@ export function CodeEditorView({
             // A builder run's folder model is linked to the graph it came from, as a browser one is.
             if (kind === "model") {
               const kept = recordFolderModel({ name, path }, { filename, datasetName, context: runContext });
+              // Score it on the rows it used, as a model kept in this browser is, so Compare models and the Errors tab have this run's evaluation. The file is read back from the
+              // folder and registered in this browser once (the same copy Deployment makes; the same content is never registered twice).
+              const folder = rootDirHandleRef.current;
+              if (data && runProjectId && folder) {
+                const sources = modelSources({ filename, datasetName, context: runContext });
+                void scoreFolderModel({
+                  folder,
+                  path,
+                  projectId: runProjectId,
+                  name,
+                  records: data.records,
+                  headers: data.headers,
+                  inputs: [sources.graph?.id, sources.dataset?.id, sources.version?.id].filter((id): id is string => !!id),
+                  modelInputs: kept ? [kept.id] : [],
+                  targetColumn: sources.targetColumn,
+                  metadata: { ...(sources.graph ? { modelGraphId: sources.graph.id } : {}), ...(sources.dataset ? { datasetAssetId: sources.dataset.id } : {}) },
+                }).then((result) => appendTerminal(`[info] ${result.message}`));
+              }
               // A project whose folder holds a portable project keeps the run beside its design too (lib/portable/keepRun.ts). It says nothing when there is no such project.
               if (runProjectId && runContext?.source === "builder") {
                 const finished = getRunConsole();
@@ -1565,7 +1599,7 @@ export function CodeEditorView({
         },
         isTS,
         filename,
-        diskHandles,
+        diskHandles ?? (checkpointHandles ? { modelsDirHandle: null, checkpointsDirHandle: checkpointHandles } : null),
       );
     },
     [tfjsRunCode, tfjsStatus, getOrCreateModelDirs, startRunRecord, datasetForRun, appendTerminal, appendOutput, answerTerminal, finishRunRecord, endTerminalRun, showDock, setRunner],

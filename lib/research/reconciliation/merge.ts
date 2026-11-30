@@ -1,4 +1,4 @@
-import { scalarSchema, architectureSchema } from "../schemas";
+import { scalarSchema, architectureSchema, completeArchitecture } from "../schemas";
 import { newId } from "../hash";
 import { resolveConfig } from "../config/resolve";
 import { canonicalReportedValue } from '../config/reported';
@@ -34,7 +34,8 @@ export function reconcile(session: ResearchSession, documents: PaperDocument[], 
     const old = extracted.get(exp.id); extracted.set(exp.id, { ...old, ...exp, title: exp.title || old?.title || '', datasetName: exp.datasetName || old?.datasetName || '', datasetVersion: exp.datasetVersion || old?.datasetVersion || '', protocol: exp.protocol || old?.protocol || '', preprocessing: exp.preprocessing || old?.preprocessing || '', outputId: exp.outputId || old?.outputId || '', operations: [...new Map([...(old?.operations ?? []), ...exp.operations].map(op => [op.id, op])).values()], inputShape: exp.inputShape.length ? exp.inputShape : old?.inputShape ?? [] });
   }
   for (const record of primaryRecords.filter(r => !['inventory', 'architecture'].includes(r.stage))) for (const exp of record.data.experiments) {
-    const old = extracted.get(exp.id); if (old) extracted.set(exp.id, { ...old, datasetName: exp.datasetName || old.datasetName, datasetVersion: exp.datasetVersion || old.datasetVersion, protocol: exp.protocol || old.protocol, preprocessing: exp.preprocessing || old.preprocessing });
+    // A later stage may also give the input size the pages about layers did not.
+    const old = extracted.get(exp.id); if (old) extracted.set(exp.id, { ...old, datasetName: exp.datasetName || old.datasetName, datasetVersion: exp.datasetVersion || old.datasetVersion, protocol: exp.protocol || old.protocol, preprocessing: exp.preprocessing || old.preprocessing, ...(!old.inputShape.length && exp.inputShape.length ? { inputShape: exp.inputShape, layout: exp.layout } : {}) });
   }
   // A supplement may complete the same explicitly associated experiment. Primary claims win
   // until their competing values have been reviewed; another paper's experiment is never added.
@@ -51,14 +52,20 @@ export function reconcile(session: ResearchSession, documents: PaperDocument[], 
   if (!extracted.size) throw new Error("No experiment was extracted. Inspect source text and provider diagnostics.");
   const conflicts: ResearchSpec["conflicts"] = [];
   const experiments: Experiment[] = [];
-  for (const extractedExp of extracted.values()) {
-    if (!extractedExp.operations.length || !extractedExp.inputShape.length || !extractedExp.outputId) continue;
+  // Experiments whose network is complete come first, so that the one selected can be built. The others are kept: what else was read of them is worth reviewing.
+  for (const extractedExp of [...extracted.values()].sort((a, b) => Number(completeArchitecture(b)) - Number(completeArchitecture(a)))) {
     let experiment: Experiment = { id: extractedExp.id, title: extractedExp.title, task: extractedExp.task, sourceDocumentId: primaryId, architecture: { inputShape: extractedExp.inputShape, layout: extractedExp.layout, outputId: extractedExp.outputId, output: extractedExp.output, operations: extractedExp.operations.map(op => ({ id: op.id, kind: op.kind, inputs: op.inputs, params: Object.fromEntries(op.params.map(param => [param.name, scalarSchema.parse(JSON.parse(param.valueJson))])), evidence: op.evidence })) }, parameters: {}, dataset: { name: extractedExp.datasetName, version: extractedExp.datasetVersion, protocol: extractedExp.protocol, preprocessing: extractedExp.preprocessing }, metrics: [] };
     const candidates = records.filter(r => eligible.has(r.documentId)).flatMap(record => record.data.facts.filter(fact => fact.experimentId === experiment.id).map((fact, index): CandidateFact => ({ id: `${record.id}-${index}`, experimentId: fact.experimentId, path: fact.path, value: scalarSchema.parse(JSON.parse(fact.valueJson)), unit: fact.unit, evidence: fact.evidence })));
+    // Augmentation DLWAY does not implement has no setting to take: it is kept in the paper's words beside the preprocessing, where the comparison reads it (and finds it differs).
+    const others = [...new Set(candidates.filter(c => c.path === "augmentOther").map(c => String(c.value).replace(/[;.]+/g, " ").trim()).filter(Boolean))];
+    if (others.length) experiment.dataset = { ...experiment.dataset, preprocessing: [experiment.dataset.preprocessing, ...others.map(other => `other augmentation: ${other}`)].filter(Boolean).join("; ").slice(0, 2000) };
+    // Flips and crops are settings of picture experiments only: a stray one elsewhere would block generation over nothing.
+    for (let i = candidates.length - 1; i >= 0; i--) if (candidates[i].path === "augmentOther" || (experiment.task !== "image_classification" && /^augment(Flip|Crop)$/.test(candidates[i].path))) candidates.splice(i, 1);
     // Architecture parameters are sourced claims too; promote their evidence into the same registry.
     for (const op of experiment.architecture.operations) for (const [key, value] of Object.entries(op.params)) if (op.evidence.length) candidates.push({ id: `${primaryId}-${op.id}-${key}`, experimentId: experiment.id, path: `model.${op.id}.${key}`, value, unit: "", evidence: op.evidence });
     for (const record of records.filter(r => eligible.has(r.documentId) && r.stage === 'architecture')) for (const exp of record.data.experiments.filter(e => e.id === experiment.id)) for (const op of exp.operations) for (const param of op.params) if (op.evidence.length) candidates.push({ id: record.id + ':' + op.id + ':' + param.name, experimentId: experiment.id, path: 'model.' + op.id + '.' + param.name, value: scalarSchema.parse(JSON.parse(param.valueJson)), unit: '', evidence: op.evidence });
-    const { provenance } = resolveConfig(experiment, experiment.task === 'classical_classification' ? 'sklearn' : target); experiment = { ...experiment, parameters: provenance };
+    // An incomplete network has no estimator to configure yet, so it takes the network settings whatever its family.
+    const { provenance } = resolveConfig(experiment, !completeArchitecture(experiment.architecture) ? 'pytorch' : experiment.task === 'classical_classification' ? 'sklearn' : target); experiment = { ...experiment, parameters: provenance };
     for (const path of new Set(candidates.map(c => c.path))) {
       const facts = candidates.filter(c => c.path === path), distinct = new Set(facts.map(fact => JSON.stringify(canonicalReportedValue(path, fact.value))));
       const existing = previous?.experiments.find(e => e.id === experiment.id)?.parameters[path];
@@ -103,7 +110,12 @@ export function reconcile(session: ResearchSession, documents: PaperDocument[], 
     const parameter = experiments.find(e => e.id === conflict.experimentId)?.parameters[conflict.path];
     if (parameter?.origin === 'user-override') { conflict.userValue = parameter.effectiveValue; conflict.resolvedAt = Date.now(); conflict.reason = 'Preserved explicit override across source reanalysis.'; }
   }
-  if (!experiments.length) throw new Error("Architecture is incomplete. Core dimensions/operators require review; no runnable model was inferred.");
+  if (!experiments.length) throw new Error("No experiment was extracted. Inspect source text and provider diagnostics.");
+  // Variants made in DLWAY are the person's, not the paper's: reading the paper again keeps them while the experiment they vary is still there.
+  for (const variant of previous?.experiments.filter(e => e.variantOf) ?? []) if (experiments.some(e => e.id === variant.variantOf) && !experiments.some(e => e.id === variant.id)) experiments.push(variant);
   const figures = records.filter(r => eligible.has(r.documentId)).flatMap(r => r.data.figures).filter(figure => figure.experimentIds.every(id => experiments.some(exp => exp.id === id))).map(figure => figure.kind === 'learning_curve' && ['mean loss', 'mean_loss'].includes(figure.metric.name.toLowerCase()) ? { ...figure, metric: { ...figure.metric, name: 'loss' } } : figure);
-  return { schemaVersion: 1, id: newId("spec"), sessionId: session.id, projectId: session.projectId, revision: (previous?.revision ?? 0) + 1, hash: "", title: session.title, sources: included.map(a => { const doc = documents.find(d => d.id === a.documentId); if (!doc) throw new Error("An included source is missing."); return { documentId: doc.id, hash: doc.hash, title: doc.title, role: a.role, arxivId: doc.arxivId }; }), experiments, figures: [...new Map(figures.map(figure => [figure.id, figure])).values()].map(figure => { const accepted = previous?.figures.find(f => f.id === figure.id); return accepted ? { ...figure, ...accepted, evidence: figure.evidence, reported: figure.reported } : figure; }), conflicts, assumptions: experiments.flatMap(e => Object.entries(e.parameters).filter(([, value]) => value.origin === "dlway-default" || value.status === 'blocking').map(([path, value]) => `${e.id}/${path}: ${value.status === 'blocking' ? 'Reported field has no verified executable mapping. Generation is blocked.' : value.defaultRule?.reason}`)), createdAt: Date.now() };
+  // What was said by a model and left out of the records is said in Review, or the person would not know to look for it in the paper.
+  const left = [...new Set(records.filter(r => eligible.has(r.documentId)).flatMap(r => r.data.diagnostics).filter(note => note.startsWith("Left out ")))];
+  const leftOut = left.length > 20 ? [...left.slice(0, 20), `Left out ${left.length - 20} more values that the paper's lines did not hold.`] : left;
+  return { schemaVersion: 1, id: newId("spec"),sessionId: session.id, projectId: session.projectId, revision: (previous?.revision ?? 0) + 1, hash: "", title: session.title, sources: included.map(a => { const doc = documents.find(d => d.id === a.documentId); if (!doc) throw new Error("An included source is missing."); return { documentId: doc.id, hash: doc.hash, title: doc.title, role: a.role, arxivId: doc.arxivId }; }), experiments, figures: [...new Map(figures.map(figure => [figure.id, figure])).values()].map(figure => { const accepted = previous?.figures.find(f => f.id === figure.id); return accepted ? { ...figure, ...accepted, evidence: figure.evidence, reported: figure.reported } : figure; }), conflicts, assumptions: experiments.flatMap(e => [...(completeArchitecture(e.architecture) ? [] : [`${e.id}/architecture: The network was not read completely (${[!e.architecture.inputShape.length && 'no input size', !e.architecture.operations.length && 'no layers'].filter(Boolean).join(', ') || 'no output'}). Generation is blocked.`]), ...Object.entries(e.parameters).filter(([, value]) => value.origin === "dlway-default" || value.status === 'blocking').map(([path, value]) => `${e.id}/${path}: ${value.status === 'blocking' ? 'Reported field has no verified executable mapping. Generation is blocked.' : value.defaultRule?.reason}`)]).concat(leftOut), createdAt: Date.now() };
 }

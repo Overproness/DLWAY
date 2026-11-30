@@ -46,6 +46,11 @@ describe("which rows were train, validation and test", () => {
     expect(p.train).toHaveLength(40);
   });
 
+  it("holds out other rows for another seed", () => {
+    const data = rows(100, false);
+    expect(partitionDatasetRows(data, ["x", "label"], "label", 5).val).not.toEqual(partitionDatasetRows(data, ["x", "label"], "label").val);
+  });
+
   it("holds out validation rows from the train rows when the split column has none", () => {
     const data = rows(100, true).map((r) => (r.split === "val" ? { ...r, split: "train" } : r));
     const p = partitionDatasetRows(data, ["x", "label", "split"], "label");
@@ -99,6 +104,16 @@ describe("scoring what a Model Builder run trained", () => {
     expect((test.metadata.scores as { rocAuc: { value: number } }).rocAuc.value).toBeGreaterThan(0.5);
     // Scored on exactly the rows the script held out: the script's own confusion matrix is reproduced.
     expect((test.metadata.metrics as { confusion: number[][] }).confusion).toEqual(script.payload.confusionMatrix);
+
+    // The record also keeps what the model said about each of those rows, by position in the data, so the rows it got wrong can be listed later.
+    const errors = await import("../../lib/ml/errors/store");
+    const kept = await errors.loadRowPredictions("proj-1", test.metadata);
+    expect(kept).not.toBeNull();
+    expect(kept!.keyKind).toBe("position");
+    expect(kept!.keys).toEqual(payload.partitions.test);
+    expect(kept!.scores).toHaveLength(payload.partitions.test.length);
+    const overview = (await import("../../lib/ml/errors/overview")).classificationOverview(kept!);
+    expect(overview.confusion).toEqual(script.payload.confusionMatrix);
 
     // Training again on the same rows with the same seed is the same model: no second asset, the same records updated.
     const again = await env.run.recordClassicalRun({ projectId: "proj-1", payload: runClassicalScript([node("random_forest", { numTrees: 10, maxDepth: 5 })], data, "Churn", { seed: 11 }).payload, records: data, name: "Churn forest" });
@@ -186,6 +201,11 @@ describe("scoring what a Model Builder run trained", () => {
     expect((test.metadata.rows as { scored: number }).scored).toBe(rows.length);
     // A model that ranks by tenure ranks the leavers well.
     expect((test.metadata.scores as { rocAuc: { value: number } }).rocAuc.value).toBeGreaterThan(0.6);
+    // Its per-row predictions are kept: the test rows by position, with the probability the worker gave each.
+    const kept = await (await import("../../lib/ml/errors/store")).loadRowPredictions("proj-1", test.metadata);
+    expect(kept!.keys).toEqual(data.map((r, i) => (r.split === "test" ? i : -1)).filter((i) => i >= 0));
+    expect(kept!.classes).toEqual(["No", "Yes"]);
+    kept!.keys.forEach((key, i) => expect(kept!.scores![i][1]).toBeCloseTo(Math.min(0.99, Math.max(0.01, 1 - Number(data[Number(key)].tenure) / 72)), 2));
     // Scored again, the same records are updated, not added.
     await env.run.recordNeuralRunEvaluations({ projectId: "proj-1", modelAssetId: asset.id, artifact, records: data, headers: ["tenure", "charges", "Churn", "split"], workerFactory: worker });
     expect(env.projectStore.getAssetsByType("evaluationRun", "proj-1")).toHaveLength(3);
@@ -197,5 +217,14 @@ describe("scoring what a Model Builder run trained", () => {
     const artifact = { modality: { input: "image", output: "classification" }, inputShape: [8, 8, 3], classNames: ["a", "b"] } as unknown as ModelArtifactFile;
     const result = await env.run.recordNeuralRunEvaluations({ projectId: "proj-1", modelAssetId: asset.id, artifact, records: [], headers: [] });
     expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/pipeline/) });
+  });
+
+  it("holds out the rows the run's own seed held out, which the run keeps and the model does not", async () => {
+    const env = await freshEnv();
+    const record = env.projectStore.upsertAsset({ type: "trainingRun", name: "t", module: "modelBuilder", status: "ready", metadata: { hyperparams: { runSeed: 91 } } }, "proj-1")!;
+    const asset = env.projectStore.upsertAsset({ type: "modelArtifact", name: "net", module: "modelBuilder", status: "ready", metadata: { trainingRunId: record.id } }, "proj-1")!;
+    expect(env.run.trainingSeedOf("proj-1", asset)).toBe(91);
+    expect(env.run.trainingSeedOf("proj-1", { id: "x", metadata: { hyperparams: { seed: 4 } } })).toBe(4);
+    expect(env.run.trainingSeedOf("proj-1", { id: "x", metadata: {} })).toBeUndefined();
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { Search, X, Plus, ArrowRight } from "lucide-react";
+import { Search, X, Plus, ArrowRight, Code2 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { getTransformsForSurface } from "@/lib/ml/preprocessing/surfaces";
 import {
@@ -8,6 +8,8 @@ import {
   TASK_GROUPS,
 } from "@/lib/ml/preprocessing/nodePresentation";
 import { usePrepFlowStore } from "@/lib/ml/preprocessing/prepFlowStore";
+import { useCustomSteps } from "@/lib/ml/preprocessing/customSteps/store";
+import { CustomStepsDialog } from "../custom/CustomStepsDialog";
 export const PALETTE_DRAG_MIME = "application/prepflow-node-template";
 export function NodePalette({
   onConfigure,
@@ -16,6 +18,9 @@ export function NodePalette({
 }) {
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
+  const [manageSteps, setManageSteps] = useState(false);
+  // The steps people wrote come and go while the palette is open: it is drawn again when they do.
+  const customRevision = useCustomSteps((s) => s.revision);
   const insertStep = usePrepFlowStore((s) => s.insertStep);
   const afterId = usePrepFlowStore((s) => s.addingAfterId);
   const setAddingAfter = usePrepFlowStore((s) => s.setAddingAfter);
@@ -25,7 +30,8 @@ export function NodePalette({
         transform,
         ui: presentationFor(transform),
       })),
-    [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the list is read from the registry, which changes when the revision does
+    [customRevision],
   );
   const items = transforms.filter(
     ({ transform, ui }) =>
@@ -85,6 +91,14 @@ export function NodePalette({
             </button>
           )}
         </div>
+        <button
+          type="button"
+          onClick={() => setManageSteps(true)}
+          className="flex h-9 w-full items-center gap-2 rounded-md border border-dashed px-3 text-[13px] text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
+        >
+          <Code2 className="h-4 w-4" />
+          Your steps: write your own, or manage them
+        </button>
         <select
           aria-label="Filter steps by task"
           value={group}
@@ -143,6 +157,7 @@ export function NodePalette({
           })}
         </div>
       </ScrollArea>
+      <CustomStepsDialog open={manageSteps} onOpenChange={setManageSteps} />
     </div>
   );
 }

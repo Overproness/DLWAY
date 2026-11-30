@@ -1,6 +1,6 @@
 # M3 — One project, two runtimes ("Open in Desktop" / "Scale to GPU")
 
-**Status:** Being implemented. Phases 0 to 4 are built and pushed; Phase 5 is next. See [Progress and how to resume](#progress-and-how-to-resume). The rest of this document is the plan as written; §14 says what was built and how it differs.
+**Status:** Phases 0 to 6 are built (Phase 5 on both sides as of 26 November 2026, see section 16). See [Progress and how to resume](#progress-and-how-to-resume). The rest of this document is the plan as written; §14 says what was built and how it differs.
 
 **Written:** 31 October 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository. The Desktop IDE (`DLWAY-IDE`) could not be opened from this session, so every claim about it comes from this repository's own notes about it ([docs/backlog.md](../backlog.md), [pipelines_next_phases_plan.md](../../pipelines_next_phases_plan.md) §5.1, [explorer_gpu_training_plan.md](../../explorer_gpu_training_plan.md) §2) and is marked **(Desktop, unverified)**.
 
@@ -852,3 +852,70 @@ README.md                                   D7
 ### Next: Phase 5, the handoff experience and the Desktop
 
 The "Open in Desktop" / "Scale to GPU" flow (the Builder header, Projects page, palette and Train dialog), the `dlway://` launch with the not-installed fallback, the Firefox/Safari zip path, and the Desktop's side (D-1 to D-7), which starts with the half-day audit of `DLWAY-IDE` the plan asks for.
+
+---
+
+## 15. Update, 24 November 2026 (Phase 5 web side and Phase 6)
+
+Built in the working tree, not committed. §14 above has Phases 0 to 4.
+
+**Phase 5, web side (D-5):**
+- `lib/portable/desktop.ts`: the `dlway://open?project=<id>&run=<id>` link (ids only, never a path), its parser, `launchDesktop` (decides the app opened if the page loses focus within two seconds, else shows what to do), and the two-line `gpuCommands` for a terminal.
+- `ExportPortableDialog.tsx` takes an `intent` (`export` or `desktop`). The Model Builder has **Scale to GPU** (header button, command palette item `portable.desktop`, and **Train on this computer's GPU** in the Train dialog, which says why it is disabled when the design is browser only).
+- Tutorial "Train on your GPU with Scale to GPU", Docs page "Portable Projects and Scale to GPU".
+
+**Phase 6, the parts that do not need the Desktop:**
+- **D6, the seed:** `TrainingSettings.seed` (a Seed field in the Train dialog), carried through the exporter, the IR, the hold-out split (`holdOutPositions`, default seed 42; the IR's default seed stays 1234) and the browser-run record. The browser still does not seed its weights, and the run says `seeded: "false"`.
+- **Migration skeleton:** `lib/portable/migrate.ts` (`migrateProject`, a version table, `projectVersionOf`), called from `readProjectIndex`. There is nothing to migrate yet; a newer file is refused as before.
+- **D8, CI:** `.github/workflows/test.yml`, started by hand only (`workflow_dispatch`), because `package-lock.json` is out of step with `package.json` and `npm ci` may fail until it is regenerated. Change `on:` to `pull_request` when it is green.
+- The dead `generatePyTorchCode` (`codeGenerator.ts`) is removed.
+- **M7 contract:** `docs/project-format.md` now describes exit code 3, `oom_state.json`, the memory and recovery events, and `recoveries` and `finalTraining` in `run.json`.
+
+**Not done, and why:**
+- **The Desktop side (D-1 to D-7):** the `DLWAY-IDE` repository is not on this machine, so the audit, the URL scheme handler, the folder registry and the runner start are not written. The web side builds the link and the commands; nothing receives the link yet.
+- **The reference-laptop run** (RTX 3050) and its checklist in `docs/project-format.md`, and therefore the README claim about a shared project format (D7), which stays weakened.
+- **The Projects page "Open in Desktop" entry** is skipped: it would open a link nothing handles yet.
+- **No browser check** of the new dialog states (the Studio's sign-in gate).
+
+## 16. Update, 26 November 2026 (the Desktop side, and the reference laptop)
+
+`DLWAY-IDE` is at `D:\GitHub\DLWAY\vscodium-rust` on this machine (a Tauri 2 app: Rust in `src-tauri/`, React in `src/`). Built there, uncommitted, in that repository:
+
+| Contract | What was built | Where |
+|---|---|---|
+| D-1 recognise a project | `read_project`: the header first (a newer `formatVersion` is refused with a sentence), then the structure the published JSON Schema checks (required fields, safe paths), the index's cross-references reported as `problems`. **A project zip** is unpacked next to itself after a check of every entry (no `..`, absolute path or drive; at most 8 GB and 120,000 files; a `dlway.json` at its root that passes the header check). | `src-tauri/src/domain/portable/mod.rs` |
+| D-2 folder registry | `portable-projects.json` in the DLWAY home: project id to folder, newest first; a folder that moved or now holds another project is not "known"; a registry that cannot be read is an empty one. | same, `registry` |
+| D-3 `dlway://` | `tauri-plugin-deep-link` (scheme `dlway`) and `tauri-plugin-single-instance` (a second launch hands its link to the running app); `parse_deep_link` accepts `dlway://open?project=<id>[&run=<id>]` and nothing that could be a path (`../`, `%2e%2e`, a slash or backslash in an id). A link that arrives before the page listens is kept until it asks; the shell opens the Portable Projects panel for it. | `application/commands/portable.rs`, `lib.rs`, `tauri.conf.json`, `capabilities/default.json` |
+| D-4 environment | `portable_env_check` runs a probe in the chosen Python (the one picked, `DLWAY_PYTHON`, a `.venv` in the project, then the one on the path): the packages the runner needs, torch's version and CUDA build, the card's name and memory. The panel says **"RTX 3050 6 GB Laptop GPU · 6 GB · CUDA 12.6"** before a run, and offers *Install the packages* or *Install PyTorch with CUDA* (the existing `pytorch_install`) when something is missing or torch is the CPU build. | `portable.rs`, `src/application/modules/portable/service.ts` |
+| D-5 run | `portable_run_start` prepares the run (the one the web Studio prepared, or a new folder whose `config.json` is copied from the design's newest run, or composed from `ir.json` and the newest data), starts `runner/train.py --run … --device …` with its output in the run folder's `desktop.log`, follows `events.jsonl` by byte offset (whole lines only), and tells the page when the process ends. **Stop** writes `stop.request` in the run folder; **Force stop** ends the process (the run is then *incomplete* and `--resume` continues it). | `portable.rs` and `domain/portable` |
+| D-6 results | The runs of a project in the web Studio's states (finished, not started, running, incomplete, unreadable), with epochs, loss, device, time and whether a checkpoint can be resumed; a loss curve for the selected run; "Open in Web Studio" (`/studio?openProject=<id>`). | `PortableProjectsPanel.tsx` |
+| D-7 never rewrite Web-owned files | Only the run folders it makes are written. `dlway.json` is changed once, when a run has finished: a `runs[]` entry, `revision` + 1, `writer.app: "desktop"`, atomically, and not at all if the revision changed while it was being built. | `record_run` |
+
+**The runner learned two things the Desktop needs** (web repository, `lib/portable/runner/python/train.py`): it stops when a file `stop.request` appears in its run folder (a Windows console process cannot be sent SIGINT from another program; the file is looked for at most five times a second, removed when answered, and removed at the start so a stale one cannot stop a run that is only starting), and it handles `SIGBREAK` as it handles `SIGINT`. `__tests__/portable/runnerEndToEnd.test.ts` has a case for the file.
+
+**Tests.** 30 Rust tests of the domain (`src-tauri/src/domain/portable/tests.rs`: the header, safe paths and ids, every state of a run folder, the event tail with a half-written line and a replaced file, preparing a run, recording a run, the zip), 11 TypeScript tests of what the panel says (`service.test.ts`), the architecture check, and `cargo check` of the whole app.
+
+**The reference-laptop checklist, run on the RTX 3050** (the Desktop's domain code driving the real runner with CUDA, on a project **exported by the web Studio in a real browser** and unzipped; the window itself was not driven):
+
+| Item | Result |
+|---|---|
+| A CUDA run | `--device cuda` started; `started` says `cuda`; epochs streamed and the run listed as *running* with its loss |
+| Cancel | the stop request was answered at the next batch: exit 0, `run.json` with `status: "stopped"`, a checkpoint left, the request file removed |
+| Resume | continued from the checkpoint (7 epochs done at the stop, 10 after) |
+| Recorded | the finished run was added to `dlway.json` by `desktop`, revision + 1, nothing reported as inconsistent |
+| A run killed mid-write | no `run.json`: *running* just after, *incomplete and resumable* once quiet; resumed from its last checkpoint and ended `completed` |
+| A file edited outside DLWAY | `ir.json` changed after the run was prepared: refused before training (`IR_HASH_MISMATCH`, exit 2) with a failed `run.json` and the two hashes in the message |
+| A stale `dlway.json` | the web Studio rewrote the index (revision + 5) while a run was going: the run was added to the web Studio's version (revision + 6), not written over it |
+| A run while the web Studio has the folder open | **not run**: the browser's folder picker cannot be driven by a script |
+
+**Web side added:** the Projects page has an *Open in Desktop* button on each project card (it asks the Desktop by id and says what to do when nothing answered or the Desktop does not know the project).
+
+**Still not done:** the Desktop **window** was not launched or clicked (`cargo check` and the domain tests passed; the panel, the link and the single-instance hand-over have not been seen running), the installed app's scheme registration through its bundle (a build run from a folder registers itself for the user), a GPU run through the web Studio's own folder (the picker), and the browser reading a Desktop run back (done before only for CPU runs).
+
+## 17. Browser layers and larger data (30 November 2026)
+
+- **Attention** is built, not stood in for: `dlwayAttention` in the generated code makes multi-head self-attention from TensorFlow.js's own layers (Dense, Dot, Rescaling, Softmax, Concatenate), so saved models load anywhere and export to ONNX (Dot and Rescaling added to the exporter). It needs a sequence input; a design that fed it a flat vector before now says so.
+- **Spatial dropout** uses a noise shape that drops whole channels (checked against rank); **alpha dropout** is TensorFlow.js's AlphaDropout; a fused **LeakyReLU** is a layer after the Dense or Conv (0.01, also in the Keras script), a fused **SiLU** is Swish. Both fused activations are now portable.
+- **A table may feed a shaped input** (8 × 8 × 1 from 64 columns): the model reshapes each row itself; the `digits-cnn` design compiles now. Modality stays tabular.
+- **Large image sets** in the Python runner are kept in a temporary memory-mapped file past 2 GB (`DLWAY_IMAGE_MEMORY_BYTES`), with the same numbers; the browser exporter still holds the whole project in memory.
+- Tests: `__tests__/builder/realLayers.test.ts`, the shape oracle, `__tests__/deploy/onnxExport.test.ts`, the runner's image case. Not clicked in a browser.

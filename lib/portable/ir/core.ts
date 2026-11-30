@@ -66,7 +66,7 @@ export function isMergeOp(kind: string): boolean {
 }
 
 /** Ops that hold a learned tensor of their own, and so appear in the IR's `parameters`. */
-export const WEIGHTED_OPS: readonly string[] = ["dense", "conv2d", "batchnorm", "layernorm"];
+export const WEIGHTED_OPS: readonly string[] = ["dense", "conv2d", "batchnorm", "layernorm", "lstm", "gru", "simple_rnn"];
 
 /** Ops that read the spatial axes of an image tensor. */
 export const SPATIAL_OPS: readonly string[] = ["conv2d", "maxpool2d", "avgpool2d", "globalavgpool2d"];

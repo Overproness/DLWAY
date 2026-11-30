@@ -6,7 +6,7 @@ import type { OnnxFileInfo } from "../import/onnxReader";
 import type { LoadedModel } from "../runtime/loaded";
 import type { RuntimeFiles } from "./runtimeFiles";
 import type { ModelSignature } from "../signature/types";
-import { ONNX_RUNTIME } from "../targets/library";
+import { ONNX_RUNTIME, withWebgpu } from "../targets/library";
 import { assembleBundle, ONNX_PATH, type BuiltBundle } from "./build";
 import type { BundleFile } from "./files";
 import { sha256 } from "./files";
@@ -26,6 +26,8 @@ export interface BuildImportedInput {
   runtime: RuntimeFiles;
   /** Loads the bundle's model somewhere ONNX Runtime runs and hands back what can ask it questions. */
   open: (shell: BuiltBundle) => Promise<LoadedModel>;
+  /** The page runs the model on ONNX Runtime's WebGPU build where the visitor's browser has WebGPU. Off by default. */
+  webgpu?: boolean;
 }
 
 function portOf(io: OnnxFileInfo["inputs"][number]): OnnxPortInfo {
@@ -39,10 +41,10 @@ export function importedModelEntry(onnx: ImportedOnnx, name: string): Extract<Bu
 }
 
 /** Builds the bundle of an imported ONNX file, with sample inputs answered by ONNX Runtime. */
-export async function buildImportedBundle({ onnx, signature, name, app, runtime, open }: BuildImportedInput): Promise<BuiltBundle> {
+export async function buildImportedBundle({ onnx, signature, name, app, runtime, open, webgpu }: BuildImportedInput): Promise<BuiltBundle> {
   const model: BundleFile[] = [{ path: ONNX_PATH, bytes: onnx.bytes, contentType: "application/octet-stream" }];
   const modelEntry = importedModelEntry(onnx, name);
-  const runtimeEntry = { version: runtime.version, backend: "onnx" as const, onnx: ONNX_RUNTIME };
+  const runtimeEntry = withWebgpu({ version: runtime.version, backend: "onnx", onnx: ONNX_RUNTIME }, !!webgpu);
   const base = { name, signature, app, runtime, model, modelEntry, runtimeEntry };
 
   const shell = await assembleBundle({ ...base, testFile: null });

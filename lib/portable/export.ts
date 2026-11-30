@@ -4,6 +4,7 @@
 // archive; both take what this returns. The result is deterministic for the same inputs (the clock and the run id come in as arguments), so a test can
 // compare it byte for byte and a second export of an unchanged design changes no file.
 
+import { MAKE_WHEELHOUSE_PY, WHEELHOUSE_FILE } from "./wheelhouse";
 import type { BuilderNodeData, Connection, SharedDataset, TrainingSettings } from "@/components/studio/builder/types";
 import { exportDatasetVersion, type ExportedFile } from "./data/exportVersion";
 import { canonicalJson, sha256 } from "./hash";
@@ -32,7 +33,7 @@ export interface ExportDesign {
   name: string;
   graph: { nodes: BuilderNodeData[]; connections: Connection[]; viewport?: unknown };
   training: Partial<TrainingSettings>;
-  /** The seed of the first run. Defaults to the compiler's. */
+  /** The seed of the first run. Defaults to the Training settings' seed, then the compiler's. */
   seed?: number;
 }
 
@@ -114,6 +115,8 @@ function designReadme(slug: string, runId: string | null): string {
     "```",
     "",
     "Run these from the project folder (the one that holds `dlway.json`). `train.py` writes `events.jsonl` as it goes and `run.json` when it is done.",
+    "",
+    "To install on a computer with no internet, run `python make_wheelhouse.py` (in this folder) on one that has it, copy the `wheelhouse/` folder across, and install with `python -m pip install --no-index --find-links wheelhouse -r requirements.txt`.",
     "`model.py` is generated from `ir.json`; edits to it are kept but detach the design from the canvas. See `docs/project-format.md`.",
     "",
   ].join("\n");
@@ -142,7 +145,7 @@ export async function buildPortableProject(input: ExportInput): Promise<BuildRes
     ...Object.entries(RUNNER_FILES).map(([name, text]) => ({ path: `${designFolder}/pytorch/runner/${name}`, bytes: encode(text) })),
   ];
 
-  const exported = await exportDatasetVersion({ ir, dataset, slug: datasetSlug, readImage: input.readImage, onProgress: input.onProgress });
+  const exported = await exportDatasetVersion({ ir, dataset, slug: datasetSlug, readImage: input.readImage, onProgress: input.onProgress, holdOutSeed: design.training.seed });
   files.push(...exported.files, { path: `dlway/datasets/${datasetSlug}/v${exported.manifest.versionNumber}/manifest.json`, bytes: json(datasetManifestSchema.parse(exported.manifest)) });
 
   const image = !Array.isArray(ir.data.features);
@@ -172,11 +175,13 @@ export async function buildPortableProject(input: ExportInput): Promise<BuildRes
       training: ir.training,
       startFrom: null,
       createdBy: writer,
+      ...(design.training?.xray ? { xray: true } : {}),
     });
     files.push({ path: `dlway/runs/${id}/config.json`, bytes: json(config) });
     run = { id, path: `dlway/runs/${id}` };
   }
   files.push({ path: `${designFolder}/pytorch/README.md`, bytes: encode(designReadme(designSlug, run?.id ?? null)) });
+  files.push({ path: `${designFolder}/pytorch/${WHEELHOUSE_FILE}`, bytes: encode(MAKE_WHEELHOUSE_PY) });
 
   // dlway.json: this design and dataset version in, everything else the project already had left as it was.
   const previous = input.previous ?? null;

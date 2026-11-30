@@ -60,8 +60,8 @@ export function isDuplicateText(read: string, known: string): boolean {
 }
 
 /**
- * The pages with `readings` applied to the ones that need OCR. A page whose text layer is garbage
- * is replaced by what was read; any other keeps its own text (a banner stamped on a scan, a page
+ * The pages with `readings` applied to the ones that need OCR. A page whose text layer is garbage,
+ * or is an invisible OCR layer made elsewhere, is replaced by what was read; any other keeps its own text (a banner stamped on a scan, a page
  * number) and the reading follows it, so nothing the PDF itself said is lost. What was read that
  * the text layer already says is left out: the text layer is exact, and saying it twice would only
  * repeat it in the evidence.
@@ -77,7 +77,7 @@ export function applyReadings(pages: PaperPage[], readings: ReadonlyMap<number, 
     const reading = readings.get(page.page);
     if (!reading || (!page.needsOcr && !reread)) return page;
     const reason = page.scan?.reason;
-    const replaceAll = reason === "garbled" || (reread && reason !== "scan" && reason !== "no-text");
+    const replaceAll = reason === "garbled" || reason === "hidden-text" || (reread && reason !== "scan" && reason !== "no-text");
     // What the PDF itself says on the page: the blocks no reader or engine made.
     const kept = replaceAll ? [] : reread ? page.blocks.filter((block) => !block.origin) : page.blocks;
     const fresh = reading.blocks.filter((block) => !kept.some((known) => isDuplicateText(block.text, known.text)));

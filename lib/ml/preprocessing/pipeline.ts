@@ -55,11 +55,12 @@ export interface PipelineRunOptions {
 /** Runs a multiInput transform's fit+transform in one call, preferring its own fitTransformMulti
  *  convenience method when present (mirroring runFitTransform's fitAsync/fitTransform
  *  preference) and falling back to fitMulti + transformMulti chained manually otherwise. */
-function runFitTransformMulti(
+async function runFitTransformMulti(
   t: Transform,
   inputs: DataFrame[],
   params: unknown,
-): { result: TransformResult; state: unknown } {
+): Promise<{ result: TransformResult; state: unknown }> {
+  if (t.fitMultiAsync) return t.fitMultiAsync(inputs, params as never);
   if (t.fitTransformMulti) return t.fitTransformMulti(inputs, params as never);
   if (!t.fitMulti || !t.transformMulti) {
     throw new Error(`"${t.name}" declares multiInput but implements neither fitTransformMulti nor fitMulti+transformMulti.`);
@@ -118,6 +119,7 @@ async function transformStep(
     if (!secondary || secondary.length === 0) {
       throw new Error(`"${t.name}" needs a secondary input configured before it can run.`);
     }
+    if (t.transformMultiAsync) return t.transformMultiAsync([currentDf, ...secondary], step.params as never, fittedState as never);
     if (!t.transformMulti) throw new Error(`"${t.name}" declares multiInput but has no transformMulti.`);
     return t.transformMulti([currentDf, ...secondary], step.params as never, fittedState as never);
   }

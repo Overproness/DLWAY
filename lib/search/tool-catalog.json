@@ -638,6 +638,149 @@
     "module": "prepflow"
   },
   {
+    "id": "signal-detrend",
+    "title": "Remove a slow drift",
+    "description": "Choose the channels and whether to remove only the average or the best straight line from each session.",
+    "fields": [
+      "Remove drift (detrend)",
+      "Take out a slow trend, such as a sensor warming up, so what is left is the signal's movement around zero. Removes the average or the best straight line, in each session on its own."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-calibrate",
+    "title": "Calibrate to real units",
+    "description": "Choose the channels, then multiply and add, or give two known readings to turn the board's numbers into units.",
+    "fields": [
+      "Calibrate to units",
+      "Turn the board's raw numbers into real units: multiply and add, or give two readings you know (for example 0 °C and 100 °C) and let DLWAY work out the multiplier and offset."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-filter",
+    "title": "Filter frequencies",
+    "description": "Choose the channels, the kind of filter and its cutoff in Hz to keep or remove a range of frequencies.",
+    "fields": [
+      "Filter (Butterworth)",
+      "Keep or remove a range of frequencies with a Butterworth filter, the standard smooth-response design. Low-pass removes noise and hum, high-pass removes drift, band-pass keeps one band such as a heartbeat, band-stop removes one band."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-notch",
+    "title": "Remove mains hum",
+    "description": "Choose the channels and the hum frequency, 50 or 60 Hz, to cut out electrical interference.",
+    "fields": [
+      "Remove mains hum (notch)",
+      "Cut out one narrow frequency, usually the 50 Hz (or 60 Hz) hum that mains power adds to sensor wires, and leave everything around it."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-smooth",
+    "title": "Smooth a signal",
+    "description": "Choose the channels, a method and a window to average out jitter and single bad readings.",
+    "fields": [
+      "Smooth",
+      "Average out jitter: a moving average, a median (best against single bad readings) or a Savitzky–Golay filter (smooths without flattening peaks)."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-despike",
+    "title": "Remove spikes",
+    "description": "Choose the channels and how far from its neighbours a reading may be before it is replaced by the local median.",
+    "fields": [
+      "Remove spikes (Hampel)",
+      "Find readings far from their neighbours (a loose wire, a bad conversion) and replace them with the local median. Adds a true / false column that says which readings were replaced."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-envelope",
+    "title": "Find the envelope",
+    "description": "Choose the channels and a method to follow how large the swings of an oscillating signal are over time.",
+    "fields": [
+      "Envelope",
+      "The outline of an oscillating signal: how big the swings are over time. The Hilbert envelope follows each swing closely; the RMS envelope averages the energy over a window."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-peaks",
+    "title": "Find peaks",
+    "description": "Choose the channels and the height, spacing and prominence a peak must have to be marked in a true or false column.",
+    "fields": [
+      "Find peaks",
+      "Mark the peaks of a signal in a true / false column: heartbeats in an ECG, steps in an accelerometer trace, pulses in a flow sensor. Filter by height, spacing, prominence and width to ignore noise."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-magnitude",
+    "title": "Combine channels into one size",
+    "description": "Choose two or more channels, such as accelerometer axes, to combine into a single vector length.",
+    "fields": [
+      "Vector magnitude",
+      "Combine several channels into one size: sqrt(ax² + ay² + az²) turns a three-axis accelerometer into a single measure of how hard it is moving, whatever way it is turned."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-resample",
+    "title": "Resample to a fixed rate",
+    "description": "Choose the channels and a new sample rate in Hz so every session has the same regular timing.",
+    "fields": [
+      "Resample to a fixed rate",
+      "Give every session the same, regular sample rate. A board that prints at an uneven rate, or two boards that sample at different rates, become comparable. Channels are interpolated; other columns take the nearest sample's value."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-spectrum",
+    "title": "Show the frequencies in a signal",
+    "description": "Choose the channels and a method to make a table of frequency against strength for each session.",
+    "fields": [
+      "Spectrum (FFT)",
+      "Show which frequencies a signal contains: a table of frequency against strength for each channel of each session. A 3 Hz wave shows up as a peak at 3 Hz, mains hum as a peak at 50 Hz. Welch's method averages several windows for a smoother, more reliable picture."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-spectrogram",
+    "title": "Show frequencies over time",
+    "description": "Choose the channels and a window to make a table of strength by time and frequency.",
+    "fields": [
+      "Spectrogram",
+      "How a signal's frequencies change over time: for each short stretch, the strength at each frequency. A whistle rising in pitch shows as a line climbing the chart. The table has one row per time, frequency and channel."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
+    "id": "signal-window-features",
+    "title": "Describe windows of signal",
+    "description": "Choose the channels, a window length and the features to calculate, one row per window with its label.",
+    "fields": [
+      "Window features (for learning)",
+      "Cut each recording into short windows and describe each one with a few numbers (average, spread, RMS, dominant frequency…). One row per window, with its label: this is the table a model learns gestures, activities or faults from."
+    ],
+    "group": "signal",
+    "module": "prepflow"
+  },
+  {
     "id": "cluster-quality",
     "title": "Evaluate record groups",
     "description": "Choose group labels and features to calculate group-quality measures.",
@@ -754,6 +897,105 @@
     "fields": [
       "Image Quality / Blur Detection",
       "Detect blurry/low-quality images using Laplacian variance. Requires TF.js in worker."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-blur",
+    "title": "Blur or sharpen pictures",
+    "description": "Choose the image column, a method and a size to smooth noise away or make edges crisper.",
+    "fields": [
+      "Blur or sharpen images",
+      "Smooth pictures before looking for edges: a Gaussian or box blur, a median (best against speckle), or sharpen to make edges crisper."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-edges",
+    "title": "Find the edges in pictures",
+    "description": "Choose the image column and a method such as Canny, with its thresholds, to make an edge picture.",
+    "fields": [
+      "Detect edges",
+      "Find where brightness changes sharply: Canny (thin, connected edges: the classic), Sobel or Scharr (the strength of change), or Laplacian. The result is an edge picture, and the share of edge pixels can be measured as a number."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-threshold",
+    "title": "Make pictures black and white",
+    "description": "Choose the image column and how to split bright from dark, a fixed value, Otsu or an adaptive neighbourhood.",
+    "fields": [
+      "Threshold images (black and white)",
+      "Turn each picture into black and white: white where it is brighter than a value you choose, a value found automatically (Otsu), or brighter than its own neighbourhood (adaptive, for uneven lighting)."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-morphology",
+    "title": "Grow, shrink and clean shapes",
+    "description": "Choose the image column, an operation and the size of the brush to remove specks or fill holes in white shapes.",
+    "fields": [
+      "Grow, shrink and clean shapes",
+      "Work on the white shapes of a black-and-white picture: erode shrinks them, dilate grows them, open removes specks, close fills small holes, outline draws their edges."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-contrast",
+    "title": "Change grey, contrast and brightness",
+    "description": "Choose the image column and a method such as grey, equalise, brightness or gamma to prepare the pictures.",
+    "fields": [
+      "Grey, contrast and brightness",
+      "Prepare pictures for the steps that follow: convert to grey, equalise the contrast of a dull picture, change brightness and contrast, apply gamma, or invert light and dark."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-texture",
+    "title": "Describe texture",
+    "description": "Choose the image column, how many neighbours and the radius to turn each picture into its local binary pattern.",
+    "fields": [
+      "Describe texture",
+      "Turn each picture into its local binary pattern: a code for how every pixel compares with its neighbours, so flat areas, edges and corners look different. The share of each code, measured as numbers, describes the texture of a picture for a model that learns from a table."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-shapes",
+    "title": "Find lines and circles",
+    "description": "Choose the image column and whether to find straight lines in an edge picture or circles, with how many votes each needs.",
+    "fields": [
+      "Find lines and circles",
+      "Find straight lines (in an edge picture: use Detect edges first) or circles (in a grey picture) with the Hough transform, and draw them white on black. Measure the share of white or the number of objects to turn what was found into numbers."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-color-mask",
+    "title": "Pick out a colour",
+    "description": "Choose the image column and the range of hue, saturation and brightness that counts as the colour to keep.",
+    "fields": [
+      "Pick out a colour",
+      "Make a black-and-white picture that is white wherever the colour falls in a range you give (in hue, saturation and value). Measure what share of each picture is that colour: how green a leaf is, how much of the frame is red."
+    ],
+    "group": "imaging",
+    "module": "prepflow"
+  },
+  {
+    "id": "image-measure",
+    "title": "Measure pictures as numbers",
+    "description": "Choose the image column and which numbers to measure, such as brightness, white share, object count and sharpness.",
+    "fields": [
+      "Measure images",
+      "Describe each picture with numbers: how bright it is, how much of it is white or edge, how many objects it holds and how sharp it is. No picture is changed; the numbers become columns a model can learn from."
     ],
     "group": "imaging",
     "module": "prepflow"
@@ -2252,7 +2494,7 @@
   {
     "id": "concatenate",
     "title": "Concatenate",
-    "description": "Concatenate inputs along a dimension",
+    "description": "Concatenate inputs along an axis",
     "group": "Merge/Split",
     "module": "model",
     "fields": []
@@ -2442,6 +2684,14 @@
     "fields": []
   },
   {
+    "id": "hf_image",
+    "title": "Picture input",
+    "description": "A column of pictures, each read by a pretrained picture encoder",
+    "group": "Hugging Face",
+    "module": "model",
+    "fields": []
+  },
+  {
     "id": "hf_pretrained",
     "title": "Pretrained model",
     "description": "A model from the Hugging Face Hub, kept frozen while an adapter is tuned",
@@ -2526,6 +2776,14 @@
     "title": "Head on a text encoder",
     "description": "A pretrained encoder reads each text once, in your browser, and the layers after it are trained on what it reads. Quick, and the encoder is not changed",
     "group": "NLP",
+    "module": "model",
+    "fields": []
+  },
+  {
+    "id": "template:Head on a picture encoder",
+    "title": "Head on a picture encoder",
+    "description": "A pretrained picture encoder reads each picture once, in your browser, and the layers after it are trained on what it reads. For a table of pictures from a folder dropped on the Data Hub; the encoder is not changed",
+    "group": "Vision",
     "module": "model",
     "fields": []
   },
@@ -3146,6 +3404,22 @@
     "fields": []
   },
   {
+    "id": "data.captureDevice",
+    "title": "Record from a device",
+    "description": "Record a USB board, a simulated board or a feed for a set time and save it as a session",
+    "group": "Operations",
+    "module": "pipelines",
+    "fields": []
+  },
+  {
+    "id": "data.processSignals",
+    "title": "Process signals (big recordings)",
+    "description": "Run a flow of signal steps over a recording too big to hold, one session at a time",
+    "group": "Operations",
+    "module": "pipelines",
+    "fields": []
+  },
+  {
     "id": "data.captureWebSocket",
     "title": "Capture WebSocket",
     "description": "Save a WSS stream window as a dataset for downstream steps",
@@ -3218,6 +3492,14 @@
     "fields": []
   },
   {
+    "id": "ml.trainHead",
+    "title": "Train on text or pictures",
+    "description": "Read each row's text or picture with a pretrained encoder and train a classifier on what it makes of it",
+    "group": "Operations",
+    "module": "pipelines",
+    "fields": []
+  },
+  {
     "id": "ml.exportFineTuneScript",
     "title": "Export fine-tune script",
     "description": "Export a Hugging Face LoRA script and its data (not run by DLWAY)",
@@ -3250,6 +3532,14 @@
     "fields": []
   },
   {
+    "id": "data.checkIntegrity",
+    "title": "Check data integrity",
+    "description": "Stop before training on leaked or copied rows: the Health tab's checks, as a step",
+    "group": "Operations",
+    "module": "pipelines",
+    "fields": []
+  },
+  {
     "id": "data.fetchUrl",
     "title": "Fetch from URL",
     "description": "Download a file from a public address, only when it changed",
@@ -3277,6 +3567,14 @@
     "id": "data.refreshHuggingFace",
     "title": "Refresh from Hugging Face",
     "description": "Follow a public Hugging Face dataset: download it only when it has a newer commit",
+    "group": "Operations",
+    "module": "pipelines",
+    "fields": []
+  },
+  {
+    "id": "data.refreshBucket",
+    "title": "Refresh from bucket",
+    "description": "Follow a file in a cloud bucket: download it only when it changed",
     "group": "Operations",
     "module": "pipelines",
     "fields": []
@@ -3397,6 +3695,14 @@
     "id": "files.saveToFolder",
     "title": "Save files",
     "description": "Write a dataset, model, metrics or exported files into the project folder",
+    "group": "Operations",
+    "module": "pipelines",
+    "fields": []
+  },
+  {
+    "id": "files.saveToBucket",
+    "title": "Save to bucket",
+    "description": "Send a dataset, model, metrics or exported files to a cloud bucket (Amazon S3 or compatible)",
     "group": "Operations",
     "module": "pipelines",
     "fields": []

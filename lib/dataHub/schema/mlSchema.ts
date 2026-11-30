@@ -14,9 +14,9 @@ import type { SemanticType } from "@/lib/ml/preprocessing/columnSchema";
 
 type RawCell = CellValue | undefined;
 
-export type MLRole = "target" | "feature" | "ignore" | "id" | "group" | "timestamp" | "unresolved";
+export type MLRole = "target" | "feature" | "ignore" | "id" | "group" | "timestamp" | "split" | "unresolved";
 
-export const ML_ROLES: readonly MLRole[] = ["target", "feature", "ignore", "id", "group", "timestamp", "unresolved"] as const;
+export const ML_ROLES: readonly MLRole[] = ["target", "feature", "ignore", "id", "group", "timestamp", "split", "unresolved"] as const;
 
 export const ML_ROLE_LABEL: Record<MLRole, string> = {
   target: "target",
@@ -25,6 +25,7 @@ export const ML_ROLE_LABEL: Record<MLRole, string> = {
   id: "id",
   group: "group",
   timestamp: "timestamp",
+  split: "split (train/val/test)",
   unresolved: "unresolved",
 };
 
@@ -55,6 +56,8 @@ export interface ColumnRoleHint {
 const ID_NAME_RE = /(^|_)(id|uuid|guid|key)$/i;
 const TIMESTAMP_NAME_RE = /(_at$|_date$|^date$|^time$|timestamp|_ts$|datetime)/i;
 const TARGET_NAME_RE = /^(target|label|outcome|class|y|churn|converted|is_fraud|fraud)$/i;
+/** A column that records which part (train, validation, test) a row is in: never a feature, and never a group to keep together. */
+const SPLIT_NAME_RE = /^_*(split|data_split|dataset_split)$/i;
 const GROUP_NAME_RE = /(^|_)(group|cohort|batch|fold|split|cluster)(_id)?$/i;
 
 /** Heuristic starting roles — the mockup's "41 of 48 types auto-inferred / Accept all". Nothing
@@ -69,6 +72,7 @@ function roleFor(h: ColumnRoleHint): MLRole {
   if (h.missingRatio > 0.6) return "unresolved";
   if (h.semanticType === "email" || h.semanticType === "phone" || h.personal) return "ignore"; // PII — never a feature by default
   if (TARGET_NAME_RE.test(h.name)) return "target";
+  if (SPLIT_NAME_RE.test(h.name)) return "split";
   if (TIMESTAMP_NAME_RE.test(h.name) || h.type === "datetime") return "timestamp";
   if (GROUP_NAME_RE.test(h.name)) return "group";
   if (ID_NAME_RE.test(h.name) || (h.uniqueRatio >= 0.98 && h.type !== "float64")) return "id";

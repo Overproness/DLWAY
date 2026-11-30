@@ -109,6 +109,20 @@ export const TEMPLATES: Template[] = [
     training: { epochs: 40, batchSize: 32, earlyStoppingEnabled: true, earlyStoppingPatience: 5 },
   },
   {
+    name: "Head on a picture encoder",
+    description: "A pretrained picture encoder reads each picture once, in your browser, and the layers after it are trained on what it reads. For a table of pictures from a folder dropped on the Data Hub; the encoder is not changed",
+    category: "Vision",
+    nodes: [
+      n("hf_image", 400, 40, { column: "media_ref" }),
+      n("hf_pretrained", 400, 160, { modelId: "Xenova/dinov2-small" }),
+      // As the text template: one sigmoid unit says two classes, and a column with more classes asks for a unit for each, and says so.
+      n("dense", 400, 280, { units: 1, activation: "sigmoid", use_bias: "true" }),
+      n("output", 400, 400),
+    ],
+    connections: [[0,1],[1,2],[2,3]],
+    training: { epochs: 40, batchSize: 32, earlyStoppingEnabled: true, earlyStoppingPatience: 5 },
+  },
+  {
     name: "Autoencoder",
     description: "Symmetric encoder-decoder network",
     category: "Generative",

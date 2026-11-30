@@ -6,11 +6,15 @@ import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { localPdfOptions } from "../pdfAssets";
 import { renderScale } from "./renderScale";
 import { turnedSize } from "./rotation";
+import { startWithin } from "./startWithin";
 import type { PageRenderer, RenderedPage, RenderOptions } from "./types";
 
 export async function openPageRenderer(bytes: ArrayBuffer): Promise<PageRenderer> {
   const task = pdfjs.getDocument({ ...localPdfOptions(), data: bytes });
-  const pdf = await task.promise;
+  const pdf = await startWithin(task.promise, 90_000, "The PDF reader did not start. Check the connection, then try again.").catch(async (error) => {
+    await task.destroy().catch(() => {});
+    throw error;
+  });
 
   return {
     pageCount: pdf.numPages,

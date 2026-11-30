@@ -1,6 +1,7 @@
 import { useRef, useState, useCallback, useEffect } from "react";
 import { runtimeWorkerUrl } from "@/lib/ai/runtime-assets";
 import { describeHolder, tryAcquireTfjs, type TfjsLease } from "@/lib/runtime/tfjsLease";
+import { GPU_LOST_MESSAGE } from "@/lib/training/gpuLoss";
 
 export type TFJSStatus = "loading" | "ready" | "running" | "error";
 
@@ -36,6 +37,8 @@ interface RunOptions {
    *  unknown here since RunOptions is generic across every kind of TF.js run, not just classical
    *  ML ones. */
   onMetrics?: (metrics: unknown) => void;
+  /** What the run ran on (backend, TensorFlow.js version, flags) and the seed it was seeded with: said by the worker at the start of a run. */
+  onRunInfo?: (info: Record<string, unknown>) => void;
 }
 
 // FileSystemDirectoryHandle isn't fully covered by this project's TS DOM lib
@@ -55,6 +58,8 @@ export function useTFJS() {
   const runIdCounter = useRef(0);
   // The lease each in-flight run holds (lib/runtime/tfjsLease.ts), so a pipeline step never trains alongside it.
   const leasesRef = useRef<Map<string, TfjsLease>>(new Map());
+  /** Starts a new worker; set once `spawnWorker` exists, which the message handler comes before. */
+  const respawnRef = useRef<() => void>(() => {});
   const [backendInfo, setBackendInfo] = useState<string>("");
   const [resourceStats, setResourceStats] = useState<ResourceStats | null>(null);
 
@@ -97,6 +102,22 @@ export function useTFJS() {
         cb?.onModelArtifact?.({ name: e.data.name as string, artifact: e.data.artifact });
       } else if (type === "metrics") {
         cb?.onMetrics?.(e.data.metrics);
+      } else if (type === "run-info") {
+        cb?.onRunInfo?.((e.data.info ?? {}) as Record<string, unknown>);
+      } else if (type === "device-lost") {
+        // Every run in this worker is over: say why, let go of the leases and start a new worker with a fresh backend.
+        const reason = String(e.data.message ?? "").slice(0, 200);
+        callbacksRef.current.forEach((callbacks) => {
+          callbacks.onError(`${GPU_LOST_MESSAGE}${reason ? ` (${reason})` : ""}`);
+          callbacks.onDone();
+        });
+        callbacksRef.current.clear();
+        leasesRef.current.forEach((lease) => lease.release());
+        leasesRef.current.clear();
+        workerRef.current?.terminate();
+        setResourceStats(null);
+        setStatus("loading");
+        respawnRef.current();
       } else if (type === "done") {
         setStatus("ready");
         if (cb) {
@@ -125,6 +146,10 @@ export function useTFJS() {
       setStatus("error");
     }
   }, [attachWorker]);
+
+  useEffect(() => {
+    respawnRef.current = spawnWorker;
+  }, [spawnWorker]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- A replacement worker starts a new external runtime lifecycle.

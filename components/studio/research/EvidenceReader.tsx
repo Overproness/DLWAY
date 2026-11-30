@@ -243,11 +243,11 @@ export function EvidenceReader({
                     <p key={block.id} ref={isCited ? cited : undefined} className={cn("whitespace-pre-wrap break-words rounded-[5px] px-1.5", isCited && "bg-primary/[0.08] py-1 text-foreground")}>
                       {block.origin === "ocr" && (
                         <span className="mr-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted-foreground" title="Read from the page image by OCR">
-                          OCR {Math.round(block.confidence ?? 0)}%
+                          {block.confidence === undefined ? "OCR layer" : `OCR ${Math.round(block.confidence)}%`}
                         </span>
                       )}
                       {block.origin === "vision" && (
-                        <span className="mr-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted-foreground" title="Read from the page image by your AI provider's model">
+                        <span className="mr-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted-foreground" title="Read from the page image by a model">
                           AI read
                         </span>
                       )}

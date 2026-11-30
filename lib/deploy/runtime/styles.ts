@@ -91,6 +91,22 @@ ${options.fullPage ? "body{margin:0}" : ""}
 .dlway-app .capture{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.78);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px}
 .dlway-app .capture video{max-width:100%;max-height:70vh;border-radius:var(--radius);background:#000}
 .dlway-app .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.dlway-app .why{margin-top:12px}
+.dlway-app .why-view{border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px;font-size:14px}
+.dlway-app .why-view p{margin:6px 0}
+.dlway-app ul.effects{list-style:none;margin:8px 0;padding:0}
+.dlway-app ul.effects .row .name{width:38%;flex:none}
+.dlway-app ul.effects .row .pct{width:72px;flex:none}
+.dlway-app .split{position:relative;flex:1;min-width:48px;height:12px;border-radius:6px;background:var(--bar);overflow:hidden}
+.dlway-app .split>div{position:absolute;top:0;bottom:0}
+.dlway-app .split>.up{left:50%;background:var(--accent)}
+.dlway-app .split>.down{right:50%;background:var(--bad)}
+.dlway-app .marked{line-height:2}
+.dlway-app .marked span{border-radius:3px;padding:1px 2px}
+.dlway-app .heatmap{position:relative;width:fit-content;max-width:100%;margin:8px auto}
+.dlway-app .heatmap img{display:block;width:240px;max-width:100%;max-height:320px;object-fit:contain;image-rendering:auto}
+.dlway-app .heatmap .heat{position:absolute;inset:0;display:grid}
+.dlway-app .heat>div{background:rgba(255,122,0,.62)}
 ${spec.look.customCss}
 `;
 }

@@ -15,7 +15,7 @@ import { HubButton, ProgressBar, Tag } from "../datahub/ui/hub";
 import { RunChart, formatMetric, type ChartSeries } from "../builder/RunChart";
 import { Card, Facts, SectionHeader } from "../research/kit";
 import type { EpochPoint } from "@/lib/fineTune/run";
-import { KernelControls, KernelLog, KernelResultActions, KernelSpinner, StepLoss, kernelFacts, loraProgress, loraResultDescription, type KernelHandlers } from "./KernelPanels";
+import { KernelControls, KernelLog, KernelResultActions, KernelSpinner, RecoveryList, StepLoss, kernelFacts, loraProgress, loraResultDescription, type KernelHandlers } from "./KernelPanels";
 import type { RunView } from "./runView";
 
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
@@ -138,6 +138,7 @@ export function ProgressPanel({ view, waiting, onStop, kernel }: { view: RunView
       {view.method === "lora" && (
         <>
           <StepLoss view={view} />
+          <RecoveryList view={view} />
           {lora && <KernelSpinner view={view} />}
           <KernelLog view={view} />
         </>

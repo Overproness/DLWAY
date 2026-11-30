@@ -33,6 +33,8 @@ import type { Dataset, DatasetVersion } from "./types";
 import { isLegacyBlobHash, legacyBlobKeyFromHash } from "./migrate";
 import { useDatasetStore } from "../store/datasetStore";
 import { readableTable } from "../engine/readableTable";
+import { isPartitionManifestAsset } from "../partitions/manifest";
+import { readManifest, registerPartitionsDetailed } from "../partitions/read";
 import type { EngineHandle } from "../engine/types";
 import { restoreDatabaseBinding } from "./databaseBinding";
 
@@ -94,6 +96,7 @@ function toDataHubCell(value: unknown): DataHubCell {
  * `rowsCache`, when given, holds the rows read back from engine-parsed blobs (see LegacyRowsCache): a hit needs no engine at all. A table over LEGACY_INLINE_MAX_ROWS
  * is not read — it returns null, exactly as for a blob that can't be resolved.
  */
+let reads = 0;
 export async function datasetToDataSource(
   dataset: Dataset,
   version: DatasetVersion,
@@ -170,12 +173,22 @@ export async function datasetToDataSource(
       if (knownRows !== null && knownRows > LEGACY_INLINE_MAX_ROWS) return null;
       const engine = (await getEngine?.()) ?? null;
       if (!engine) return null;
-      const registeredName = `legacy-src-${dataset.id}-${version.id}`;
+      // A name of its own for each read: the engine's files are shared, and two reads of one version at once would otherwise drop each other's file mid-query.
+      const registeredName = `legacy-src-${dataset.id}-${version.id}-${++reads}`;
+      let partitionFiles: string[] = [];
       try {
-        const resolved = await readableTable(file, asset.formatId);
-        if (!resolved) return null;
-        await engine.registerFile(registeredName, resolved.file);
-        const reader = resolved.reader(registeredName);
+        // A table kept as partitions is registered file by file; every other table is one file.
+        let reader: string;
+        if (isPartitionManifestAsset(asset)) {
+          const registered = await registerPartitionsDetailed(dataset.projectId, await readManifest(dataset.projectId, asset), engine, registeredName);
+          partitionFiles = registered.names;
+          reader = registered.sql;
+        } else {
+          const resolved = await readableTable(file, asset.formatId);
+          if (!resolved) return null;
+          await engine.registerFile(registeredName, resolved.file);
+          reader = resolved.reader(registeredName);
+        }
         if (knownRows === null) {
           // A version that doesn't record its row count is counted by the engine (no rows come back) before it is read in full.
           const counted = await engine.query(`SELECT count(*) AS n FROM ${reader}`);
@@ -188,6 +201,7 @@ export async function datasetToDataSource(
         return null;
       } finally {
         await engine.dropFile(registeredName).catch(() => {});
+        for (const partitionFile of partitionFiles) await engine.dropFile(partitionFile).catch(() => {});
       }
       if (!headers.length) return null;
     }

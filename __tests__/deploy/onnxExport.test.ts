@@ -9,6 +9,7 @@ import { bytesFromBase64 } from "@/lib/deploy/runtime/files";
 import { exportOnnx, readTopology, unsupportedLayers } from "@/lib/deploy/onnx/export";
 import { floatToHalf, halfToFloat } from "@/lib/deploy/onnx/weights";
 import { families, filled, random } from "./families";
+import { ATTENTION_HELPER } from "@/components/studio/builder/tfCodeGenerator";
 
 const L = tf.layers;
 
@@ -85,6 +86,14 @@ describe("settings the families do not reach", () => {
     expectSame(await viaOnnx(exported.bytes, exported.inputs[0].name, feed), await viaTfjs(model, tensor), tolerance);
     tensor.dispose();
   };
+
+  it("writes the attention the Model Builder builds, heads and all", async () => {
+    const build = new Function("tf", `${ATTENTION_HELPER}
+return dlwayAttention({ heads: 2, dim: 8, dropout: 0.1, name: "L_att" });`)(tf) as { apply: (x: tf.SymbolicTensor) => tf.SymbolicTensor };
+    const input = tf.input({ shape: [5, 6] });
+    const out = L.flatten().apply(build.apply(input)) as tf.SymbolicTensor;
+    await check(tf.model({ inputs: input, outputs: L.dense({ units: 3, activation: "softmax" }).apply(out) as tf.SymbolicTensor }));
+  });
 
   it("writes a convolution with strides, dilation and every padding, in one, two and three dimensions", async () => {
     for (const padding of ["valid", "same"] as const) {

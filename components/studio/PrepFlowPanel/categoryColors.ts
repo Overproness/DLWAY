@@ -8,6 +8,8 @@ export const CATEGORY_COLORS: Record<string, string> = {
   text: "bg-yellow-100 text-yellow-800",
   datetime: "bg-cyan-100 text-cyan-800",
   timeseries: "bg-teal-100 text-teal-800",
+  signal: "bg-blue-100 text-blue-800",
+  custom: "bg-fuchsia-100 text-fuchsia-800",
   imbalance: "bg-red-100 text-red-800",
   validation: "bg-gray-100 text-gray-800",
   mlprep: "bg-indigo-100 text-indigo-800",

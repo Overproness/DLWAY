@@ -13,7 +13,7 @@ type FinishedJob = Job & { state: "done" | "failed" };
 
 /** Background housekeeping — never worth interrupting someone for. A pipeline's steps are silent too: the run
  *  they belong to raises ONE alert when it ends (lib/pipelines/runtime/runNotify.ts), not one per step. */
-const SILENT_KINDS = new Set<JobKind>(["gc", "sync", "pipelineStep"]);
+const SILENT_KINDS = new Set<JobKind>(["gc", "sync", "pipelineStep", "integrity"]);
 
 const KIND_LABEL: Record<JobKind, string> = {
   import: "Import",
@@ -28,8 +28,10 @@ const KIND_LABEL: Record<JobKind, string> = {
   pipelineStep: "Pipeline step",
   researchStage: "Research figures",
   ocr: "Research OCR",
+  integrity: "Data check",
   explain: "Explanation",
   tune: "Tuning",
+  "error-analysis": "Error analysis",
 };
 
 /** Jobs that were queued/running in `prev` and are done or failed in `next`. Jobs absent from `prev`

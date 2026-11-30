@@ -35,7 +35,12 @@ export interface PublishAdapterConfig {
   app?: "gradio" | "streamlit" | "api";
   /** The Space's or repository's name. Absent: the one it is already published as, else one made from the page's title. */
   name?: string;
+  /** After sending it, ask the place whether it is up; when it says it is not, put the earlier release back (the default) or leave it. */
+  verify?: { waitSeconds?: number; onUnhealthy?: "keep" | "rollBack" };
 }
+
+/** How long a Space or a Pages site is given to build before the step says it had not finished. */
+export const DEFAULT_VERIFY_WAIT_SECONDS = 180;
 
 export { DESTINATION_WORDS };
 
@@ -132,8 +137,21 @@ export const publishAdapter: OperationAdapter<PublishAdapterConfig> = {
       readRuntime: ctx.runtimeServices?.deployRuntimeReader as ReadRuntimeFile | undefined,
       engine: ctx.runtimeServices?.engine as EngineHandle | undefined,
       onProgress: (message) => ctx.onProgress?.(null, message),
+      verify: config.verify
+        ? {
+            waitMs: (config.verify.waitSeconds ?? DEFAULT_VERIFY_WAIT_SECONDS) * 1000,
+            onUnhealthy: config.verify.onUnhealthy ?? "rollBack",
+            signal: ctx.cancellationSignal,
+            fetchImpl: ctx.runtimeServices?.healthFetch as typeof fetch | undefined,
+            sleep: ctx.runtimeServices?.healthSleep as ((ms: number) => Promise<void>) | undefined,
+            intervalMs: ctx.runtimeServices?.healthIntervalMs as number | undefined,
+          }
+        : undefined,
     });
-    if (!published.ok) return fail(published.reason);
+    if (!published.ok) {
+      // A place that said it is not working is a failure of this step, with the reason the place gave and what was done about it: a run that goes on as if it had published would feed a broken page to whatever follows.
+      return { ok: false, outputs: {}, diagnostics: published.health ? [`${published.rolledBack ? "Rolled back. " : ""}${published.health.detail}`] : [], reason: published.reason };
+    }
 
     // The deployment follows the model it was just published with.
     if (modelAsset.id !== deployment.modelAssetId) repointModel(config.projectId, deployment.asset.id, { modelAssetId: modelAsset.id, modelName: modelAsset.name });
@@ -151,7 +169,7 @@ export const publishAdapter: OperationAdapter<PublishAdapterConfig> = {
     return {
       ok: true,
       outputs: { package: output },
-      diagnostics: [`Published "${deployment.name}" to ${DESTINATION_WORDS[config.destination]}: ${published.url}.`, ...published.notes],
+      diagnostics: [`Published "${deployment.name}" to ${DESTINATION_WORDS[config.destination]}: ${published.url}.`, ...(published.health?.state === "healthy" ? [`Checked: ${published.health.detail}`] : []), ...published.notes],
       ...(published.notes.length > 0 ? { warnings: published.notes } : {}),
       note: `${attended ? "" : "Unattended. "}Live at ${published.url}`,
     };

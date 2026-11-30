@@ -61,6 +61,8 @@ const SUSPECT_NUMBERS: RegExp[] = [
   /\d[.,]?\d*[¢€][-−–+]?\d{1,3}/gu,
   // After a word break or a digit and an x, which is how the multiplication sign of "3x10^-4" is read.
   /(?<=^|[^\p{L}\p{N}]|\d[xX])10["'”’°][-−–]?\d/gu,
+  // A superscript exponent read as ordinary digits: "3x10^-4" comes back as "3x1074" or "3x 104". One digit before the x, so a size such as 1920x1080 is not one.
+  /(?<![\p{L}\p{N}.])\d(?:\.\d+)?\s?[xX×]\s?10[-−–]?[1-9]\d?(?![\p{L}\p{N}]|[.,]\d)/gu,
   /(?<=\d)[lIO](?=\d)/gu,
 ];
 
@@ -82,6 +84,47 @@ export interface OcrBlocksResult {
   words: number;
 }
 
+// ---- tables -----------------------------------------------------------------------------------------------------------------------------
+//
+// A table the engine reads as a paragraph would be one long run of words, its columns gone. A line of one is words in groups with wide gaps between them; where a block is mostly such lines,
+// each group becomes a block of its own, in rows, as a PDF's text layer keeps a table's cells apart, so a number can still be read with its row and its column's heading.
+
+type Words = RawWord[];
+
+/** The groups of a line's words that wide gaps separate. */
+function cellsOf(line: RawLine): Words[] {
+  const words = line.words.filter((word) => word.text.trim());
+  if (words.length < 2) return words.length ? [words] : [];
+  const height = line.bbox.y1 - line.bbox.y0;
+  const cells: Words[] = [[words[0]]];
+  for (let i = 1; i < words.length; i++) {
+    if (words[i].bbox.x0 - words[i - 1].bbox.x1 > height * 1.1) cells.push([]);
+    cells[cells.length - 1].push(words[i]);
+  }
+  return cells;
+}
+
+const numberish = (cell: Words) => /^[-+−(]?[.\d]/.test(cell[0].text.trim());
+/** A line of a table: three groups or more, or two of which one is a number. Justified prose has wide gaps now and then, not groups that are mostly numbers. */
+const tabular = (cells: Words[]) => (cells.length >= 3 && cells.filter(numberish).length >= 1) || (cells.length === 2 && cells.some(numberish) && cells.every((c) => c.length <= 4));
+
+/** The lines of a block, if it is a table: mostly lines of groups, at least two of them. */
+function tableLines(block: RawBlock): RawLine[] | null {
+  const lines = block.paragraphs.flatMap((paragraph) => paragraph.lines).filter((line) => line.words.some((word) => word.text.trim()));
+  const rows = lines.filter((line) => tabular(cellsOf(line))).length;
+  return rows >= 2 && rows * 2 >= lines.length ? [...lines].sort((a, b) => a.bbox.y0 - b.bbox.y0) : null;
+}
+
+/** A table's lines as paragraphs of one group each, in row order, every group of a row given the row's own height so that they read as one row. */
+function tableParagraphs(lines: RawLine[]): RawParagraph[] {
+  return lines.flatMap((line) =>
+    cellsOf(line).map((cell) => {
+      const bbox = { x0: cell[0].bbox.x0, x1: cell[cell.length - 1].bbox.x1, y0: line.bbox.y0, y1: line.bbox.y1 };
+      return { bbox, lines: [{ bbox, words: cell }] };
+    }),
+  );
+}
+
 /**
  * Turns the engine's blocks into page blocks. `scale` is the rendering's pixels per page unit
  * (dpi / 72), which puts the boxes in the same units as a text layer's, so everything that draws a
@@ -100,7 +143,8 @@ export function buildOcrBlocks(raw: RawBlock[], options: { page: number; scale: 
   let words = 0;
 
   for (const block of raw) {
-    for (const paragraph of block.paragraphs) {
+    const table = tableLines(block);
+    for (const paragraph of table ? tableParagraphs(table) : block.paragraphs) {
       let text = "";
       const lines: NonNullable<PaperBlock["lines"]> = [];
       const uncertain: Range[] = [];

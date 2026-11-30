@@ -30,20 +30,28 @@ export function usePyodide() {
   const [status, setStatus] = useState<PyodideStatus>("loading");
   const callbacksRef = useRef<Map<string, RunOptions>>(new Map());
   const runIdCounter = useRef(0);
+  const readyRef = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null);
 
   const spawnWorker = useCallback(() => {
     const worker = new Worker(runtimeWorkerUrl("/pyodide-worker.js"));
     workerRef.current = worker;
+    let resolve: (ok: boolean) => void = () => {};
+    const promise = new Promise<boolean>((done) => {
+      resolve = done;
+    });
+    readyRef.current = { promise, resolve };
 
     worker.onmessage = (e) => {
       const { type, text, content, id } = e.data;
 
       if (type === "ready") {
         setStatus("ready");
+        resolve(true);
         return;
       }
       if (type === "init-error") {
         setStatus("error");
+        resolve(false);
         return;
       }
 
@@ -75,6 +83,7 @@ export function usePyodide() {
 
     worker.onerror = () => {
       setStatus("error");
+      resolve(false);
     };
   }, []);
 
@@ -166,8 +175,12 @@ export function usePyodide() {
     [],
   );
 
+  /** Resolves true once the runtime can run code (at once if it already can), false if it could not start or was stopped first. */
+  const whenReady = useCallback(() => readyRef.current?.promise ?? Promise.resolve(false), []);
+
   const stop = useCallback(() => {
     workerRef.current?.terminate();
+    readyRef.current?.resolve(false);
     callbacksRef.current.forEach((cb) => {
       cb.onError("Stopped by user.");
       cb.onDone();
@@ -177,5 +190,5 @@ export function usePyodide() {
     spawnWorker();
   }, [spawnWorker]);
 
-  return { status, runCode, installPackages, checkSyntax, stop };
+  return { status, runCode, installPackages, checkSyntax, stop, whenReady };
 }

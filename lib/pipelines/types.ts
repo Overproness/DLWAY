@@ -192,6 +192,8 @@ export interface OperationAdapter<TConfig = unknown> {
    *  `passThrough` names the input ports whose kind the "Any" output ports take. An "optional" step may finish having
    *  produced nothing on purpose (an incremental read with nothing new): what depends on it is skipped, not failed. */
   control?: { role: "branch" | "merge" | "stop" | "subrun" | "optional"; passThrough?: string[] };
+  /** For a step that is not a control step but hands its input on unchanged: the inputs whose kind its "Any" outputs take. */
+  passThrough?: string[];
   /** Must not execute the operation or mutate anything (plan §9.1) — a read-only resolvability
    *  check (does this asset/version still exist) is fine and expected; async because that check
    *  is real I/O (IndexedDB), not a pure schema check alone. */

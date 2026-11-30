@@ -33,7 +33,7 @@ const failed = (backend: string, error: unknown): BackendMeasurement => ({
 });
 
 /** Times a loaded model's first and later predictions. The caller disposes the model. */
-async function timePredictions(model: LoadedModel, runs: number): Promise<{ firstMs: number; medianMs: number }> {
+export async function timePredictions(model: LoadedModel, runs: number): Promise<{ firstMs: number; medianMs: number }> {
   const shape = zeroShape(model.signature.input);
   const time = async () => {
     const start = performance.now();
@@ -68,6 +68,16 @@ async function measureOnnx({ ort, source, onnx, runs }: { ort: Ort; source: File
 /** Measures the bundle on each of the named back ends, leaving TensorFlow.js on the one it started with. A model that runs on ONNX Runtime has one back end, and is measured on it. */
 export async function measureBackends({ tf, ort, source, onnx, backends = ["webgl", "cpu"], runs = 7 }: { tf?: Tf; ort?: Ort; source: FileSource; onnx?: OrtOptions; backends?: string[]; runs?: number }): Promise<BackendMeasurement[]> {
   const manifest = await readManifest(source);
+  if (manifest.model.format === "classical") {
+    try {
+      const t0 = performance.now();
+      const model = await loadModel({ source });
+      const loadMs = performance.now() - t0;
+      return [{ backend: "javascript", ok: true, loadMs, ...(await timePredictions(model, runs)), memoryBytes: model.parameterCount * 8 }];
+    } catch (error) {
+      return [failed("javascript", error)];
+    }
+  }
   if (manifest.model.format === "onnx") {
     if (!ort) return [failed("onnx", "ONNX Runtime is not loaded on this page.")];
     return measureOnnx({ ort, source, onnx, runs });

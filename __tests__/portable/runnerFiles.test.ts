@@ -15,9 +15,11 @@ describe("the bundled runner (lib/portable/runner/files.generated.ts)", () => {
     expect(() => execFileSync(process.execPath, ["scripts/build-portable-runner.mjs", "--check"], { cwd: process.cwd(), stdio: "pipe" })).not.toThrow();
   });
 
-  it("holds the five commands and the shared module, with the canonical-JSON function filled in from hash.ts", () => {
-    expect(Object.keys(RUNNER_FILES).sort()).toEqual(["common.py", "evaluate.py", "predict.py", "self_check.py", "train.py"]);
-    expect(Object.keys(RUNNER_FILES).sort()).toEqual(readdirSync(SOURCE).filter((f) => f.endsWith(".py")).sort());
+  it("holds the five commands, the shared module, the out-of-memory guard and the X-ray, with the canonical-JSON function filled in from hash.ts", () => {
+    expect(Object.keys(RUNNER_FILES).sort()).toEqual(["common.py", "dlway_explain.py", "dlway_oom.py", "dlway_xray.py", "evaluate.py", "predict.py", "self_check.py", "train.py"]);
+    // The guard is one file for every host: the runner's copy is the one in lib/training/oom.
+    expect(Object.keys(RUNNER_FILES).sort()).toEqual([...readdirSync(SOURCE).filter((f) => f.endsWith(".py")), "dlway_oom.py"].sort());
+    expect(RUNNER_FILES["dlway_oom.py"]).toBe(readFileSync(join(process.cwd(), "lib/training/oom/python/dlway_oom.py"), "utf8").replace(/\r\n/g, "\n"));
     expect(RUNNER_FILES["common.py"]).toContain("def canonical(value):");
     expect(RUNNER_FILES["common.py"]).not.toContain("@@");
     expect(RUNNER_SHA256).toMatch(/^[0-9a-f]{64}$/);
@@ -37,8 +39,9 @@ describe("the bundled runner (lib/portable/runner/files.generated.ts)", () => {
 
 describe.skipIf(!python)("the runner's Python", () => {
   it("compiles, every file, under this interpreter", () => {
-    for (const name of Object.keys(RUNNER_FILES)) {
-      expect(() => execFileSync(python!, ["-c", "import sys; compile(open(sys.argv[1], encoding='utf-8').read(), sys.argv[1], 'exec')", join(SOURCE, name)], { stdio: "pipe" }), name).not.toThrow();
+    // The bundled text, not the source folder: the guard's one source is in lib/training/oom, and the runner holds a copy of it.
+    for (const [name, text] of Object.entries(RUNNER_FILES)) {
+      expect(() => execFileSync(python!, ["-c", "import sys; compile(sys.stdin.read(), sys.argv[1], 'exec')", name], { input: text, stdio: ["pipe", "pipe", "pipe"] }), name).not.toThrow();
     }
   });
 

@@ -102,11 +102,11 @@ await smoke.run(async () => {
   step('options for reading a page that was not flagged: language, resolution, turn');
   await reader.getByRole('group', { name: 'OCR options for this page' }).getByRole('button', { name: 'Cancel', exact: true }).click();
 
-  // A page that went into the scanner upside down: read as it is, nothing sensible comes out; turned, it is read.
+  // A page that went into the scanner upside down: the reading finds that and turns it; a person can still turn it by hand.
   await next();
   await reader.getByText('page 4 of 4').waitFor();
   await reader.getByText(/Read by OCR \(English/).waitFor({ timeout: 120000 });
-  expectThat(!/dropout rate is 0\.25/i.test(await reader.innerText()), 'An upside-down page was read without being turned.');
+  expectThat(/dropout rate is 0\.25/i.test(await reader.innerText()), 'An upside-down page was not turned and read.');
   await reader.getByRole('button', { name: 'Read again with OCR', exact: true }).click();
   const sideways = reader.getByRole('group', { name: 'OCR options for this page' });
   await sideways.getByText('Turn the page').locator('select').selectOption('180');
@@ -146,7 +146,7 @@ await smoke.run(async () => {
   await reader.getByRole('button', { name: 'Close', exact: true }).click();
 
   // ── Settings → Research is shared with the Sources screen ────────────────────────────
-  await row.getByRole('button', { name: 'Read with AI provider…', exact: true }).click();
+  await row.getByRole('button', { name: 'Read with a model…', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await dialog.getByText('Sending page images is off. Allow it in Settings → Research first.').waitFor({ timeout: 30000 });
   expectThat(await dialog.getByRole('button', { name: /^Send .* and read$/ }).isDisabled(), 'The dialog let a run be confirmed while page images are not allowed.');
@@ -178,7 +178,7 @@ await smoke.run(async () => {
 
   // ── Read page 1 with the AI provider ─────────────────────────────────────────────────
   await row.getByRole('button', { name: 'Inspect text', exact: true }).click();
-  await reader.getByRole('button', { name: 'Read with AI provider…', exact: true }).click();
+  await reader.getByRole('button', { name: 'Read with a model…', exact: true }).click();
   const confirm = page.getByRole('alertdialog');
   await confirm.getByText(/1 request and up to about/).waitFor({ timeout: 30000 });
   await confirm.getByText('Page 1', { exact: true }).waitFor();

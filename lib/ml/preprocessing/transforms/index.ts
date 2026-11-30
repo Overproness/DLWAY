@@ -131,6 +131,9 @@ export * from "./imaging/imageResize";
 export * from "./imaging/imageNormalize";
 export * from "./imaging/imageAugment";
 export * from "./imaging/imageQualityCheck";
+export * from "./imaging/visionSteps";
+
+export * from "./signal";
 
 export * from "./audio/resampleWaveform";
 export * from "./audio/melSpectrogram";

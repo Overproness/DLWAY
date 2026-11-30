@@ -1,4 +1,4 @@
-/* DLWAY offline Python. Registered only when someone asks to keep Python for offline use (Code step > Libraries).
+/* DLWAY offline copies: Python (registered when someone asks to keep it, Code step > Libraries) and the Studio's libraries (Settings > Packs).
  *
  * It answers requests for exactly three things — Pyodide's own files (the runtime, its standard library and the packages that ship
  * with it), the PyPI index page of a package, and the wheel files PyPI hosts — from a copy kept on this device, fetching and keeping
@@ -15,6 +15,14 @@
  * PyPI is not checked beyond the connection it came over, unless a lock covers it. */
 
 const CACHE = "dlway-python-v1";
+// The Studio's own libraries (TensorFlow.js, the TypeScript compiler, the code editor). The cache's existence is the switch: kept only when it was asked for
+// (lib/net/runtimeOffline.ts), and filled as the libraries are used.
+const RUNTIME_CACHE = "dlway-runtime-v1";
+const RUNTIME = [
+  /^https:\/\/cdn\.jsdelivr\.net\/npm\/@tensorflow\/tfjs(-backend-webgpu|-backend-wasm)?@4\.22\.0\/dist\//,
+  /^https:\/\/cdn\.jsdelivr\.net\/npm\/typescript@5\.4\.5\/lib\//,
+  /^https:\/\/cdn\.jsdelivr\.net\/npm\/monaco-editor@0\.55\.1\/min\/vs\//,
+];
 const STATE_CACHE = "dlway-python-state-v1";
 const STATE_KEY = "https://dlway.invalid/strict";
 const KEPT = [
@@ -28,9 +36,22 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET" || !KEPT.some((pattern) => pattern.test(request.url))) return;
+  if (request.method !== "GET") return;
+  if (RUNTIME.some((pattern) => pattern.test(request.url))) return event.respondWith(runtime(request));
+  if (!KEPT.some((pattern) => pattern.test(request.url))) return;
   event.respondWith(answer(request));
 });
+
+/** A library of the Studio: from the kept copy; else fetched, and kept when keeping is on. Without keeping, the request goes on unchanged. */
+async function runtime(request) {
+  if (!(await caches.has(RUNTIME_CACHE))) return fetch(request);
+  const cache = await caches.open(RUNTIME_CACHE);
+  const kept = await cache.match(request.url);
+  if (kept) return kept;
+  const response = await fetch(new Request(request.url, { mode: "cors", credentials: "omit" }));
+  if (response.ok) await cache.put(request.url, response.clone()).catch(() => {});
+  return response;
+}
 
 // The page's messages: { type: "strict", id, keys: [cache keys the lock covers], until: ms timestamp } and { type: "strict-end", id }.
 self.addEventListener("message", (event) => {

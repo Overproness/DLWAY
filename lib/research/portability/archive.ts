@@ -8,6 +8,9 @@ import { loadPages } from '../storage';
 import { getBlobByHash } from '@/lib/dataHub/storage/opfs';
 import type { GenerationManifest, ResearchSpec } from '../types';
 import { exportDashboard } from './dashboard';
+import { loadPaperFacts } from '../paper/store';
+import { paperMarkdown, sameExperimentRevisions } from '../paper/compare';
+import { integrityMarkdown } from '../execution/integrity';
 import { loadProject } from '@/lib/project-store';
 
 /** Inspect declared ZIP sizes before decompression; ZIP64/encryption and duplicate paths rejected. */
@@ -92,6 +95,15 @@ export async function exportResearchArchive(spec: ResearchSpec, generation: Gene
   }
   files['research/portable.json'] = strToU8(JSON.stringify({ schemaVersion: 1, documents: documents.map(d => ({ ...d, blobHash: includeSources ? d.blobHash : null })), generation: { ...generation, files: {}, baseline: generation.baseline }, sourceBytesIncluded: includeSources, credentialsIncluded: false }));
   await exportDashboard(spec.projectId, files);
+  // The paper's numbers, and how they compare with the runs, go with the record.
+  const paper = await loadPaperFacts(spec.projectId, spec.sessionId);
+  if (paper.reported.length || paper.protocols.length || paper.baselines?.length) {
+    files['research/paper.json'] = strToU8(JSON.stringify(paper));
+    const table = paperMarkdown(spec, paper, runs, generation, await sameExperimentRevisions(spec, await listSpecs(spec.projectId)));
+    if (table && files['REPRODUCTION.md']) files['REPRODUCTION.md'] = strToU8(strFromU8(files['REPRODUCTION.md']) + '\n' + table);
+  }
+  const integrity = integrityMarkdown(runs);
+  if (integrity && files['REPRODUCTION.md']) files['REPRODUCTION.md'] = strToU8(strFromU8(files['REPRODUCTION.md']) + '\n' + integrity);
   const project = loadProject(spec.projectId); if (project) files['.dlway/project.json'] = strToU8(JSON.stringify(project, null, 2));
   files['research/checksums.json'] = strToU8(JSON.stringify(Object.fromEntries(await Promise.all(Object.entries(files).map(async ([path, value]) => [path, await sha256(value)])))));
   if (Object.keys(files).length > RESEARCH_LIMITS.archiveEntries || Object.values(files).reduce((sum, value) => sum + value.byteLength, 0) > RESEARCH_LIMITS.archiveBytes) throw new Error('Export exceeds Research archive limits.');

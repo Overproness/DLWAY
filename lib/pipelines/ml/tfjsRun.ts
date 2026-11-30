@@ -6,7 +6,7 @@
 // Deliberately imports no TF.js: the worker loads it from a CDN, and this file is reachable from
 // the Studio's boot path (adapters are registered at start-up).
 
-import { TfjsClient, TfjsInitError, type CapturedModelArtifact, type TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
+import { TfjsClient, TfjsInitError, type CapturedModelArtifact, type TfjsRunHandlers, type TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { acquireTfjsForPipeline, describeHolder, TfjsLeaseAborted } from "@/lib/runtime/tfjsLease";
 
 export class TfjsRunCancelled extends Error {
@@ -38,6 +38,10 @@ export interface TfjsStepRun {
   onMetrics?: (metrics: unknown) => void;
   onOutput?: (text: string, level?: string) => void;
   onModelArtifact?: (captured: CapturedModelArtifact) => void;
+  /** What the worker says of the run: backend, TensorFlow.js version, flags, the seed it applied. For the run's capsule. */
+  onRunInfo?: TfjsRunHandlers["onRunInfo"];
+  /** Answers the script's `dlway.pull(request)` — a page of a table, so the script need not hold it. */
+  onPull?: TfjsRunHandlers["onPull"];
 }
 
 /** Resolves when the script finishes; rejects with the script's own error, or TfjsRunCancelled. */
@@ -66,7 +70,7 @@ export async function runInTfjsWorker(run: TfjsStepRun): Promise<void> {
     await client.waitUntilReady();
     await client.run(
       { code: run.code, filename: "pipeline-step.js", payload: run.payload, captureModelArtifacts: run.captureModelArtifacts },
-      { onMetrics: run.onMetrics, onOutput: run.onOutput, onModelArtifact: run.onModelArtifact },
+      { onMetrics: run.onMetrics, onOutput: run.onOutput, onModelArtifact: run.onModelArtifact, onPull: run.onPull, onRunInfo: run.onRunInfo },
     );
   } catch (err) {
     if (run.signal?.aborted) throw new TfjsRunCancelled();

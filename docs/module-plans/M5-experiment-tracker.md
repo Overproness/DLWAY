@@ -1,6 +1,6 @@
 # M5 — Local experiment tracker with statistical rigour
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Built, including the Experiments view, evaluation figures in the table, the comparison on the same rows, shared splits, repeat-with-seeds and the dashboard page. See [§18](#18-the-rest-built-29-november-2026) for what differs from the plan. Parts have not been clicked in a browser.
 
 **Written:** 1 November 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository.
 
@@ -397,3 +397,52 @@ lib/ml/runHistory.ts                           seed, group, tags, note, starred
 lib/pipelines/runs/compare.ts                  betterDirection extended (shared)
 lib/research/repository.ts                     run annotations side record
 ```
+
+---
+
+## 14. Implementation status (24 November 2026)
+
+Built in the working tree, not committed, not seen in a browser. Tests: `__tests__/experiments/` (compare 12, index 14), including the statistics against SciPy's numbers (Python-gated) and two calibration runs.
+
+**Built.** `lib/experiments/`:
+- `compare.ts` (§4.5): across seeds (paired t with Wilcoxon, or Welch with Mann-Whitney, with the interval of the difference), on the same rows (a seeded paired bootstrap; McNemar for classification, Wilcoxon for regression), the verdict that needs every possible analysis to agree, the difference before any p-value, the power hint from `sampleSizeTwoMeans`, and Holm across several comparisons (`adjustAcross`). **Calibration:** two models that are the same are called "no reliable difference" in at least 95% of 200 repeated comparisons, and a planted 2% flip is found in at least 90% of 40.
+- `index.ts` (§4.1): `RunRow`, flattened parameters, adapters for Model Builder runs, pipeline training steps and Research runs; `groups.ts` (§4.3: group id, mean and 95% t-interval with the 1-run and 2-run wording, the mean curve with its band, consecutive seeds); `annotations.ts` (§4.2: tags, note, star and group kept on the run's record, bulk tagging); `query.ts` (§4.4's filter line); `diff.ts` (§4.4: settings, layers by id, metrics, lines of a script, environment).
+- In the app: **Runs** under Training settings (1, 3 or 5: the run and the rest queued with the next seeds as one group, recorded as `group`), tags, a note and a star on a run, a group's mean and interval in a run's detail, and **Compare runs** in the Runs tab.
+
+**Deviations.** (1) No new Studio view: the pieces are in the existing Runs tab, because a new view is a registry entry plus a screen, and the screen was not built. (2) The across-seeds comparison in the dialog is unpaired (Welch), since each seed changes the split as well as the weights; the paired path exists in the library and waits for the plan's "same split, different initialisation" option, which is not built. (3) The bootstrap uses 2,000 resamples by default, not the plan's 10,000 (an option).
+
+**Not built** (the Experiments view was built on 27 November, see §16). ~~The Experiments view~~ (the table of every run in the project, columns, group-by, overlay of selected runs, the two-run diff on screen, CSV and LaTeX export); the adapters for tuning trials and the two Fine-Tune record kinds, and joining evaluation records (`test.*` metrics); **per-row predictions in evaluations** (§4.7), so the on-rows analysis has nothing to read in the app; the DuckDB tables and the Experiments Dashboard page; the Research run groups; the tutorial.
+
+## 15. Seen in a browser, and two fixes (26 November 2026)
+
+With a real sign-in, a group of three seeded runs was trained from one Train press (seeds s, s+1, s+2) and the Runs tab showed "One of 3 runs of this experiment … valAccuracy 0.9889 (95% CI 0.9650 to 1.0000)".
+
+- **A race, found only by running it.** The first group lost runs: a queued run started while the scoring of the run before it still held TensorFlow.js, was refused ("a pipeline is using TensorFlow.js right now") and was marked failed. The queue now waits for the lease (`pipelineLeaseFree` in `lib/studio/trainingQueue.ts`, two tests) and, if refused in the moment between asking and starting, goes back to the queue instead of failing.
+- **An interval above 1.** A two-run group showed "95% CI 0.8287 to 1.1463" for an accuracy. The interval of a figure that lives between 0 and 1 is now cut at 0 and 1 (`isUnitMetric`, a test); the mean curve's band too.
+
+## 16. The Experiments view (27 November 2026)
+
+A new Studio view (`/studio/experiments`, sidebar after Model Builder): `components/studio/experiments/` (`ExperimentsView.tsx`, `OverlayChart.tsx`, `DiffPanel.tsx`) over `lib/experiments/table.ts` (seed groups folded to one line, group-by, sort, columns, CSV, LaTeX with bold only where `compareRuns` says better) and `lib/experiments/research.ts` (Research runs with their annotations kept beside them). Filter line, stars, bulk tags, overlay of up to six selected lines (colour × dash, group mean with band), two-run side by side (settings, layers by id, data hash, environment, stored scripts, results) and Compare with every run shown. Tests `__tests__/experiments/table.test.ts`. Not built: tuning-trial and Fine-Tune adapters, per-row predictions, the DuckDB view and the Dashboard page, a command-palette entry, a Runs-tab link. Not clicked in a browser.
+
+**In a browser (27 November, later):** two Builder runs listed; Errors on a line and Where they disagree on two selected runs worked. A classical model kept no training-run record at first, so it was not in this table; **that is built now** (the user asked for it): `recordClassicalTraining` for the Builder and the classical pipeline step leaves a run too, with train, validation and test figures, its node's settings as columns, no epochs and no capsule. Seen in a browser: listed in the Runs tab and Experiments, Errors and Deploy from there work.
+
+## 17. Tuning and Fine-Tune runs in the index (29 November 2026)
+
+Experiments now lists the trials of every hyperparameter search and every Fine-Tune run (head, continued training, LoRA on a kernel). A script that was only exported is not a run. **Deviation from §4.1 (group = the study):** a search is one line that shows its **best** trial's score and settings, not a mean and interval: its trials differ in their settings, so a mean would not mean anything. Expanding it shows every trial; its curve is the best trial's. A trial's score is filed under `valAccuracy` / `valLoss` (or `val.<metric>`) so it does not sit in the training-accuracy column. Stars and tags on a trial are kept on the study's record. Also fixed: a Fine-Tune run with no capsule was shown as a "capsule version 0" built from fields it does not have.
+
+Pipeline training runs now carry their epoch history, seed and design (M4 §18), so they have curves here.
+
+Still not built: joining evaluation records (`test.*`), per-row predictions in evaluations, the DuckDB view and the Dashboard page, a command-palette entry, a Runs-tab link. Not clicked in a browser.
+
+## 18. The rest, built (29 November 2026)
+
+- **Evaluation figures in the table** (`lib/experiments/evaluations.ts`): a run whose model has been evaluated carries `testAccuracy`, `testMacroF1`, `testAuc`, `testRmse`, `testMae`, `testR2` and the `val…` ones (a head's end in `.head`), named as classical runs already name them; what the run measured itself is never replaced.
+- **Comparison on the same rows** (`lib/experiments/sameRows.ts`): the Compare dialog reads each model's kept answers; only rows every run on both sides held out, and only the same data; a group answers by majority (mean for numbers). Accuracy, macro-F1, RMSE and MAE. AUC is not recomputed.
+- **Fixed on the way:** a neural run's evaluation drew its hold-out with seed 42 whatever the run's seed was, so its validation rows could include rows it trained on when the data had no split column. It now uses the run's seed (`trainingSeedOf`), and Explain does too. Models evaluated before this have the old rows until scored again.
+- **Same split, different initialisation** (§4.3): *Hold out the same rows in every run* under Runs (`splitSeed`); the compare pairs runs by seed when every run shares it.
+- **Repeat with 3 more seeds** on a run in the Runs tab (`repeatRun`).
+- **Dashboard** (§4.6): live tables *Experiment runs* and *Experiment curves* (`liveTables.ts`), and an *Experiments* page (`dashboardPage.ts`). **Deviation:** no DuckDB views; *Save a copy to Data Hub* makes a dataset SQL can query.
+- Command palette: *Go to Experiments* and *is one run better than another?*; **Open in Experiments** in the Runs tab. Docs page updated; tutorial *Is Model A Really Better Than Model B?*
+- Research run groups: built with M9 (`lib/research/execution/seeds.ts`).
+
+Tests: `__tests__/experiments/` (sameRows, dashboard), `__tests__/lib/ml/applyAndCompare.test.ts`, `__tests__/lib/runEvaluation.test.ts`, `__tests__/portable/seed.test.ts`. Not clicked in a browser.

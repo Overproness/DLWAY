@@ -11,6 +11,7 @@ import { loadRuntimeFiles, type ReadRuntimeFile } from "./bundle/runtimeFiles";
 import type { CardFacts } from "./card";
 import { checkResult, runChecks, type CheckReport, type CheckResult } from "./checks/run";
 import { gatherCardFacts } from "./facts";
+import { recordedAnswersOf } from "./native";
 import { runOnnxCheck, type GateState } from "./onnx/check";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { gatherHeldOut } from "./heldOut/gather";
@@ -110,7 +111,7 @@ export async function buildDeployable(input: DeployableInput): Promise<Deployabl
   const webOnnx = deployment.format.web === "onnx" && onnxPassed;
   const pythonOnnx = deployment.format.python === "auto" && onnxPassed;
 
-  const bundle = await buildBundle({ ...base, backend: webOnnx ? "onnx" : "tfjs" }, tf);
+  const bundle = await buildBundle({ ...base, backend: webOnnx ? "onnx" : "tfjs", webgpu: deployment.format.webgpu }, tf);
   const checked = webOnnx ? await buildBundle(base, tf) : bundle;
   const onnxBundle = onnxPassed ? (webOnnx ? bundle : await buildBundle({ ...base, backend: "onnx" }, tf)) : null;
   const used = [webOnnx ? "the web app" : "", pythonOnnx ? "the Python apps" : ""].filter(Boolean);
@@ -124,7 +125,7 @@ export async function buildDeployable(input: DeployableInput): Promise<Deployabl
     const gathered = await gatherHeldOut({ projectId, modelAssetId, artifact, signature: resolved.signature, rawVersionId: usingRaw ? foundPrep?.rawVersionId : undefined, changedTargets: usingRaw && lowered?.ok ? lowered.changedTargets : undefined, engine: input.engine }).catch((error) => ({ ok: false as const, reason: `The held-out rows could not be read: ${error instanceof Error ? error.message : String(error)}`, quiet: false }));
     heldOut = gathered.ok ? gathered.input : gathered.quiet ? undefined : gathered.reason;
   }
-  const report = await runChecks({ bundle: checked, tf, findings: resolved.findings, prep: usingRaw ? foundPrep?.source : undefined, heldOut, extra });
+  const report = await runChecks({ bundle: checked, tf, findings: resolved.findings, prep: usingRaw ? foundPrep?.source : undefined, heldOut, recorded: usingRaw ? null : recordedAnswersOf(projectId, modelAssetId, deployment.format.weights), extra });
   if (!report.ok) return { ok: false, reason: `The checks did not pass: ${report.summary}`, report };
   return {
     ok: true,

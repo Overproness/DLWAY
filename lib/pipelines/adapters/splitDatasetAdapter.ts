@@ -14,6 +14,11 @@ import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
 import { columnOf, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
+import { publishQueryAsVersion } from "../assets/publishQueryAsVersion";
+import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
+import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
+import { splitInEngine } from "../data/splitSql";
+import type { DatasetVersion } from "@/lib/dataHub/model/types";
 import type { SplitMode } from "../ml/splitDefaults";
 import { splitDatasetAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
@@ -41,6 +46,65 @@ function stratifyColumnProblem(df: DataFrame, name: string): string | null {
     return `"${name}" has ${unique} distinct values across ${df.rowCount} rows, it looks like an ID rather than a class, so stratifying on it would not keep class proportions.`;
   }
   return null;
+}
+
+/** The most rows a table can have for the engine to split it (the table is written once, in shuffled order; see data/splitSql.ts). */
+export const SPLIT_ENGINE_MAX_ROWS = 10_000_000;
+
+async function splitBigTable(ctx: ExecuteContext<SplitDatasetAdapterConfig>, engine: EngineHandle, version: DatasetVersion): Promise<ExecuteResult> {
+  const { config } = ctx;
+  const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+  if (version.stats.rowCount! > SPLIT_ENGINE_MAX_ROWS) return fail(`This dataset has ${version.stats.rowCount!.toLocaleString()} rows; splitting it is limited to ${SPLIT_ENGINE_MAX_ROWS.toLocaleString()}.`);
+  if (config.splitMode === "stratified" && !config.stratifyColumn) return fail("Pick the column to stratify on.");
+  let tableSql: string;
+  try {
+    tableSql = await registerDatasetVersionTable(config.projectId, version, engine, `pipe-split-${ctx.runId}-${ctx.nodeId}`);
+  } catch (err) {
+    return fail(`The rows can't be read in the engine: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const split = await splitInEngine({ engine, tableSql, trainFraction: config.trainFraction, valFraction: config.valFraction, mode: config.splitMode, seed: config.randomSeed, stratifyColumn: config.stratifyColumn });
+  if (!split.ok) return fail(split.message);
+  try {
+    let outputDatasetId: string;
+    try {
+      const inputName = (await getDatasetRow(config.projectId, ctx.inputs.data.assetId!))?.name ?? "dataset";
+      outputDatasetId = (
+        await resolveOutputDataset({
+          projectId: config.projectId,
+          definitionId: ctx.definitionId,
+          nodeId: ctx.nodeId,
+          policy: config.output,
+          origin: "preprocessing_output",
+          defaultName: `${inputName} (split)`,
+          inputDatasetIds: [ctx.inputs.data.assetId!],
+          inheritMlSchemaFrom: ctx.inputs.data.assetId,
+        })
+      ).datasetId;
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : String(err));
+    }
+    const published = await publishQueryAsVersion({
+      projectId: config.projectId,
+      engine,
+      datasetId: outputDatasetId,
+      selectSql: split.selectSql,
+      createdBy: "prepflow",
+      label: `Split: train=${split.counts.train}, val=${split.counts.val}, test=${split.counts.test}`,
+      inputVersionIds: [version.id],
+      commit: { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+      maxRows: SPLIT_ENGINE_MAX_ROWS,
+    });
+    if (!published.ok) return fail(published.reason === "empty" ? "There are no rows to split." : `The table has ${published.rowCount.toLocaleString()} rows, more than the ${published.maxRows.toLocaleString()} a split can keep.`);
+    const partitions: ArtifactReference = { kind: "DatasetPartitions", projectId: config.projectId, assetId: outputDatasetId, versionId: published.version.id, producedByOperationId: "ml.splitDataset", completeness: "full" };
+    const shuffled = config.splitMode === "sequential" ? "in their original order" : "in a shuffled order, so a model read a page at a time sees every class on every page";
+    return {
+      ok: true,
+      outputs: { partitions },
+      diagnostics: [`Split: train=${split.counts.train}, val=${split.counts.val}, test=${split.counts.test}`, `The table is too big to hold as rows, so it was split inside the engine (a seeded hash of each row's position, not the random-number generator a small table uses) and written ${shuffled}.`],
+    };
+  } finally {
+    await split.cleanup();
+  }
 }
 
 export const splitDatasetAdapter: OperationAdapter<SplitDatasetAdapterConfig> = {
@@ -84,6 +148,11 @@ export const splitDatasetAdapter: OperationAdapter<SplitDatasetAdapterConfig> = 
 
     const parsed = splitDatasetAdapterConfigSchema.safeParse(config);
     if (!parsed.success) return fail(parsed.error.issues[0].message);
+
+    // A table past the in-memory limit is split inside the engine and written straight to Parquet; nothing here holds its rows.
+    const inputRef = ctx.inputs.data;
+    const inputResolved = inputRef?.assetId && inputRef.versionId ? await resolveDatasetVersion(config.projectId, inputRef.assetId, { policy: "pinned", versionId: inputRef.versionId }) : null;
+    if (inputResolved?.ok && (inputResolved.version.stats.rowCount ?? 0) > ML_MAX_ROWS) return splitBigTable(ctx, engine, inputResolved.version);
 
     const loaded = await loadVersionFrame({
       projectId: config.projectId,

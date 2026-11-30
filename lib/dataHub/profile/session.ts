@@ -3,6 +3,8 @@ import { withScopedFiles } from "../engine/scopedFiles";
 import { quoteIdent } from "../engine/sql";
 import { readableTable, resolveAssetFile } from "../engine/readableTable";
 import { useDatasetStore } from "../store/datasetStore";
+import { isPartitionManifestAsset } from "../partitions/manifest";
+import { registerPartitionedAsset } from "../partitions/read";
 import { engineResultToDataFrame } from "../transform/loadDatasetSource";
 import type { DatasetVersion } from "../model/types";
 import type { EngineHandle } from "../engine/types";
@@ -52,8 +54,11 @@ export async function openProfileSession(
     signal?.throwIfAborted();
     let tableSql: string;
     if (asset.remote) {
-      const [{ registerRemoteParquet }, { getHfToken }] = await Promise.all([import("@/lib/huggingface/remoteSource"), import("@/lib/huggingface/token")]);
-      tableSql = await registerRemoteParquet(engine, asset.remote, name, { token: await getHfToken(), signal });
+      const { registerRemote } = await import("@/lib/dataHub/engine/registerRemote");
+      tableSql = await registerRemote(engine, asset.remote, name, { signal });
+    } else if (isPartitionManifestAsset(asset)) {
+      // A table kept as partitions: the engine reads every partition's file as one table (the scoped engine drops them when the session closes).
+      tableSql = await registerPartitionedAsset(projectId, asset, engine, name);
     } else {
       const readable = file;
       if (!readable) throw new Error("Dataset file could not be resolved.");

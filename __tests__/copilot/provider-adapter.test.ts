@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { toOpenAIMessages, toOpenAITools, createOpenAIToAnthropicAdapter } from "../../lib/copilot/provider-adapter";
+import { describe, it, expect, vi } from "vitest";
+import { toOpenAIMessages, toOpenAITools, createOpenAIToAnthropicAdapter, postChat } from "../../lib/copilot/provider-adapter";
 
 describe("toOpenAIMessages", () => {
   it("joins system blocks into one system message", () => {
@@ -80,5 +80,40 @@ describe("createOpenAIToAnthropicAdapter", () => {
     const e3 = adapter.feed({ choices: [{ delta: {}, finish_reason: "tool_calls" }] });
     const msgDelta = e3.find((e) => e.type === "message_delta");
     expect(msgDelta?.delta.stop_reason).toBe("tool_use");
+  });
+
+  it("shows a model's reasoning as thinking, so a reply that is all reasoning is not empty", () => {
+    const adapter = createOpenAIToAnthropicAdapter();
+    const events = adapter.feed({ choices: [{ delta: { reasoning: "Let me see." } }] });
+    expect(events.map((e) => e.type)).toEqual(["message_start", "content_block_start", "content_block_delta"]);
+    expect(events[1].content_block.type).toBe("thinking");
+    expect(events[2].delta).toEqual({ type: "thinking_delta", thinking: "Let me see." });
+    expect(adapter.feed({ choices: [{ delta: {}, finish_reason: "stop" }] }).map((e) => e.type)).toEqual(["content_block_stop", "message_delta", "message_stop"]);
+  });
+
+  it("passes on token counts that arrive after the answer", () => {
+    const adapter = createOpenAIToAnthropicAdapter();
+    adapter.feed({ choices: [{ delta: { content: "hi" }, finish_reason: "stop" }] });
+    expect(adapter.feed({ choices: [], usage: { prompt_tokens: 900, completion_tokens: 12 } })).toEqual([{ type: "message_delta", delta: {}, usage: { input_tokens: 900, output_tokens: 12 } }]);
+  });
+});
+
+describe("postChat", () => {
+  it("asks again without the extra fields when a server refuses them, and only then", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string);
+      bodies.push(body);
+      return new Response("", { status: "reasoning_effort" in body ? 400 : 200 });
+    }));
+    try {
+      expect((await postChat("http://x/v1/chat/completions", { method: "POST" }, { model: "m" }, { reasoning_effort: "none" })).status).toBe(200);
+      expect(bodies).toEqual([{ model: "m", reasoning_effort: "none" }, { model: "m" }]);
+      bodies.length = 0;
+      await postChat("http://x/v1/chat/completions", { method: "POST" }, { model: "m" }, {});
+      expect(bodies).toEqual([{ model: "m" }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

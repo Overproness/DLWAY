@@ -17,6 +17,8 @@ import { SINGLE_FILE_ADVISED_BYTES } from "@/lib/deploy/targets/singleFile";
 import { HubButton } from "../datahub/ui/hub";
 import { Card, CodeBlock, SectionHeader } from "../research/kit";
 import { FormatCard } from "./FormatCard";
+import { WebgpuChoice } from "./WebgpuChoice";
+import { SpeedTable } from "./SpeedTable";
 import { Caption } from "./ui";
 import type { DeploymentController } from "./useDeployment";
 
@@ -54,6 +56,7 @@ function TargetCard({ controller, target, build, python }: { controller: Deploym
 }
 
 function Targets({ controller, builds, bundle }: { controller: DeploymentController; builds: Map<TargetId, TargetBuild> | null; bundle: BuiltBundle | null }) {
+  const classical = controller.working?.classical != null;
   const signature = bundle?.manifest.signature;
   const python = !!controller.build.variants?.python;
   const support = signature ? pythonSupport(signature) : { ok: true };
@@ -68,16 +71,18 @@ function Targets({ controller, builds, bundle }: { controller: DeploymentControl
         </ul>
       </div>
       <div>
-        <Caption>Python: runs the model on {python ? "ONNX Runtime" : "Keras"}</Caption>
+        <Caption>Python: {classical ? "scores the model itself" : `runs the model on ${python ? "ONNX Runtime" : "Keras"}`}</Caption>
         <ul className="mt-2 grid gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">
           {PYTHON_TARGETS.map((target) => (
             <TargetCard key={target.id} controller={controller} target={target} build={builds?.get(target.id)} python={support} />
           ))}
         </ul>
         <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">
-          {python
-            ? `A Python app needs ONNX Runtime ${PYTHON_PINS.onnxruntime}, a small install: no TensorFlow.`
-            : `A Python app needs TensorFlow ${PYTHON_PINS.tensorflow} and tf-keras ${PYTHON_PINS.tfKeras}, a large install, so a free host can take a minute to start one.`}{" "}
+          {classical
+            ? "A Python app needs numpy only: DLWAY's scorer is carried in it, in Python."
+            : python
+              ? `A Python app needs ONNX Runtime ${PYTHON_PINS.onnxruntime}, a small install: no TensorFlow.`
+              : `A Python app needs TensorFlow ${PYTHON_PINS.tensorflow} and tf-keras ${PYTHON_PINS.tfKeras}, a large install, so a free host can take a minute to start one.`}{" "}
           The model is checked against the answers DLWAY got when the app starts.
         </p>
       </div>
@@ -198,12 +203,20 @@ function TrainedTargets({ controller, bundle }: { controller: DeploymentControll
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[12.5px] text-muted-foreground">Every target is built from the same files, so they cannot disagree. Tick what you want; each shows what you get.</p>
-      {controller.working?.deployment.onnx ? (
+      {controller.working?.classical != null ? (
         <Card className="space-y-1 p-4">
+          <SectionHeader level={3} title="How the model runs" description="This classical model is scored by the same code the Studio scores it with, carried in the page, and by a line-for-line Python port of it in the Python apps. There is no library to download and nothing to convert." />
+        </Card>
+      ) : controller.working?.deployment.onnx ? (
+        <Card className="space-y-3 p-4">
           <SectionHeader level={3} title="How the model runs" description="This model is an ONNX file you brought in. It runs on ONNX Runtime Web in the browser and on ONNX Runtime in Python; there is no TensorFlow.js form of it, and no TensorFlow to install." />
+          <WebgpuChoice engine="onnx" on={controller.format.webgpu} onChange={(webgpu) => controller.setFormat({ webgpu })} />
         </Card>
       ) : (
-        <FormatCard controller={controller} />
+        <>
+          <FormatCard controller={controller} />
+          <SpeedTable controller={controller} />
+        </>
       )}
       <Targets controller={controller} builds={builds} bundle={bundle} />
       {single && controller.targets.includes("singleFile") && single.bytes > SINGLE_FILE_ADVISED_BYTES && <p className="text-[12px] text-hub-warn">As one file this page is {formatBytes(single.bytes)}, because the model is written into it. The folder is the better form for a model this size.</p>}

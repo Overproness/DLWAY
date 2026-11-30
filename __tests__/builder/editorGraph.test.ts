@@ -493,7 +493,10 @@ describe("templates.ts", () => {
   it("gives every template a graph the builder finds nothing wrong with", () => {
     for (const template of TEMPLATES) {
       const graph = autoLayout(instantiateTemplate(template));
-      expect(validateGraph(graph).filter((problem) => problem.severity === "error"), template.name).toEqual([]);
+      // The templates that draw layers TF.js has no counterpart for (the transformer blocks) say so, as E8 errors and nothing else: the canvas is honest about what trains.
+      const errors = validateGraph(graph).filter((problem) => problem.severity === "error");
+      expect(errors.filter((problem) => problem.code !== "E8"), template.name).toEqual([]);
+      if (!["Transformer Encoder", "GPT-style Decoder"].includes(template.name)) expect(errors, template.name).toEqual([]);
       // No two layers land on the same spot.
       const spots = new Set(graph.nodes.map((n) => `${n.x},${n.y}`));
       expect(spots.size, template.name).toBe(graph.nodes.length);

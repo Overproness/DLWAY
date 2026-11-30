@@ -57,7 +57,28 @@ export const DEFAULT_STRINGS = {
   details: "About this model",
   hardware: "Running on {backend}",
   parameters: "{count} parameters",
+  speedCheck: "Speed on this device",
+  speedRunning: "Timing the model…",
+  speedAgain: "Measure again",
+  speedResult: "Ran on {backend}: first answer {first} ms, typical answer {median} ms (of {runs} runs). Nothing was sent anywhere.",
+  speedCopy: "Copy code",
+  speedCopied: "Copied",
+  speedFailed: "The model could not be timed: {reason}",
   noAnswer: "Run the model to see its answer here.",
+  why: "Why?",
+  whyRunning: "Working out why… {done} of {total}",
+  whyAbout: "About the chance of {label}.",
+  whyAboutNumber: "About the predicted {name}.",
+  whyFields: "How far each value moved the answer from what the model says for typical values.",
+  whyTypical: "For typical values: {typical}. For yours: {value}.",
+  whyWords: "How far the answer moves when each word is left out.",
+  whyPicture: "The warmer a square, the more the answer fell when that part of the picture was covered.",
+  whyNothing: "No single part moved the answer much.",
+  whyCoarse: "Covering one small square did not change the answer, so larger squares were covered.",
+  whyCertain: "The model is very sure, so covering a part barely changes the chance. The squares show where covering lowered its confidence (log odds) most.",
+  whyLeftOut: "Not compared, as no typical value is known: {fields}.",
+  whyReadings: "Worked out on your device from {readings} runs of the model. An estimate of what the model leans on, not a reason.",
+  whyFailed: "The answer could not be explained: {reason}",
 } as const;
 export type StringKey = keyof typeof DEFAULT_STRINGS;
 
@@ -122,6 +143,10 @@ export interface AppSpec {
   strings: Record<StringKey, string>;
   /** Whether the page keeps working with no network after its first visit, and can be installed. */
   offline: boolean;
+  /** Whether the page offers "Speed on this device": a visitor can time the model on their own device and copy a short code. Off unless the author turns it on; it sends nothing. */
+  speedCheck: boolean;
+  /** Whether the page offers "Why?" under an answer: what in the input it rests on, worked out in the page only when asked. Off unless the author turns it on. */
+  explain: boolean;
 }
 
 const asString = (value: unknown, fallback: string, limit = 5000): string => (typeof value === "string" ? value.slice(0, limit) : fallback);
@@ -238,6 +263,8 @@ export function resolveAppSpec(raw: unknown, base: AppSpec): AppSpec {
     card: { summary: asString(card.summary, base.card.summary), intendedUse: asString(card.intendedUse, base.card.intendedUse), limits: asString(card.limits, base.card.limits), license: asString(card.license, base.card.license, 200) },
     strings: mergedStrings,
     offline: asBool(raw.offline, base.offline),
+    speedCheck: asBool(raw.speedCheck, base.speedCheck),
+    explain: asBool(raw.explain, base.explain),
   };
 }
 

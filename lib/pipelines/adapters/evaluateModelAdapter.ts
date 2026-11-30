@@ -15,6 +15,10 @@ import { getAsset, type ProjectAsset } from "@/lib/project-store";
 import { upsertStepAsset } from "../assets/commitProvenance";
 import { classificationMetrics, regressionMetrics } from "@/lib/ml/metrics";
 import { scoreSummary, type ScoreSummary } from "@/lib/ml/scoreMetrics";
+import { tryBuildRowPredictions } from "@/lib/ml/errors/rowPredictions";
+import { predictionsMetadata, putRowPredictions } from "@/lib/ml/errors/store";
+import { analyseInBackground } from "@/lib/ml/errors/auto";
+import type { RowPredictions } from "@/lib/ml/errors/types";
 import { decodeClassification, decodeRegression } from "@/lib/ml/predictions";
 import { loadModelArtifact } from "@/lib/ml/modelArtifactStore";
 import { encoderInputColumn, modelReadsImages, resolveModelHead } from "@/lib/ml/modelHeads";
@@ -29,6 +33,9 @@ import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
 import { columnOf, frameToRecords, isMissing, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVersionFrame";
 import { predictImages, predictRows } from "../ml/predictRows";
+import { scorePartitionPaged } from "../ml/evaluatePaged";
+import { registerDatasetVersionTable } from "../assets/registerDatasetVersionTable";
+import { resolveDatasetVersion } from "../assets/resolveDatasetVersion";
 import { isTransientTfjsFailure, TfjsRunCancelled } from "../ml/tfjsRun";
 import { evaluateModelAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
@@ -67,9 +74,87 @@ interface ScoredPartition {
   rows: { scored: number; excludedMissingTarget: number; excludedUnknownLabel: number; excludedNoImage?: number; excludedNoInput?: number; excludedUnreadable?: number };
   metrics: ReturnType<typeof classificationMetrics> | ReturnType<typeof regressionMetrics>;
   scores?: ScoreSummary;
+  /** What the model predicted for each scored row (by position in the data version), kept so the rows it got wrong can be listed (lib/ml/errors). */
+  predictions?: RowPredictions;
 }
 
 type PartitionResult = { ok: true; value: ScoredPartition } | { ok: false; reason: string; transient?: boolean; empty?: boolean };
+
+interface FinishedEvaluation {
+  modelAsset: ProjectAsset;
+  dataVersion: { id: string };
+  scored: ScoredPartition[];
+  skipped: string[];
+  head: ResolvedHead | undefined;
+  classical: ClassicalModelFile | null;
+  targetColumn: string;
+  taskType: "classification" | "binary" | "regression";
+}
+
+/** Records what each partition scored as an `evaluationRun` asset and names the headline one: the same however the rows were read. */
+async function finishEvaluation(ctx: ExecuteContext<EvaluateModelAdapterConfig>, run: FinishedEvaluation): Promise<ExecuteResult> {
+  const { config } = ctx;
+  const { modelAsset, dataVersion, scored, skipped, head, classical, targetColumn, taskType } = run;
+  const fail = (reason: string): ExecuteResult => ({ ok: false, outputs: {}, diagnostics: [], reason });
+  // ── The records ──────────────────────────────────────────────────────────
+  const inputAssetIds = [modelAsset.id, dataVersion.id].filter((id) => !!getAsset(id, config.projectId));
+  const headName = head?.multi ? head.name : undefined;
+  const registered: { partition: EvaluationPartition; asset: ProjectAsset }[] = [];
+  for (const [index, part] of scored.entries()) {
+    const keptPredictions = part.predictions ? await putRowPredictions(config.projectId, part.predictions) : null;
+    const evaluation = upsertStepAsset(
+      {
+        type: "evaluationRun",
+        name: `${modelAsset.name}${headName ? ` [${headName}]` : ""}: ${part.partition} evaluation`,
+        status: "ready",
+        module: "modelBuilder",
+        inputs: inputAssetIds,
+        metadata: {
+          source: "pipeline",
+          pipelineRunId: ctx.runId,
+          nodeId: ctx.nodeId,
+          partition: part.partition,
+          taskType,
+          targetColumn,
+          ...(headName ? { head: headName } : {}),
+          ...(classical ? { classical: true, algorithm: classical.algorithm, engine: "classical" } : {}),
+          modelAssetId: modelAsset.id,
+          dataVersionId: dataVersion.id,
+          rows: part.rows,
+          metrics: part.metrics,
+          ...(part.scores ? { scores: part.scores } : {}),
+          ...(keptPredictions ? predictionsMetadata(keptPredictions) : {}),
+        },
+      },
+      config.projectId,
+      { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
+      // The headline record keeps the id a single-partition step always had; the others are told apart by their partition.
+      index === 0 ? {} : { role: part.partition },
+    );
+    if (!evaluation) return fail("The evaluation could not be registered in the project.");
+    registered.push({ partition: part.partition, asset: evaluation });
+  }
+
+  analyseInBackground(config.projectId, registered.map((entry) => entry.asset.id));
+  const output: ArtifactReference = {
+    kind: "MetricSet",
+    projectId: config.projectId,
+    assetId: registered[0].asset.id,
+    producedByOperationId: "ml.evaluateModel",
+    completeness: "full",
+  };
+  const describe = (part: ScoredPartition): string => {
+    const auc = part.scores?.rocAuc.value;
+    return part.metrics.kind === "classification"
+      ? `accuracy ${((part.metrics.accuracy ?? 0) * 100).toFixed(1)}%${auc != null ? `, ROC-AUC ${auc.toFixed(3)}` : ""}`
+      : `RMSE ${part.metrics.rmse?.toFixed(4)}`;
+  };
+  const lines = scored.map(
+    (part) => `Evaluated "${modelAsset.name}"${head?.multi ? ` (output "${head.name}", predicting ${targetColumn})` : ""} on ${part.rows.scored} ${part.partition} row(s): ${describe(part)}.`,
+  );
+  if (skipped.length > 0) lines.push(`Skipped ${skipped.join(" and ")}: the data has no usable rows there.`);
+  return { ok: true, outputs: { metrics: output }, diagnostics: lines };
+}
 
 export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> = {
   operationId: "ml.evaluateModel",
@@ -155,6 +240,56 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
     if (!targetColumn) return fail(`Model "${modelAsset.name}" doesn't record what it predicts, set the target column in this step's settings.`);
     const isRegression = taskType === "regression";
 
+    // ── A table too big to hold as rows: each partition is read a page at a time ──
+    const dataRef = ctx.inputs.data;
+    const dataResolved = dataRef?.assetId && dataRef.versionId ? await resolveDatasetVersion(config.projectId, dataRef.assetId, { policy: "pinned", versionId: dataRef.versionId }) : null;
+    if (dataResolved?.ok && (dataResolved.version.stats.rowCount ?? 0) > ML_MAX_ROWS) {
+      if (classical || images || encoderRef) {
+        return fail(`The data has ${dataResolved.version.stats.rowCount!.toLocaleString()} rows; only a neural network that reads table columns can be scored on more than ${ML_MAX_ROWS.toLocaleString()} (a classical model, or one that reads pictures or text, is limited to that).`);
+      }
+      let tableSql: string;
+      let columns: string[];
+      try {
+        tableSql = await registerDatasetVersionTable(config.projectId, dataResolved.version, engine, `pipe-eval-${ctx.runId}-${ctx.nodeId}`);
+        columns = (await engine.query(`DESCRIBE SELECT * FROM ${tableSql}`)).rows.map((r) => String(r[0]));
+      } catch (err) {
+        return fail(`The data can't be read: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (!columns.includes("split")) return fail('The data has no "split" column, connect this step to a Split Dataset step.');
+      if (!columns.includes(targetColumn)) return fail(`The data has no "${targetColumn}" column, which model "${modelAsset.name}" was trained to predict.`);
+      const missingFeatures = (featureNames ?? []).filter((name) => !columns.includes(name));
+      if (missingFeatures.length > 0) return fail(`The data is missing the model's feature column(s): ${missingFeatures.join(", ")}.`);
+      const scoredBig: ScoredPartition[] = [];
+      const skippedBig: string[] = [];
+      const wantedBig = partitionsOf(config);
+      for (const partition of wantedBig) {
+        const result = await scorePartitionPaged({
+          engine,
+          tableSql,
+          partition,
+          artifact: artifact!,
+          headIndex: head!.index,
+          featureNames: featureNames!,
+          targetColumn,
+          taskType,
+          classNames,
+          signal: ctx.cancellationSignal,
+          workerFactory: ctx.runtimeServices?.tfjsWorkerFactory as (() => TfjsWorkerLike) | undefined,
+          label: operationLabel("ml.evaluateModel"),
+          onWaiting: (message) => ctx.onProgress?.(null, message),
+          onProgress: (done, total) => ctx.onProgress?.(done / total, `Predicted ${done.toLocaleString()} of ${total.toLocaleString()} ${partition} row(s)`),
+          onOutput: (text, level) => ctx.onLog?.(level === "error" ? "error" : level === "warn" ? "warn" : "info", text),
+        });
+        if (result.ok) {
+          scoredBig.push({ partition, rows: result.value.rows, metrics: result.value.metrics, ...(result.value.scores ? { scores: result.value.scores } : {}) });
+          if (result.value.scoresLeftOut) ctx.onLog?.("warn", `The ${partition} partition has more than 1,000,000 rows, so its ROC curve was left out; accuracy and the confusion matrix are exact.`);
+        } else if (result.empty && wantedBig.length > 1) skippedBig.push(partition);
+        else return fail(result.reason, result.transient);
+      }
+      if (scoredBig.length === 0) return fail("The data has no usable rows in any of the partitions asked for.");
+      return finishEvaluation(ctx, { modelAsset, dataVersion: dataResolved.version, scored: scoredBig, skipped: skippedBig, head, classical: null, targetColumn, taskType });
+    }
+
     // ── The rows ─────────────────────────────────────────────────────────────
     const loaded = await loadVersionFrame({
       projectId: config.projectId,
@@ -227,13 +362,21 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
       // A classical model: scored in place.
       if (classical) {
         const result = scoreClassicalRecords(classical, frameToRecords(df, kept.map((k) => k.row)));
+        const keys = kept.map((k) => k.row);
         if (result.task === "regression") {
-          return { ok: true, value: { partition, rows: rowsSummary, metrics: regressionMetrics(kept.map((k) => Number(k.label)), result.values) } };
+          const actualValues = kept.map((k) => Number(k.label));
+          return { ok: true, value: { partition, rows: rowsSummary, metrics: regressionMetrics(actualValues, result.values), predictions: tryBuildRowPredictions({ task: "regression", keys, actual: actualValues, predicted: result.values }) } };
         }
         const actual = kept.map((k) => classNames.indexOf(String(k.label)));
         return {
           ok: true,
-          value: { partition, rows: rowsSummary, metrics: classificationMetrics(actual, result.predicted, classNames), scores: scoreSummary(result.probabilities, actual, classNames) },
+          value: {
+            partition,
+            rows: rowsSummary,
+            metrics: classificationMetrics(actual, result.predicted, classNames),
+            scores: scoreSummary(result.probabilities, actual, classNames),
+            predictions: tryBuildRowPredictions({ task: "classification", classes: classNames, keys, actual, predicted: result.predicted, scores: result.probabilities }),
+          },
         };
       }
 
@@ -278,8 +421,11 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
         return { ok: false, reason: `Prediction failed: ${err instanceof Error ? err.message : String(err)}`, transient: isTransientTfjsFailure(err) };
       }
 
+      const keys = kept.map((k) => k.row);
       if (isRegression) {
-        return { ok: true, value: { partition, rows: rowsSummary, metrics: regressionMetrics(kept.map((k) => Number(k.label)), rows.map((row) => decodeRegression(row))) } };
+        const actualValues = kept.map((k) => Number(k.label));
+        const predictedValues = rows.map((row) => decodeRegression(row));
+        return { ok: true, value: { partition, rows: rowsSummary, metrics: regressionMetrics(actualValues, predictedValues), predictions: tryBuildRowPredictions({ task: "regression", keys, actual: actualValues, predicted: predictedValues }) } };
       }
       // Binary models emit one sigmoid probability (index 1 is the second sorted label); multi-class ones a softmax row — the same encoding the
       // generated training code used for its labels.
@@ -292,6 +438,7 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
           rows: rowsSummary,
           metrics: classificationMetrics(actual, decoded.map((d) => d.index), classNames),
           scores: scoreSummary(decoded.map((d) => d.probabilities), actual, classNames),
+          predictions: tryBuildRowPredictions({ task: "classification", classes: classNames, keys, actual, predicted: decoded.map((d) => d.index), scores: decoded.map((d) => d.probabilities) }),
         },
       };
     };
@@ -312,60 +459,6 @@ export const evaluateModelAdapter: OperationAdapter<EvaluateModelAdapterConfig> 
     }
     if (scored.length === 0) return fail("The data has no usable rows in any of the partitions asked for.");
 
-    // ── The records ──────────────────────────────────────────────────────────
-    const inputAssetIds = [modelAsset.id, dataVersion.id].filter((id) => !!getAsset(id, config.projectId));
-    const headName = head?.multi ? head.name : undefined;
-    const registered: { partition: EvaluationPartition; asset: ProjectAsset }[] = [];
-    for (const [index, part] of scored.entries()) {
-      const evaluation = upsertStepAsset(
-        {
-          type: "evaluationRun",
-          name: `${modelAsset.name}${headName ? ` [${headName}]` : ""}: ${part.partition} evaluation`,
-          status: "ready",
-          module: "modelBuilder",
-          inputs: inputAssetIds,
-          metadata: {
-            source: "pipeline",
-            pipelineRunId: ctx.runId,
-            nodeId: ctx.nodeId,
-            partition: part.partition,
-            taskType,
-            targetColumn,
-            ...(headName ? { head: headName } : {}),
-            ...(classical ? { classical: true, algorithm: classical.algorithm, engine: "classical" } : {}),
-            modelAssetId: modelAsset.id,
-            dataVersionId: dataVersion.id,
-            rows: part.rows,
-            metrics: part.metrics,
-            ...(part.scores ? { scores: part.scores } : {}),
-          },
-        },
-        config.projectId,
-        { runId: ctx.runId, nodeId: ctx.nodeId, attemptId: ctx.attemptId },
-        // The headline record keeps the id a single-partition step always had; the others are told apart by their partition.
-        index === 0 ? {} : { role: part.partition },
-      );
-      if (!evaluation) return fail("The evaluation could not be registered in the project.");
-      registered.push({ partition: part.partition, asset: evaluation });
-    }
-
-    const output: ArtifactReference = {
-      kind: "MetricSet",
-      projectId: config.projectId,
-      assetId: registered[0].asset.id,
-      producedByOperationId: "ml.evaluateModel",
-      completeness: "full",
-    };
-    const describe = (part: ScoredPartition): string => {
-      const auc = part.scores?.rocAuc.value;
-      return part.metrics.kind === "classification"
-        ? `accuracy ${((part.metrics.accuracy ?? 0) * 100).toFixed(1)}%${auc != null ? `, ROC-AUC ${auc.toFixed(3)}` : ""}`
-        : `RMSE ${part.metrics.rmse?.toFixed(4)}`;
-    };
-    const lines = scored.map(
-      (part) => `Evaluated "${modelAsset.name}"${head?.multi ? ` (output "${head.name}", predicting ${targetColumn})` : ""} on ${part.rows.scored} ${part.partition} row(s): ${describe(part)}.`,
-    );
-    if (skipped.length > 0) lines.push(`Skipped ${skipped.join(" and ")}: the data has no usable rows there.`);
-    return { ok: true, outputs: { metrics: output }, diagnostics: lines };
+    return finishEvaluation(ctx, { modelAsset, dataVersion, scored, skipped, head, classical, targetColumn, taskType });
   },
 };

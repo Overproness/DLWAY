@@ -182,7 +182,7 @@ export function HeadStartBar({ ft }: { ft: FineTuneController }) {
               .join(" ")}
         </p>
       </div>
-      {head.support?.kind === "text" && ft.hub && head.inputColumn && head.labelColumn && (
+      {(head.support?.kind === "text" || head.support?.kind === "image") && ft.hub && head.inputColumn && head.labelColumn && (
         <HubButton
           variant="outline"
           size="lg"
@@ -190,7 +190,7 @@ export function HeadStartBar({ ft }: { ft: FineTuneController }) {
           title="Draw this head on the Model Builder's canvas, to add layers or change them there. It trains the same way, in this browser."
           onClick={() =>
             openHubGraphInBuilder(
-              headGraphFromSettings({ modelId: ft.hub!.selection.modelId, textColumn: head.inputColumn!, labelColumn: head.labelColumn!, classes: plan.classNames.length, hidden: head.settings.hidden, dropout: head.settings.dropout }),
+              headGraphFromSettings({ modelId: ft.hub!.selection.modelId, kind: head.support?.kind === "image" ? "image" : "text", textColumn: head.inputColumn!, labelColumn: head.labelColumn!, classes: plan.classNames.length, hidden: head.settings.hidden, dropout: head.settings.dropout }),
               { name: ft.outputName, epochs: head.settings.epochs, batchSize: head.settings.batchSize, earlyStopPatience: head.settings.earlyStopPatience, datasetAssetId: ft.datasetAssetId },
             )
           }

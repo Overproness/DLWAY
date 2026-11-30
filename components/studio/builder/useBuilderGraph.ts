@@ -17,9 +17,10 @@ import { getActiveProject, peekProject, subscribeProject, upsertAsset, type Proj
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 import { applyFileChanges } from "@/lib/workspace-store";
 import { EMPTY_GRAPH, editorReducer, initialEditorState, type AddItem } from "./editorState";
-import { connectionRefusal, headDatasetShell, headDimensionFromConfig, headGraphToModelGraph, hubClassNames, hubColumns, hubFamily, hubParts, hubScriptFromGraph, hubTask, hubTaskIsLabelled, isHubGraph, type HubScript } from "./hubGraph";
+import type { Proposal } from "./canvasProposal";
+import { connectionRefusal, headDatasetShell, headDimensionFromConfig, headGraphToModelGraph, headInputKind, hubClassNames, hubColumns, hubFamily, hubParts, hubScriptFromGraph, hubTask, hubTaskIsLabelled, isHubGraph, type HeadInput, type HubScript } from "./hubGraph";
 import { encoderSupport, type EncoderSupport } from "@/lib/fineTune/head/encoderSupport";
-import { embedGraphRows, type GraphPhase } from "@/lib/fineTune/head/graphData";
+import { embedGraphRows, graphEncoderSpec, type GraphPhase } from "@/lib/fineTune/head/graphData";
 import type { ModelEncoderRef } from "@/lib/ml/modelArtifact";
 import type { RunDataset } from "@/lib/studio/runConsole";
 import { hubFigures, type HubFigures } from "./hubParams";
@@ -34,8 +35,9 @@ import { estimateModelResources, type ModelEstimate } from "./resourceEstimator"
 import { useStartingModel } from "./useStartingModel";
 import { TEMPLATES, instantiateTemplate } from "./templates";
 import { generateTFJSCode, type GenerateTFJSCodeOptions } from "./tfCodeGenerator";
-import { DEFAULT_TRAINING, type BuilderNodeData, type ModelGraph, type PersistedModelGraph, type RuntimeTarget, type SharedDataset, type TrainingSettings } from "./types";
+import { trainingFromSaved, type BuilderNodeData, type ModelGraph, type PersistedModelGraph, type RuntimeTarget, type SharedDataset, type TrainingSettings } from "./types";
 import { portabilityOf, type Portability } from "@/lib/portable/ir/fromBuilderGraph";
+import { inferGraphShapes, shapeContextFor, type GraphFix, type ShapeReport } from "./shapes";
 import { validateGraph, type GraphProblem } from "./validation";
 
 const SAVE_DELAY_MS = 350;
@@ -75,23 +77,12 @@ function readStored(project: StudioProject | null): Stored {
   // Research writes its architecture as a left-to-right strip; here every model reads top to
   // bottom. Positions of a pinned graph are display only — it is never saved back.
   if (valid && isPinned(project)) graph = autoLayout(graph);
-  const saved = raw?.training;
   return {
     key: keyOf(project),
     assetId,
     valid,
     graph,
-    training: {
-      modelName: saved?.modelName || DEFAULT_TRAINING.modelName,
-      checkpointFrequency: typeof saved?.checkpointFrequency === "number" ? saved.checkpointFrequency : DEFAULT_TRAINING.checkpointFrequency,
-      resume: saved?.resume ?? DEFAULT_TRAINING.resume,
-      epochs: saved?.epochs || DEFAULT_TRAINING.epochs,
-      batchSize: saved?.batchSize || DEFAULT_TRAINING.batchSize,
-      shuffle: saved?.shuffle ?? DEFAULT_TRAINING.shuffle,
-      earlyStoppingEnabled: saved?.earlyStoppingEnabled ?? DEFAULT_TRAINING.earlyStoppingEnabled,
-      earlyStoppingPatience: saved?.earlyStoppingPatience || DEFAULT_TRAINING.earlyStoppingPatience,
-      startFrom: typeof saved?.startFrom === "string" && saved.startFrom ? saved.startFrom : null,
-    },
+    training: trainingFromSaved(raw?.training),
     gridSnap: raw?.viewport?.gridSnap ?? true,
     viewport: valid && raw.viewport && !isPinned(project) ? { x: raw.viewport.pan?.x ?? 0, y: raw.viewport.pan?.y ?? 0, zoom: raw.viewport.zoom ?? 1 } : null,
     savedAt: valid ? (asset?.updatedAt ?? null) : null,
@@ -233,8 +224,21 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   useEffect(
     () =>
       subscribeProject((project) => {
-        // Every change to the project arrives here; only a different active graph matters.
-        if (saving.current || keyOf(project) === adoptedKey.current) return;
+        // Every change to the project arrives here. A different active graph takes the canvas below; an edit made to the open one by something else (the Studio Agent's
+        // builder.edit) is taken in as one undoable edit when the canvas has nothing unsaved, so the next autosave cannot write the old graph over it.
+        if (saving.current) return;
+        if (keyOf(project) === adoptedKey.current) {
+          const stored = readStored(project);
+          const clean = latestRef.current.graph === savedRef.current.graph && latestRef.current.training === savedRef.current.training;
+          if (!stored.valid || !stored.assetId || !clean) return;
+          const changed = JSON.stringify(stored.graph) !== JSON.stringify(savedRef.current.graph) || JSON.stringify(stored.training) !== JSON.stringify(trainingFromSaved(savedRef.current.training));
+          if (!changed) return;
+          savedRef.current = { graph: stored.graph, training: stored.training, gridSnap: savedRef.current.gridSnap };
+          dispatch({ type: "edit", graph: stored.graph });
+          setTrainingState(stored.training);
+          setSavedAt(stored.savedAt);
+          return;
+        }
         // Edits the autosave timer has not written yet belong to the graph being left. Write them to it,
         // in the project it is in, before another graph takes the canvas.
         flushLeaving();
@@ -273,20 +277,22 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   // ── What the Hugging Face blocks make of the graph ─────────────────────────
   // A graph of the blocks is one of two kinds (hubGraph.ts's hubFamily). With an adapter and a Task head it is written as a Python script and
   // run elsewhere. With layers of its own after the Pretrained model it is a head on the encoder: it trains in the browser, as the ordinary graph
-  // that has the encoder's vector for its Input, on a table of the vectors the encoder makes of the texts.
+  // that has the encoder's vector for its Input, on a table of the vectors the encoder makes of the texts (or the pictures).
   const hubGraph = useMemo(() => isHubGraph(graph.nodes), [graph.nodes]);
   const headGraph = useMemo(() => hubGraph && hubFamily(graph.nodes) === "head", [graph.nodes, hubGraph]);
+  // What the head reads: the encoder chosen has to read the same.
+  const inputKind: HeadInput = useMemo(() => headInputKind(graph), [graph]);
   const hubParameters = useMemo(() => (hubGraph ? hubParts(graph) : null), [graph, hubGraph]);
   const hubModelId = String(hubParameters?.model[0]?.config.modelId ?? "").trim();
   const hubInfo = useHubInfo(hubGraph ? hubModelId : "");
   // Whether the chosen model can be an encoder here, once the Hub has said; undefined until then, null when it could not.
   const support = useMemo<EncoderSupport | null | undefined>(() => (!headGraph || !hubModelId ? undefined : hubInfo === undefined ? undefined : hubInfo?.detail ? encoderSupport(hubInfo.detail) : null), [headGraph, hubInfo, hubModelId]);
-  // How many numbers the encoder makes of a text: from its config until it has run, and then as it said.
+  // How many numbers the encoder makes of a text or a picture: from its config until it has run, and then as it said.
   const [measured, setMeasured] = useState<{ modelId: string; dimension: number } | null>(null);
   const headDimension = measured && measured.modelId === hubModelId ? measured.dimension : headDimensionFromConfig(hubInfo?.config);
   const encoderRef = useMemo<ModelEncoderRef | null>(
-    () => (headGraph && hubModelId && support?.usable && support.kind === "text" && headDimension ? { kind: "text", modelId: hubModelId, dtype: support.options[0].dtype, pooling: "mean", normalize: true, dimension: headDimension } : null),
-    [headDimension, headGraph, hubModelId, support],
+    () => (headGraph && hubModelId && support?.usable && support.kind === inputKind && headDimension ? { ...graphEncoderSpec(inputKind, hubModelId, support.options[0].dtype), dimension: headDimension } : null),
+    [headDimension, headGraph, hubModelId, inputKind, support],
   );
   /** The graph the estimate, the memory check, the problems and the code are about: the one the model trains as. */
   const modelGraph = useMemo<ModelGraph>(() => (headGraph ? headGraphToModelGraph(graph, headDimension ?? 1) : graph), [graph, headDimension, headGraph]);
@@ -329,8 +335,8 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   }, [dataset, graph, hubInfo, hubModelId, hubParameters, hubScript, scriptGraph]);
   /** What the canvas shows of a head on an encoder: the model, whether it can run here, and the size of its vectors. */
   const head = useMemo<HeadSummary | null>(
-    () => (headGraph ? { modelId: hubModelId, info: hubInfo, support, dimension: headDimension, parameters: hubInfo?.detail?.parameters ?? null, encoder: encoderRef } : null),
-    [encoderRef, headDimension, headGraph, hubInfo, hubModelId, support],
+    () => (headGraph ? { modelId: hubModelId, input: inputKind, info: hubInfo, support, dimension: headDimension, parameters: hubInfo?.detail?.parameters ?? null, encoder: encoderRef } : null),
+    [encoderRef, headDimension, headGraph, hubInfo, hubModelId, inputKind, support],
   );
 
   const codegenOptions = useMemo<GenerateTFJSCodeOptions>(
@@ -341,6 +347,8 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       epochs: training.epochs,
       batchSize: training.batchSize,
       shuffle: training.shuffle,
+      ...(training.xray ? { xray: true, xrayDetailed: !!training.xrayDetailed } : null),
+      ...(training.seed !== undefined ? { seed: training.seed } : null),
       earlyStopping: { enabled: training.earlyStoppingEnabled, patience: training.earlyStoppingPatience },
       ...(startName ? { startFrom: { name: startName } } : null),
     }),
@@ -350,8 +358,8 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   /** The training code for the graph as it is now, for the chosen runtime. The generators refuse
    *  some graphs (a branch with no single input, a layer with no faithful mapping); that refusal
    *  is returned, not thrown. */
-  const generate = useCallback((overrides?: { modelName?: string }): Generated => {
-    const options = overrides?.modelName ? { ...codegenOptions, modelName: overrides.modelName } : codegenOptions;
+  const generate = useCallback((overrides?: { modelName?: string; seed?: number; splitSeed?: number }): Generated => {
+    const options = overrides ? { ...codegenOptions, ...(overrides.modelName ? { modelName: overrides.modelName } : null), ...(overrides.seed !== undefined ? { seed: overrides.seed } : null), ...(overrides.splitSeed !== undefined ? { splitSeed: overrides.splitSeed } : null) } : codegenOptions;
     try {
       if (hubScript) {
         return hubScript.ok
@@ -359,7 +367,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
           : { ok: false, error: hubScript.error };
       }
       if (headGraph) {
-        if (!encoderRef) return { ok: false, error: support?.usable === false ? `${hubModelId} cannot be an encoder here. ${support.reason}` : !hubModelId ? "Choose the encoder in the Pretrained model." : support === undefined ? "Reading what the model holds…" : !headDimension ? "The size of the encoder's vectors is not known until it has run; Train reads it." : "This encoder cannot be used here." };
+        if (!encoderRef) return { ok: false, error: support?.usable === false ? `${hubModelId} cannot be an encoder here. ${support.reason}` : !hubModelId ? "Choose the encoder in the Pretrained model." : support === undefined ? "Reading what the model holds…" : support?.usable && support.kind !== inputKind ? `${hubModelId} reads ${support.kind === "image" ? "pictures" : "text"}, and the ${inputKind === "image" ? "Picture" : "Text"} input reads ${inputKind === "image" ? "pictures" : "text"}. Choose ${inputKind === "image" ? "a picture" : "a text"} encoder.` : !headDimension ? "The size of the encoder's vectors is not known until it has run; Train reads it." : "This encoder cannot be used here." };
         return { ok: true, code: generateTFJSCode(modelGraph.nodes, modelGraph.connections, modelDataset, { ...options, encoder: encoderRef }), filename: "generated_model.js", requirements: null, requirementsFilename: null };
       }
       if (runtimeTarget === "remote") {
@@ -370,7 +378,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-  }, [codegenOptions, dataset, encoderRef, graph, headDimension, headGraph, hubModelId, hubScript, modelDataset, modelGraph, runtimeTarget, support]);
+  }, [codegenOptions, dataset, encoderRef, graph, headDimension, headGraph, hubModelId, hubScript, inputKind, modelDataset, modelGraph, runtimeTarget, support]);
 
   // Regenerated a moment after the graph settles, and handed to the Code editor's
   // generated_model file. Debounced: it reaches the Studio's top-level state, which re-renders
@@ -399,8 +407,11 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
   // Whether the design can be carried to another runtime, and what keeps it from being: worked out again on every edit, beside the problems.
   const portability = useMemo<Portability>(() => portabilityOf(graph), [graph]);
 
+  // What flows through every connection, and what is wrong with it: the engine in shapes/, worked out again on every edit.
+  const shapeReport = useMemo<ShapeReport>(() => inferGraphShapes(graph, shapeContextFor(dataset, graph.nodes)), [graph, dataset]);
+
   const problems = useMemo<GraphProblem[]>(() => {
-    const found = validateGraph(graph, dataset, { dimension: headDimension, encoder: support === undefined ? undefined : support ? { usable: support.usable, reason: support.reason, kind: support.kind } : null });
+    const found = validateGraph(graph, dataset, { dimension: headDimension, encoder: support === undefined ? undefined : support ? { usable: support.usable, reason: support.reason, kind: support.kind } : null }, shapeReport);
     // A Hugging Face graph says what is wrong itself, in the list below.
     if (code && !code.ok && (!hubGraph || (headGraph && encoderRef))) found.unshift({ id: "codegen", severity: "error", message: `Training code cannot be generated: ${code.error}` });
     for (const [index, warning] of (estimate?.warnings ?? []).entries()) found.push({ id: `resource:${index}`, severity: "warning", message: warning });
@@ -422,7 +433,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       }
     }
     return found;
-  }, [code, dataset, encoderRef, estimate, graph, headDimension, headGraph, hubGraph, memory, memoryBudget, overBudget, runtimeTarget, start, support, training.startFrom]);
+  }, [code, dataset, encoderRef, estimate, graph, headDimension, headGraph, hubGraph, memory, memoryBudget, overBudget, runtimeTarget, shapeReport, start, support, training.startFrom]);
 
   // ── Editing ───────────────────────────────────────────────────────────────
 
@@ -470,6 +481,29 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
       dispatch({ type: "insert", connectionId, item: { layer, id: nextNodeId(), connectionId: nextConnectionId() } });
     },
     [readOnly],
+  );
+
+  /** A fix the shape engine offered, as one undoable edit. */
+  const applyShapeFix = useCallback(
+    (fix: GraphFix) => {
+      if (readOnly) return;
+      dispatch({ type: "fix", fix, ids: { node: nextNodeId(), connection: nextConnectionId() } });
+    },
+    [readOnly],
+  );
+
+  /** A proposal from the command bar (canvasProposal.ts) as one undoable edit. False when the canvas is no longer the one the proposal was made from, or cannot be edited. */
+  const applyProposal = useCallback(
+    (proposal: Proposal): boolean => {
+      if (readOnly || proposal.before !== graph) return false;
+      if (proposal.graph !== graph) {
+        dispatch({ type: "edit", graph: proposal.graph });
+        if (proposal.added.length > 0) dispatch({ type: "select", ids: proposal.added });
+      }
+      if (proposal.training) setTrainingState((current) => ({ ...current, ...proposal.training }));
+      return true;
+    },
+    [graph, readOnly],
   );
 
   const remove = useCallback(
@@ -656,20 +690,21 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     return result;
   }, [generate, hubGraph, persist, pinned, push, runtimeTarget, training.modelName]);
 
-  /** For a head on an encoder, what Train does before it runs anything: the encoder reads the dataset's texts (downloaded the first time), and the
-   *  training code is generated for the table of vectors that makes. Nothing is read for any other graph. */
+  /** For a head on an encoder, what Train does before it runs anything: the encoder reads the dataset's texts or pictures (downloaded the first time),
+   *  and the training code is generated for the table of vectors that makes. Nothing is read for any other graph. */
   const prepareHeadRun = useCallback(
-    async (onPhase?: (phase: GraphPhase) => void, signal?: AbortSignal, overrides?: { modelName?: string }): Promise<{ ok: true; generated: Extract<Generated, { ok: true }>; dataset: RunDataset; rows: number; dropped: number } | { ok: false; error: string }> => {
+    async (onPhase?: (phase: GraphPhase) => void, signal?: AbortSignal, overrides?: { modelName?: string; seed?: number }): Promise<{ ok: true; generated: Extract<Generated, { ok: true }>; dataset: RunDataset; rows: number; dropped: number; unreadable: number } | { ok: false; error: string }> => {
       if (!headGraph) return { ok: false, error: "This graph is not a head on an encoder." };
-      if (!dataset) return { ok: false, error: "Bind a dataset: the encoder reads its texts." };
-      if (!hubModelId || !support?.usable || support.kind !== "text") return { ok: false, error: support?.usable === false ? `${hubModelId} cannot be an encoder here. ${support.reason}` : "Choose a text encoder in the Pretrained model." };
-      const { textColumn, labelColumn } = hubColumns(graph);
-      if (!textColumn || !labelColumn) return { ok: false, error: "Choose the text column in the Text input, and the column of classes in the Output." };
+      const noun = inputKind === "image" ? "pictures" : "texts";
+      if (!dataset) return { ok: false, error: `Bind a dataset: the encoder reads its ${noun}.` };
+      if (!hubModelId || !support?.usable || support.kind !== inputKind) return { ok: false, error: support?.usable === false ? `${hubModelId} cannot be an encoder here. ${support.reason}` : `Choose ${inputKind === "image" ? "a picture" : "a text"} encoder in the Pretrained model.` };
+      const { inputColumn, labelColumn } = hubColumns(graph);
+      if (!inputColumn || !labelColumn) return { ok: false, error: inputKind === "image" ? "Choose the picture column in the Picture input, and the column of classes in the Output." : "Choose the text column in the Text input, and the column of classes in the Output." };
       try {
         const embedded = await embedGraphRows({
-          spec: { kind: "text", modelId: hubModelId, dtype: support.options[0].dtype, pooling: "mean", normalize: true },
+          spec: graphEncoderSpec(inputKind, hubModelId, support.options[0].dtype),
           dataset,
-          textColumn,
+          inputColumn,
           labelColumn,
           onPhase,
           signal,
@@ -677,13 +712,13 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
         setMeasured({ modelId: hubModelId, dimension: embedded.encoder.dimension });
         const ordinary = headGraphToModelGraph(graph, embedded.encoder.dimension);
         const table = { ...embedded.dataset, rows: embedded.dataset.records.map((record) => embedded.dataset.headers.map((header) => record[header])) };
-        const code = generateTFJSCode(ordinary.nodes, ordinary.connections, table, { ...codegenOptions, ...(overrides?.modelName ? { modelName: overrides.modelName } : null), encoder: embedded.encoder });
-        return { ok: true, generated: { ok: true, code, filename: "generated_model.js", requirements: null, requirementsFilename: null }, dataset: embedded.dataset, rows: embedded.rows, dropped: embedded.dropped };
+        const code = generateTFJSCode(ordinary.nodes, ordinary.connections, table, { ...codegenOptions, ...(overrides?.modelName ? { modelName: overrides.modelName } : null), ...(overrides?.seed !== undefined ? { seed: overrides.seed } : null), encoder: embedded.encoder });
+        return { ok: true, generated: { ok: true, code, filename: "generated_model.js", requirements: null, requirementsFilename: null }, dataset: embedded.dataset, rows: embedded.rows, dropped: embedded.dropped, unreadable: embedded.unreadable };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
     },
-    [codegenOptions, dataset, graph, headGraph, hubModelId, support],
+    [codegenOptions, dataset, graph, headGraph, hubModelId, inputKind, support],
   );
 
   return {
@@ -705,6 +740,7 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     applyMemoryFixes,
     reachable,
     problems,
+    shapeReport,
     portability,
     code,
     training,
@@ -719,6 +755,8 @@ export function useBuilderGraph({ dataset, runtimeTarget, onGenerateCode, runLoc
     addLayer,
     addLayers,
     insertLayer,
+    applyShapeFix,
+    applyProposal,
     remove,
     duplicateSelected,
     freezeAbove,
@@ -760,11 +798,13 @@ export interface HubSummary {
 /** What the canvas shows of a head on an encoder. */
 export interface HeadSummary {
   modelId: string;
+  /** What the head reads: texts, or pictures (a Picture input). */
+  input: HeadInput;
   /** What the Hub says about the model: undefined while it is being read, null when it has nothing. */
   info: HubInfo | null | undefined;
   /** Whether it can be an encoder here: undefined while the Hub is being asked, null when it could not say. */
   support: EncoderSupport | null | undefined;
-  /** How many numbers the encoder makes of a text; null until its config (or a run) says. */
+  /** How many numbers the encoder makes of a text or a picture; null until its config (or a run) says. */
   dimension: number | null;
   /** The model's own total, as the Hub reports it. */
   parameters: number | null;

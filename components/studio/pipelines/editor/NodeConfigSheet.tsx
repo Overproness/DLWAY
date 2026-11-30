@@ -22,12 +22,18 @@ import type { RunCodeAdapterConfig } from "@/lib/pipelines/adapters/runCodeAdapt
 import { CodeStepForm } from "./config/CodeStepForm";
 import { RefreshDashboardForm } from "./config/RefreshDashboardForm";
 import { ValidateDataForm } from "./config/ValidateDataForm";
+import { CheckIntegrityForm } from "./config/CheckIntegrityForm";
+import type { CheckIntegrityAdapterConfig } from "@/lib/pipelines/adapters/checkIntegrityAdapter";
 import { NewRowsForm } from "./config/NewRowsForm";
 import { UpsertRowsForm } from "./config/UpsertRowsForm";
 import { RunSqlForm } from "./config/RunSqlForm";
 import { FetchUrlForm } from "./config/FetchUrlForm";
 import { CaptureWebSocketForm } from "./config/CaptureWebSocketForm";
+import { CaptureDeviceForm } from "./config/CaptureDeviceForm";
+import { ProcessSignalsForm } from "./config/ProcessSignalsForm";
+import type { ProcessSignalsAdapterConfig } from "@/lib/pipelines/adapters/processSignalsAdapter";
 import type { CaptureWebSocketAdapterConfig } from "@/lib/pipelines/adapters/captureWebSocketAdapter";
+import type { CaptureDeviceAdapterConfig } from "@/lib/pipelines/adapters/captureDeviceAdapter";
 import { CallApiForm } from "./config/CallApiForm";
 import type { CallApiAdapterConfig } from "@/lib/pipelines/adapters/callApiAdapter";
 import type { FetchUrlAdapterConfig } from "@/lib/pipelines/adapters/fetchUrlAdapter";
@@ -36,6 +42,8 @@ import type { ReplacePartitionsAdapterConfig } from "@/lib/pipelines/adapters/re
 import { RefreshKaggleForm } from "./config/RefreshKaggleForm";
 import { RefreshHuggingFaceForm } from "./config/RefreshHuggingFaceForm";
 import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
+import type { RefreshBucketAdapterConfig } from "@/lib/pipelines/adapters/refreshBucketAdapter";
+import { RefreshBucketForm } from "./config/RefreshBucketForm";
 import { RefreshDatabaseForm } from "./config/RefreshDatabaseForm";
 import { WriteDatabaseForm } from "./config/WriteDatabaseForm";
 import type { WriteDatabaseAdapterConfig } from "@/lib/pipelines/adapters/writeDatabaseAdapter";
@@ -50,6 +58,10 @@ import { SaveFilesForm } from "./config/SaveFilesForm";
 import { RunPipelineForm } from "./config/RunPipelineForm";
 import type { RunPipelineAdapterConfig } from "@/lib/pipelines/adapters/runPipelineAdapter";
 import type { SaveFilesAdapterConfig } from "@/lib/pipelines/adapters/saveFilesAdapter";
+import type { SaveToBucketAdapterConfig } from "@/lib/pipelines/adapters/saveToBucketAdapter";
+import { SaveToBucketForm } from "./config/SaveToBucketForm";
+import { TrainHeadForm } from "./config/TrainHeadForm";
+import type { TrainHeadAdapterConfig } from "@/lib/pipelines/adapters/trainHeadAdapter";
 import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter";
 import type { StopAdapterConfig } from "@/lib/pipelines/adapters/stopAdapter";
 import { ParameterBindings } from "./config/ParameterBindings";
@@ -115,15 +127,19 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "code.runScript": "Runs your own script over a dataset and publishes the rows it returns.",
   "report.refreshDashboard": "Refreshes the project's dashboard from the connected data.",
   "data.validateDataset": "Checks a dataset against rules and records a report.",
+  "data.checkIntegrity": "Stops the run before training on leaked or copied rows.",
   "data.newRows": "Passes on only the rows that are new since the last successful run.",
   "data.upsertRows": "Merges rows into a table by key.",
   "data.runSql": "Runs a SQL query over the connected datasets and publishes the result.",
   "data.replacePartitions": "Replaces whole partitions of a table with the connected rows.",
   "data.fetchUrl": "Downloads a file from a public address and publishes it when it changed.",
   "data.captureWebSocket": "Captures a bounded WebSocket window and saves the received records as a dataset version.",
+  "data.captureDevice": "Records from a USB board, a simulated board or a WebSocket for a set time and saves it as a session of a sensor dataset.",
+  "data.processSignals": "Runs a flow of signal steps over a big recording, one session at a time.",
   "data.callApi": "Reads a table from a web API (a REST service, a SharePoint list) and publishes it when its rows changed.",
   "data.refreshKaggle": "Downloads a Kaggle dataset when it has a newer version and publishes it.",
   "data.refreshHuggingFace": "Downloads a public Hugging Face dataset file when it has a newer commit and publishes it.",
+  "data.refreshBucket": "Downloads a file from a cloud bucket when it changed (its ETag) and publishes it.",
   "data.refreshDatabase": "Reads a table of a saved database connection and publishes it when its rows changed.",
   "data.writeDatabase": "Writes the connected rows into a table of a saved database connection, once the connection allows pipeline writes.",
   "deploy.buildPackage": "Packages a trained model into a browser demo and a model file.",
@@ -136,6 +152,8 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "control.merge": "Brings the paths of a branch back together.",
   "control.stop": "Ends the run at this point.",
   "files.saveToFolder": "Writes results into a folder inside the project folder on disk.",
+  "ml.trainHead": "Trains a classifier on text or pictures: a pretrained encoder reads each row, and a small head is trained on what it makes of it.",
+  "files.saveToBucket": "Sends results to a cloud bucket (Amazon S3 or a store that speaks its protocol), straight from this browser.",
   "pipeline.run": "Runs another published pipeline of this project and waits for it.",
   "pipeline.setVariables": "Works out values (from a row of a table, from formulas) that later steps use.",
   "pipeline.variablesToTable": "Puts the run's parameters and variables in a one-row table.",
@@ -292,6 +310,12 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
     case "data.captureWebSocket":
       body = <CaptureWebSocketForm key={`form-${node.id}`} config={config as CaptureWebSocketAdapterConfig} update={update} />;
       break;
+    case "data.captureDevice":
+      body = <CaptureDeviceForm key={`form-${node.id}`} config={config as CaptureDeviceAdapterConfig} update={update} />;
+      break;
+    case "data.processSignals":
+      body = <ProcessSignalsForm key={`form-${node.id}`} config={config as ProcessSignalsAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
     case "data.callApi":
       body = <CallApiForm key={`form-${node.id}`} config={config as CallApiAdapterConfig} update={update} />;
       break;
@@ -300,6 +324,9 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
       break;
     case "data.refreshHuggingFace":
       body = <RefreshHuggingFaceForm key={`form-${node.id}`} config={config as RefreshHuggingFaceAdapterConfig} update={update} />;
+      break;
+    case "data.refreshBucket":
+      body = <RefreshBucketForm key={`form-${node.id}`} config={config as RefreshBucketAdapterConfig} update={update} />;
       break;
     case "data.refreshDatabase":
       body = <RefreshDatabaseForm key={`form-${node.id}`} config={config as RefreshDatabaseAdapterConfig} update={update} />;
@@ -318,6 +345,9 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
       break;
     case "data.newRows":
       body = <NewRowsForm key={`form-${node.id}`} config={config as NewRowsAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
+      break;
+    case "data.checkIntegrity":
+      body = <CheckIntegrityForm key={`form-${node.id}`} config={config as CheckIntegrityAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
       break;
     case "data.validateDataset":
       body = <ValidateDataForm config={config as ValidateDatasetAdapterConfig} upstreamDatasetId={upstreamDatasetId} update={update} />;
@@ -357,6 +387,12 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
       break;
     case "files.saveToFolder":
       body = <SaveFilesForm config={config as SaveFilesAdapterConfig} connectedPorts={connectedPorts} update={update} />;
+      break;
+    case "ml.trainHead":
+      body = <TrainHeadForm key={`form-${node.id}`} config={config as TrainHeadAdapterConfig} update={update} />;
+      break;
+    case "files.saveToBucket":
+      body = <SaveToBucketForm config={config as SaveToBucketAdapterConfig} connectedPorts={connectedPorts} update={update} />;
       break;
     case "pipeline.setVariables":
       body = <SetVariablesForm config={config as SetVariablesConfig} tableConnected={connectedPorts.includes("data")} update={update} />;

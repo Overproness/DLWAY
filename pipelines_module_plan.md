@@ -1,6 +1,6 @@
 # Pipelines module implementation plan
 
-**Status:** Proposed implementation plan; no application functionality is changed by this document.
+**Status:** Built in phases since September 2026. This file is the original proposal and is kept as the reference for what each phase was meant to deliver (the section numbers in other documents point into it); what is built and what is left is tracked in [pipelines_next_phases_plan.md](pipelines_next_phases_plan.md) (current state in its section 1) and, for tables larger than memory, [pipelines_larger_tables_design.md](pipelines_larger_tables_design.md). Phases 0 to 5 and most of 7 are built; phase 6 (the desktop runner) is deferred on purpose; audio models and a native endpoint are not built. Where this document says "proposed", read "as proposed on 22 September 2026".
 
 **Repository reviewed:** DLWAY Web Studio, 22 September 2026.
 

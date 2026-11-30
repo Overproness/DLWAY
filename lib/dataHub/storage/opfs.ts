@@ -129,6 +129,17 @@ async function resolveRow(projectId: string, hash: ContentHash): Promise<BlobRow
   return row;
 }
 
+/**
+ * Files known to hold exactly the bytes of a blob this project already stores: a File made from that blob (a bucket download, handed on to the library step). Storing one again
+ * takes another reference to the blob instead of reading, hashing and writing it a second time, which for a 2 GiB download doubled the time and, for a moment, the disk it needed.
+ * Keyed by the File object itself, so a copy (a structured clone) is simply stored the normal way.
+ */
+const storedFiles = new WeakMap<Blob, { projectId: string; hash: ContentHash }>();
+export function markStoredFile<T extends Blob>(file: T, projectId: string, hash: ContentHash): T {
+  storedFiles.set(file, { projectId, hash });
+  return file;
+}
+
 /** Anything that can hand over its bytes as a stream — a File/Blob, or a fetch Response body
  *  wrapped as `{ stream: () => res.body }`, which lands in OPFS without ever being buffered. */
 export type BlobSource = File | Blob | { stream(): ReadableStream<Uint8Array> };
@@ -138,6 +149,17 @@ export async function putBlob(
   source: BlobSource,
   opts?: { onProgress?: (bytes: number) => void; signal?: AbortSignal },
 ): Promise<StoredBlob> {
+  const known = source instanceof Blob ? storedFiles.get(source) : undefined;
+  if (source instanceof Blob && known?.projectId === projectId) {
+    opts?.signal?.throwIfAborted();
+    const row = await resolveRow(projectId, known.hash);
+    if (row && row.size === source.size) {
+      await idbPut(await openStudioDb(), "blobs", { ...row, refCount: row.refCount + 1 });
+      opts?.onProgress?.(row.size);
+      return { hash: known.hash, opfsKey: row.opfsKey, size: row.size, deduped: true };
+    }
+  }
+
   const opfsKey = newOpfsKey();
   const blobsDir = await getBlobsDir(projectId, true);
   const handle = await blobsDir.getFileHandle(opfsKey, { create: true });

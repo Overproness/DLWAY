@@ -16,6 +16,8 @@ import { getBlobByHash } from "@/lib/dataHub/storage/opfs";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { DatasetVersion } from "@/lib/dataHub/model/types";
+import { isPartitionManifestAsset } from "@/lib/dataHub/partitions/manifest";
+import { registerPartitionedAsset } from "@/lib/dataHub/partitions/read";
 
 /** A dataset asset no adapter built so far can source (a live Hugging Face query-in-place asset —
  *  this helper only handles blob-backed primary assets, matching every existing test fixture
@@ -30,10 +32,12 @@ export async function registerDatasetVersionTable(projectId: string, version: Da
   if (!asset) {
     throw new Error(`Dataset version "${version.id}"'s primary asset "${version.primaryAssetPath}" was not found.`);
   }
+  // A table kept as partitions: every partition's file is registered and read as one table.
+  if (isPartitionManifestAsset(asset)) return registerPartitionedAsset(projectId, asset, engine, name);
+  // A dataset read in place (Hugging Face, or a cloud bucket): its files are read where they are, with the key this browser holds for them.
   if (asset.remote) {
-    throw new UnsupportedDatasetSourceError(
-      `Dataset version "${version.id}" is a remote (query-in-place) source, not supported by this adapter.`,
-    );
+    const { registerRemote } = await import("@/lib/dataHub/engine/registerRemote");
+    return registerRemote(engine, asset.remote, name);
   }
   const blobRef = asset.parquet ?? asset.blob;
   if (!blobRef) {

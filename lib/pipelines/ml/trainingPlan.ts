@@ -21,6 +21,7 @@ export interface SavedModelGraph {
     shuffle?: boolean;
     earlyStoppingEnabled?: boolean;
     earlyStoppingPatience?: number;
+    seed?: number;
   };
 }
 
@@ -114,7 +115,16 @@ export function isImageManifest(headers: string[]): boolean {
 /** Sets the worker's project, which is how it finds an image's file from a `media_ref` (see the worker's dlwayResolveMediaBlob). */
 const projectPreamble = (projectId: string) => `globalThis.__dlwayProjectId = ${JSON.stringify(projectId)};\n`;
 
-export async function planTraining(input: { graph: SavedModelGraph; dataset: BoundDataset; modelName?: string; /** Needed to train on images: the project their files are in. */ projectId?: string }): Promise<TrainingPlanResult> {
+/** What a table that stays in the engine has told the planner, in place of the rows the planner would otherwise read: the classes of each target, and how many rows each partition has. */
+export interface PagedPlanFacts {
+  labelValues: Record<string, string[]>;
+  pageRows: number;
+  trainRows: number;
+  valRows: number;
+  testRows: number;
+}
+
+export async function planTraining(input: { graph: SavedModelGraph; dataset: BoundDataset; modelName?: string; /** The table is read a page at a time: its rows are not in `dataset`. */ paged?: PagedPlanFacts; /** Needed to train on images: the project their files are in. */ projectId?: string }): Promise<TrainingPlanResult> {
   const trainable = await checkGraphTrainable(input.graph);
   if (!trainable.ok) return trainable;
   const { head, heads } = trainable;
@@ -142,19 +152,22 @@ export async function planTraining(input: { graph: SavedModelGraph; dataset: Bou
   } else {
     featureNames = resolveFeatureHeaders(dataset, heads);
     if (featureNames.length === 0) return { ok: false, message: "There are no feature columns left once the target and split columns are set aside." };
-    const numeric = checkNumericFeatures(dataset.records, featureNames);
-    if (!numeric.ok) return numeric;
-    warnings.push(...numeric.warnings);
+    // A table that stays in the engine was checked there (pagedRows.ts gatherPagedFacts): it has no rows here to read.
+    if (!input.paged) {
+      const numeric = checkNumericFeatures(dataset.records, featureNames);
+      if (!numeric.ok) return numeric;
+      warnings.push(...numeric.warnings);
+    }
   }
 
   const planned: PlannedHead[] = [];
   for (const h of heads) {
-    if (h.taskType === "regression") {
+    if (h.taskType === "regression" && !input.paged) {
       // The generated code turns a target into `Number(value) || 0`: text would silently train as zeros.
       const bad = dataset.records.find((r) => r[h.targetColumn] !== null && r[h.targetColumn] !== undefined && r[h.targetColumn] !== "" && Number.isNaN(Number(r[h.targetColumn])));
       if (bad) return { ok: false, message: `The regression target "${h.targetColumn}" isn't numeric (it contains "${String(bad[h.targetColumn])}"). Set the Output node to classification, or encode the column first.` };
     }
-    const labels = h.taskType === "regression" ? [] : computeLabelValues(dataset, h.targetColumn);
+    const labels = h.taskType === "regression" ? [] : input.paged ? (input.paged.labelValues[h.targetColumn] ?? []) : computeLabelValues(dataset, h.targetColumn);
     if (h.taskType === "classification" && labels.length < 2) {
       return { ok: false, message: `The target "${h.targetColumn}" has ${labels.length} distinct value(s); classification needs at least 2.` };
     }
@@ -217,8 +230,10 @@ export async function planTraining(input: { graph: SavedModelGraph; dataset: Bou
     epochs,
     batchSize,
     shuffle: training.shuffle ?? true,
+    ...(training.seed !== undefined ? { seed: training.seed } : {}),
     earlyStopping: { enabled: training.earlyStoppingEnabled ?? false, patience: training.earlyStoppingPatience ?? 3 },
+    ...(input.paged ? { paged: input.paged } : {}),
   });
 
-  return { ok: true, plan: { code: (images ? projectPreamble(input.projectId!) : "") + PREAMBLE + script, modelName, head, heads: planned, featureNames, classNames, epochs, batchSize, images, warnings } };
+  return { ok: true, plan: { code: (images ? projectPreamble(input.projectId!) : "") + (input.paged ? "" : PREAMBLE) + script, modelName, head, heads: planned, featureNames, classNames, epochs, batchSize, images, warnings } };
 }

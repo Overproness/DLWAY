@@ -1,6 +1,6 @@
 import { safeFetch } from "@/lib/net/safe-fetch";
 import { allowPrivateHostsFor } from "@/lib/net/ssrf-guard";
-import { PROVIDERS, providerEndpoint } from "./registry";
+import { isLocalEndpoint, PROVIDERS, providerEndpoint } from "./registry";
 import { AIError } from "../errors";
 import type { AIConnection, AIUsage, StructuredResult } from "../types";
 const AI_TRANSPORT_LIMITS = { aiCalls: 2, deadlineMs: 120000, responseBytes: 2 * 1024 * 1024 };
@@ -11,7 +11,26 @@ import type { AiFeature } from "../policy";
 import { IMAGE_TOKEN_RESERVE } from "../image-limits";
 const upstreamSlots = new BoundedSlots(AI_TRANSPORT_LIMITS.aiCalls);
 
-export function structuredRequest(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>) {
+/** `strictSchema` (chat protocol only) is for a model server on this machine: the schema constrains what it can write, and is also said in words after the input unless `saySchema` is false, and it answers without randomness. `deadlineMs` replaces the usual time limit. */
+export interface StructuredOptions {
+  strictSchema?: boolean;
+  saySchema?: boolean;
+  deadlineMs?: number;
+}
+// A local server may be running a model that thinks before it answers (Qwen 3, for one). The thinking is counted against the reply's token limit and time limit and can use up
+// both, leaving no answer. Requests that need one complete answer ask for none. Ollama takes this from any model; `send` drops it for a server that refuses the field.
+/** A server on this machine or network often penalises repeats by default; an extraction repeats keys and values and a transcription repeats numbers, so it asks for none. */
+const noPenalties = (connection: AIConnection): Record<string, number> => (isLocalEndpoint(connection.provider, connection.baseUrl) ? { presence_penalty: 0, frequency_penalty: 0 } : {});
+const answerOnly = (connection: AIConnection): Record<string, string> => (isLocalEndpoint(connection.provider, connection.baseUrl) ? { reasoning_effort: "none" } : {});
+async function send(request: ReturnType<typeof structuredRequest>, signal: () => AbortSignal): Promise<Response> {
+  const post = (body: Record<string, unknown>) => safeFetch(request.endpoint, { method: "POST", headers: request.headers, body: JSON.stringify(body), signal: signal(), maxBytes: AI_TRANSPORT_LIMITS.responseBytes, allowPrivate: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST") });
+  const response = await post(request.body);
+  if (!("reasoning_effort" in request.body) || (response.status !== 400 && response.status !== 422)) return response;
+  const body = { ...request.body };
+  delete body.reasoning_effort;
+  return post(body);
+}
+export function structuredRequest(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, options: StructuredOptions = {}) {
   const base = providerEndpoint(connection.provider, connection.baseUrl); const protocol = PROVIDERS[connection.provider].protocol;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   let endpoint: string, body: Record<string, unknown>;
@@ -24,9 +43,14 @@ export function structuredRequest(connection: AIConnection, system: string, inpu
   } else if (protocol === "gemini") {
     endpoint = `${base}/interactions`; headers["x-goog-api-key"] = connection.apiKey;
     body = { model: connection.model.replace(/^models\//, ""), system_instruction: system, input, store: false, generation_config: { max_output_tokens: connection.maxTokens }, response_format: { type: "text", mime_type: "application/json", schema } };
+  } else if (options.strictSchema) {
+    endpoint = `${base}/chat/completions`; headers.Authorization = `Bearer ${connection.apiKey}`;
+    // The constraint only stops the model writing anything else; the model is never shown it. Without the words it guessed at what each field was for and left most of them empty.
+    const words = options.saySchema === false ? input : `${input}\n\nAnswer in JSON matching this schema: ${JSON.stringify(schema)}`;
+    body = { model: connection.model, messages: [{ role: "system", content: system }, { role: "user", content: words }], max_tokens: connection.maxTokens, temperature: 0, ...noPenalties(connection), response_format: { type: "json_schema", json_schema: { name: "research_stage", strict: true, schema } }, ...answerOnly(connection) };
   } else {
     endpoint = `${base}/chat/completions`; headers.Authorization = `Bearer ${connection.apiKey}`;
-    body = { model: connection.model, messages: [{ role: "system", content: `${system}\nReturn JSON matching this schema: ${JSON.stringify(schema)}` }, { role: "user", content: input }], max_tokens: connection.maxTokens, response_format: { type: "json_object" } };
+    body = { model: connection.model, messages: [{ role: "system", content: `${system}\nReturn JSON matching this schema: ${JSON.stringify(schema)}` }, { role: "user", content: input }], max_tokens: connection.maxTokens, ...noPenalties(connection), response_format: { type: "json_object" }, ...answerOnly(connection) };
   }
   return { endpoint, headers, body };
 }
@@ -43,20 +67,23 @@ export function parseStructuredJson(text: string): unknown {
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(trimmed);
   return JSON.parse(fenced ? fenced[1] : trimmed);
 }
-export async function generateStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal, identity?: { userId: string; surface: AiFeature; runId?: string }): Promise<StructuredResult> {
+export async function generateStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal, identity?: { userId: string; surface: AiFeature; runId?: string }, options: StructuredOptions = {}): Promise<StructuredResult> {
   return upstreamSlots.run(async () => {
-    if (!identity) return performStructured(connection, system, input, schema, signal);
+    if (!identity) return performStructured(connection, system, input, schema, signal, options);
     const policy = await getServerAiPolicy(identity.userId); assertServerFeature(policy, identity.surface);
     const resolved = resolveInternalConnection(policy, connection);
     const reservation = await reserveAiUsage(identity.userId, identity.surface, new TextEncoder().encode(system + input + JSON.stringify(schema)).byteLength + connection.maxTokens, policy, identity.runId);
-    const result = await performStructured(resolved, system, input, schema, signal);
+    const result = await performStructured(resolved, system, input, schema, signal, options);
     await settleAiUsage(reservation, result.usage); return result;
   }, signal);
 }
-async function performStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal): Promise<StructuredResult> {
-  const started = Date.now(); const request = structuredRequest(connection, system, input, providerSchema(schema));
-  const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(AI_TRANSPORT_LIMITS.deadlineMs)]);
-  const response = await safeFetch(request.endpoint, { method: "POST", headers: request.headers, body: JSON.stringify(request.body), signal: deadline, maxBytes: AI_TRANSPORT_LIMITS.responseBytes, allowPrivate: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST") });
+async function performStructured(connection: AIConnection, system: string, input: string, schema: Record<string, unknown>, signal?: AbortSignal, options: StructuredOptions = {}): Promise<StructuredResult> {
+  const started = Date.now();
+  const deadline = () => AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(options.deadlineMs ?? AI_TRANSPORT_LIMITS.deadlineMs)]);
+  // A local server compiles the schema into a grammar and honours bounds on numbers and lists, so it keeps them; hosted compilers do not take them.
+  let response = await send(structuredRequest(connection, system, input, options.strictSchema ? schema : providerSchema(schema), options), deadline);
+  // A server that does not take a schema gets it in words, as any compatible endpoint does.
+  if (options.strictSchema && response.status === 400) response = await send(structuredRequest(connection, system, input, providerSchema(schema)), deadline);
   if (!response.ok) throw providerFailure(response, "The model rejected the structured-output request. Test a compatible model in Settings.");
   const { text, inputTokens, outputTokens } = readProviderText(connection, await response.json());
   if (!text.trim()) throw new AIError("SCHEMA_INVALID", "Provider returned empty structured output.");
@@ -109,26 +136,27 @@ export function imageRequest(connection: AIConnection, system: string, instructi
     body = { model: connection.model.replace(/^models\//, ""), system_instruction: system, input: [{ type: "text", text: instruction }, { type: "image", data: image.base64, mime_type: image.mime }], store: false, generation_config: { max_output_tokens: connection.maxTokens } };
   } else {
     endpoint = `${base}/chat/completions`; headers.Authorization = `Bearer ${connection.apiKey}`;
-    body = { model: connection.model, messages: [{ role: "system", content: system }, { role: "user", content: [{ type: "text", text: instruction }, { type: "image_url", image_url: { url: dataUrl } }] }], max_tokens: connection.maxTokens };
+    // a server on this machine or network defaults to temperature 1 and often penalises repeats, which a transcription of tables is full of
+    const exact = isLocalEndpoint(connection.provider, connection.baseUrl) ? { temperature: 0, ...noPenalties(connection) } : {};
+    body = { model: connection.model, messages: [{ role: "system", content: system }, { role: "user", content: [{ type: "text", text: instruction }, { type: "image_url", image_url: { url: dataUrl } }] }], max_tokens: connection.maxTokens, ...exact, ...answerOnly(connection) };
   }
   return { endpoint, headers, body };
 }
 export interface ImageTextResult { text: string; provider: string; model: string; usage: AIUsage; durationMs: number }
 /** Asks the connection's model about one image and returns its reply as text. Budget is reserved before anything is sent, as for every other request. */
-export async function generateImageText(connection: AIConnection, system: string, instruction: string, image: PageImage, signal?: AbortSignal, identity?: { userId: string; surface: AiFeature; runId?: string }): Promise<ImageTextResult> {
+export async function generateImageText(connection: AIConnection, system: string, instruction: string, image: PageImage, signal?: AbortSignal, identity?: { userId: string; surface: AiFeature; runId?: string }, options: Pick<StructuredOptions, "deadlineMs"> = {}): Promise<ImageTextResult> {
   return upstreamSlots.run(async () => {
-    if (!identity) return performImageText(connection, system, instruction, image, signal);
+    if (!identity) return performImageText(connection, system, instruction, image, signal, options.deadlineMs);
     const policy = await getServerAiPolicy(identity.userId); assertServerFeature(policy, identity.surface);
     const resolved = resolveInternalConnection(policy, connection);
     const reservation = await reserveAiUsage(identity.userId, identity.surface, new TextEncoder().encode(system + instruction).byteLength + IMAGE_TOKEN_RESERVE + connection.maxTokens, policy, identity.runId);
-    const result = await performImageText(resolved, system, instruction, image, signal);
+    const result = await performImageText(resolved, system, instruction, image, signal, options.deadlineMs);
     await settleAiUsage(reservation, result.usage); return result;
   }, signal);
 }
-async function performImageText(connection: AIConnection, system: string, instruction: string, image: PageImage, signal?: AbortSignal): Promise<ImageTextResult> {
+async function performImageText(connection: AIConnection, system: string, instruction: string, image: PageImage, signal?: AbortSignal, deadlineMs = AI_TRANSPORT_LIMITS.deadlineMs): Promise<ImageTextResult> {
   const started = Date.now(); const request = imageRequest(connection, system, instruction, image);
-  const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(AI_TRANSPORT_LIMITS.deadlineMs)]);
-  const response = await safeFetch(request.endpoint, { method: "POST", headers: request.headers, body: JSON.stringify(request.body), signal: deadline, maxBytes: AI_TRANSPORT_LIMITS.responseBytes, allowPrivate: allowPrivateHostsFor("AI_PROVIDER_ALLOW_PRIVATE_HOST") });
+  const response = await send(request, () => AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(deadlineMs)]));
   if (!response.ok) throw providerFailure(response, "The model rejected the page image. Use Test image input in Settings to check that this model reads images.");
   const { text, inputTokens, outputTokens } = readProviderText(connection, await response.json());
   return { text, provider: connection.provider, model: connection.model, usage: { inputTokens, outputTokens, costUsd: null }, durationMs: Date.now() - started };

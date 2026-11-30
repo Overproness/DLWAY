@@ -14,11 +14,11 @@ const configNames: Record<string, keyof typeof schemas> = {
   "ml.trainModelGraph": "trainModelGraphAdapterConfigSchema", "ml.trainClassical": "trainClassicalAdapterConfigSchema", "ml.tuneClassical": "tuneClassicalAdapterConfigSchema", "ml.tuneNeural": "tuneNeuralAdapterConfigSchema",
   "ml.evaluateModel": "evaluateModelAdapterConfigSchema", "ml.batchPredict": "batchPredictAdapterConfigSchema", "ml.fitPreprocessing": "fitPreprocessingAdapterConfigSchema", "ml.applyPreprocessing": "applyPreprocessingAdapterConfigSchema",
   "ml.qualityGate": "qualityGateAdapterConfigSchema", "ml.promoteModel": "promoteModelAdapterConfigSchema", "ml.scoreEndpoint": "scoreEndpointAdapterConfigSchema",
-  "ml.fineTuneModel": "fineTuneModelAdapterConfigSchema", "ml.exportFineTuneScript": "exportFineTuneScriptAdapterConfigSchema", "code.runScript": "runCodeAdapterConfigSchema",
-  "report.refreshDashboard": "refreshDashboardAdapterConfigSchema", "data.validateDataset": "validateDatasetAdapterConfigSchema", "data.newRows": "newRowsAdapterConfigSchema", "data.runSql": "runSqlAdapterConfigSchema",
-  "data.upsertRows": "upsertRowsAdapterConfigSchema", "data.replacePartitions": "replacePartitionsAdapterConfigSchema", "data.fetchUrl": "fetchUrlAdapterConfigSchema", "data.callApi": "callApiAdapterConfigSchema", "data.captureWebSocket": "captureWebSocketAdapterConfigSchema",
-  "data.refreshKaggle": "refreshKaggleAdapterConfigSchema", "data.refreshHuggingFace": "refreshHuggingFaceAdapterConfigSchema", "data.refreshDatabase": "refreshDatabaseAdapterConfigSchema", "data.writeDatabase": "writeDatabaseAdapterConfigSchema",
-  "deploy.buildPackage": "buildPackageAdapterConfigSchema", "deploy.publish": "publishAdapterConfigSchema", "files.saveToFolder": "saveFilesAdapterConfigSchema", "files.readFromFolder": "readFolderFileAdapterConfigSchema",
+  "ml.fineTuneModel": "fineTuneModelAdapterConfigSchema", "ml.trainHead": "trainHeadAdapterConfigSchema", "ml.exportFineTuneScript": "exportFineTuneScriptAdapterConfigSchema", "code.runScript": "runCodeAdapterConfigSchema",
+  "report.refreshDashboard": "refreshDashboardAdapterConfigSchema", "data.validateDataset": "validateDatasetAdapterConfigSchema", "data.checkIntegrity": "checkIntegrityAdapterConfigSchema", "data.newRows": "newRowsAdapterConfigSchema", "data.runSql": "runSqlAdapterConfigSchema",
+  "data.upsertRows": "upsertRowsAdapterConfigSchema", "data.replacePartitions": "replacePartitionsAdapterConfigSchema", "data.fetchUrl": "fetchUrlAdapterConfigSchema", "data.callApi": "callApiAdapterConfigSchema", "data.captureWebSocket": "captureWebSocketAdapterConfigSchema", "data.captureDevice": "captureDeviceAdapterConfigSchema", "data.processSignals": "processSignalsAdapterConfigSchema",
+  "data.refreshKaggle": "refreshKaggleAdapterConfigSchema", "data.refreshHuggingFace": "refreshHuggingFaceAdapterConfigSchema", "data.refreshBucket": "refreshBucketAdapterConfigSchema", "data.refreshDatabase": "refreshDatabaseAdapterConfigSchema", "data.writeDatabase": "writeDatabaseAdapterConfigSchema",
+  "deploy.buildPackage": "buildPackageAdapterConfigSchema", "deploy.publish": "publishAdapterConfigSchema", "files.saveToFolder": "saveFilesAdapterConfigSchema", "files.saveToBucket": "saveToBucketAdapterConfigSchema", "files.readFromFolder": "readFolderFileAdapterConfigSchema",
   "control.branch": "branchAdapterConfigSchema", "control.merge": "mergeAdapterConfigSchema", "control.stop": "stopAdapterConfigSchema", "control.wait": "waitAdapterConfigSchema", "control.loop": "loopAdapterConfigSchema",
   "pipeline.run": "runPipelineAdapterConfigSchema", "pipeline.setVariables": "setVariablesAdapterConfigSchema", "pipeline.variablesToTable": "variablesToTableAdapterConfigSchema",
 };
@@ -60,13 +60,13 @@ export function registerOperationCapabilities() {
     const id = adapter.operationId, name = configNames[id];
     const schema = name ? schemas[name] as z.ZodType : null;
     if (!schema) throw new Error(`Missing agent schema for operation ${id}.`);
-    const external = ["deploy.publish", "data.writeDatabase", "ml.scoreEndpoint"].includes(id);
+    const external = ["deploy.publish", "data.writeDatabase", "files.saveToBucket", "ml.scoreEndpoint"].includes(id);
     const network = /fetchUrl|captureWebSocket|callApi|refreshKaggle|refreshHuggingFace|scoreEndpoint|deploy.publish/.test(id);
     registerStudioCapability({ id: `operation.${id}`, domain: studioDomain(adapter.owningModule), title: operationLabel(id),
       description: `${operationLabel(id)} using Studio's existing execution engine. Input ports: ${JSON.stringify(adapter.inputPorts)}. Outputs: ${JSON.stringify(adapter.outputPorts)}. Configuration projectId is injected by Studio.`,
       inputSchema: z.object({ config: schema, inputs: z.record(z.string(), artifactReferenceSchema).default({}) }).strict(),
       effects: id === "code.runScript" ? "code" : external ? "external" : adapter.sideEffects === "read-only" ? "read" : "execution",
-      network: network ? "external" : id === "data.refreshDatabase" || id === "data.writeDatabase" ? "configured" : "none",
+      network: network ? "external" : id === "data.refreshDatabase" || id === "data.writeDatabase" || id === "files.saveToBucket" || id === "data.refreshBucket" ? "configured" : "none",
       heavy: /train|tune|fineTune/.test(id), cancellable: adapter.capabilities.cancellation, retryable: adapter.capabilities.retries,
       available: () => adapter.control ? "This control-flow operation must run inside a saved pipeline." : null,
       destinations: input => { const config = input.config as Record<string, unknown>; return [config.url, ...(/refreshKaggle/.test(id) ? ["https://www.kaggle.com"] : /refreshHuggingFace/.test(id) ? ["https://huggingface.co"] : id === "deploy.publish" ? config.destination === "project-folder" ? [] : String(config.destination).startsWith("github") ? ["https://github.com"] : ["https://huggingface.co"] : [])].filter((value): value is string => typeof value === "string"); },

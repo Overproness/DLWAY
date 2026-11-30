@@ -20,6 +20,7 @@ import { Callout, CenterMessage, Dot, FieldLabel, HubButton, HubScreen, HubTopBa
 import { formatCompact, formatRelativeTime } from "../ui/format";
 import { ENGINE_ORDER, engineMeta } from "./engineMeta";
 import { WritePolicyDialog, type WriteLogRow } from "./WritePolicyDialog";
+import { CloudStorageConnections } from "./CloudStorageConnections";
 import { SqlPanel, type SqlRequestBody, type SqlResponse } from "./SqlPanel";
 import { canWriteTo, WRITE_MODE_INFO, type WritePolicy } from "@/lib/database/write/policy";
 import { DEFAULT_PRIVACY, PRIVACY_INFO, PRIVACY_LEVELS, parsePrivacy, type PrivacyLevel } from "@/lib/governance/privacy";
@@ -68,6 +69,8 @@ export interface ConnectionsScreenProps {
   onSaveConnectionPrivacy: (connectionId: string, privacy: PrivacyLevel) => Promise<void>;
   /** What pipelines have done to a connection, newest first. */
   onLoadWrites: (connectionId: string) => Promise<WriteLogRow[]>;
+  /** Opens the Add data wizard on its cloud-bucket source, where a bucket is connected. */
+  onAddCloudBucket?: () => void;
 }
 
 function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
@@ -222,6 +225,8 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
               })}
             </div>
           )}
+
+          {props.onAddCloudBucket && <CloudStorageConnections onAddBucket={props.onAddCloudBucket} />}
 
           <div className="mb-4 mt-[34px] flex items-center gap-3">
             <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground/80">catalog</span>

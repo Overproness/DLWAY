@@ -5,6 +5,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { boundedJson } from "@/lib/ai/http";
 import { connectionSchema } from "@/lib/ai/types";
 import { generateImageText } from "@/lib/ai/providers/transport";
+import { isLocalEndpoint } from "@/lib/ai/providers/registry";
 import { getServerAiPolicy, resolveInternalConnection } from "@/lib/ai/server-policy";
 import { AIError, errorEnvelope } from "@/lib/ai/errors";
 import { RESEARCH_LIMITS } from "@/lib/research/limits";
@@ -65,6 +66,8 @@ export async function POST(request: NextRequest) {
       { mime: body.image.mime, base64: body.image.data },
       request.signal,
       { userId: auth.user.id, runId: request.headers.get("x-studio-agent-run") ?? undefined, surface: "research" },
+      // A model on this machine or network writes a full page far more slowly than a hosted one.
+      isLocalEndpoint(connection.provider, connection.baseUrl) ? { deadlineMs: RESEARCH_LIMITS.localDeadlineMs } : {},
     );
     const text = cleanTranscription(result.text);
     if (!text) throw new AIError("SCHEMA_INVALID", "The model returned no text for this page.");

@@ -7,7 +7,7 @@ import type { HeadPhase } from "@/lib/fineTune/head/run";
 import type { EpochPoint, EvalNumbers, FineTuneOutcome, FineTuneResult, FineTuneSettings } from "@/lib/fineTune/run";
 import { isModelEncoderRef, type ModelEncoderRef } from "@/lib/ml/modelArtifact";
 import type { Contact } from "@/lib/fineTune/kernel/job";
-import type { KernelStage, KernelStep, SavedFile } from "@/lib/fineTune/kernel/protocol";
+import type { Diagnosis, KernelStage, KernelStep, RecoveryEntry, SavedFile, TrainingSplit } from "@/lib/fineTune/kernel/protocol";
 
 export type RunStatus = "running" | "done" | "stopped" | "failed";
 
@@ -36,6 +36,12 @@ export interface KernelRunView {
   files: SavedFile[] | null;
   /** The record says it was running and nothing in this session is watching it: it can be picked up again. */
   detached: boolean;
+  /** Every out-of-memory error and what the run did about it, in order. */
+  recoveries: RecoveryEntry[];
+  /** The rows in each pass the run finished with, when it had to change them to fit. */
+  finalSettings: TrainingSplit | null;
+  /** Why nothing fit, measured, when the run ended that way. */
+  memoryFailure: { reason: string; message: string; suggestions: string[]; diagnosis: Diagnosis } | null;
 }
 
 export interface RunView {
@@ -165,6 +171,9 @@ function kernelFromAsset(asset: ProjectAsset): KernelRunView | null {
     filesOnKernel: m.filesOnKernel !== false,
     files: Array.isArray(m.files) ? (m.files as SavedFile[]) : null,
     detached: asset.status === "running",
+    recoveries: Array.isArray(m.recoveries) ? (m.recoveries as RecoveryEntry[]) : [],
+    finalSettings: m.finalSettings && typeof m.finalSettings === "object" ? (m.finalSettings as TrainingSplit) : null,
+    memoryFailure: m.memoryFailure && typeof m.memoryFailure === "object" ? (m.memoryFailure as KernelRunView["memoryFailure"]) : null,
   };
 }
 

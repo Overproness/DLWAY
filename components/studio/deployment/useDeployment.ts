@@ -28,6 +28,7 @@ import { buildBundle, type BuiltBundle } from "@/lib/deploy/bundle/build";
 import { loadPythonRuntime, loadRuntimeFiles, type PythonRuntimeFiles } from "@/lib/deploy/bundle/runtimeFiles";
 import { zipBundle } from "@/lib/deploy/bundle/zip";
 import { gatherCardFacts } from "@/lib/deploy/facts";
+import { recordedAnswersOf } from "@/lib/deploy/native";
 import { profileForModel, type ModelProfile } from "@/lib/deploy/profile";
 import { gatherHeldOut, recordedScore } from "@/lib/deploy/heldOut/gather";
 import type { HeldOutInput } from "@/lib/deploy/heldOut/score";
@@ -75,6 +76,8 @@ import { publishToGitHubPages, publishToGitHubRepo, publishToHuggingFace, publis
 import { BLOCKED_BUILD, IDLE_BUILD, NO_VARIANTS, type BuildState } from "./buildState";
 import { useOnnxGate } from "./useOnnxGate";
 import { useOnnxImportBuild } from "./useOnnxImport";
+import { useClassicalBuild, useClassicalModel } from "./useClassical";
+import { isClassicalModelAsset } from "@/lib/ml/classical/register";
 import { loadKey } from "./previewKey";
 import { loadTf } from "./studioTf";
 import { useHubBuild, useHubController, useHubFacts, type HubController } from "./useHub";
@@ -132,6 +135,8 @@ export interface Working {
   /** The newer model of the same name that has been saved since, if there is one. */
   loading: boolean;
   error: string | null;
+  /** The algorithm of a classical model; null for any other kind of model. */
+  classical: string | null;
 }
 
 /** What happened the last time something was sent somewhere, in words: a link when it worked, what to do when it did not. */
@@ -274,6 +279,8 @@ export function useDeployment() {
 
   // The same requests, while the view is mounted, arrive as an event.
   const pendingModel = useRef<string | null>(initial?.target?.modelPath ?? null);
+  // Counted up with each request, so what answers it runs even when the list of models did not change.
+  const [asked, setAsked] = useState(0);
   useEffect(() => {
     consumeOpenViewRequest("deploy");
     const onOpenView = () => {
@@ -288,7 +295,10 @@ export function useDeployment() {
       if (next.kind !== "start") setScreen(next);
       const section = sectionOf(request);
       if (section) setTab(section);
-      if (request.target?.modelPath) pendingModel.current = request.target.modelPath;
+      if (request.target?.modelPath) {
+        pendingModel.current = request.target.modelPath;
+        setAsked((count) => count + 1);
+      }
     };
     window.addEventListener(OPEN_VIEW_EVENT, onOpenView);
     return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpenView);
@@ -319,8 +329,10 @@ export function useDeployment() {
   // The model's files and the profile of its data, read when a deployment is opened. What was read says which model it is for, so a
   // deployment opened next never shows the one before it while its own is still being read.
   const [loaded, setLoaded] = useState<{ id: string; artifact: ModelArtifactFile | null; profile: ModelProfile | null; prep: FoundPrep | null; error: string | null } | null>(null);
+  // A classical model is not a TensorFlow.js file: it is read, described and built on its own path.
+  const isClassical = !!(projectId && modelAssetId && isClassicalModelAsset(getAsset(modelAssetId, projectId)));
   useEffect(() => {
-    if (!projectId || !modelAssetId) return;
+    if (!projectId || !modelAssetId || isClassical) return;
     let cancelled = false;
     (async () => {
       const file = await readBrowserModelArtifact(projectId, browserModelPath(modelAssetId));
@@ -337,13 +349,13 @@ export function useDeployment() {
     return () => {
       cancelled = true;
     };
-  }, [projectId, modelAssetId]);
+  }, [projectId, modelAssetId, isClassical]);
   const read = loaded && loaded.id === modelAssetId ? loaded : null;
   const artifact = read?.artifact ?? null;
   const profile = read?.profile ?? null;
   const foundPrep = read?.prep ?? null;
   const loadError = read?.error ?? null;
-  const loading = !!modelAssetId && !read;
+  const loading = !!modelAssetId && !isClassical && !read;
 
   const modelAsset: ProjectAsset | undefined = (projectId && modelAssetId ? getAsset(modelAssetId, projectId) : undefined) ?? undefined;
   const modelMetadata = modelAsset?.metadata;
@@ -359,7 +371,8 @@ export function useDeployment() {
     [artifact, modelMetadata, profile, corrections, lowered, foundPrep, prepTokenizer],
   );
   const resolvedOnnx = useMemo<ResolvedSignature | null>(() => (onnxSource ? resolveOnnxSignature(onnxSource.info, corrections) : null), [onnxSource, corrections]);
-  const resolved = onnxSource ? resolvedOnnx : resolvedTrained;
+  const classical = useClassicalModel(projectId, isClassical ? modelAssetId : null, corrections);
+  const resolved = onnxSource ? resolvedOnnx : isClassical ? classical.resolved : resolvedTrained;
   const usingRaw = !!(resolved && resolved.signature.input.kind === "tabular" && resolved.signature.input.prep);
 
   const design = modelAssetId ? designOfModel(browserModelPath(modelAssetId)) : null;
@@ -470,7 +483,7 @@ export function useDeployment() {
   const appKey = app ? JSON.stringify(app) : "";
   // The score the Evaluate step recorded for the model: a run in Model Builder writes it a moment after the model is kept, so a build made before it is made again when it lands.
   const evaluationStamp = projectId && modelAssetId ? (recordedScore(projectId, modelAssetId)?.record.updatedAt ?? 0) : 0;
-  const buildKey = [currentId, artifact?.savedAt, signatureKey, appKey, name, nonce, format.weights, webOnnx, pythonOnnx, onnxPassed, evaluationStamp].join("|");
+  const buildKey = [currentId, artifact?.savedAt, signatureKey, appKey, name, nonce, format.weights, webOnnx, pythonOnnx, onnxPassed, format.webgpu, evaluationStamp].join("|");
   const inputsReady = !!(projectId && currentId && artifact && resolved && app);
   const sameDeployment = !!built && built.key.startsWith(`${currentId}|`);
   const trainedBuild: BuildState = !inputsReady ? IDLE_BUILD : !resolved.ready ? BLOCKED_BUILD : built && built.key === buildKey ? built.state : { ...(sameDeployment ? built.state : IDLE_BUILD), status: "building", error: null };
@@ -486,7 +499,7 @@ export function useDeployment() {
         const tf = await loadTf();
         const runtime = await loadRuntimeFiles();
         const input = { artifact: builtArtifact, signature: resolved.signature, name, app, runtime };
-        const bundle = await buildBundle({ ...input, backend: webOnnx ? "onnx" : "tfjs" }, tf);
+        const bundle = await buildBundle({ ...input, backend: webOnnx ? "onnx" : "tfjs", webgpu: format.webgpu }, tf);
         // The model is loaded here, in TensorFlow.js, to be checked. A bundle that runs on ONNX Runtime is checked on TensorFlow.js's side by this, and on its own by the gate (which ran it in a frame).
         const checked: BuiltBundle = webOnnx ? await buildBundle(input, tf) : bundle;
         // The ONNX form, for the Python apps and the model files, once the export has passed.
@@ -500,7 +513,7 @@ export function useDeployment() {
         const gathered = await gatherHeldOut({ projectId, modelAssetId, artifact, signature: resolved.signature, rawVersionId: usingRaw ? foundPrep?.rawVersionId : undefined, changedTargets: usingRaw && lowered?.ok ? lowered.changedTargets : undefined }).catch((error) => ({ ok: false as const, reason: `The held-out rows could not be read: ${error instanceof Error ? error.message : String(error)}`, quiet: false }));
         if (cancelled) return;
         const heldOut: HeldOutInput | string | undefined = gathered.ok ? gathered.input : gathered.quiet ? undefined : gathered.reason;
-        const report = await runChecks({ bundle: checked, tf, findings: resolved.findings, prep: usingRaw ? foundPrep?.source : undefined, heldOut, extra });
+        const report = await runChecks({ bundle: checked, tf, findings: resolved.findings, prep: usingRaw ? foundPrep?.source : undefined, heldOut, recorded: usingRaw ? null : recordedAnswersOf(projectId, modelAssetId, format.weights), extra });
         if (cancelled) return;
         done({ status: "ready", bundle, report, error: null, refused: null, variants: { python: pythonOnnx ? onnxBundle : null, onnxFile: onnxBundle?.files.find((f) => f.path === "model/model.onnx") ?? null } });
         // Kept as the deployment's latest build, so it shows in the storage manager; the builds before it are let go.
@@ -520,8 +533,9 @@ export function useDeployment() {
   }, [buildKey, projectId]);
   const rebuild = useCallback(() => setNonce((n) => n + 1), []);
   const hubBuilt = useHubBuild({ projectId, deploymentId: currentId, name, source: hubSource, strings: hubRecord?.strings, app: hubSource ? app : null, facts: hubFacts, nonce });
-  const onnxBuilt = useOnnxImportBuild({ projectId, deploymentId: currentId, onnx: onnxSource, resolved: onnxSource ? resolved : null, name, app: onnxSource ? app : null, nonce });
-  const build: BuildState = hubSource ? hubBuilt.build : onnxSource ? onnxBuilt.build : trainedBuild;
+  const onnxBuilt = useOnnxImportBuild({ projectId, deploymentId: currentId, onnx: onnxSource, resolved: onnxSource ? resolved : null, name, app: onnxSource ? app : null, nonce, webgpu: format.webgpu });
+  const classicalBuilt = useClassicalBuild({ projectId, deploymentId: currentId, file: classical.file, modelHash: typeof modelMetadata?.hash === "string" ? modelMetadata.hash : null, resolved: isClassical ? resolved : null, name, app: isClassical ? app : null, nonce });
+  const build: BuildState = hubSource ? hubBuilt.build : onnxSource ? onnxBuilt.build : isClassical ? classicalBuilt : trainedBuild;
 
   // ── What the preview says ──
   // The frame's state belongs to what it was given to run: a page redrawn in place keeps it, a new model or runtime starts it afresh.
@@ -709,6 +723,27 @@ export function useDeployment() {
   // ── A Hugging Face model ──
   const hub = useHubController({ projectId, deploymentId: currentId, source: hubSource, strings: hubRecord?.strings, facts: hubFacts, built: hubBuilt });
 
+  /** Makes (or finds) the deployment of a classical model and opens it. */
+  const deployClassical = useCallback(
+    (assetId: string, modelName: string) => {
+      if (!projectId) return void toast.error("Open a project first.");
+      const deployment = ensureDeployment(projectId, { modelAssetId: assetId, modelName });
+      if (!deployment) return void toast.error("The deployment could not be created.");
+      open(deployment.asset.id, "inputs");
+    },
+    [projectId, open],
+  );
+
+  // A classical model asked for by path (the Runs tab's Deploy, a pipeline run's): it is not in the model list, and has its own way in.
+  useEffect(() => {
+    const wanted = pendingModel.current;
+    if (!wanted || !projectId || !isBrowserModelPath(wanted)) return;
+    const asset = getAsset(browserModelAssetId(wanted), projectId);
+    if (!asset || !isClassicalModelAsset(asset)) return;
+    pendingModel.current = null;
+    deployClassical(asset.id, asset.name);
+  }, [asked, projectId, deployClassical]);
+
   /** Makes (or finds) the deployment of a Hugging Face model for a task and opens it. */
   const deployHub = useCallback(
     (source: HubSource, name?: string): boolean => {
@@ -753,7 +788,7 @@ export function useDeployment() {
     [projectId, open],
   );
 
-  const working: Working | null = current ? { deployment: current, entry, artifact, profile, resolved, design, loading, error: loadError ?? onnxBuilt.fileError } : null;
+  const working: Working | null = current ? { deployment: current, entry, artifact, profile: isClassical ? classical.profile : profile, resolved, design, loading: isClassical ? classical.loading : loading, error: loadError ?? classical.error ?? onnxBuilt.fileError, classical: isClassical ? (classical.file?.algorithm ?? "") : null } : null;
 
   return {
     projectId,
@@ -772,6 +807,7 @@ export function useDeployment() {
     deployModelAsset,
     deployImported,
     deployOnnx,
+    deployClassical,
     deployHub,
     hub,
     runSelfTest,
@@ -800,7 +836,7 @@ export function useDeployment() {
     facts,
     pythonRuntime,
     /** The preprocessing the model was trained behind: what was found, whether it could be written as a program (and which steps stop it when not), and which form visitors are asked for. */
-    prep: { found: foundPrep, lowered, usingRaw },
+    prep: isClassical ? { found: classical.found, lowered: classical.lowered, usingRaw } : { found: foundPrep, lowered, usingRaw },
     setInputMode,
     download,
     publishing,

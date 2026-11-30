@@ -1,6 +1,6 @@
 # M6 — Clean .py / .ipynb export and ONNX export
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Built: every export format, trained weights in the script, notebook and Keras, ONNX of a trained model without a deployment, the image script, the TensorFlow.js Node script, and recurrent layers in the portable format. Attention is not carried (see [§17](#17-the-rest-built-29-november-2026)). Parts have not been clicked in a browser.
 
 **Written:** 1 November 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository.
 
@@ -343,3 +343,46 @@ components/studio/builder/pythonCodeGenerator.ts   export mode (no hubData branc
 components/studio/deployment/useOnnxGate.ts        uses headlessGate
 components/studio/builder/codeGenerator.ts         removed (D7)
 ```
+
+---
+
+## 13. Implementation status (24 November 2026)
+
+Built in the working tree, not committed, not seen in a browser. `lib/export/notebook.ts` builds a notebook from the portable project the Builder already exports (M3: the PyTorch lowering `lib/portable/lower/pytorch.ts`, the runner, the data). The **Notebook** button in the export dialog (`ExportPortableDialog`) downloads it. `__tests__/export/notebook.test.ts` (4 tests): the notebook has the cells described in the docs page "Export a Design as a Notebook"; it says when the data is too large to carry; it refuses a project it cannot use; and, with Python (torch, onnx, onnxruntime, matplotlib, nbformat), **its cells are run in an empty folder**: nbformat validates it, the runner trains two epochs, the run's record says completed, and ONNX Runtime agrees with PyTorch within 1e-4.
+
+**Deviation from §3.** The plan wants a single-file training script and a notebook whose cells are the script's sections, with a loop written to be read. This notebook runs the M3 runner instead, so what it trains is what the browser trains (the runner's parity is tested), and the model is readable in a cell of its own. A short, idiomatic loop would be a second implementation of the runner's conventions (the loss clipped as TF.js does, batch-norm's biased variance, RMSProp's epsilon placement) and a second thing to keep equal to it.
+
+**Not built** (the single-file script and the Keras export were added on 27 November, see §15). The single-file `.py`; the generalised Export panel (Python script, Keras script, project zip, model JSON in one place); ONNX export of a **trained TF.js model** from the Runs tab without a deployment (the Deployment exporter exists; a headless call to it does not); trained weights in an export; designs the portable format does not carry (attention, recurrent layers: the plan's "coverage beyond the browser" needs the lowering extended, and M3's parity tests for them); the removal of the dead `generatePyTorchCode` was done in M3; Colab and GPU runs have not been tried.
+
+## 14. Seen in a browser, and run with Jupyter (26 November 2026)
+
+The Notebook button was pressed in a real browser (a dense model on a 400-row table), and the file it downloaded was executed with `jupyter nbconvert --execute` on the laptop (PyTorch 2.14 with CUDA): it ran to the end and reported "largest difference between PyTorch and ONNX Runtime: 1.19e-07". **Running it found two bugs that no test had, both fixed in `lib/export/notebook.ts`:**
+- `%%writefile` does not make folders, so the model cell failed with `FileNotFoundError`. The setup cell now makes the folder. The test's own notebook runner had been making the folder itself, which is why it passed; it now behaves as Jupyter does.
+- `%pip install -q torch>=2.3,<3 numpy>=1.26 …` unquoted: the shell reads `>` and `<` as redirection, so nothing is installed (Colab's shell does the same). Requirements with a comparison are quoted, and a test checks every one.
+
+## 15. The single-file script and Keras (27 November 2026)
+
+- `lib/export/script.ts`: one PyTorch file from the portable project (design, `Model`, seeding, data and split, loss/optimizers/evaluation copied from the runner's `common.py`, the loop, evaluation, `model.pt`/safetensors/ONNX with an ONNX Runtime check), zipped with `data.parquet`, requirements and a README. `__tests__/export/script.test.ts` (Python-gated): the same history and the same weights as the runner, bit for bit, and the seeded hold-out from a CSV with no split is the Builder's.
+- `lib/export/keras.ts`: the kernel target's code in a `standalone` mode (reads `data.csv` beside it, no pip install, pinned `tensorflow` and the rest). Compiles (py_compile); not run, since TensorFlow is not installed here.
+- Buttons **Script** and **Keras** in the Export portable dialog.
+- Not built: the generalised Export panel with every format, add-to-project, the activity record, trained-weight export, headless ONNX of a trained TF.js model, the image script, the TF.js Node script.
+
+**In a browser (27 November, later):** the Script and Keras buttons downloaded their zips. The Playwright test Chromium crashes on a download started after a wait (Script, Notebook); installed Edge downloads both, and Zip and Keras work in both.
+
+## 16. One Export panel, with trained weights (29 November 2026)
+
+The portable export dialog is now **Export**: PyTorch script, notebook, Keras / scikit-learn, trained TensorFlow.js model, portable project. Each (but the project, which is written to the folder or zipped as before) can be downloaded or **added to the project** under `export/<name>/`; Parquet becomes CSV there and binary weights are left out, said so. It opens from the command palette (on the project, as that command's name says) and from a new **Export…** on the Builder's Code tab (on the PyTorch script, D3).
+
+**Trained weights:** `lib/export/trainedWeights.ts` converts a run's TF.js weights with M3's converter to `weights.safetensors`; the script loads it with `--weights` (now strictly: a mismatched file is refused instead of silently ignored). Python-gated test: the script with the weights answers on 64 rows what the TF.js model answers, to 4 decimals. The TensorFlow.js model files are checked by loading them back.
+
+Not built: weights in the notebook or Keras export, ONNX of a trained TF.js model without a deployment, the activity record of an export, the image script, the TF.js Node script. Not clicked in a browser.
+
+## 17. The rest, built (29 November 2026)
+
+- **Trained weights** also go with the notebook (a cell loads and scores them) and Keras (`weights.npz`, matched by layer name; dense, convolution, embedding and normalisation layers; TF.js's recurrent hard sigmoid differs from Keras 3's, so those are refused). Tested: Keras with TensorFlow 2.21 answers what the TF.js model answers to 4 decimals.
+- **Fixed on the way:** the Keras / kernel script added a Dense layer of its own after the last layer of a single-output design, which the browser does not; the exported model was not the one trained. It now uses the layers drawn.
+- **Trained model as ONNX** in the Export panel, through the Deployment gate (ONNX Runtime Web must give TF.js's numbers); classical models by their own writer. Each export is a line in the project's activity (`noteActivity`).
+- **Image script:** a picture design's script carries `labels.parquet` and the pictures and reads them as the runner does.
+- **TensorFlow.js Node script** (D6): `lib/export/node.ts`; run with Node in a test.
+- **Recurrent layers in the portable format** (LSTM, GRU, SimpleRNN, stacked, bidirectional) and **Reshape** of a vector or sequence (how a table feeds them). PyTorch computes TF.js's arithmetic step by step (`TfRecurrent`), so the same weights give the same answers (parity test); a script run of a bidirectional LSTM writes an ONNX file that agrees. Slower than PyTorch's own recurrent layers.
+- **Not done:** attention and transformer blocks in the portable format. The browser builds a plain Dense layer in their place, so there is nothing to hold parity against; the Keras export writes real attention. Colab and GPU runs have not been tried.

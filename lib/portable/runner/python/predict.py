@@ -36,7 +36,7 @@ def predict(args):
     else:
         height, width, channels = data["features"]["image"]["shape"]
         base = Path(args.input).resolve().parent
-        x = np.stack([common.load_image(base / p, height, width, channels) for p in common._column(table, "path", strings=True)]).astype("float32")
+        x = common.load_images([base / p for p in common._column(table, "path", strings=True)], height, width, channels)
     device = common.select_device(args.device)
     model = common.load_model_class(ctx.design_dir)().to(device)
     model.load_state_dict({k: v.to(device) for k, v in load_file(str(weights)).items()})

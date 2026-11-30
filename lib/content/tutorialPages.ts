@@ -4,6 +4,73 @@ import type { Tutorial } from "./tutorials";
 
 export const MODULE_TUTORIALS: Tutorial[] = [
   {
+    slug: "find-leakage-before-you-train",
+    title: "Find Leakage Before You Train",
+    category: "Data",
+    difficulty: "Beginner",
+    time: "15 min",
+    description: "Plant two common mistakes in a small table, let the integrity check find them, and fix them from the Health tab.",
+    content: `## What you will do
+Make a table that looks too good to be true, see why, and fix it.
+
+## Before you start
+A CSV with a few hundred rows, a few feature columns and a label column. Add a column named \`split\` with \`train\`, \`val\` or \`test\` on each row (or let the Splits screen add it).
+
+## Step 1: Plant two mistakes
+In a copy of the file: copy ten training rows into the test rows, and add a column \`answer\` that repeats the label. Import it into the **Data Hub**.
+
+## Step 2: Say what the columns are
+Open the dataset's **Schema**: mark the label as **target** and the split column as **split**.
+
+## Step 3: Open the Health tab
+Open **Health** on the version (or wait: a check runs on its own). The score is under 50, because a blocking problem means results from this split cannot be trusted. You will see the ten test rows that are also in training, and the column that is the answer.
+
+## Step 4: Fix them
+Use **Do not use answer as a feature**, then **Remove the copies**: Transform opens with the step, and applying it makes a new version. The new version is checked again; the score goes up.
+
+## Step 5: Train
+In the **Model Builder**, choose the new version. The version menu shows its score, and the check before training has nothing blocking to say.
+
+## Where to go next
+- What every check means: [Is My Split Trustworthy?](/docs/is-my-split-trustworthy)`,
+  },
+  {
+    slug: "is-model-a-better-than-model-b",
+    title: "Is Model A Really Better Than Model B?",
+    category: "Train and Ship",
+    difficulty: "Intermediate",
+    time: "20 min",
+    description: "Repeat two designs with the same seeds on the same held-out rows, and let the Experiments view say whether the difference is more than chance.",
+    content: `## What you will do
+Train two versions of a network on one table, five times each, and ask which is better.
+
+## Before you start
+- A project with a labelled table in the Data Hub (a few hundred rows or more)
+- A model on the Model Builder canvas that trains on it
+
+## Step 1: Fix what should stay fixed
+In **Training settings**, set **Runs** to **5**, turn on **Hold out the same rows in every run**, and turn on **Use the same seed every run** (42 will do). Both designs then train with the same five seeds on the same rows, so their runs can be paired.
+
+## Step 2: Train the first design
+Press **Train**. The first run starts and four are queued; they run one after another.
+
+## Step 3: Change one thing
+Change one thing about the model, such as the units of a dense layer or adding dropout, and give it another model name. Press **Train** again with the same settings.
+
+## Step 4: Read the table
+Open **Experiments**. Each design is one line: the mean of its five runs and the half-width of its 95% interval. Tick both lines and draw their curves.
+
+## Step 5: Ask the question
+Press **Compare**, choose the two groups and **testAccuracy** (or **valAccuracy** when the data has no test rows). Read the difference and its interval first. The words *A is better* appear only when both analyses (across seeds, and on the same rows) agree.
+
+## Step 6: Keep the figure
+Press **Dashboard** for a chart of each experiment with its interval, or **LaTeX** for a table for a report.
+
+## Where to go next
+- What the tests are and what they do not say: [Comparing Runs Honestly](/docs/comparing-runs-honestly)
+- Find the rows the better model still gets wrong: [Finding Where a Model Fails](/docs/finding-where-a-model-fails)`,
+  },
+  {
     slug: "explore-and-profile-a-dataset",
     title: "Explore and Profile a Dataset in the Data Hub",
     category: "Data Hub",
@@ -799,5 +866,71 @@ Run the joins in the [Transform window](/docs/transform-window) or a [pipeline](
 
 ## Related
 [The Data Model](/docs/data-model).`,
+  },
+  {
+    slug: "train-on-your-gpu-with-scale-to-gpu",
+    title: "Train a Model on Your GPU with Scale to GPU",
+    category: "Model Builder",
+    difficulty: "Intermediate",
+    time: "25 min",
+    description: "Draw a small network, check it is portable, write it to the project folder, train it with PyTorch on this computer's GPU and bring the run back into the Studio.",
+    content: `## What you will do
+Build a small classifier in the browser, hand the same design to PyTorch, and read the finished run back into the Model Builder's Runs tab next to your browser run.
+
+## Before you start
+- A Chromium browser (Chrome or Edge), so the Studio can write to your project folder
+- A project with a folder on disk, and a dataset with a label column in the Data Hub (the Iris sample is enough)
+- For the GPU, DLWAY Desktop, or Python 3.10 to 3.13 with PyTorch if you want to run the commands yourself
+
+## Step 1: Draw and train in the browser
+Open the **Model Builder**, load a small template or draw Input, Dense, Dense and an Output head, and bind your dataset. Train for a few epochs. This is the run you will compare against.
+
+## Step 2: Check the badge
+Look at the pill beside the design menu. **Portable** means every layer can be carried to PyTorch. If it says **Browser only**, open it: each blocker names its layer and has a **Select** button. Replace or remove those layers.
+
+## Step 3: Set the seed
+Open **Training** and set a **Seed**. It decides which rows are held out for validation and is the seed of the exported run.
+
+## Step 4: Scale to GPU
+Choose **Scale to GPU**. Pick the project folder when asked and press **Write and open Desktop**. Watch the files go in: \`dlway.json\`, the design (\`graph.json\`, \`ir.json\`, \`pytorch/model.py\`), the dataset as Parquet, the runner and a pending run.
+
+If **DLWAY Desktop didn't open**, copy the three commands from the dialog into a terminal opened in the project folder. The last one trains with \`--device cuda\`.
+
+## Step 5: Come back
+When the run finishes, open the **Runs** tab and press **Check for new runs**. The run appears with a badge for where it ran. Open it, then try **Compare** with your browser run, **Explain**, or **Deploy**.
+
+## Related
+[Portable Projects and Scale to GPU](/docs/portable-projects), [Visual Model Builder](/docs/model-builder).`,
+  },
+  {
+    slug: "find-what-a-layer-is-doing",
+    title: "Find Out Why a Network Is Not Learning",
+    category: "Model Builder",
+    difficulty: "Intermediate",
+    time: "20 min",
+    description: "Turn on X-ray, train a deliberately badly set network, read what each layer is doing, apply a fix and compare the two runs on the same rows.",
+    content: `## What you will do
+Train a network that learns badly on purpose, let X-ray say why at the layer, apply its fix and check that it helped.
+
+## Before you start
+- A project with a labelled table in the Data Hub (the Iris sample is enough)
+
+## Step 1: Build something that will struggle
+In the **Model Builder**, draw Input, three Dense layers of 64 units with **sigmoid** activation, a Dense softmax layer for the classes and an Output on your label column.
+
+## Step 2: Turn on X-ray
+Open **Training**, set about 8 epochs, and switch on **X-ray**. For a short run it also probes within the first epoch.
+
+## Step 3: Train and read
+Press **Train**. In the Run tab, **Findings** names what is wrong as it appears: with stacked sigmoids you will usually see gradients that fade towards the input, and saturated outputs named as the cause. Press **X-ray** on the canvas to see the gradient size of each layer, and select a layer to see its activations over the probes.
+
+## Step 4: Apply and compare
+On the finding, press **and compare** next to **Use ReLU**. DLWAY trains a copy with the change on the same data and seed, then shows whether the difference is more than chance on the same held-out rows.
+
+## Step 5: Keep the evidence
+Open the **Runs** tab: both runs keep their X-ray. Press **Show findings** on the first one to see why it struggled.
+
+## Related
+[Reading the X-ray](/docs/reading-the-x-ray), [Comparing Runs Honestly](/docs/comparing-runs-honestly).`,
   },
 ];

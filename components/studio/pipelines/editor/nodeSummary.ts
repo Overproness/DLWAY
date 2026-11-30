@@ -15,6 +15,11 @@ import { pipelineNameOf } from "@/lib/pipelines/operations/pipelineNames";
 interface SummarizableConfig {
   durationSeconds?: number;
   maxRecords?: number;
+  // data.captureDevice
+  transport?: "serial" | "simulator" | "websocket";
+  portKey?: string;
+  maxSessionRows?: number;
+  append?: boolean;
   projectId?: string;
   datasetId?: string;
   recipeAssetId?: string;
@@ -77,6 +82,8 @@ interface SummarizableConfig {
   epochs?: number;
   learningRate?: number;
   trainableLayers?: number;
+  // data.checkIntegrity
+  targetColumn?: string;
   // data.validateDataset
   useDatasetConstraints?: boolean;
   requiredColumns?: string[];
@@ -126,7 +133,15 @@ interface SummarizableConfig {
   groupColumn?: string;
   collect?: string;
   parallel?: number;
-  // files.saveToFolder
+  // files.saveToFolder, files.saveToBucket
+  connectionId?: string;
+  prefix?: string;
+  // ml.trainHead
+  encoderModelId?: string;
+  encoderKind?: string;
+  inputColumn?: string;
+  labelColumn?: string;
+  hidden?: number;
   folder?: string;
   onExisting?: string;
   dataFormat?: string;
@@ -219,6 +234,8 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       const recipe = nameOf(config.recipeAssetId);
       return [config.modelName || "Fine-tune the connected model", `${config.epochs ?? "?"} epochs · lr ${config.learningRate ?? "?"} · ${layers}`, recipe ? `recipe: ${recipe}` : "on the train rows"];
     }
+    case "data.checkIntegrity":
+      return [config.targetColumn ? `predicting ${config.targetColumn}` : "the dataset's target", config.onViolation === "warn" ? "warns and continues" : "stops the pipeline on a blocking problem"];
     case "data.validateDataset": {
       const parts: string[] = [];
       if (config.useDatasetConstraints) parts.push("saved constraints");
@@ -231,6 +248,12 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       const keys = config.keyColumns?.length ? `keyed on ${config.keyColumns.join(", ")}` : "whole rows compared";
       return ["Only rows new since the last successful run", config.keyColumns?.length && config.includeChanged ? `${keys} · changed rows too` : keys, outputLine()];
     }
+    case "data.captureDevice": {
+      const where = config.transport === "serial" ? (config.portKey ? `USB ${config.portKey}` : "no board chosen yet") : config.transport === "simulator" ? "the simulated board" : (() => { try { return new URL(config.url ?? "").host; } catch { return "no address yet"; } })();
+      return [where, `${config.durationSeconds ?? 60}s · up to ${(config.maxRecords ?? 100000).toLocaleString()} samples`, config.append ? "added as a session" : "replaces the output", outputLine()];
+    }
+    case "data.processSignals":
+      return [nameOf(config.prepFlowAssetId) ?? "choose a flow", `one session at a time · up to ${(config.maxSessionRows ?? 3_000_000).toLocaleString()} samples each`, outputLine()];
     case "data.captureWebSocket": {
       let host = "no address yet";
       try { host = new URL(config.url ?? "").host; } catch { /* Address is still being entered. */ }
@@ -262,6 +285,10 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       const ref = parseHuggingFaceDataset(typed);
       const dataset = ref ? `${ref.owner}/${ref.name}` : typed;
       return [dataset ? `Hugging Face: ${dataset}` : "no dataset yet", config.whenUnchanged === "pass" ? "hands on the last copy when nothing is newer" : "skips what follows when nothing is newer", outputLine()];
+    }
+    case "data.refreshBucket": {
+      const key = String((config as { key?: string }).key ?? "").trim();
+      return [key ? `${config.connectionName ?? "Bucket"}: ${key}` : "no file yet", config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];
     }
     case "data.refreshDatabase": {
       const table = config.table?.name ? tableLabel(config.table) : "";
@@ -301,6 +328,14 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       const name = pipelineNameOf(config.pipelineId);
       const values = Object.keys(config.parameterValues ?? {}).length;
       return [config.pipelineId ? (name ? `Runs "${name}"` : "Runs another pipeline") : "pick a pipeline to run", values > 0 ? `${values} parameter value${values === 1 ? "" : "s"} set` : "its published version, default parameters", config.resultStepId ? `hands on ${config.resultStepId.slice(-6)} → ${config.resultPort}` : "result not used"];
+    }
+    case "ml.trainHead": {
+      const kind = config.encoderKind === "image" ? "pictures" : "text";
+      return [config.inputColumn && config.labelColumn ? `${config.labelColumn} from ${kind} in ${config.inputColumn}` : `pick the ${kind} and class columns`, `encoder ${config.encoderModelId || "?"}`, config.hidden ? `${config.hidden}-unit hidden layer` : "linear head"];
+    }
+    case "files.saveToBucket": {
+      const bucket = config.connectionId ? "a saved bucket" : "pick a bucket";
+      return [`to ${bucket}, under ${config.prefix ? `${config.prefix}/` : "the top"}`, config.dataFormat && config.dataFormat !== "original" ? `datasets as ${String(config.dataFormat).toUpperCase()}` : "datasets as they are stored", config.onExisting === "replace" ? "replaces files of the same name" : config.onExisting === "fail" ? "stops if a file is there" : "keeps files already there"];
     }
     case "files.saveToFolder":
       return [`into ${config.folder || "?"}/`, config.dataFormat && config.dataFormat !== "original" ? `datasets as ${String(config.dataFormat).toUpperCase()}${config.partitionBy?.length ? `, in folders by ${config.partitionBy.join(", ")}` : config.fileNameFrom ? `, a file for each ${config.fileNameFrom}` : ""}` : "datasets as they are stored", config.onExisting === "replace" ? "replaces files of the same name" : config.onExisting === "fail" ? "stops if a file is there" : config.onExisting === "append" ? "adds to files already there" : "keeps files already there"];

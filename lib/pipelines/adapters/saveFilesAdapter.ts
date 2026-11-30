@@ -11,6 +11,8 @@ import { applyMasks } from "@/lib/governance/masking";
 import { labelSidecar } from "@/lib/export/formats";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { getBlobByHash } from "@/lib/dataHub/storage/opfs";
+import { isPartitionManifestAsset } from "@/lib/dataHub/partitions/manifest";
+import { combinePartitions } from "@/lib/dataHub/partitions/read";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import { browserModelPath, readBrowserModelArtifact } from "@/lib/ml/browserModels";
 import { toCsvText } from "@/lib/ml/csvText";
@@ -55,7 +57,7 @@ export interface SaveFilesAdapterConfig {
 
 export const DEFAULT_SAVE_FILES_CONFIG = { folder: "pipeline-output", onExisting: "rename", dataFormat: "original" } as const;
 
-interface Item {
+export interface Item {
   /** Folders below the chosen one, "/"-separated ("" for none). */
   subfolder?: string;
   name: string;
@@ -72,7 +74,7 @@ type Built = { ok: true; items: Item[] } | { ok: false; message: string };
 
 const fail = (reason: string, diagnostics: string[] = []): ExecuteResult => ({ ok: false, outputs: {}, diagnostics, reason });
 
-async function datasetItem(ctx: ExecuteContext<SaveFilesAdapterConfig>, ref: ArtifactReference): Promise<Built> {
+async function datasetItem(ctx: ExecuteContext<SaveItemsConfig>, ref: ArtifactReference): Promise<Built> {
   const { config } = ctx;
   if (!ref.assetId || !ref.versionId) return { ok: false, message: 'The "data" input isn\'t a saved dataset version.' };
   const resolved = await resolveDatasetVersion(config.projectId, ref.assetId, { policy: "pinned", versionId: ref.versionId });
@@ -87,6 +89,18 @@ async function datasetItem(ctx: ExecuteContext<SaveFilesAdapterConfig>, ref: Art
   const plainCsv = config.dataFormat === "csv" && !config.csv && !config.partitionBy?.length && !config.fileNameFrom && !config.label && config.onExisting !== "append";
   if (config.dataFormat === "original" || (file.formatId === "csv" && plainCsv)) {
     if (file.remote) return { ok: false, message: "This dataset is read in place from a remote source, so there is no file to save." };
+    // A table kept as partitions is saved as one Parquet file: the engine writes the partitions out together (the manifest alone would be no table).
+    if (isPartitionManifestAsset(file)) {
+      const engine = ctx.runtimeServices?.engine as EngineHandle | undefined;
+      if (!engine) return { ok: false, message: "This table is kept in partitions; saving it as one file needs the query engine, which isn't available." };
+      try {
+        const whole = await combinePartitions(config.projectId, file, engine);
+        const stored = config.label ?? effectiveLabelOf(config.projectId, ref.assetId);
+        return { ok: true, items: [{ name: `${stem}.parquet`, data: whole, ...(stored ? { sidecar: labelSidecar(stored) } : {}) }] };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) };
+      }
+    }
     const blobRef = file.blob ?? file.parquet;
     const blob = blobRef ? await getBlobByHash(config.projectId, blobRef.hash) : null;
     if (!blob) return { ok: false, message: "The dataset's file is missing from this browser's storage." };
@@ -221,6 +235,36 @@ function metricsItem(projectId: string, ref: ArtifactReference): Built {
   return { ok: true, items: [{ name: `${safeFileName(asset.name)}.metrics.json`, data: `${JSON.stringify({ name: asset.name, partition, taskType, dataVersionId, modelAssetId, metrics }, null, 2)}\n` }] };
 }
 
+/** What building the files to save needs of a step's settings: all of Save Files' but where they go. */
+export type SaveItemsConfig = Omit<SaveFilesAdapterConfig, "folder">;
+
+/** The files a step saves, made from what is connected to it: a dataset (as stored or converted), exported files, a model, metrics. Nothing is written yet; a problem is told before anything is. Used by every step that saves files, wherever to. */
+export async function buildSaveItems(ctx: ExecuteContext<SaveItemsConfig>): Promise<{ ok: true; items: Item[] } | { ok: false; message: string }> {
+  const { config } = ctx;
+  const items: Item[] = [];
+  const builders: [string, () => Promise<Built> | Built][] = [];
+  if (ctx.inputs.data) builders.push(["data", () => datasetItem(ctx, ctx.inputs.data)]);
+  if (ctx.inputs.files) builders.push(["files", () => filesItems(config.projectId, ctx.inputs.files)]);
+  if (ctx.inputs.model) builders.push(["model", () => modelItem(config.projectId, ctx.inputs.model)]);
+  if (ctx.inputs.metrics) builders.push(["metrics", () => metricsItem(config.projectId, ctx.inputs.metrics)]);
+  if (builders.length === 0) return { ok: false, message: "Nothing is connected to save." };
+  for (const [, build] of builders) {
+    const built = await build();
+    if (!built.ok) return built; // nothing has been written yet
+    items.push(...built.items);
+  }
+
+  // Two things with the same name in one run would overwrite each other whatever the setting says.
+  const taken = new Set<string>();
+  for (const item of items) {
+    let name = item.name;
+    for (let n = 2; taken.has(`${item.subfolder ?? ""}/${name}`.toLowerCase()); n++) name = numberedName(item.name, n);
+    item.name = name;
+    taken.add(`${item.subfolder ?? ""}/${name}`.toLowerCase());
+  }
+  return { ok: true, items };
+}
+
 export const saveFilesAdapter: OperationAdapter<SaveFilesAdapterConfig> = {
   operationId: "files.saveToFolder",
   operationVersion: 1,
@@ -266,27 +310,9 @@ export const saveFilesAdapter: OperationAdapter<SaveFilesAdapterConfig> = {
     const access = await accessProjectFolder(config.projectId, { prompt: false });
     if (!access.ok) return fail(access.reason);
 
-    const items: Item[] = [];
-    const builders: [string, () => Promise<Built> | Built][] = [];
-    if (ctx.inputs.data) builders.push(["data", () => datasetItem(ctx, ctx.inputs.data)]);
-    if (ctx.inputs.files) builders.push(["files", () => filesItems(config.projectId, ctx.inputs.files)]);
-    if (ctx.inputs.model) builders.push(["model", () => modelItem(config.projectId, ctx.inputs.model)]);
-    if (ctx.inputs.metrics) builders.push(["metrics", () => metricsItem(config.projectId, ctx.inputs.metrics)]);
-    if (builders.length === 0) return fail("Nothing is connected to save.");
-    for (const [, build] of builders) {
-      const built = await build();
-      if (!built.ok) return fail(built.message); // nothing has been written yet
-      items.push(...built.items);
-    }
-
-    // Two things with the same name in one run would overwrite each other whatever the setting says.
-    const taken = new Set<string>();
-    for (const item of items) {
-      let name = item.name;
-      for (let n = 2; taken.has(`${item.subfolder ?? ""}/${name}`.toLowerCase()); n++) name = numberedName(item.name, n);
-      item.name = name;
-      taken.add(`${item.subfolder ?? ""}/${name}`.toLowerCase());
-    }
+    const built = await buildSaveItems(ctx);
+    if (!built.ok) return fail(built.message); // nothing has been written yet
+    const items = built.items;
 
     const written: WrittenFile[] = [];
     for (const item of items) {

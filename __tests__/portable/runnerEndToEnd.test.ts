@@ -2,8 +2,9 @@
 //
 // Needs Python with torch, numpy, pyarrow, safetensors and jsonschema: set DLWAY_PYTHON to its interpreter. Without it these tests are skipped.
 
+import { xrayFramesIn } from "@/lib/portable/importRuns";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as tf from "@tensorflow/tfjs";
@@ -124,7 +125,8 @@ describe.skipIf(!ready)("the portable runner on an exported project", () => {
       expect(result.code).toBe(0);
       const folder = join(iris.dir, "dlway/runs/run_iris_1");
       const events = lines(join(folder, "events.jsonl"));
-      expect(events.map((e) => e.kind)).toEqual(["started", "epoch", "checkpoint", "epoch", "checkpoint", "epoch", "checkpoint", "completed"]);
+      // On a Windows machine with a CUDA card the out-of-memory guard also says it capped the card and reports memory.
+      expect(events.filter((e) => e.kind !== "memory" && !(e.kind === "warning" && /Windows can lend/.test(String(e.message)))).map((e) => e.kind)).toEqual(["started", "epoch", "checkpoint", "epoch", "checkpoint", "epoch", "checkpoint", "completed"]);
       expect(events[0]).toMatchObject({ runtime: "native-pytorch", device: "cpu", resumed: false });
       expect(events.filter((e) => e.kind === "epoch").map((e) => e.epoch)).toEqual([1, 2, 3]);
       expect(events.filter((e) => e.kind === "epoch").every((e) => Number.isFinite(e.loss) && Number.isFinite(e.valLoss) && e.accuracy >= 0 && e.accuracy <= 1)).toBe(true);
@@ -143,6 +145,27 @@ describe.skipIf(!ready)("the portable runner on an exported project", () => {
       expect(readdirSync(folder).filter((f) => f.endsWith(".tmp"))).toEqual([]);
       expect(await schemasOk(iris.dir)).toEqual([]);
     }, 280000);
+
+    it("records X-ray frames when asked, under the canvas layers' names, and trains the same weights", async () => {
+      const { built } = iris;
+      const copy = fresh();
+      const other = fresh();
+      cpSync(iris.dir, copy, { recursive: true });
+      cpSync(iris.dir, other, { recursive: true });
+      const runId = built.run!.id;
+      rmSync(join(copy, `dlway/runs/${runId}/events.jsonl`), { force: true });
+      for (const dir of [copy, other]) rmSync(join(dir, `dlway/runs/${runId}/run.json`), { force: true }), rmSync(join(dir, `dlway/runs/${runId}/checkpoint.pt`), { force: true }), rmSync(join(dir, `dlway/runs/${runId}/events.jsonl`), { force: true });
+      expect((await train(copy, built, ["--xray"])).code).toBe(0);
+      expect((await train(other, built)).code).toBe(0);
+      const frames = xrayFramesIn(readFileSync(join(copy, `dlway/runs/${runId}/events.jsonl`), "utf8"));
+      expect(frames).toHaveLength(3);
+      const layers = (frames[2] as unknown as { layers: Record<string, { grad: number; act: { histogram: number[] } }> }).layers;
+      expect(Object.keys(layers).every((name) => name.startsWith("L_node_"))).toBe(true);
+      expect(Object.values(layers)[0].grad).toBeGreaterThan(0);
+      expect(Object.values(layers)[0].act.histogram).toHaveLength(30);
+      const metrics = (dir: string) => runSchema.parse(readJson(join(dir, `dlway/runs/${runId}/run.json`))).metrics;
+      expect(metrics(copy)).toEqual(metrics(other));
+    }, 200000);
 
     it("writes a valid ONNX model next to the weights when the onnx package is installed, and says nothing when it is not", async () => {
       const folder = join(iris.dir, "dlway/runs/run_iris_1");
@@ -268,6 +291,57 @@ describe.skipIf(!ready)("the portable runner on an exported project", () => {
       const b = readFileSync(join(dir, "dlway/runs/run_long/weights.safetensors"));
       expect(Buffer.compare(a, b)).toBe(0);
     }, 280000);
+
+    it("stops when a stop.request file appears in the run folder (how a program that cannot signal a console process asks), and resumes", async () => {
+      const long = await buildPortableProject({
+        projectId: "proj_test", projectName: "Iris", design: { id: "mg_iris", name: "Iris MLP", graph: readJson(join(FIXTURES, "iris-mlp/dlway/designs/iris-mlp/graph.json")), training: { epochs: 120, batchSize: 8, shuffle: true } },
+        dataset: iris.dataset, now: new Date("2026-11-01T10:00:00.000Z"), runId: "run_long",
+      });
+      if (!long.ok) throw new Error("export failed");
+      const dir = fresh();
+      writeProject(dir, long.files);
+      const runDir = join(dir, "dlway/runs/run_long");
+      const events = join(runDir, "events.jsonl");
+      const child = spawn(python!, [`dlway/designs/${long.designSlug}/pytorch/runner/train.py`, "--run", "dlway/runs/run_long", "--device", "cpu"], { cwd: dir, stdio: "ignore" });
+      const exited = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
+      const started = Date.now();
+      while (Date.now() - started < 120000) {
+        if (existsSync(events) && readFileSync(events, "utf8").split("\n").filter((l) => l.includes('"kind": "epoch"')).length >= 3) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      writeFileSync(join(runDir, "stop.request"), "");
+      expect(await exited).toBe(0);
+      const stopped = runSchema.parse(readJson(join(runDir, "run.json")));
+      expect(stopped.status).toBe("stopped");
+      expect(readJson(join(runDir, "history.json")).epochs.length).toBeLessThan(120);
+      // the request is cleared once it has been answered, so it cannot stop the resumed run
+      expect(existsSync(join(runDir, "stop.request"))).toBe(false);
+      // a request left behind (the Desktop wrote it after the run ended) must not stop a run that is only starting
+      writeFileSync(join(runDir, "stop.request"), "");
+      const resumed = await train(dir, long, ["--resume"]);
+      expect(resumed.code).toBe(0);
+      expect(runSchema.parse(readJson(join(runDir, "run.json"))).status).toBe("completed");
+      expect(readJson(join(runDir, "history.json")).epochs).toHaveLength(120);
+    }, 280000);
+  });
+
+  describe("explanations with Captum (--explain)", () => {
+    it("writes Kernel SHAP of held-out rows in the Studio's shape, adding up to the model's answer", async () => {
+      if ((await runPython(["-c", "import captum"], iris.dir)).code !== 0) return;
+      const copy = fresh();
+      cpSync(iris.dir, copy, { recursive: true });
+      const folder = join(copy, `dlway/runs/${iris.built.run!.id}`);
+      for (const name of ["run.json", "checkpoint.pt", "events.jsonl"]) rmSync(join(folder, name), { force: true });
+      const result = await train(copy, iris.built, ["--explain", "3"]);
+      expect(result.code).toBe(0);
+      const record = readJson(join(folder, "explanations.json"));
+      expect(record).toMatchObject({ format: "dlway-run-explanations", version: 1, images: null });
+      const shap = record.tabular;
+      expect(shap.method).toBe("kernel-shap");
+      expect(shap.features).toEqual(["sepal_length", "sepal_width", "petal_length", "petal_width"]);
+      expect(shap.rows).toHaveLength(3);
+      for (const row of shap.rows) expect(shap.baseValue + row.shap.reduce((a: number, b: number) => a + b, 0)).toBeCloseTo(row.prediction, 4);
+    }, 200000);
   });
 
   // ── images ──
@@ -304,6 +378,8 @@ describe.skipIf(!ready)("the portable runner on an exported project", () => {
       const check = await run(project.dir, "dlway/designs/digits-cnn/pytorch/runner/self_check.py", ["--design", "dlway/designs/digits-cnn"]);
       expect(check.stderr).toBe("");
       expect(check.code).toBe(0);
+      const onDisk = fresh();
+      cpSync(project.dir, onDisk, { recursive: true });
       const result = await train(project.dir, project.built);
       expect(result.stderr).toBe("");
       expect(result.code).toBe(0);
@@ -313,6 +389,34 @@ describe.skipIf(!ready)("the portable runner on an exported project", () => {
       expect(record.metrics.valAccuracy).toBeGreaterThan(0.7);
       expect(record.metrics.accuracy).toBeGreaterThan(0.7);
       expect((await readParquet(join(project.dir, "dlway/datasets/digits/v1/labels.parquet"))).filter((r) => r.__split === "validation")).toHaveLength(60);
+      // With the pictures kept on disk instead (as a set too large for memory is), the run is the same.
+      process.env.DLWAY_IMAGE_MEMORY_BYTES = "1";
+      try {
+        const lazy = await train(onDisk, project.built);
+        expect(lazy.code).toBe(0);
+        expect(lazy.stdout).toContain("kept in a temporary file");
+      } finally {
+        delete process.env.DLWAY_IMAGE_MEMORY_BYTES;
+      }
+      expect(runSchema.parse(readJson(join(onDisk, "dlway/runs/run_digits_1/run.json"))).metrics).toEqual(record.metrics);
+    }, 280000);
+
+    it("explains held-out pictures with integrated gradients and Grad-CAM (--explain, Captum)", async () => {
+      if ((await runPython(["-c", "import captum"], project.dir)).code !== 0) return;
+      const copy = fresh();
+      cpSync(project.dir, copy, { recursive: true });
+      const folder = join(copy, "dlway/runs/run_digits_1");
+      for (const name of ["run.json", "checkpoint.pt", "events.jsonl"]) rmSync(join(folder, name), { force: true });
+      expect((await train(copy, project.built, ["--explain", "2"])).code).toBe(0);
+      const record = readJson(join(folder, "explanations.json"));
+      expect(record.images).toHaveLength(2);
+      const [picture] = record.images;
+      expect(picture.pixels).toHaveLength(8);
+      expect(picture.chances).toHaveLength(10);
+      expect(picture.maps.integrated.map).toHaveLength(8);
+      expect(picture.maps.integrated.completenessError).toBeLessThan(0.1);
+      expect(picture.maps.gradcam.map).toHaveLength(8);
+      expect(picture.maps.gradcam.layer).toMatch(/^L_/);
     }, 280000);
   });
 

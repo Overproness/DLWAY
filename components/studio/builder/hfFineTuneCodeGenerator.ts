@@ -46,6 +46,12 @@ export interface HFFineTuneOptions {
   /** Written to run as a background job on a kernel DLWAY started (lib/fineTune/kernel): it reports each step and epoch as a line of
    *  `metrics.jsonl`, stops when a `STOP` file appears, keeps its checkpoints apart from the adapter, and writes the adapter and a short note on using it. */
   kernel?: boolean;
+  /** What a kernel run does when the GPU runs out of memory (lib/training/oom): "same-numbers" (the default) redoes the step with smaller pieces of the same
+   *  batch and turns on activation checkpointing, so every update is the one it would have been; "allow-precision-change" may also drop to half precision, which
+   *  changes the numbers; "off" lets the run fail as it always did. Only a kernel run has it. */
+  oomRecovery?: "same-numbers" | "allow-precision-change" | "off";
+  /** Rows in each forward and backward pass to start with (a split an earlier run on this GPU finished at). The batch an update sees is still `batchSize`. */
+  microBatch?: number;
 }
 
 const CAUSAL_LM_TASKS = new Set(["text-generation", "summarization", "translation", "fill-mask"]);
@@ -112,6 +118,41 @@ const py = (value: string) => JSON.stringify(value);
 // What the script adds when DLWAY runs it as a background job on a kernel. Everything it reports is one JSON object per line of
 // metrics.jsonl, which DLWAY reads a little at a time (lib/fineTune/kernel/protocol.ts says what each line means).
 
+/** Whether the script carries the out-of-memory guard (lib/training/oom): a kernel run does, unless the person switched it off. */
+export function recovering(options: Pick<HFFineTuneOptions, "kernel" | "oomRecovery">): boolean {
+  return !!options.kernel && options.oomRecovery !== "off";
+}
+
+/** The guard: the object that redoes a step smaller when the GPU runs out of memory, and the Trainer that uses it. Written after the model has its adapter,
+ *  since turning on activation checkpointing touches the model. `dlway_oom.py` is the file DLWAY sends beside this script. */
+function kernelGuard(options: HFFineTuneOptions): string[] {
+  if (!recovering(options)) return [];
+  const micro = Math.max(1, Math.min(options.batchSize, Math.floor(options.microBatch ?? options.batchSize)));
+  return [
+    "# If the GPU runs out of memory, the same step is redone in smaller pieces (dlway_oom.py): the rows in a step stay the same, so the update does too.",
+    "import dlway_oom",
+    'OOM_STATE_FILE = "oom_state.json"',
+    'RESUME = "--resume" in sys.argv  # the runner restarts the script with this after a memory error that needed a new process',
+    "",
+    "def dlway_enable_checkpointing():",
+    "    base = model.get_base_model() if hasattr(model, 'get_base_model') else model",
+    '    base.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})',
+    "    base.enable_input_require_grads()  # without this the LoRA weights get no gradient under checkpointing",
+    "",
+    "dlway_guard = dlway_oom.OomGuard(",
+    '    lambda event: dlway_note(event["kind"], **{key: value for key, value in event.items() if key != "kind"}),',
+    `    effective_batch=${options.batchSize},`,
+    `    micro_batch=${micro},`,
+    `    policy={"precision": ${JSON.stringify(options.oomRecovery === "allow-precision-change" ? "allowed" : "never")}},`,
+    '    hooks={"checkpointing": dlway_enable_checkpointing},',
+    "    state_path=OOM_STATE_FILE,",
+    ")",
+    "if RESUME:",
+    "    dlway_guard.load_state_dict(dlway_oom.OomGuard.load_state_file(OOM_STATE_FILE))",
+    "",
+  ];
+}
+
 function kernelPreamble(): string[] {
   return [
     'CHECKPOINT_DIR = "checkpoints"',
@@ -168,7 +209,7 @@ function kernelRowsAndBaseline(classify: boolean): string[] {
 
 /** The part that runs: train, say how it ended, save the adapter with a note on using it, and say it is done. A failure is reported
  *  in the same file, so DLWAY can show why a run stopped even when nobody was watching. */
-function kernelMain(modelId: string, classify: boolean): string[] {
+function kernelMain(modelId: string, classify: boolean, options: HFFineTuneOptions): string[] {
   const lines = [
     'if __name__ == "__main__":',
     "    try:",
@@ -179,7 +220,13 @@ function kernelMain(modelId: string, classify: boolean): string[] {
     lines.push('        dlway_note("baseline", loss=float(before["eval_loss"]))');
   }
   lines.push(
-    "        trainer.train()",
+    ...(recovering(options)
+      ? [
+          "        # A run restarted after a memory error (exit code 3) goes on from its last epoch's checkpoint, at the split the guard had reached.",
+          '        has_checkpoint = os.path.isdir(CHECKPOINT_DIR) and any(name.startswith("checkpoint-") for name in os.listdir(CHECKPOINT_DIR))',
+          "        trainer.train(resume_from_checkpoint=True if RESUME and has_checkpoint else None)",
+        ]
+      : ["        trainer.train()"]),
     "        dlway_callback.reporting = False",
     "        stopped = os.path.exists(STOP_FILE)",
     "        final = trainer.evaluate()",
@@ -191,6 +238,7 @@ function kernelMain(modelId: string, classify: boolean): string[] {
     '                if entry.get("step") == best_step and "eval_loss" in entry:',
     '                    best_epoch = int(round(entry.get("epoch") or 0))',
     '        result = {"bestEpoch": best_epoch, "loss": final.get("eval_loss"), "stopped": stopped}',
+    ...(recovering(options) ? ['        result["finalSettings"] = dlway_guard.settings()'] : []),
   );
   if (classify) {
     lines.push(
@@ -214,7 +262,17 @@ function kernelMain(modelId: string, classify: boolean): string[] {
     '        dlway_note("result", **result)',
     '        dlway_note("saved", files=[{"name": name, "size": os.path.getsize(os.path.join(OUTPUT_DIR, name))} for name in sorted(os.listdir(OUTPUT_DIR)) if os.path.isfile(os.path.join(OUTPUT_DIR, name))])',
     '        dlway_note("done")',
-    "    except BaseException as error:",
+    ...(recovering(options)
+      ? [
+          "    except SystemExit:",
+          "        raise  # exit code 3 asks the runner for a restart from the last checkpoint: it is not a failure",
+          "    except dlway_oom.RecoveryFailed as error:",
+          '        dlway_note("error", message=str(error)[:600], detail=json.dumps(error.diagnosis)[:3000])',
+          "        raise",
+          "    except BaseException as error:",
+          "        dlway_guard.handle_uncaught(error)  # a memory error that got past the guard (the optimizer's) asks for a restart, and does not return",
+        ]
+      : ["    except BaseException as error:"]),
     '        dlway_note("error", message=str(error)[:600] or error.__class__.__name__, detail=traceback.format_exc()[-3000:])',
     "        raise",
   );
@@ -279,7 +337,11 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
     lines.push("# template. Check the model/head setup below before running.");
   }
   lines.push("");
-  if (options.kernel) lines.push("import json, os, shutil, time, traceback");
+  if (options.kernel) lines.push("import json, os, shutil, sys, time, traceback");
+  if (recovering(options)) {
+    lines.push('if sys.platform != "win32":');
+    lines.push('    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")  # before torch loads: fewer failures from a fragmented GPU');
+  }
   lines.push("import numpy as np");
   lines.push("import pandas as pd");
   lines.push("import torch");
@@ -364,6 +426,7 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
   lines.push("model = get_peft_model(model, lora_config)");
   lines.push("model.print_trainable_parameters()");
   lines.push("");
+  if (options.kernel) lines.push(...kernelGuard(options));
 
   if (classify) {
     lines.push("def compute_metrics(eval_pred):");
@@ -386,6 +449,7 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
   lines.push(`    num_train_epochs=${options.epochs},`);
   lines.push(`    per_device_train_batch_size=${options.batchSize},`);
   lines.push(`    per_device_eval_batch_size=${options.batchSize},`);
+  if (recovering(options)) lines.push("    gradient_accumulation_steps=1,  # a step is one optimizer step: a split redoes it whole, with the same rows");
   lines.push(`    learning_rate=${options.learningRate},`);
   lines.push('    eval_strategy="epoch",');
   lines.push('    save_strategy="epoch",');
@@ -403,7 +467,7 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
     lines.push("dlway_callback = DlwayCallback()");
     lines.push("");
   }
-  lines.push("trainer = Trainer(");
+  lines.push(`${recovering(options) ? "DlwayTrainer = dlway_oom.make_trainer_class(Trainer)\n" : ""}trainer = ${recovering(options) ? "DlwayTrainer" : "Trainer"}(`);
   lines.push("    model=model,");
   lines.push("    args=training_args,");
   lines.push("    train_dataset=train_ds,");
@@ -412,9 +476,10 @@ export function generateHFFineTuneScript(selection: HFModelSelection, options: H
   if (classify) lines.push("    compute_metrics=compute_metrics,");
   if (options.kernel) lines.push("    callbacks=[dlway_callback],");
   lines.push(")");
+  if (recovering(options)) lines.push("trainer.dlway_guard = dlway_guard");
   lines.push("");
   if (options.kernel) {
-    lines.push(...kernelMain(selection.modelId, classify));
+    lines.push(...kernelMain(selection.modelId, classify, options));
   } else {
     lines.push('if __name__ == "__main__":');
     lines.push("    trainer.train()");

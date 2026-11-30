@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useJobStore, selectJobsForProject } from "@/lib/jobs/jobStore";
-import { cancelJob, retryJob, pauseQueue, resumeQueue, getRunnerStats } from "@/lib/jobs/runner";
+import { cancelJob, retryJob, pauseQueue, resumeQueue, getRunnerStats, resumeHeldJob } from "@/lib/jobs/runner";
 import { pauseJob, resumeJob } from "@/lib/jobs/liveWork";
 import type { Job, JobState } from "@/lib/jobs/types";
 import { groupPipelineRuns, isRunRow, runRowInput } from "@/lib/jobs/pipelineRunRows";
@@ -64,6 +64,12 @@ function subtitleOf(job: Job): string {
   if (unit === "bytes" && (total ?? done) > 0) return `${job.kind} · ${formatBytes(total ?? done)}`;
   if (total && total > 0) return `${job.kind} · ${total.toLocaleString()} ${unit}`;
   return job.kind;
+}
+
+/** A finished job's own one-line account of what it did, when its handler gives one (an export to a bucket: what was written, and what was already there). */
+function resultSummary(job: Job): string | null {
+  const summary = (job.resultRefs as { summary?: unknown } | undefined)?.summary;
+  return typeof summary === "string" && summary ? summary : null;
 }
 
 function StatusMark({ state }: { state: JobState }) {
@@ -257,6 +263,8 @@ export function JobCentre({
               const detail =
                 job.state === "failed"
                   ? `failed · ${job.attempts} attempt${job.attempts === 1 ? "" : "s"}`
+                  : job.state === "queued" && job.pause === "paused"
+                    ? "held after a reload · press Resume"
                   : job.state === "queued"
                     ? queuePosition > 0 || running.length > 0
                       ? `queued behind ${queuePosition + running.length} job${queuePosition + running.length === 1 ? "" : "s"}`
@@ -271,7 +279,7 @@ export function JobCentre({
                           .join(" · ")
                       : job.state === "cancelled"
                         ? `cancelled · ${formatRelativeTime(job.updatedAt)}`
-                        : `done · ${formatRelativeTime(job.updatedAt)}`;
+                        : `done · ${resultSummary(job) ? `${resultSummary(job)} · ` : ""}${formatRelativeTime(job.updatedAt)}`;
               const eta =
                 job.state === "running"
                   ? job.progress.etaSec !== undefined
@@ -304,7 +312,7 @@ export function JobCentre({
                       ) : job.state === "running" ? (
                         <span className="font-mono text-[11px] text-muted-foreground">working…</span>
                       ) : job.state === "queued" ? (
-                        <span className="font-mono text-[11px] text-muted-foreground/70">waiting…</span>
+                        <span className="font-mono text-[11px] text-muted-foreground/70">{job.pause === "paused" ? "held" : "waiting…"}</span>
                       ) : job.state === "failed" ? (
                         <span className="font-mono text-[11px] text-muted-foreground/70">-</span>
                       ) : null}
@@ -331,9 +339,15 @@ export function JobCentre({
                       )}
                       {!isRunRow(job) && job.state === "queued" && (
                         <>
-                          <button type="button" onClick={() => updateJob(job.id, { priority: maxQueuedPriority + 1 })} className="text-primary hover:opacity-80">
-                            Prioritise
-                          </button>
+                          {job.pause === "paused" ? (
+                            <button type="button" onClick={() => resumeHeldJob(job.id)} className="text-primary hover:opacity-80" aria-label={`Resume ${job.title}`}>
+                              Resume
+                            </button>
+                          ) : (
+                            <button type="button" onClick={() => updateJob(job.id, { priority: maxQueuedPriority + 1 })} className="text-primary hover:opacity-80">
+                              Prioritise
+                            </button>
+                          )}
                           <span className="text-muted-foreground/60">·</span>
                           <button type="button" onClick={() => removeJob(job.id)} className="text-muted-foreground hover:text-foreground">
                             Remove

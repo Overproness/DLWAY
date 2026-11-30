@@ -41,7 +41,23 @@ describe("page detection on real PDFs", () => {
     expect(page.needsOcr).toBe(true);
   });
 
-  it("leaves an ordinary text page alone, and does not even look at its drawing operators", async () => {
+  it("flags a scan under an invisible OCR layer, however long, and marks that layer as read from a picture", async () => {
+    const [page] = await parse([{ image: await scanJpeg(150), lines: proseLines(40), invisible: true }]);
+    expect(page.scan!.chars).toBeGreaterThan(1500);
+    expect(page.scan!.reason).toBe("hidden-text");
+    expect(page.needsOcr).toBe(true);
+    expect(page.blocks.length).toBeGreaterThan(0);
+    expect(page.blocks.every((b) => b.origin === "ocr")).toBe(true);
+    expect(page.warnings[0]).toMatch(/made elsewhere/);
+  });
+
+  it("leaves an invisible layer that is over no picture alone", async () => {
+    const [page] = await parse([{ lines: proseLines(40), invisible: true }]);
+    expect(page.scan!.reason).toBeNull();
+    expect(page.blocks.every((b) => b.origin === undefined)).toBe(true);
+  });
+
+  it("leaves an ordinary text page alone", async () => {
     const [page] = await parse([{ lines: proseLines(40) }]);
     expect(page.scan!.chars).toBeGreaterThan(1500);
     expect(page.scan!.reason).toBeNull();

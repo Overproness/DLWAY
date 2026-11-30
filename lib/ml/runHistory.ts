@@ -42,8 +42,11 @@ export interface RunSummary {
   datasetVersionNumber: number | null;
   epochsCompleted: number;
   totalEpochs: number | null;
-  /** The last epoch's figures. */
-  metrics: { loss?: number; accuracy?: number; valLoss?: number; valAccuracy?: number } | null;
+  /** The last epoch's figures; a classical model's are those of its scoring (RMSE for a regression, and the test rows' where it had them). */
+  metrics: { loss?: number; accuracy?: number; valLoss?: number; valAccuracy?: number; testAccuracy?: number; rmse?: number; valRmse?: number; testRmse?: number } | null;
+  /** A classical model, fitted in one go: no epochs and no curves. */
+  classical: boolean;
+  algorithm: string | null;
   history: RunEpochRecord[];
   durationMs: number | null;
   /** `browser:<assetId>` or `models/<name>.json`; where the model pickers find what it made. */
@@ -64,6 +67,8 @@ export interface RunSummary {
   failure: { code: string; message: string } | null;
   /** Why a run read from the project folder has no model, when it has none. */
   modelNote: string | null;
+  /** The run this one was made to check (lib/repro/verify): it repeats that run and is not a model of its own. */
+  verifyOf: string | null;
 }
 
 const num = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
@@ -72,7 +77,7 @@ const str = (value: unknown): string | null => (typeof value === "string" && val
 function metricsOf(raw: unknown): RunSummary["metrics"] {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Record<string, unknown>;
-  const out = { loss: num(m.loss), accuracy: num(m.accuracy), valLoss: num(m.valLoss), valAccuracy: num(m.valAccuracy) };
+  const out = { loss: num(m.loss), accuracy: num(m.accuracy), valLoss: num(m.valLoss), valAccuracy: num(m.valAccuracy), testAccuracy: num(m.testAccuracy), rmse: num(m.rmse), valRmse: num(m.valRmse), testRmse: num(m.testRmse) };
   return Object.values(out).some((value) => value !== undefined) ? out : null;
 }
 
@@ -142,6 +147,9 @@ function summarize(projectId: string, asset: ProjectAsset): RunSummary {
     runStatus: m.runStatus === "failed" || m.runStatus === "stopped" ? m.runStatus : "completed",
     failure,
     modelNote: str(m.modelNote),
+    verifyOf: str(m.verifyOf),
+    classical: m.engine === "classical",
+    algorithm: str(m.algorithm),
   };
 }
 

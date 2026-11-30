@@ -26,13 +26,13 @@ describe("the header pill", () => {
   });
 
   it("counts what keeps a design browser-only, and says so in the label a screen reader gets", () => {
-    const g = template("LSTM Text Classifier");
+    const g = chain(["input", { shape: "4,4,1" }], ["conv3d"], ["conv1d"]);
     const p = portabilityOf(g);
     expect(p.blockers).toHaveLength(2);
     expect(portabilityLabel(p)).toBe("Browser only · 2");
     expect(portabilitySentence(p)).toBe("Browser only: 2 things keep this design from being carried to another runtime.");
     expect(badge(g)).toContain("Browser only · 2");
-    expect(portabilitySentence(portabilityOf(chain(["input", { shape: "4" }], ["lstm"])))).toMatch(/^Browser only: 1 thing keeps this design/);
+    expect(portabilitySentence(portabilityOf(chain(["input", { shape: "4" }], ["conv1d"])))).toMatch(/^Browser only: 1 thing keeps this design/);
   });
 
   it("is browser-only, not portable, for every template but the three the format carries", () => {
@@ -44,6 +44,7 @@ describe("the header pill", () => {
       "Transformer Encoder": false,
       "Hugging Face text classifier": false,
       "Head on a text encoder": false,
+      "Head on a picture encoder": false,
       "Autoencoder": true,
       "GPT-style Decoder": false,
       "GAN": false,
@@ -52,32 +53,32 @@ describe("the header pill", () => {
 });
 
 describe("an edit sequence through the editor", () => {
-  it("flips the verdict on the edit that adds an LSTM, names the new layer, and flips back on undo", () => {
+  it("flips the verdict on the edit that adds a Conv1D, names the new layer, and flips back on undo", () => {
     let state = initialEditorState({ nodes: [], connections: [] });
     state = editorReducer(state, { type: "replace", graph: template("Simple CNN (MNIST)") });
     expect(portabilityOf(state.graph).portable).toBe(true);
 
     state = editorReducer(state, { type: "select", ids: ["t5"] });
-    state = editorReducer(state, { type: "add", items: [{ layer: "lstm", id: "new_lstm", connectionId: "c_new" }], center: { x: 0, y: 0 } });
+    state = editorReducer(state, { type: "add", items: [{ layer: "conv1d", id: "new_lstm", connectionId: "c_new" }], center: { x: 0, y: 0 } });
     const after = portabilityOf(state.graph);
     expect(state.graph.nodes.some((n) => n.id === "new_lstm")).toBe(true);
     expect(after.portable).toBe(false);
     expect(after.blockers.map((b) => b.nodeId)).toEqual(["new_lstm"]);
-    expect(after.blockers[0].message).toMatch(/Recurrent layers are not in the portable subset/);
+    expect(after.blockers[0].message).toMatch(/convolution is not in the portable subset/);
 
     state = editorReducer(state, { type: "undo" });
     expect(portabilityOf(state.graph).portable).toBe(true);
   });
 
-  it("also flips on a settings edit: freezing a layer, or choosing an activation the browser cannot build", () => {
+  it("also flips on a settings edit: freezing a layer, or choosing an activation the format does not carry", () => {
     let state = initialEditorState({ nodes: [], connections: [] });
     state = editorReducer(state, { type: "replace", graph: template("Autoencoder") });
     expect(portabilityOf(state.graph).portable).toBe(true);
     const dense = state.graph.nodes.find((n) => n.type === "dense")!;
     const frozen = editorReducer(state, { type: "config", id: dense.id, patch: { trainable: "false" }, at: 1 });
     expect(portabilityOf(frozen.graph).blockers).toMatchObject([{ nodeId: dense.id, code: "frozen-layer" }]);
-    const leaky = editorReducer(state, { type: "config", id: dense.id, patch: { activation: "leaky_relu" }, at: 2 });
-    expect(portabilityOf(leaky.graph).blockers).toMatchObject([{ nodeId: dense.id, code: "browser-cannot-build" }]);
+    const mish = editorReducer(state, { type: "config", id: dense.id, patch: { activation: "mish" }, at: 2 });
+    expect(portabilityOf(mish.graph).blockers).toMatchObject([{ nodeId: dense.id, code: "unsupported-setting" }]);
   });
 });
 

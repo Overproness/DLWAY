@@ -1,6 +1,6 @@
 # M10 — Training X-ray with suggested fixes
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** The probe, the seven rules and a findings list in the Run tab are built and tested (24 November 2026); the canvas X-ray view and Inspector section followed (§16), and Apply and compare on 29 November (below); stored frames and the PyTorch probe are not. See [§14](#14-implementation-status-24-november-2026). The rest of this document is the plan as written.
 
 **Written:** 1 November 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository.
 
@@ -339,3 +339,38 @@ lib/ml/modelSaving.ts                         xrayHash on the run
 components/studio/builder/{BuilderCanvas,BuilderNode,Inspector,Dock}.tsx   view toggle, badges, section, findings
 components/studio/builder/validation.ts       GraphFix gains the `training` kind
 ```
+
+---
+
+## 14. Implementation status (24 November 2026)
+
+Built in the working tree, not committed, not seen in a browser. Tests: `__tests__/xray/` (probe 4, rules 10, generated script 3), all on real TensorFlow.js training on the CPU.
+
+**Built.**
+- **The probe** (`lib/xray/probe.ts`, carried into the generated script as text): on a fixed batch of 128 rows spread evenly over the training rows (no random numbers drawn), in inference mode, it reads back per layer the activation's mean, spread, range, share zero, share saturated (sigmoid, tanh, softmax), share of units that are zero for every row and a 30-bin histogram; the gradient norm (`tf.variableGrads`, not applied); the weight norm; the update ratio since the last probe; and the inputs' statistics at the first probe. Tests: every layer reported under the node's name; **the same weights, bit for bit, with it and without it** (both as a unit and through the generated script with a seed); no tensors leaked across probes; a failing probe switches itself off, says why, and does not affect training.
+- **The generator**: `xray: true` names every layer from its node (`L_<id>`, `S_<id>`), carries the probe and calls it at each epoch's end for a model with one output and a built-in loss, trained on a table. Off, the script is as it was. Training settings gains the **X-ray** switch.
+- **The rules** (`lib/xray/rules.ts`): X1 to X7 as in §4.2, with one root cause reported once, live findings marked and withdrawn at the end, and fixes as the M1 `GraphFix` union plus a `training` fix. **Deviation:** the update ratio is read per step (the change since the last probe over the steps in an epoch), since an epoch's change is many steps' and the plan's thresholds are per step; without the steps in an epoch the rules that read it are not applied. Tests break each rule with a real model and require a healthy one to raise nothing at warning or error.
+- **The Run tab** (`XrayFindings.tsx`): the findings, each with its evidence in words, a Show layer button and up to three fixes (applied through the editor as one edit; a learning-rate or weight-decay fix needs an optimizer layer on the canvas).
+
+**Not built** (the canvas view and Inspector section were built on 27 November, see §16): **Apply and compare** (it needs M5's comparison on a queued variant; M5's library is there, the wiring is not); frames kept with the run (an OPFS blob linked from the record and the capsule) and the export; frames for the image loop, the paged loop and multi-output models; the detailed probe mode (about four probes an epoch) and the extra probes in the first epoch of a short run; the overhead measurement on the nine templates and the automatic scale-down (the probe's cost has not been measured); calibration of the thresholds beyond the fixtures; the PyTorch probe (`dlway_xray.py`) for the runner, Research and M6's exports; the tutorial.
+
+## 15. Seen in a browser (26 November 2026)
+
+With a real sign-in: a healthy run showed no findings, and a run with a learning rate of 3 showed "X-RAY 10 probes — The learning rate looks too high" at the Run pane with a one-click fix. The finding's evidence quoted a median update ratio of 1.5e-7 beside a claim about large updates, which reads as a contradiction (the trigger was the loss rising; most units had died, so the median was tiny). The evidence now says what triggered it (the loss rose or swung, or the median is large) and gives the largest layer's ratio.
+
+## 16. The canvas view (27 November 2026)
+
+`lib/xray/view.ts` (per node: latest gradient norm on a log scale across layers, series, histograms), `components/studio/builder/XrayViews.tsx` (depth strip; Inspector section with sparklines and the histogram ridgeline), an **X-ray** toggle in the canvas toolbar once the last run has frames, a single-hue tint and a badge on the layer cards. The findings are computed once for the Run tab and the canvas (`xrayFindings`). Tests `__tests__/xray/view.test.ts`. The view is of the last run in this session only (frames are not kept with saved runs). Clicked in a browser on 27 November: the toggle, the depth strip and the Inspector section. **A bug it found, fixed:** the Builder read a stored model's training settings back without `xray`, `seed` and `repeats`, so any change to the project (the data check finishing, say) silently switched them off before Train; `trainingFromSaved` now reads every setting, with a test (`__tests__/builder/trainingSettings.test.ts`).
+
+## Apply and compare (29 November 2026)
+
+After a run ends, each fix a finding offers also has **and compare** (`lib/ml/applyAndCompare.ts`): the fix is made on a copy of the design the run used (not the open canvas), saved as "<model> + <fix>", and queued on the same data version with the same seed; the open design is unchanged. The Runs tab shows the new run against the original: the figure before and after, said plainly as one run each. **Repeat both with 3 seeds** queues two more seeds of each side in two groups, and M5's comparison then says whether the difference is more than run-to-run variation; **Compare…** opens it with both chosen. Tests: `__tests__/lib/ml/applyAndCompare.test.ts`. Not clicked in a browser.
+
+## The rest, built (30 November 2026)
+
+- Frames **kept with the run** (a file by hash on the record, counted by the storage manager), shown again in the Runs tab, downloadable. **Deviation:** not linked from the capsule (probe timing would change its hash).
+- **Image, paged and multi-output** loops probe (a fixed batch of pictures; the first page; each output with its loss).
+- **Detailed mode** (about four probes an epoch) and probes within the first epoch of runs under five epochs; the update ratio is read per step from the steps since the last probe.
+- **Overhead:** the probe times itself and halves its rows when it costs more than 5% of the time between probes. The nine-template measurement is not made.
+- **PyTorch:** `dlway_xray.py` in the portable runner (`--xray`, or `xray` in the run's config from a design with X-ray on; frames come back with the imported run) and in the single-file script. Research's runtime does not have it. Training is unchanged (tested).
+- Tutorial *Find Out Why a Network Is Not Learning*; docs updated.

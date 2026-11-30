@@ -81,6 +81,8 @@ describe("pipeline templates", () => {
       "sql-report",
       "champion-challenger",
       "nightly-scoring",
+      "sensor-record-train",
+      "sensor-features-train",
       "export-cleaned",
     ]);
     for (const t of templates.PIPELINE_TEMPLATES) {
@@ -124,6 +126,57 @@ describe("pipeline templates", () => {
     expect(without.nodes.map((n) => n.id)).toEqual(["read", "check", "refresh"]);
     expect(without.edges[0]).toMatchObject({ sourceNodeId: "read", targetNodeId: "check" });
     expect(env.validatePipelineGraph(asRevision(without)).issues.filter((i) => i.severity === "error")).toEqual([]);
+  });
+
+  it("record-and-train: record from a device → split → train → evaluate, the device left to set", async () => {
+    const env = await freshEnv();
+    seed(env);
+    const built = await env.templates.buildTemplate("proj-1", "sensor-record-train", { graph: "graph-nn" }, { graph: "Gesture net" });
+    if (!built.ok) throw new Error(built.message);
+    expect(built.name).toBe("Record and train Gesture net");
+    expect(built.nodes.map((n) => n.operationId)).toEqual(["data.captureDevice", "ml.splitDataset", "ml.trainModelGraph", "ml.evaluateModel"]);
+    expect(built.edges.map((e) => `${e.sourceNodeId}.${e.sourcePort}→${e.targetNodeId}.${e.targetPort}`)).toEqual([
+      "record.output→split.data",
+      "split.partitions→train.data",
+      "train.model→evaluate.model",
+      "split.partitions→evaluate.data",
+    ]);
+    expect(built.nodes[0].config).toMatchObject({ projectId: "proj-1", transport: "serial", append: true });
+    expect(env.validatePipelineGraph(asRevision(built)).issues.filter((i) => i.severity === "error")).toEqual([]);
+    const refused = await env.templates.buildTemplate("proj-1", "sensor-record-train", {});
+    expect(refused.ok).toBe(false);
+  });
+
+  it("record-features-train: the flow runs after the recording, on the version that recording made", async () => {
+    const env = await freshEnv();
+    seed(env);
+    const flowGraph = {
+      nodes: [
+        { id: "source-ds-a", type: "source", position: { x: 0, y: 0 }, data: { kind: "source", datasetId: "ds-a", datasetName: "iris.csv" } },
+        { id: "step-1", type: "step", position: { x: 1, y: 0 }, data: { kind: "step", transformId: "signal-smooth", params: {}, enabled: true, status: "configured" } },
+      ],
+      edges: [{ id: "e", source: "source-ds-a", target: "step-1" }],
+      outputNodeId: "step-1",
+    };
+    env.put("flow-1", "prepFlow", "Rig features", { graph: flowGraph });
+    const built = await env.templates.buildTemplate("proj-1", "sensor-features-train", { flow: "flow-1", graph: "graph-nn" }, { graph: "Gesture net" });
+    if (!built.ok) throw new Error(built.message);
+    expect(built.name).toBe("Record, process and train Gesture net");
+    expect(built.nodes.map((n) => n.operationId)).toEqual(["data.captureDevice", "prepFlow.runGraph", "ml.splitDataset", "ml.trainModelGraph", "ml.evaluateModel"]);
+    expect(built.nodes[0].config).toMatchObject({ output: { mode: "existing", datasetId: "ds-a" }, append: true });
+    expect(built.edges.map((e) => `${e.sourceNodeId}.${e.sourcePort}→${e.targetNodeId}.${e.targetPort}`)).toEqual([
+      "record.output→features.after",
+      "features.output→split.data",
+      "split.partitions→train.data",
+      "train.model→evaluate.model",
+      "split.partitions→evaluate.data",
+    ]);
+    expect(env.validatePipelineGraph(asRevision(built)).issues.filter((i) => i.severity === "error")).toEqual([]);
+    // A flow that reads two tables does not say where the recording goes; a flow with no saved graph is refused.
+    env.put("flow-2", "prepFlow", "Two tables", { graph: { ...flowGraph, nodes: [...flowGraph.nodes, { id: "source-ds-b", type: "source", position: { x: 0, y: 1 }, data: { kind: "source", datasetId: "ds-b", datasetName: "sales.csv" } }] } });
+    expect((await env.templates.buildTemplate("proj-1", "sensor-features-train", { flow: "flow-2", graph: "graph-nn" })).ok).toBe(false);
+    env.put("flow-3", "prepFlow", "Empty", {});
+    expect((await env.templates.buildTemplate("proj-1", "sensor-features-train", { flow: "flow-3", graph: "graph-nn" })).ok).toBe(false);
   });
 
   it("retrain-and-evaluate: read → split → train → evaluate, with the partitions going to both train and evaluate", async () => {

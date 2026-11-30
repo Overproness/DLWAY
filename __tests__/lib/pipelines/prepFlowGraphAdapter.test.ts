@@ -268,4 +268,59 @@ describe("lib/pipelines/adapters/prepFlowGraphAdapter.ts", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toContain("re-save it");
   });
+
+  it("reads the version a step wired into its \"after\" input just made, not the latest one", async () => {
+    const env = await setup();
+    const dataset = await env.useDatasetStore.getState().addDataset({ name: "orders", kind: "tabular", origin: "data_hub" });
+    const vMade = await addCsvVersion(env, "proj-1", dataset.id, csv(["id", "amount"], [[1, 10], [2, 20]]));
+    // Something else adds a later version while the run is under way: the step that followed the recording must still see the recording's.
+    const vLater = await addCsvVersion(env, "proj-1", dataset.id, csv(["id", "amount"], [[1, -5]]));
+
+    const { nodes, edges } = buildQualityCheckGraph(dataset.id);
+    const asset = env.projectStore.upsertAsset({
+      type: "prepFlow", name: "quality-check", module: "prepFlow", status: "ready",
+      metadata: { graph: { ...env.serializeGraph(nodes, edges), outputNodeId: "step1" } },
+    })!;
+    const config: PrepFlowGraphAdapterConfig = { projectId: "proj-1", prepFlowAssetId: asset.id, sources: { src: { datasetId: dataset.id, policy: { policy: "latestReady" } } } };
+    expect(env.prepFlowGraphAdapter.inputPorts).toEqual([{ name: "after", kind: "Dataset", required: false }]);
+
+    // The latest version holds a negative amount, which assert-range refuses; the recording's version is fine.
+    const latest = await env.prepFlowGraphAdapter.execute(ctx(config, makeFakeEngine()));
+    expect(latest.ok).toBe(false);
+    const after = await env.prepFlowGraphAdapter.execute({ ...ctx(config, makeFakeEngine()), inputs: { after: { kind: "Dataset", projectId: "proj-1", assetId: dataset.id, versionId: vMade.id } } });
+    expect(after.ok).toBe(true);
+    expect(env.projectStore.getAsset(after.outputs.output.versionId!, "proj-1")?.inputs).toContain(vMade.id);
+    expect(env.projectStore.getAsset(after.outputs.output.versionId!, "proj-1")?.inputs).not.toContain(vLater.id);
+
+    // A version of some other dataset on the port changes nothing: the binding decides.
+    const other = await env.prepFlowGraphAdapter.execute({ ...ctx(config, makeFakeEngine()), inputs: { after: { kind: "Dataset", projectId: "proj-1", assetId: "someone-else", versionId: vMade.id } } });
+    expect(other.ok).toBe(false);
+  });
+
+  it("runs a flow that uses a step the project's people wrote, loaded from storage without the editor ever being opened", async () => {
+    const env = await setup();
+    const runtime = await import("../../../lib/ml/preprocessing/customSteps/runtime");
+    runtime.setCustomSourceRunner((await import("../../helpers/customStepRunner")).realRunner);
+    const custom = await import("../../../lib/ml/preprocessing/customSteps/store");
+    await custom.useCustomSteps.getState().load("proj-1");
+    expect(await custom.useCustomSteps.getState().save({ id: "user-double-amount", name: "Double amount", description: "", language: "python", code: "def transform(df):\n    return [{**r, 'twice': r['amount'] * 2} for r in df]\n", params: [], learns: false, twoInputs: false, trainingOnly: false })).toBeNull();
+    // As after a reload of the page: nothing of theirs is in the registry yet.
+    custom.registerCustomSteps([]);
+
+    const dataset = await env.useDatasetStore.getState().addDataset({ name: "orders", kind: "tabular", origin: "data_hub" });
+    const version = await addCsvVersion(env, "proj-1", dataset.id, csv(["id", "amount"], [[1, 10], [2, 20]]));
+    const nodes: PrepFlowNode[] = [
+      { id: "src", type: "default", position: { x: 0, y: 0 }, data: { kind: "source", datasetId: dataset.id, datasetName: "orders" } },
+      { id: "step1", type: "default", position: { x: 200, y: 0 }, data: { kind: "step", transformId: "user-double-amount", enabled: true, status: "configured", params: {} } },
+    ];
+    const asset = env.projectStore.upsertAsset({ type: "prepFlow", name: "uses-own-step", module: "prepFlow", status: "ready", metadata: { graph: { ...env.serializeGraph(nodes, [{ id: "e1", source: "src", target: "step1" }]), outputNodeId: "step1" } } })!;
+    const config: PrepFlowGraphAdapterConfig = { projectId: "proj-1", prepFlowAssetId: asset.id, sources: { src: { datasetId: dataset.id, policy: { policy: "pinned", versionId: version.id } } } };
+    const result = await env.prepFlowGraphAdapter.execute(ctx(config, makeFakeEngine()));
+    expect(result.ok, result.reason).toBe(true);
+    const lines = (await readVersionCsv(env, "proj-1", result.outputs.output.versionId!)).trim().split("\n");
+    expect(lines[0].split(",")).toEqual(["id", "amount", "twice"]);
+    expect(lines.slice(1).map((l) => Number(l.split(",")[2]))).toEqual([20, 40]);
+    runtime.setCustomSourceRunner(null);
+  });
 });
+

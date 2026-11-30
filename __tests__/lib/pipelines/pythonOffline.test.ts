@@ -111,6 +111,15 @@ describe("keeping and removing", () => {
     expect(await savedPython()).toEqual({ files: 0, bytes: 0 });
   });
 
+  it("keeps its worker registered while it still serves the Studio's kept libraries", async () => {
+    const browser = fakeBrowser();
+    await keepPythonOffline(async () => { browser.markCacheExists(); });
+    const has = globalThis.caches.has.bind(globalThis.caches);
+    vi.stubGlobal("caches", { ...globalThis.caches, has: async (name: string) => name === "dlway-runtime-v1" || has(name) });
+    await removeOfflinePython();
+    expect(browser.registrations[0].unregistered).toBe(false);
+  });
+
   it("says why a browser that can't do this can't", async () => {
     vi.stubGlobal("navigator", {});
     vi.stubGlobal("caches", undefined);
@@ -123,15 +132,17 @@ describe("the worker file", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "..", "..", "public", "dlway-python-cache-sw.js"), "utf8");
 
   it("answers only for Pyodide's files and the PyPI index and wheels, on the version the app loads", () => {
-    const listed = [...source.matchAll(/^\s+\/(.+)\/,$/gm)].map((m) => m[1]);
+    const listed = [...source.slice(source.indexOf("const KEPT = [")).split("];")[0].matchAll(/^\s+\/(.+)\/,$/gm)].map((m) => m[1]);
     expect(listed).toEqual(["^https:\\/\\/cdn\\.jsdelivr\\.net\\/pyodide\\/v0\\.26\\.4\\/full\\/", "^https:\\/\\/pypi\\.org\\/simple\\/", "^https:\\/\\/files\\.pythonhosted\\.org\\/packages\\/"]);
     // the app loads exactly the runtime the worker keeps
     expect(fs.readFileSync(path.join(__dirname, "..", "..", "..", "public", "pyodide-worker.js"), "utf8")).toContain("cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js");
   });
 
   it("leaves other requests alone: it only answers GETs it recognises, and never calls respondWith otherwise", () => {
-    expect(source).toContain('request.method !== "GET" || !KEPT.some');
-    expect(source.match(/respondWith/g)).toHaveLength(1);
+    expect(source).toContain('if (request.method !== "GET") return;');
+    expect(source).toContain("if (!KEPT.some((pattern) => pattern.test(request.url))) return;");
+    // one for the Studio's libraries, one for Python
+    expect(source.match(/respondWith/g)).toHaveLength(2);
     expect(source).toContain(PYTHON_CACHE);
   });
 });

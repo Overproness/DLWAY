@@ -152,6 +152,19 @@ describe("POST /api/studio/research/ocr", () => {
     expect(JSON.parse(mocks.fetch.mock.calls[0][1].body).max_tokens).toBe(8000);
   });
 
+  it("gives a model on this machine longer to write a page, and does not ask it to think first", async () => {
+    mocks.fetch.mockResolvedValue(Response.json({ choices: [{ message: { content: "Learning rate 1e-3" }, finish_reason: "stop" }] }));
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const local = { ...connection("openai-compatible"), baseUrl: "http://127.0.0.1:11434/v1" };
+    expect((await post(valid({ connection: local }))).status).toBe(200);
+    expect(timeout).toHaveBeenLastCalledWith(RESEARCH_LIMITS.localDeadlineMs);
+    expect(JSON.parse(mocks.fetch.mock.calls[0][1].body).reasoning_effort).toBe("none");
+    answered();
+    await post(valid());
+    expect(timeout).toHaveBeenLastCalledWith(120_000);
+    timeout.mockRestore();
+  });
+
   it("answers an unauthenticated request with the auth response, before reading anything", async () => {
     mocks.auth.mockResolvedValue({ ok: false, response: new Response("no", { status: 401 }) });
     expect((await post(valid())).status).toBe(401);

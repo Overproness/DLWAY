@@ -1,0 +1,302 @@
+{
+  "webllm": null,
+  "adapter": null,
+  "models": [
+    {
+      "model": "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+      "available": true,
+      "adapter": {
+        "vendor": "nvidia",
+        "architecture": "ampere",
+        "f16": true
+      },
+      "loadSeconds": 70.80079999995232,
+      "answers": [
+        {
+          "say": "add a conv block with 64 filters after MaxPool2D 1",
+          "text": "{\n  \"op\": \"addBlock\",\n  \"block\": \"conv\",\n  \"after\": \"MaxPool2D\",\n  \"fields\": {\n    \"conv\": 64,\n    \"pool\": 1\n  }\n}",
+          "parsed": {
+            "op": "addBlock",
+            "block": "conv",
+            "after": "MaxPool2D",
+            "fields": {
+              "conv": 64,
+              "pool": 1
+            }
+          },
+          "error": null,
+          "ms": 4203
+        },
+        {
+          "say": "make Dense 1 narrower, 64 units",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Dense 1 is already narrower. Make it narrower, 64 units.\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Dense 1 is already narrower. Make it narrower, 64 units."
+          },
+          "error": null,
+          "ms": 1765
+        },
+        {
+          "say": "remove Dropout 1",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"What is the purpose of Dropout? \"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "What is the purpose of Dropout? "
+          },
+          "error": null,
+          "ms": 1244
+        },
+        {
+          "say": "set the dropout rate to 0.3",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"What is the dropout rate for the Dense layer?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "What is the dropout rate for the Dense layer?"
+          },
+          "error": null,
+          "ms": 1352
+        },
+        {
+          "say": "put a dropout after Dense 1",
+          "text": "{\n  \"op\": \"addBlock\",\n  \"block\": \"dropout\",\n  \"after\": \"dense_1\"\n}",
+          "parsed": {
+            "op": "addBlock",
+            "block": "dropout",
+            "after": "dense_1"
+          },
+          "error": null,
+          "ms": 1178
+        },
+        {
+          "say": "train for 20 epochs with batch size 64",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Why did the neural-network use 'train' instead of 'evaluate' for the training phase?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Why did the neural-network use 'train' instead of 'evaluate' for the training phase?"
+          },
+          "error": null,
+          "ms": 1586
+        },
+        {
+          "say": "change Conv2D 2 to 128 filters",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Conv2D 2 to 128 filters\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Conv2D 2 to 128 filters"
+          },
+          "error": null,
+          "ms": 1325
+        },
+        {
+          "say": "make the Dense narrower",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"What should I do with the Dense layer?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "What should I do with the Dense layer?"
+          },
+          "error": null,
+          "ms": 1273
+        }
+      ],
+      "tokensPerSecond": 17.37869027882438,
+      "wallSeconds": 85.501,
+      "scores": [
+        {
+          "say": "add a conv block with 64 filters after MaxPool2D 1",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "make Dense 1 narrower, 64 units",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "remove Dropout 1",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "set the dropout rate to 0.3",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "put a dropout after Dense 1",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "train for 20 epochs with batch size 64",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "change Conv2D 2 to 128 filters",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "make the Dense narrower",
+          "valid": true,
+          "right": true
+        }
+      ],
+      "validJson": 8,
+      "rightEdit": 1,
+      "tasks": 8,
+      "consoleTail": [
+        "load 53% Fetching param cache[4/8]: 141MB fetched. 53% completed, 56 secs elapsed. It can",
+        "load 78% Fetching param cache[5/8]: 206MB fetched. 77% completed, 57 secs elapsed. It can",
+        "load 88% Fetching param cache[6/8]: 234MB fetched. 88% completed, 57 secs elapsed. It can",
+        "load 100% Fetching param cache[7/8]: 266MB fetched. 100% completed, 65 secs elapsed. It ca"
+      ]
+    },
+    {
+      "model": "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+      "available": true,
+      "adapter": {
+        "vendor": "nvidia",
+        "architecture": "ampere",
+        "f16": true
+      },
+      "loadSeconds": 476.2167000000477,
+      "answers": [
+        {
+          "say": "add a conv block with 64 filters after MaxPool2D 1",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Should the Conv2D block with 64 filters be placed after MaxPool2D 1 or before MaxPool2D 2?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Should the Conv2D block with 64 filters be placed after MaxPool2D 1 or before MaxPool2D 2?"
+          },
+          "error": null,
+          "ms": 5183
+        },
+        {
+          "say": "make Dense 1 narrower, 64 units",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Should I change the number of units in Dense 1 from 128 to 64 as requested?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Should I change the number of units in Dense 1 from 128 to 64 as requested?"
+          },
+          "error": null,
+          "ms": 3350
+        },
+        {
+          "say": "remove Dropout 1",
+          "text": "{\n  \"op\": \"removeLayer\",\n  \"layer\": \"Dropout 1\"\n}",
+          "parsed": {
+            "op": "removeLayer",
+            "layer": "Dropout 1"
+          },
+          "error": null,
+          "ms": 1981
+        },
+        {
+          "say": "set the dropout rate to 0.3",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Which Dropout layer's rate should be changed to 0.3?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Which Dropout layer's rate should be changed to 0.3?"
+          },
+          "error": null,
+          "ms": 2903
+        },
+        {
+          "say": "put a dropout after Dense 1",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Should I add a Dropout after Conv2D 1 or after Dense 1?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Should I add a Dropout after Conv2D 1 or after Dense 1?"
+          },
+          "error": null,
+          "ms": 3338
+        },
+        {
+          "say": "train for 20 epochs with batch size 64",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Should the edit be to train the neural network for 20 epochs with a batch size of 64, as requested?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Should the edit be to train the neural network for 20 epochs with a batch size of 64, as requested?"
+          },
+          "error": null,
+          "ms": 3795
+        },
+        {
+          "say": "change Conv2D 2 to 128 filters",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Is the change intended for Conv2D 1 or Conv2D 2?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Is the change intended for Conv2D 1 or Conv2D 2?"
+          },
+          "error": null,
+          "ms": 2644
+        },
+        {
+          "say": "make the Dense narrower",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Make the Dense layer narrower?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Make the Dense layer narrower?"
+          },
+          "error": null,
+          "ms": 1808
+        }
+      ],
+      "tokensPerSecond": 10.278602110171832,
+      "wallSeconds": 501.792,
+      "scores": [
+        {
+          "say": "add a conv block with 64 filters after MaxPool2D 1",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "make Dense 1 narrower, 64 units",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "remove Dropout 1",
+          "valid": true,
+          "right": true
+        },
+        {
+          "say": "set the dropout rate to 0.3",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "put a dropout after Dense 1",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "train for 20 epochs with batch size 64",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "change Conv2D 2 to 128 filters",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "make the Dense narrower",
+          "valid": true,
+          "right": true
+        }
+      ],
+      "validJson": 8,
+      "rightEdit": 2,
+      "tasks": 8,
+      "consoleTail": [
+        "load 65% Fetching param cache[37/62]: 1072MB fetched. 64% completed, 304 secs elapsed. It",
+        "load 77% Fetching param cache[45/62]: 1269MB fetched. 76% completed, 366 secs elapsed. It",
+        "load 87% Fetching param cache[52/62]: 1436MB fetched. 86% completed, 412 secs elapsed. It",
+        "load 97% Fetching param cache[59/62]: 1607MB fetched. 97% completed, 447 secs elapsed. It"
+      ]
+    }
+  ]
+}

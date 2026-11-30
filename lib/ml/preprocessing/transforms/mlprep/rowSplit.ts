@@ -10,6 +10,8 @@ interface Params {
   seed: number;
   /** Stratified: the column to balance. Grouped: the column that says which rows belong together. By time: the date column. */
   column?: string;
+  /** Grouped, instead of a column: copies of a row (the same value in every one of these columns) stay together. */
+  identicalOn?: string[];
   /** A column that identifies each row (an id), so a row keeps its part whatever its position. */
   keyColumn?: string;
   lockTest?: boolean;
@@ -48,6 +50,7 @@ const rowSplit: Transform<Params, State> = {
       testPercent: { type: "number", label: "Test %", minimum: 0, maximum: 99, default: 15 },
       seed: { type: "number", label: "Seed", default: 42 },
       column: { type: "string", label: "Column", description: "The column to balance, group by, or order by." },
+      identicalOn: { type: "multiselect", label: "Keep copies together (columns that make a copy)", default: [], columnRole: "input", advanced: true },
       keyColumn: { type: "string", label: "Row id column", description: "A column that is different on every row. Without one, the row's position is used.", advanced: true },
       lockTest: { type: "boolean", label: "Keep the rows already in test", default: false, advanced: true },
     },
@@ -64,12 +67,13 @@ const rowSplit: Transform<Params, State> = {
     const key = find(params.keyColumn);
     const existing = find(SPLIT_COLUMN);
     const mode = params.mode ?? "random";
-    if (mode !== "random" && !column) throw new Error(`Choose the column to ${mode === "stratified" ? "balance" : mode === "grouped" ? "group by" : "order by"}.`);
+    const identical = mode === "grouped" ? (params.identicalOn ?? []).map(find).filter((c): c is NonNullable<typeof c> => !!c) : [];
+    if (mode !== "random" && !column && !identical.length) throw new Error(`Choose the column to ${mode === "stratified" ? "balance" : mode === "grouped" ? "group by" : "order by"}.`);
     const result = assignRowSplit(
       {
         rowCount: df.rowCount,
         key: (i) => (key ? String(key.values[i] ?? i) : String(i)),
-        value: column ? (i) => column.values[i] : undefined,
+        value: identical.length ? (i) => JSON.stringify(identical.map((c) => c.values[i] ?? null)) : column ? (i) => column.values[i] : undefined,
         existing: existing ? (i) => existing.values[i] : undefined,
       },
       {
@@ -79,6 +83,7 @@ const rowSplit: Transform<Params, State> = {
         test: (params.testPercent ?? 15) / 100,
         seed: params.seed ?? 42,
         column: params.column,
+        identicalOn: params.identicalOn,
         keyColumn: params.keyColumn,
         lockTest: !!params.lockTest,
       },

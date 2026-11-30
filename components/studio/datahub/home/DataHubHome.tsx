@@ -25,6 +25,7 @@ import { checkKaggleUpdate, type KaggleUpdateStatus } from "@/lib/dataHub/kaggle
 import { useAccountStore } from "@/lib/account-store";
 import type { Dataset, DatasetVersion } from "@/lib/dataHub/model/types";
 import { ExportBundleDialog } from "../bundle/ExportBundleDialog";
+import { ExportToBucketDialog } from "../bundle/ExportToBucketDialog";
 import { CHROMIUM_NOTICE, canUseFolderAccess, findFile, getProjectFolder } from "@/lib/dataHub/bundle/projectFolder";
 import { enqueueArchiveJob } from "@/lib/jobs/handlers/archive";
 import {
@@ -93,6 +94,7 @@ export interface DataHubHomeProps {
   onUploadFiles: () => void;
   onImportKaggle: () => void;
   onImportUrl: () => void;
+  onImportCloud: () => void;
   onOpenConnections: () => void;
   onOpenJobs: () => void;
   onOpenModel: () => void;
@@ -131,9 +133,9 @@ export function DataHubHome(props: DataHubHomeProps) {
   const datasetOrder = useDatasetStore((s) => s.datasetOrder);
   const versions = useDatasetStore((s) => s.versions);
   const projectId = useDatasetStore((s) => s.projectId);
-  const trashDataset = useDatasetStore((s) => s.trashDataset);
-  const restoreDataset = useDatasetStore((s) => s.restoreDataset);
-  const removeDataset = useDatasetStore((s) => s.removeDataset);
+  const trashDatasets = useDatasetStore((s) => s.trashDatasets);
+  const restoreDatasets = useDatasetStore((s) => s.restoreDatasets);
+  const removeDatasets = useDatasetStore((s) => s.removeDatasets);
   const addDatasetsToCollection = useDatasetStore((s) => s.addDatasetsToCollection);
   const removeDatasetFromCollection = useDatasetStore((s) => s.removeDatasetFromCollection);
   const jobs = useJobStore((s) => s.jobs);
@@ -158,7 +160,9 @@ export function DataHubHome(props: DataHubHomeProps) {
   const idsAtRisk = useMemo(() => [...selected].flatMap((id) => [id, ...(versionIdsByDataset[id] ?? [])]), [selected, versionIdsByDataset]);
   const pipelinesUsingSelected = usePipelinesUsing(projectId, idsAtRisk, confirmDeleteOpen);
   const [exportIds, setExportIds] = useState<string[] | null>(null);
+  const [bucketExportIds, setBucketExportIds] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteProgress, setDeleteProgress] = useState<{ done: number; total: number } | null>(null);
   const [draggedIds, setDraggedIds] = useState<string[] | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   // Collections are tag membership, so a brand-new one has no datasets yet — kept here for the
@@ -385,11 +389,13 @@ export function DataHubHome(props: DataHubHomeProps) {
       // Trashing hides a dataset from every pipeline that uses it, so say which, once, rather than ask first.
       const versionsOf = useDatasetStore.getState().versionIdsByDataset;
       const used = projectId ? await findPipelinesUsing(projectId, ids.flatMap((id) => [id, ...(versionsOf[id] ?? [])])).catch(() => []) : [];
-      for (const id of ids) await trashDataset(id);
-      setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+      // All at once: one write and one redraw, not one for each of hundreds.
+      await trashDatasets(ids);
+      const gone = new Set(ids);
+      setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))));
       if (used.length > 0) toast({ title: "Pipelines use this dataset", description: describeDependents(used, { trashed: true }) });
     },
-    [trashDataset, projectId, toast],
+    [trashDatasets, projectId, toast],
   );
 
   const [archiveError, setArchiveError] = useState<string | null>(null);
@@ -463,26 +469,36 @@ export function DataHubHome(props: DataHubHomeProps) {
 
   const restoreIds = useCallback(
     async (ids: string[]) => {
-      for (const id of ids) {
-        // Put back on purpose, so it isn't trashed again for the same missing file this session.
-        ignoreMissingFilesFor(id);
-        await restoreDataset(id);
-      }
-      setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+      // Put back on purpose, so they aren't trashed again for the same missing file this session.
+      for (const id of ids) ignoreMissingFilesFor(id);
+      await restoreDatasets(ids);
+      const back = new Set(ids);
+      setSelected((prev) => new Set([...prev].filter((id) => !back.has(id))));
     },
-    [restoreDataset],
+    [restoreDatasets],
   );
 
   const deleteForever = useCallback(async () => {
     setDeleting(true);
+    setDeleteProgress(null);
+    let lastShown = 0;
     try {
-      for (const id of selected) await removeDataset(id);
+      await removeDatasets([...selected], {
+        // A count a few times a second is enough, and keeps the progress itself from being what redraws the page.
+        onProgress: (done, total) => {
+          const now = Date.now();
+          if (now - lastShown < 250 && done < total) return;
+          lastShown = now;
+          setDeleteProgress({ done, total });
+        },
+      });
       setSelected(new Set());
     } finally {
       setDeleting(false);
+      setDeleteProgress(null);
       setConfirmDeleteOpen(false);
     }
-  }, [selected, removeDataset]);
+  }, [selected, removeDatasets]);
 
   // ── Drag rows onto a collection ──
   const startRowDrag = (id: string) => (e: DragEvent) => {
@@ -541,7 +557,9 @@ export function DataHubHome(props: DataHubHomeProps) {
               ? "Kaggle"
               : view.origin === "huggingface"
                 ? "Hugging Face"
-                : "Uploads"
+                : view.origin === "cloud_storage"
+                  ? "Cloud buckets"
+                  : "Uploads"
             : "DataHub";
   const inTrash = view.kind === "trash";
   const inArchived = view.kind === "archived";
@@ -600,6 +618,9 @@ export function DataHubHome(props: DataHubHomeProps) {
               <HubButton variant="outline" size="sm" title="Save the selected datasets as a .dlway file anyone can import" onClick={() => setExportIds(selectedIds)}>
                 Export bundle
               </HubButton>
+              <HubButton variant="outline" size="sm" title="Write the selected datasets to a folder of a cloud bucket, from this browser" onClick={() => setBucketExportIds(selectedIds)}>
+                To a bucket…
+              </HubButton>
               <HubButton
                 variant="outline"
                 size="sm"
@@ -648,6 +669,15 @@ export function DataHubHome(props: DataHubHomeProps) {
               onClick={() => switchView({ kind: "origin", origin: "huggingface" })}
             >
               Hugging Face
+            </NavItem>
+          )}
+          {originCount("cloud_storage") > 0 && (
+            <NavItem
+              active={view.kind === "origin" && view.origin === "cloud_storage"}
+              count={originCount("cloud_storage")}
+              onClick={() => switchView({ kind: "origin", origin: "cloud_storage" })}
+            >
+              Cloud buckets
             </NavItem>
           )}
           <NavItem count={connectionCount ?? undefined} onClick={onOpenConnections}>
@@ -1015,6 +1045,7 @@ export function DataHubHome(props: DataHubHomeProps) {
       </div>
 
       {projectId && exportIds && <ExportBundleDialog projectId={projectId} datasetIds={exportIds} open onClose={() => setExportIds(null)} onStarted={onOpenJobs} />}
+      {projectId && bucketExportIds && <ExportToBucketDialog projectId={projectId} datasetIds={bucketExportIds} open onClose={() => setBucketExportIds(null)} onStarted={onOpenJobs} />}
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1029,7 +1060,7 @@ export function DataHubHome(props: DataHubHomeProps) {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction disabled={deleting} onClick={() => void deleteForever()} className={buttonVariants({ variant: "destructive" })}>
-              {deleting ? "Deleting…" : "Delete permanently"}
+              {deleting ? (deleteProgress && deleteProgress.total > 1 ? `Deleting ${deleteProgress.done.toLocaleString()} of ${deleteProgress.total.toLocaleString()}…` : "Deleting…") : "Delete permanently"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1044,6 +1075,7 @@ function FirstRun({
   onUploadFiles,
   onImportKaggle,
   onImportUrl,
+  onImportCloud,
   onOpenConnections,
   onAddData,
   trashedCount,
@@ -1071,7 +1103,7 @@ function FirstRun({
         <HubButton variant="ghost" size="lg" onClick={onImportUrl}>
           From URL
         </HubButton>
-        <HubButton variant="ghost" size="lg" disabled title="Cloud bucket import isn't available yet">
+        <HubButton variant="ghost" size="lg" onClick={onImportCloud} title="Amazon S3 or any S3-compatible bucket: your browser reads it directly">
           Cloud bucket
         </HubButton>
         <HubButton variant="ghost" size="lg" onClick={onOpenConnections}>

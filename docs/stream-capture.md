@@ -1,6 +1,18 @@
 # Stream and hardware capture
 
-Open **Data Hub → Add data → Live stream / device**. Choose a dataset name, connection type and record format, then connect.
+Open **Data Hub → Add data → Live stream / device**. There are two ways in.
+
+## Sensor recorder (the usual way)
+
+For a sensor on a USB board (Arduino, ESP32, Raspberry Pi Pico, micro:bit), a simulated board or a WebSocket that sends one reading per line, use **Set up a recording**. It reads Arduino Serial Plotter lines (`temp:23.4,hum:51`), delimited columns and JSON lines, works out the time axis from the board's own clock (or a fixed rate, or the computer's clock), plots the readings live, lets you label what is happening with keys 1–9, and saves each recording as a **session** in a dataset (`session`, `seq`, `t`, a column per channel, `label`, `marker`). The recording keeps going while you use the rest of Studio, is kept safe in the browser every two seconds so a closed tab can be recovered, and an unplugged board saves what arrived. See the site's **Sensors and Live Recording** page (`/docs/sensors-and-recording`) and the example sketches in `public/examples/sketches/`.
+
+The recorded table is processed with the signal steps in PrepFlow and pipelines (filter, notch, smooth, despike, envelope, peaks, vector magnitude, resample, spectrum, spectrogram, window features) and looked at in the **Signal Lab** (Ctrl K → Open in Signal Lab). Pictures from the camera, and the image steps (blur, edges, threshold, morphology, colour mask, measure), are in the **Image Lab** (Ctrl K → Open Image Lab). A pipeline records on its own with the **Record from a device** step.
+
+Limits: up to 1,000,000 samples per recording; up to 2,000,000 in a dataset when sessions are added; USB needs Chrome, Edge or Opera on a computer, or Firefox 151 or newer; the tab must stay open.
+
+## Raw capture (below, advanced)
+
+The older raw capture, under **Raw capture** in the same screen, saves any WebSocket, serial or USB feed as text lines. Choose a dataset name, connection type and record format, then connect.
 
 - **WebSocket:** a `wss://` feed, or a local `ws://localhost` / `ws://127.0.0.1` bridge. The server must accept DLWAY’s origin and begin sending on connection. Subscription messages and custom authentication headers are not sent. Query tokens entered here are not saved in dataset metadata.
 - **Serial / COM:** choose the port through the browser’s permission prompt and match the device’s baud rate. The reader uses 8 data bits, no parity, one stop bit and no flow control.

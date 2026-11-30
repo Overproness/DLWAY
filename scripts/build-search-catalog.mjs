@@ -37,7 +37,7 @@ try {
   } else await writeFile(target, content);
   const sections = {
     appearance: ["ThemeCard", "ExplorerAppearanceCard"], editor: ["EditorSettingsCard", "AIAssistantQuickSettingsCard"],
-    shortcuts: ["KeyboardShortcutsCard"], data: ["DataAnalysisCard", "PipelinesCard"], research: ["ResearchOcrCard", "ResearchImagesCard"], notifications: ["NotificationsCard"],
+    shortcuts: ["KeyboardShortcutsCard"], data: ["DataAnalysisCard", "PipelinesCard"], research: ["ResearchOcrCard", "ResearchImagesCard", "ResearchServerCard"], notifications: ["NotificationsCard"],
     compute: ["RemoteComputeCard"], git: ["SourceControlSettingsCard"], privacy: ["PrivacyCard"], copilot: ["CopilotProviderCard"],
     ai: ["AiSwitchesCard"], "studio-agent": ["GlobalAgentCard"], "ai-industry": ["IndustryAiCard"],
     agent: ["AgentModeCard", "HooksCard"], costs: ["CostControlsCard"], mcp: ["McpServersCard"],

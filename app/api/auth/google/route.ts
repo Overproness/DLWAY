@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { signTokens, setRefreshCookie } from "@/app/api/auth/_lib";
 import { findOrCreateOAuthUser } from "@/lib/db-helpers";
 import { logger } from "@/lib/logger";
+import { later } from "@/lib/analytics/later";
+import { parseSourceCookie, recordSignup } from "@/lib/analytics/accounts";
 
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -98,6 +100,7 @@ export async function POST(req: NextRequest) {
     const res = NextResponse.json({ accessToken: tokens.accessToken, expiresAt: tokens.expiresAt });
 
     setRefreshCookie(res, tokens.refreshToken);
+    if (user.created) later(() => recordSignup({ userId: user.id, email: user.email, method: "google", source: parseSourceCookie(req.cookies.get("dlway_src")?.value) }));
 
     logger.info(
       {

@@ -1,6 +1,6 @@
 # Research: OCR for scanned papers
 
-**Status:** P0 and P1 are built and verified (9 October 2026); P2 and P3 are built and verified (23 November 2026), except against a real provider and real scans; all six decisions in §8 are settled. P4 is not started, on purpose: each of its items is its own decision ([§11.11](#1111-p4-what-is-left-to-decide)). What was measured, what changed from this plan along the way, and what has not been tested are in [§11](#11-progress).
+**Status: needs work.** P0 to P3 are built and verified, and on 29 November 2026 the acceptance tests ran with a model on this computer, public-domain scans and the real Studio, and three P4 items were built ([§11.14](#1114-29-november-2026-acceptance-tests-and-p4)). What is still open: a hosted provider (a key), and the items listed at the end of §11.14. What was measured, what changed from this plan along the way, and what has not been tested are in [§11](#11-progress).
 
 **Written:** 7 October 2026.
 
@@ -316,6 +316,8 @@ P2: the Settings screen (automatic OCR, languages); per-page text editing and "R
 
 ### 11.11 P4: what is left to decide
 
+*(29 November 2026: the local server, on-device GLM-OCR and Data Hub OCR were asked for and built; see §11.14. The table below is as it stood before.)*
+
 None of these were started. Each needs a decision, and the first two a security decision.
 
 | Item | What it needs from you |
@@ -331,6 +333,150 @@ None of these were started. Each needs a decision, and the first two a security 
 - **P2's "done when"** (a corrected page re-analyzes with `manual` evidence on the right page) is covered by tests of the chunk method and quote verification for `manual` blocks, and the edit and the detach were run in the browser; analysis after an edit was not run against a model.
 - **A real provider.** The provider's answer was mocked. The four request shapes follow each provider's documentation (checked on 23 November 2026) and the unit tests, but no real Anthropic, OpenAI, Gemini or compatible endpoint has seen them. Gemini's Interactions API is in beta.
 - **Real scans.** Still only synthetic ones (§11.6). A real journal scan, a non-English page and handwriting are untested.
-- **Firefox, Safari and a phone.** Chromium only, as before.
+- **Firefox, Safari and a phone.** Chromium only, as before. Not tested **by decision** (23 November 2026): they are left out of the remaining work in §11.13, so the cross-browser line of the P0 and P1 criteria stays open on purpose.
 - **Studio itself.** The smoke ran against the temporary page, not the Studio shell, so the sidebar navigation to Settings and back was simulated by it. The components are the same.
 - **A large model reading.** No run of dozens of pages against a real provider, so the rate limit and retries are exercised by unit tests only.
+
+### 11.13 Remaining work and how to finish it (needs work)
+
+Written 23 November 2026, when the three inputs below were asked for and could not be provided yet. This file was renamed "needs work" for that reason; take the suffix off once the checklist at the end is done or consciously dropped.
+
+#### How much is left
+
+These are estimates, not measurements.
+
+- **Counting only P0 to P3: about 90% done.** Everything in the plan is built. The last 10% is acceptance testing, and it can turn up bugs, which is why it is not zero.
+- **Counting every live P4 item: about 55% done.** P4 is about as much work as P2 and P3 together if all of it is chosen, and nothing if none of it is (§11.11).
+
+| Remaining piece | Needs | Size |
+| --- | --- | --- |
+| P3's "done when": a fixture set of table and equation pages, local OCR compared with a model reading, the numbers recorded, then the prompt or the box matching tuned if needed | A key (guide 1) and scans (guide 2) | Small to medium |
+| A real-scan pass over P1 and P2: banner pages, 1990s pages, rotated, non-English, garbled layer, with accuracy recorded | Scans (guide 2) | Small, plus whatever breaks |
+| The four request formats against real providers, and Analyze run on OCR and AI-read text with a real model (P2's "done when" after an edit) | A key (guide 1) | Small |
+| A run against Studio itself instead of the temporary page | A test account (guide 3, option A) | Small |
+| A production `next build` and a CSP check of the new route (a release gate not yet run for this round) | Nothing from you; the dev server on :3010 must be stopped | Small |
+| An offline-after-first-run check | Nothing from you | Small |
+| A 200-page OCR run in Chromium, for time and memory | Nothing from you | Small |
+
+**Left out by decision:** Firefox, Safari and a phone (§11.12). **Not started on purpose:** P4 (§11.11).
+
+#### Guide 1: a key and a model that accept images
+
+Needed for: the real-provider check, P3's "done when", and Analyze on model-read text.
+
+1. At the provider you plan to use (Anthropic, OpenAI, Google AI Studio), create a new key used only for this test. Set a spending limit on it there, and revoke it afterwards.
+2. Pick a model whose documentation says it accepts image input (for Anthropic, `claude-sonnet-5-5` does).
+3. Start the dev server as usual and sign in to DLWAY with your own account. The page-reading route needs a signed-in user.
+4. Go to **Settings → Provider and model**. Choose the provider, enter the model ID and paste the key. Turn on **Remember key on this device** only if you are comfortable with that. Click **Save Copilot Settings**.
+5. Go to **Settings → Spending limits**. Leave **Daily budget (USD)** and **Monthly budget (USD)** empty. If either is set, Research refuses to send anything, because it cannot price a page reading.
+6. Back in **Provider and model**, click **Test connection**, then **Test image input**. A pass says "The model read the test image. No paper content was sent." If it fails, copy the message and try another model.
+7. Go to **Settings → Research** and turn on **Allow sending page images to your AI provider**.
+8. In Research, start a session and add a scanned PDF (a test file is at `.research-validation/p2-scan.pdf`). When the "OCR n%" tag appears, click **Inspect text** and go to a page with a table or equations.
+9. Click **Read with AI provider…**, check the dialog (pages, provider, model, the most the run can use), and click **Send N pages and read**.
+10. Check three things:
+    - the blocks are labelled "AI read";
+    - the status line says how many numbers differed from the local OCR reading;
+    - the Requests and Tokens meters on Sources went up.
+11. Compare the text with the **Original PDF page** tab.
+12. Click **Analyze sources**, then open Review and use **Check against the page**. This is the first time a real model sees OCR or AI-read text.
+13. Repeat for each provider family that matters: Anthropic, OpenAI, Gemini, an OpenAI-compatible endpoint. If only one ships, test only that one.
+
+Write down: the provider and model ID (never the key); whether the image test passed, with the exact message if not; whether tables came back as pipe tables and equations as LaTeX; any `[illegible]` marks; anything that looked wrong.
+
+To have the table and equation measurement run by a script instead, the key can be passed to the session as an environment variable. No script reads one yet; it would have to be written, and it must not write the key to a file.
+
+#### Guide 2: real scans
+
+Needed for: the real-scan pass and P3's "done when".
+
+1. Create the folder `.research-validation/scans/`. `.research-validation/` is ignored by git, so nothing in it can be committed. Keep the files for local testing only.
+2. Collect about 3 to 5 PDFs of 1 to 5 pages each. A file must be under 25 MB and 200 pages (the limits in [limits.ts](lib/research/limits.ts)).
+3. Include these kinds:
+   - **A banner scan.** An IEEE Xplore PDF of an older paper downloaded through an institution (banner "Authorized licensed use limited to…"), or a JSTOR PDF ("This content downloaded from…"). JSTOR's Early Journal Content is free.
+   - **A 1990s journal page.** Any old journal scan, for example from the Internet Archive.
+   - **A rotated or upside-down page.** The picture itself must be sideways, not just a rotate flag in the PDF. Print a page and scan or photograph it upside down with a phone scanner app (Apple Notes, Adobe Scan, Google Drive) and export a PDF. Or hand over a scan and the pixels can be rotated for you.
+   - **A non-English page** (German, French, Spanish and so on). Note the language. The language data downloads from a CDN the first time, so this needs internet.
+   - **A page with tables or equations,** ideally with ten or more numbers on it.
+   - **Optional: a broken-font layer.** A PDF whose text pastes as gibberish or boxes.
+4. Check each file in a PDF viewer. Try to select text. A banner scan selects only the banner. A garbled layer pastes as junk.
+5. For the table and equation page, the best input is a born-digital PDF (an arXiv paper, for example) plus the page numbers. Degraded image-only copies can then be made from it, which gives the exact text to score against. If a real scan is used instead, write down five or six numbers that should appear on it.
+
+Write down: the file names, what each one is, the language, and which pages matter.
+
+#### Guide 3: a test account, or the temporary page
+
+Needed for: running [research-ocr-ui-smoke.mjs](scripts/research-ocr-ui-smoke.mjs) against Studio itself. `/studio` checks the refresh token against the database on the server (since 8 November), so a mocked sign-in cannot reach it.
+
+**Option B (recommended): accept the temporary page.** It covers the Research view, the settings cards, the page tools, the consent dialog and the crops. It misses the Studio shell itself: the sidebar switch to Settings and back, the AI feature gate and the policy fetch. A manual run of guide 1 inside Studio covers those. To use this option, say so and nothing else is needed.
+
+**Option A: a real test account.**
+
+1. Open `.env.local` and check where `MONGODB_URI` points. If it is the production database, the test user would be created there. Prefer a separate development database, or plan to delete the user afterwards.
+2. On the dev server, go to `/signup` and create a user with a throwaway email and a strong password. The signup route has no email-verification step that was found in the code; if yours has one, use an inbox you control.
+3. Do not turn on two-factor for this account. The smoke cannot answer it.
+4. Sign in by hand once to confirm it works, then sign out.
+5. Create `.research-validation/smoke-account.json` containing `{"email": "...", "password": "..."}`. Do not paste the password into a chat.
+6. `openSmoke` in `scripts/smoke-helpers.mjs` then has to be changed to sign in through the real login form (not done yet). The provider and OCR-route replies stay mocked, so no key is needed for that run.
+7. Afterwards, delete the user from the database and delete the JSON file.
+
+#### Checklist to remove the "needs work" suffix
+
+- [ ] Guide 1 done on at least the provider that ships; wire formats for the others recorded as tested or not tested.
+- [ ] Guide 2 scans collected; the real-scan pass run and its accuracy written into §11.6 and §11.12.
+- [ ] P3's "done when": table and equation pages measured with local OCR and with a model reading, the result written down (improved, not improved, or by how much).
+- [ ] Analyze run against a real model on OCR text, on AI-read text, and after a hand edit; the evidence lands on the right page.
+- [ ] Guide 3 option A run, or option B accepted in writing here.
+- [ ] `next build` and the CSP check of `/api/studio/research/ocr` run.
+- [ ] Offline-after-first-run and the 200-page run done.
+- [ ] §11.12 updated: each "not tested" line becomes tested, or stays with a reason. Firefox, Safari and a phone stay "not tested, by decision".
+- [ ] Rename the file back to `research_ocr_plan.md` and change the status line.
+
+### 11.14 29 November 2026: acceptance tests and P4
+
+**Pages.** Born-digital pages with exactly known text, set by Chromium (a training-setup page with two tables; an equations page in MathML), clean at 200 dpi and degraded (150 dpi, tilted 0.8°, blurred, JPEG 45). Public-domain scans: NACA Report 903 (1948, from NASA's report server by way of archive.org), page 12 (two columns) and page 13 (four tables of airfoil ordinates side by side); Annalen der Physik 24 (1907), page 211 (German, equations). Laptop: RTX 3050 6 GB. Models: tesseract.js (the app's engine), `qwen3.5:9b` through Ollama with the app's transcription prompt, GLM-OCR in the browser.
+
+| Page: what was counted | The PDF's own layer | Local OCR | qwen3.5:9b (temperature 0) | GLM-OCR in the browser |
+|---|---|---|---|---|
+| Tables, clean: rows kept; cells | – | 5/13; 35/52 | 13/13; 52/52 | – |
+| Tables, degraded | – | 4/13; 36/52 | 13/13; 52/52 | 13/13; 52/52 |
+| Equations, clean: kept; numbers | – | 0/6; 3/5 | 6/6; 5/5 | – |
+| Equations, degraded | – | 0/6; 3/5 | 6/6; 5/5 | 6/6; 5/5 |
+| NACA p13, Table I: rows; ordinates; negative ordinates | 0/23; 7/23; 3/23 | 1/23; 21/23; 4/23 | 23/23; 23/23; 23/23 | failed: it invented rows and repeated one until it ran out |
+| NACA p12: sentences; table numbers | 3/7; 3/6 | 6/7; 4/6 | 6/7; 5/6 | – |
+| Annalen: sentences; equation numbers | 2/8; 3/7 | 4/8; 2/7 (English), 8/8; 3/7 (German) | 8/8; 7/7 | 7/8; 0/7 |
+| Time a page | – | 1 to 9 s | 1 to 5 min | 18 s to 2.5 min |
+
+P3's "done when" is met: tables and equations improve measurably with a model.
+
+**Faults these tests found, all fixed.**
+- **Archive scans were treated as text pages.** JSTOR, archive.org and NASA scans carry an invisible OCR layer over the page picture, long enough to pass every rule, and its numbers were taken as reliable. Such a page (text drawn invisibly over a full-page picture) is now `hidden-text`: read again here, the layer replaced, its values marked for review.
+- **Flattened exponents were not flagged** ("3×10⁻⁴" read as "3x 1074"). They are now underlined as doubtful.
+- **A local model was asked at temperature 1.** Ollama sends temperature 1 when none is given, and qwen3.5 adds a presence penalty of 1.5. With those, NACA p13 kept 1 of 23 rows, taking a column from the table beside it, and the German page lost every equation number. A server on this computer or network is now asked at temperature 0 without penalties.
+- **Offline, OCR hung for ever** and held every later run behind it. PDF.js's worker and decoders were served without lasting caching; they are now cached like the OCR engine, and a part that does not start fails with a message.
+- GLM-OCR ran out of memory on a page picture of 1,800 pixels; it is shrunk to 1,280 on the long side. A reading that repeats itself, or that is cut off, is refused instead of stored as the page.
+
+**The real Studio** (production build, signed in). A 6-page scan read in 9 s (first engine download included, 91%); the 25-page NACA report 46 s (64%); a new 10-page scan with the network off 16 s; a 200-page scan 6.0 minutes (1.8 s a page, the browser's memory peaking near 2.1 GB). Page 13 read by the model on this computer, asked by the browser itself, in 290 s with nothing sent to DLWAY's route, 23 of 23 rows; page 12 by the same model as the AI provider through the server in 197 s. Test image input passed. GLM-OCR read a page of tables from the dialog in 50 s once downloaded (about 2.5 minutes for the first download), its worker under the app's sandbox policy (the first try failed because fetching the page's data: URL is not allowed there; the picture is now decoded in the worker, and a run where every page fails says why). No security-policy violation, which with the production build is the CSP check of `/api/studio/research/ocr`.
+
+**Analysis of OCR text.** The Fashion-MNIST paper scanned to pictures, read by OCR, analyzed with qwen3.5:9b: finished in 5.3 minutes with 92 reported numbers, all quoted from the page and marked for review; 85 are values the analysis of the real PDF also found. But **only 4 of the 92 say which classifier and settings they belong to** (176 of 196 from the real PDF), and fewer than half as many are found: OCR keeps a table's words but not its columns.
+
+**P4, built.**
+- **A model on this computer** ("Read with a model…"): the browser calls the server connected in Settings → AI controls (loopback only). An institution server elsewhere on a network is not covered; that still needs the decision in §11.11.
+- **GLM-OCR in the browser** (experimental): `public/glm-ocr-worker.js`, transformers.js 4.2.0 from jsDelivr, `onnx-community/GLM-OCR-ONNX` q4f16 (about 600 MB). Needs WebGPU with 16-bit shaders. Good on ordinary tables and equations, fails on dense tables.
+- **Data Hub OCR:** a PDF with scanned pages offers *Read them with OCR* (a new version with an `ocr_confidence` column); a picture or a folder of pictures offers *Read with OCR* (a new text dataset). In the Studio: 6 pages in 11 s; a picture of tables at 89%.
+- **A hosted service:** not built (D5).
+
+**Still open.**
+- A hosted provider (Anthropic, OpenAI, Google): the request formats are tested only against mocks.
+- Table-aware OCR, or reading result tables with a model before analysis: the gap in the analysis above.
+- The same temperature and penalty defaults apply to Research's analysis requests (temperature 0 is sent; the presence penalty is the server's). Not changed, because the earlier measurements were made that way.
+- Firefox, Safari and a phone: not tested, by decision (§11.12).
+
+### 11.15 29 to 30 November 2026: the gaps of §11.14
+
+- **Table columns are kept in OCR** (`lib/dataHub/parse/ocr/tableOcr.ts`). A new analysis of the scanned Fashion-MNIST paper, to see whether results now name their classifier and settings, has **not** been run.
+- **A server on the network** (an institution's OpenAI-compatible reader): HTTPS only, set in Settings → Research (`lib/research/networkReaderSettings.ts`).
+- **Data Hub OCR** reads TIFF (several pages) and HEIC where the browser can, runs as a background job, and turns pages the right way up by itself.
+- **Local analysis requests** no longer send a presence penalty.
+- **A hosted service:** not built, by decision (asked again on 30 November: still no).
+
+**What §11.6 and §11.12 still say that is out of date:** real scans (NACA, Annalen) were read (§11.14), a model has read tables and equations (§11.14), Analyze has run on OCR text with a local model, offline use and a 200-page run were checked (§11.14). **Still untested:** a hosted provider (Anthropic, OpenAI, Google) with a real key, handwriting, Firefox, Safari and a phone (by decision), and the network server against a real institution server.

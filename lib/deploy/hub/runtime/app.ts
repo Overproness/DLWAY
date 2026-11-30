@@ -20,6 +20,7 @@ import { createEngine, type Engine, type Loaded, type WorkerLike } from "./engin
 import type { HubOutput, ProgressMessage, RunInput, WorkerConfig } from "./protocol";
 import { describeOutput, renderOutput } from "./render";
 import { HUB_CSS } from "./styles";
+import { canExplainHub, hubWhyPanel, WHY_TOP_K } from "./why";
 
 /** The worker's file in a bundle. */
 export const HUB_WORKER_PATH = "runtime/dlway-hub-worker.js";
@@ -123,6 +124,8 @@ interface Kept {
   messages: Message[];
   output: HubOutput | null;
   outputPicture: Blob | null;
+  /** What was asked for the answer shown, for "Why?". */
+  asked: { input: RunInput; settings: Record<string, HubOptionValue> } | null;
   error: string;
   warning: string;
 }
@@ -206,6 +209,7 @@ export async function mountHub(root: HTMLElement, options: HubMountOptions = {})
     messages: [],
     output: null,
     outputPicture: null,
+    asked: null,
     error: "",
     warning: "",
   };
@@ -531,7 +535,14 @@ export async function mountHub(root: HTMLElement, options: HubMountOptions = {})
         resultsNode.append(kept.messages.length > 0 ? conversation : el("div", { class: "empty" }, spec.strings.noAnswer));
         return;
       }
-      if (kept.output) resultsNode.append(renderOutput(kept.output, spec, strings, kept.outputPicture));
+      if (kept.output) {
+        resultsNode.append(renderOutput(kept.output, spec, strings, kept.outputPicture));
+        if (spec.explain && kept.asked && canExplainHub(task.id, kept.output) && kept.output.kind === "classes") {
+          const asked = kept.asked;
+          const top = kept.output.items[0];
+          resultsNode.append(hubWhyPanel({ task: task.id, input: asked.input, label: top.label, score: top.score, run: async (input) => (await (await getEngine()).run(input, { ...asked.settings, top_k: WHY_TOP_K })).output }, spec));
+        }
+      }
       else resultsNode.append(el("div", { class: "empty" }, spec.strings.noAnswer));
     };
     const setNotes = () => {
@@ -618,6 +629,7 @@ export async function mountHub(root: HTMLElement, options: HubMountOptions = {})
               : undefined,
           );
           kept.output = answer.output;
+          kept.asked = { input, settings };
           options.onPredict?.({ ms: performance.now() - t0, backend: loadedInfo?.device ?? "" });
         }
       } catch (error) {
@@ -647,6 +659,7 @@ export async function mountHub(root: HTMLElement, options: HubMountOptions = {})
       rendered = null;
       kept.output = null;
       kept.outputPicture = null;
+      kept.asked = null;
       kept.error = "";
       kept.warning = "";
       kept.text = "";

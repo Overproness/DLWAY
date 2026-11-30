@@ -1,6 +1,6 @@
 # M9 — Paper → Baseline
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Built, except what needs people or papers: the gold corpus, the measured extraction accuracy and the demo papers (see [§21](#21-the-rest-30-november-2026)). Parts have not been clicked in a browser. The rest of this document is the plan as written.
 
 **Written:** 1 November 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository: the Research module's code, [docs/research.md](../research.md), [Research_Plan.md](../../Research_Plan.md) and the [4 October QA report](../research-qa-2026-10-04.md).
 
@@ -446,3 +446,94 @@ components/studio/research/{DatasetBinding,ReviewStage,ResultsStage,shell}.tsx  
 lib/research/generation/graph.ts           variants (unpinned designs) via M3 core
 docs/research.md, docs/backlog.md          new sections; E13 status
 ```
+
+---
+
+## 14. Implementation status (24 November 2026)
+
+Built in the working tree, not committed, not seen in a browser. Tests: `__tests__/research/paperCompare.test.ts` (18) and `__tests__/research/schedules.test.ts` (6, one of them checking the browser's closed form against PyTorch's own schedulers when Python with torch is present); the existing Research suite, with its Python-gated generation and full-run tests, still passes.
+
+**Built.**
+- **Phase 2's logic**, `lib/research/compare/`: `metrics.ts` (a paper's number on our scale: percent to fraction, error to accuracy, each conversion said), `interval.ts` (mean and 95% t-interval of repeated runs; none for one run), `checklist.ts` (§4.3's items: dataset, split, metric, model, preprocessing, augmentation, budget, evaluation, with runs and hardware shown and not compared; Matches, Differs with both values, Unknown), `compare.ts` (the verdicts Matches, Close, Below, Above, only where nothing that must match differs; otherwise both numbers and the reasons, no difference; what the paper does not say is listed as assumed; the paper's own spread counts).
+- **The benchmark registry**, `lib/research/datasets/registry.ts`: MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100 and SVHN with the aliases papers use, the official split sizes, the Hugging Face id, and commonly used normalisation constants labelled as such. Exact alias matching; near names are offered for confirmation and never taken as a match. **The sources' revisions and licences are recorded as `null` and `verified: false`:** checking them needs the network and is the plan's Phase 0; a test holds the entries to not claiming otherwise.
+- **Schedules (§4.5)**: `scheduler` gains `multistep` (milestones in epochs, multiplier) and `cosine` (floor), in the configuration, validation (milestones whole numbers, increasing, before the last epoch; a floor not above the rate), the PyTorch project (`MultiStepLR`, `CosineAnnealingLR`) and the browser runtime (`browserRuntime.mjs` kept identical to the template).
+
+**Not built, and why** (Phase 1 and Phase 2's screens were built on 27 November, see §15).
+- **Phase 0**: the gold corpus of 15 papers with hand-written gold cards, the baseline extraction measurement, and the verification of registry sources and licences. They need real papers, a provider key and the network, and the claims in §11 that depend on them (accuracy figures, which papers work as demos) cannot be made.
+- **Phase 1**: the reported-results extraction stage, its reconciliation, the Review UI, the structured dataset identity in the experiment and the experiment card. The comparison takes a reported result and a protocol as plain data; nothing yet fills them from a paper, or from the person typing them in.
+- **Phase 2's screens**: the "Paper vs. ours" table in Results, run groups ("Run 3 seeds"), the Dashboard figure, the `REPRODUCTION.md` section and the ladder rung.
+- **Phase 3, the rest**: the Data Hub import of a registry entry, image binding, browser image runs, kernel data by reference, **augmentation** (flip, pad and crop, normalisation) and the `pad_channels` operation (D5). Without augmentation and `pad_channels` the flagship ResNet-20 would be a different experiment from the paper's, and the checklist would say so.
+- **Phases 4 to 6**: editable variants (they wait for M3's shared core, as D8 decided), the simple-baselines battery, the demo papers, the published extraction evaluation.
+
+## 15. Extraction and screens (27 November 2026)
+
+- **The stage** `results` (`extraction/prompts/stages.ts`, prompt for reported numbers only, with its own schema `reportedExtractionSchema`; the other stages and their cache entries are unchanged). Quotes are aligned and checked like every other.
+- **Kept beside the specification**, in `research:paper:<project>:<session>` (`lib/research/paper/store.ts`), not in it: confirming a number must not make the generated project out of date. `facts.ts` merges readings without undoing what a person confirmed, rejected or typed; primary and supplement only.
+- **Review**: `PaperFactsPanel.tsx` (confirm, correct, reject, add; how the paper measured) and the **experiment card** with a status per line, exportable as Markdown (`card.ts`).
+- **Results**: `PaperComparisonPanel.tsx` ("Paper vs. ours": difference and verdict only when comparable, the checklist, what was assumed), **Run 3 seeds** (`execution/seeds.ts`, a group with seeds s to s+2; both runners take a frozen configuration), the **Compared with the paper** rung, the table appended to `REPRODUCTION.md` and `research/paper.json` in the Research ZIP (restored on import).
+- Not built: the structured dataset identity from the registry (the person states which dataset the bound data is), PDF export of the card, the Dashboard figure, Phases 0, 3 (images, augmentation), 4, 5 and 6. Reported-result recall and precision on real papers is not measured (it needs a corpus and a provider key).
+- Tests: `__tests__/research/paperFacts.test.ts`. In a browser on 27 November only the presence of the paper facts panel on Review and the comparison section on Results was checked (the tutorial specification has no paper); confirming reported numbers, the experiment card and Run 3 seeds were not clicked, and no real provider call was made for the new stage.
+
+## 16. Real papers with a local model (27 and 28 November 2026)
+
+Two models through Ollama on an RTX 3050 6 GB, as a Custom OpenAI-compatible provider: `qwen2.5:7b` and the larger `qwen3.5:9b`. Papers: the module's CC0 sample (its answer is known), Network in Network (arXiv 1312.4400), ResNet (1512.03385), dropout (1207.0580) and Fashion-MNIST (1708.07747). Re-run with `__tests__/live/researchLocalModel.live.test.ts`.
+
+**At the start** none of the three papers tried got past the first stages with the 7B model. **Now** both models complete every stage of all five papers with no failed request; the slowest call took 136 s of 600.
+
+**Fixed for every provider** (tests: `__tests__/research/compactEvidence.test.ts`, `pdfLines.test.ts`):
+- Stages sent only the lines holding their keywords (half sentences, never table rows); now whole pages. The request carried several times its own text; now `[blockId, text]`, with the address put back by the server. A quote over two lines is split into exact references. Output outside a stage's scope is dropped. Batches are capped at 500 blocks. Review warns when a number is not in its quote.
+- The PDF reader compared one piece's top with the next one's baseline, so pieces of one line were never joined ("0", ".", "798"), and it read a one-column page with a centred table as two columns, cutting every row. Both fixed (the Data Hub's PDF import uses the same reader).
+- One experiment with an incomplete network threw away the whole analysis. It is kept, listed after the complete ones, and blocked from generation.
+
+**Only for a model on this machine or network** (`lib/research/extraction/local.ts`, `lib/ai/providers/transport.ts`; hosted providers are unchanged): numbered lines with table rows rejoined; a small answer shape for each stage under a strict JSON schema at temperature 0; every value looked for in the line it names, and left out and listed in Review when it is not there (nothing fails the analysis for it); reported results chosen by a tag on each number that code found written as a score, so no value is retyped, filed under the dataset the table's column is headed with, else the one its caption or sentence names; no request or token cap. Review lists what was left out in its own section.
+
+**What the larger model showed** (each fixed; tests in `__tests__/research/providers.test.ts`, `localReading.test.ts`, `imageTransport.test.ts`):
+- It thinks before answering unless told not to. As the app asked, it spent 4 minutes on a three-line question and returned nothing, and Settings' connection test failed. Requests to a local server that need a whole answer now carry `reasoning_effort: "none"`, dropped and re-sent if a server refuses the field. Copilot chat is left as it was.
+- With the instruction only before the paper it answered "no experiments" to the sample. The step is now said again after the lines.
+- A schema constraint is not shown to the model: without the schema also in words it left the dataset, split, label and classes empty and called three of four figures "unknown". The words are now sent, except for picking results, where they made **both** models pick far fewer.
+- Page reading ran into the 120-second limit. For a local server it now has 600, reads one page at a time and is not capped.
+- Passed the value check and should not have: a split fraction worked out from image counts, another experiment's dataset name, a "target column" for pictures, a final learning rate read as the step multiplier, ".1" read out of "Sec.3.1". Rejected now.
+- About half of Fashion-MNIST's two-column table was filed under the wrong dataset (also with the 7B model, unnoticed until now). A column headed by a dataset now decides, and a number whose column no experiment covers is left out and counted.
+
+**Measured** on one full run per model, the results step and the checks re-applied to the saved answers after the last changes:
+
+| Paper | `qwen3.5:9b` | `qwen2.5:7b` |
+|---|---|---|
+| CC0 sample | network, settings, split, figures all right; project generates; 1 min | the same; under 1 min |
+| Network in Network | 5 of 5 headline results; 6 min | 5 of 5; 4 min |
+| ResNet | 7 of 7; the stated ImageNet and CIFAR-10 settings (one batch size in conflict); 13 min | 7 of 7; learning rate and optimizer missing, and ImageNet given CIFAR-10's batch size with no conflict shown; 7 min |
+| Dropout | all 5 of its own; 5 to 8 settings per experiment; 10 min | all 5 of its own; 1 setting for three of the four experiments; 4 min |
+| Fashion-MNIST | 196 table values, those judged all under their column's dataset; 8 min | 92: it lists no MNIST experiment, so that column is left out; 4 min |
+
+Fashion-MNIST has no "headline found" figure: its values recur across rows, so the earlier "4 of 6" counted look-alikes. On ResNet and dropout one mention each is still filed under the wrong experiment. Page reading with `qwen3.5:9b` (it reads images; the 7B model does not), one page of ResNet: 34 of 35 decimal numbers, none invented, 97 s.
+
+On the 6 GB card, `qwen3.5:9b` fits 17 of its 33 layers by default and writes about 8 tokens a second; with `LLAMA_ARG_MMPROJ_OFFLOAD=0` and `LLAMA_ARG_FIT_TARGET=256` it fits 28 and writes 17.
+
+**What neither model does**, and the app does not pretend to: no real paper yields a network that can be generated. Network in Network never states its filter counts, ResNet describes its CIFAR network by a formula (6n+2 layers) and needs `pad_channels` (§4.5), and dropout's network sizes are in a figure. The reading of which layers there are is rough, some listed numbers are other things (a table of comparisons), and settings from one section are sometimes given to another experiment too (shown as a conflict when they differ), which is why each is confirmed by a person.
+
+**Open.** The same papers with a hosted provider; the gold corpus of §4.8; whether the hosted path should also leave out a bad value rather than fail (kept as it was: it is deliberate and tested); other local servers than Ollama.
+
+## 17. Confirm, card and seeded repeats in the signed-in Studio (29 November 2026)
+
+With `qwen3.5:9b`: a paper read in the browser (7 minutes), a number confirmed against its quote, the experiment card, its Markdown export, the run, Paper vs ours and Run 3 seeds all worked. Fixed: a converted score showed as 0.36700000000000005. Seen and left as designed: "Matches the paper" was shown while the 95% interval ran from 0.02 to 0.62 (24 held-out rows); the rule compares the point estimate, so on small test sets the verdict says more than the data does.
+
+## 18. Picture datasets and augmentation (29 November 2026)
+
+**Binding pictures** (browser runs): a Data Hub picture table (`media_ref`, `label`, optional `split`) can be bound to an image experiment. Each picture is read at the model's input size (resized; grey by PIL's weights for one channel) and its pixels are copied into the project, so the run reads exactly what was bound. A split without validation rows gives a seeded tenth of each class's training rows to validation, and says it is DLWAY's choice. The class order is read from the training rows. Within the 16 MB binding limit (about 14,000 pictures at 28 × 28 grey, 4,000 at 32 × 32 colour); past it the binding is refused rather than sampled silently (`lib/research/execution/images.ts`). Native runs read image folders as before.
+
+**Augmentation:** *Random horizontal flip* and *Random crop after zero padding* in Configuration, for picture experiments; applied to training rows only, in both templates (drawn from the seed and the epoch). Older configurations without them stay valid. Not extracted from the paper; not part of the comparability checklist yet.
+
+Not built: the registry's Hugging Face import, data by reference for kernels, browser runs on a GPU backend, per-channel normalisation (the existing per-pixel standardisation applies), `pad_channels`. Tests: `__tests__/research/pictures.test.ts` (browser run on bound pictures; native run with augmentation). Not clicked in a browser.
+
+## 21. The rest (30 November 2026)
+
+- **Registry checked** against Hugging Face: exact revisions, licences as the source states them, split sizes, and the SHA-256 of each Parquet file. **Get this dataset** (Generate) opens the Data Hub's Hugging Face import on it.
+- **`pad_channels`** (D5): shapes, PyTorch, TensorFlow.js (built-in layers only, so the saved model loads anywhere), the diagram and the extraction prompt; the two give the same numbers (`__tests__/research/padChannels.test.ts`).
+- **Normalisation:** pictures may be normalised per pixel (mean and deviation), by the per-pixel mean only, or per colour channel with written or computed values; parity tested against the generated Python.
+- **Augmentation from the paper:** `augmentFlip`, `augmentCrop` and anything else (kept in the paper's words, which makes the comparison *Differs*); a local model's flips and crops are read by code from the quoted lines. The comparison now says what a run actually did (it used to say no augmentation).
+- **GPU browser runs:** device `gpu` trains full browser runs with WebGL (not WebGPU), recorded with the run; Verify expects same-GPU tolerance.
+- **Kernel data by reference:** a PyTorch picture experiment can name a registry benchmark; the machine downloads the pinned files, checks their hashes, caches them under `~/.dlway-research/datasets`, uses the official test set and a seeded validation share (`__tests__/research/datasetSource.test.ts`).
+- **Simple baselines** (§4.7), run in a worker on the experiment's split; logistic regression, MLP and CNN in TensorFlow.js, linear regression solved exactly, the random forest written in `lib/research/baselines`. Shown apart; added to `REPRODUCTION.md`.
+- **Card as PDF**, and a **Dashboard figure** of comparable numbers with error bars from repeated runs only.
+- **Editable variants** (§4.6): *Edit as a variant* opens the network in the Model Builder; *Add as experiment* brings it back (layers outside Research's set are named). Compared as another model beside the paper and our reproduction. Runs of an unchanged experiment now survive later specification revisions.
+- **Left:** the 15-paper gold corpus and gold cards, `research-extraction-eval.mjs` against it, the demo papers (D3). They need a person's judgement of what each paper says; nothing in the code waits for them. Calibration of verdict thresholds on small test sets (§17) is also left.

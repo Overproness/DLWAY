@@ -56,11 +56,11 @@ function toEntry(asset: ProjectAsset): ModelRegistryEntry {
   };
 }
 
-/** The browser-stored models of a project, newest first. */
-export function listBrowserModels(projectId: string | null): ModelRegistryEntry[] {
+/** The browser-stored models of a project, newest first. A model a verification made (lib/repro/verify) is left out unless asked for: it repeats a model the person made and must never pass for the newest one. */
+export function listBrowserModels(projectId: string | null, options: { includeVerification?: boolean } = {}): ModelRegistryEntry[] {
   if (!projectId) return [];
   return getProjectAssets(projectId)
-    .filter(isBrowserModelAsset)
+    .filter((asset) => isBrowserModelAsset(asset) && (options.includeVerification === true || asset.metadata?.role !== "verification"))
     .map(toEntry)
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
@@ -160,16 +160,24 @@ export function isImportedFromDisk(projectId: string | null, entry: ModelRegistr
 
 /** Copies a model saved under the project folder into browser storage so pipelines can use it. The
  *  same content is never registered twice. */
-export async function importDiskModel(projectId: string, entry: ModelRegistryEntry, artifact: ModelArtifactFile) {
+export async function importDiskModel(
+  projectId: string,
+  entry: Pick<ModelRegistryEntry, "path" | "savedAt">,
+  artifact: ModelArtifactFile,
+  /** What the caller knows of the model that the file does not say: the column it predicts, the graph and dataset it was trained from. */
+  extra: { inputs?: string[]; metadata?: Record<string, unknown> } = {},
+) {
   const source = { source: "disk", sourcePath: entry.path, sourceSavedAt: entry.savedAt };
+  const known = extra.metadata ?? {};
   const registered = await registerBrowserModel(projectId, artifact, {
     reuseExisting: true,
-    metadata: { ...source, taskType: artifact.modality.output === "regression" ? "regression" : "classification" },
+    inputs: extra.inputs,
+    metadata: { ...source, taskType: artifact.modality.output === "regression" ? "regression" : "classification", ...known },
   });
   // The same content may already be registered (trained here, or imported before): note where this
-  // copy came from so the file no longer offers to be imported again.
-  if (registered && registered.asset.metadata.sourcePath !== entry.path) {
-    upsertAsset({ ...registered.asset, metadata: source }, projectId);
+  // copy came from so the file no longer offers to be imported again, and add what is known of it now.
+  if (registered && (registered.asset.metadata.sourcePath !== entry.path || Object.entries(known).some(([key, value]) => registered.asset.metadata[key] !== value))) {
+    upsertAsset({ ...registered.asset, metadata: { ...source, ...known } }, projectId);
   }
   return registered;
 }

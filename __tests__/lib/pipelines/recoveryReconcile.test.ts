@@ -91,6 +91,24 @@ describe("interrupted-run recovery with output reconciliation", () => {
     expect(node.errorMessage).toContain("Nothing it wrote was found");
   });
 
+  it("names the files a cut-off step had sent to a bucket, from the project's record of writes", async () => {
+    const env = await freshEnv();
+    const { put } = await import("../../../lib/idb/db");
+    const { openStudioDb } = await import("../../../lib/idb/schema");
+    const write = (key: string, status: "sending" | "written", runId = "run-b") => ({
+      writeId: `${runId}:save`, projectId: "proj-1", source: { kind: "pipeline", definitionId: "def-1", nodeId: "save", runId }, connectionId: "c", connectionName: "Reports",
+      bucket: "team-data", intendedKey: key, key, size: 10, hash: "h", etag: null, status, at: 0,
+    });
+    await put(await openStudioDb(), "kv", { key: "objectStore.writes.proj-1", value: [write("out/a.csv", "written"), write("out/b.csv", "sending"), write("out/old.csv", "written", "run-0")] });
+    await env.runs.createRun(makeRun({ id: "run-b" }), [makeNodeRun("run-b", "save", { status: "running" })]);
+    await env.recovery.recoverInterruptedRuns("proj-1");
+    const node = (await env.runs.getNodeRuns("run-b"))[0];
+    expect(node.status).toBe("needs_reconciliation");
+    expect(node.errorMessage).toContain("It had sent 2 files to Reports (team-data): out/a.csv, out/b.csv, 1 of them cut off while being sent");
+    expect(node.errorMessage).toContain("does not send the same file twice");
+    expect(node.errorMessage).not.toContain("old.csv");
+  });
+
   it("does not touch a run that already finished", async () => {
     const env = await freshEnv();
     await env.runs.createRun(makeRun({ status: "succeeded" }), [makeNodeRun("run-1", "train", { status: "succeeded" })]);

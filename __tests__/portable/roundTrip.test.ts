@@ -11,6 +11,8 @@ import * as tf from "@tensorflow/tfjs";
 import { afterAll, describe, expect, it } from "vitest";
 import type { ModelGraph, SharedDataset } from "@/components/studio/builder/types";
 import { buildBundle } from "@/lib/deploy/bundle/build";
+import { runChecks } from "@/lib/deploy/checks/run";
+import type { RecordedAnswers } from "@/lib/deploy/native";
 import { asMemoryFiles } from "@/lib/deploy/bundle/files";
 import { memorySource } from "@/lib/deploy/runtime/files";
 import { loadModel } from "@/lib/deploy/runtime/model";
@@ -91,6 +93,9 @@ async function importFrom(dir: string, index: Parameters<typeof readFinishedRun>
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-4 + 1e-3 * Math.abs(b);
 
+/** The recorded rows as Deployment holds a full-precision copy to them. */
+const asRecorded = (samples: NonNullable<Awaited<ReturnType<typeof importFrom>>["imported"]["samples"]>): RecordedAnswers => ({ ...samples, runtime: "native-pytorch", blocking: true, tolerance: { abs: 2e-3, rel: 1e-2 } });
+
 describe.skipIf(!pythonCanRun())("a design trained by the Python runner comes back into the Web", () => {
   it("a table model: the imported model, the deployed page and Evaluate all agree with the runner", async () => {
     const dataset = tableData();
@@ -129,6 +134,14 @@ describe.skipIf(!pythonCanRun())("a design trained by the Python runner comes ba
     const bundle = await buildBundle({ artifact: model.artifact, signature, runtime: await runtimeFromDisk() }, tf);
     const page = await loadModel({ tf, source: memorySource(asMemoryFiles(bundle.files)) });
     expect((await page.runTests()).failures).toEqual([]);
+
+    // ── the run's own recorded rows hold the page: the check Deployment makes ──
+    expect(imported.samples?.inputs.length).toBeGreaterThan(0);
+    const checked = await runChecks({ bundle, tf, findings: [], recorded: asRecorded(imported.samples!) });
+    expect(checked.results.find((r) => r.id === "native")).toMatchObject({ status: "passed" });
+    const wrong = { ...asRecorded(imported.samples!), outputs: imported.samples!.outputs.map((o) => [...o].reverse()) };
+    expect((await runChecks({ bundle, tf, findings: [], recorded: wrong })).ok).toBe(false);
+
     for (const [r, row] of rows.entries()) {
       const [answer] = Object.values(await page.predict(Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`f${i}`, row[`f${i}`] as number]))));
       if (answer?.kind !== "classes") throw new Error(`the page answered with ${answer?.kind}`);
@@ -169,6 +182,9 @@ describe.skipIf(!pythonCanRun())("a design trained by the Python runner comes ba
     if (!model.ok) throw new Error(model.note);
     expect(model.artifact).toMatchObject({ inputShape: [8, 8, 1], classNames: CLASSES, modality: { input: "image" } });
     expect(model.artifact.featureNames).toBeUndefined();
+    expect(imported.samples?.shape).toEqual([8, 8, 1]);
+    const imageBundle = await buildBundle({ artifact: model.artifact, signature: resolveSignature({ artifact: model.artifact }).signature, runtime: await runtimeFromDisk() }, tf);
+    expect((await runChecks({ bundle: imageBundle, tf, findings: [], recorded: asRecorded(imported.samples!) })).results.find((r) => r.id === "native")).toMatchObject({ status: "passed" });
 
     const evaluated = await runPython([join(dir, "dlway/designs/native/pytorch/runner/evaluate.py"), "--run", "dlway/runs/run_native", "--split", "validation", "--device", "cpu"], dir);
     expect(evaluated.code, evaluated.stderr).toBe(0);

@@ -14,7 +14,10 @@ import { fieldControl, pictureControl, textControl, type ControlValue, type Fiel
 import { describeInput, describeOutput } from "./describe";
 import type { OutputResult } from "./decode";
 import { el, setStyle } from "./dom";
+import { canExplain } from "./explain";
+import { whyPanel } from "./why";
 import { fetchSource, memorySource, type FileSource, type MemoryFile } from "./files";
+import { speedCheckPanel } from "./deviceCheck";
 import { renderMarkdown } from "./markdown";
 import { loadModel, type LoadedModel, type PredictInput } from "./model";
 import type { Ort, OrtOptions } from "./onnx";
@@ -33,6 +36,8 @@ export interface MountOptions {
   ort?: Ort;
   /** ONNX Runtime's own settings for this page (the preview frame points it at the engine files it was handed). */
   onnx?: OrtOptions;
+  /** Run on the WebGPU build the bundle names, where the browser has WebGPU (model.ts). On unless turned off: the Studio's preview turns it off, and shows the usual engine. */
+  webgpu?: boolean;
   /** An app description to draw instead of the bundle's `app.json`. */
   spec?: unknown;
   /** Takes a photo for a page that cannot ask for the camera itself (the Studio's preview frame, which the browser withholds it from). */
@@ -108,6 +113,7 @@ export async function mountApp(root: HTMLElement, options: MountOptions = {}): P
       tf: options.tf ?? globals.tf,
       ort: options.ort ?? globals.ort,
       onnx: options.onnx,
+      webgpu: options.webgpu ?? true,
       source,
       onProgress: (message, fraction) => {
         status.textContent = message;
@@ -132,11 +138,12 @@ export async function mountApp(root: HTMLElement, options: MountOptions = {}): P
   const cleanup: (() => void)[] = [];
 
   // What the visitor has entered and been told, kept across a redraw.
-  const kept: { values: Record<string, ControlValue>; text: string; picture: Blob | null; answer: Record<string, OutputResult> | null; warning: string; error: string } = {
+  const kept: { values: Record<string, ControlValue>; text: string; picture: Blob | null; answer: Record<string, OutputResult> | null; asked: PredictInput | null; warning: string; error: string } = {
     values: {},
     text: "",
     picture: null,
     answer: null,
+    asked: null,
     warning: "",
     error: "",
   };
@@ -217,6 +224,11 @@ export async function mountApp(root: HTMLElement, options: MountOptions = {}): P
         const result = Object.values(answer)[i];
         if (result) resultsNode.append(renderResult(shownResult(result, output, spec.results[output.name]), spec, signature.outputs.length > 1));
       });
+      const first = Object.values(answer)[0];
+      if (spec.explain && kept.asked !== null && first && canExplain(signature)) {
+        const shown = shownResult(first, signature.outputs[0], spec.results[signature.outputs[0].name]);
+        resultsNode.append(whyPanel({ model, input: kept.asked, label: shown.kind === "classes" ? shown.label : undefined, spec }));
+      }
     };
     const setNotes = () => {
       notesNode.textContent = "";
@@ -240,9 +252,11 @@ export async function mountApp(root: HTMLElement, options: MountOptions = {}): P
         }
         const t0 = performance.now();
         kept.answer = await model.predict(value);
+        kept.asked = value;
         options.onPredict?.({ ms: performance.now() - t0, backend: model.backend });
       } catch (error) {
         kept.answer = null;
+        kept.asked = null;
         kept.error = error instanceof Error ? error.message : String(error);
       } finally {
         run.disabled = input.kind === "audio";
@@ -257,6 +271,7 @@ export async function mountApp(root: HTMLElement, options: MountOptions = {}): P
       rendered?.destroy();
       rendered = null;
       kept.answer = null;
+      kept.asked = null;
       kept.warning = "";
       kept.error = "";
       kept.values = {};
@@ -303,6 +318,7 @@ export async function mountApp(root: HTMLElement, options: MountOptions = {}): P
           signature.outputs.forEach((output, i) => row(i === 0 ? "Gives" : "", describeOutput(output)));
           row("Size", fillString(spec.strings.parameters, { count: model.parameterCount.toLocaleString() }));
           row("Hardware", fillString(spec.strings.hardware, { backend: model.backend }));
+          if (model.engineNote) row("", model.engineNote);
           const card = el("div", { class: "prose" });
           const part = (title: string, body: string) => {
             if (body.trim()) card.append(el("h3", {}, title), renderMarkdown(body));
@@ -311,7 +327,7 @@ export async function mountApp(root: HTMLElement, options: MountOptions = {}): P
           part("Intended use", spec.card.intendedUse);
           part("Limits", spec.card.limits);
           if (spec.card.license.trim()) row("Licence", spec.card.license);
-          return el("section", { class: "block", "aria-label": spec.strings.details }, el("h2", { class: "title" }, spec.strings.details), about, card);
+          return el("section", { class: "block", "aria-label": spec.strings.details }, el("h2", { class: "title" }, spec.strings.details), about, spec.speedCheck ? speedCheckPanel(model, spec) : null, card);
         }
         case "disclaimer":
           return spec.disclaimer.trim() ? el("section", { class: "block disclaimer" }, renderMarkdown(spec.disclaimer)) : null;

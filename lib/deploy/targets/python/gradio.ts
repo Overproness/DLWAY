@@ -144,6 +144,8 @@ def build():
             gr.Code(selftest.explain(report), label="Self-test")
         return broken
     single = gr.Interface(fn=predict, inputs=inputs, outputs=output_components(), title=app.title, description=about(), examples=examples, flagging_mode="never")
+    if WHY_SHOWN:
+        return gr.TabbedInterface([single, why_tab()], ["Try it", "Why?"], title=app.title)
     return single
 `;
 
@@ -175,7 +177,7 @@ def build():
         return broken
     single = gr.Interface(fn=predict, inputs=inputs, outputs=output_components(), title=app.title, description=about(), examples=examples, flagging_mode="never")
     if not app.block_shown("batch"):
-        return single
+        return gr.TabbedInterface([single, why_tab()], ["Try it", "Why?"], title=app.title) if WHY_SHOWN else single
     columns = ", ".join(field["name"] for field in app.fields)
     batch = gr.Interface(
         fn=score,
@@ -184,7 +186,34 @@ def build():
         description=app.strings["batchHelp"].replace("{columns}", columns),
         flagging_mode="never",
     )
-    return gr.TabbedInterface([single, batch], ["Try it", app.strings["batchTitle"]], title=app.title)
+    tabs, names = [single, batch], ["Try it", app.strings["batchTitle"]]
+    if WHY_SHOWN:
+        tabs.append(why_tab())
+        names.append("Why?")
+    return gr.TabbedInterface(tabs, names, title=app.title)
+`;
+
+const WHY_TAB = String.raw`
+WHY_SHOWN = app.offers_why
+
+
+def why_answer(*given):
+    try:
+        value = {field["name"]: given[index] for index, field in enumerate(app.fields)} if app.input["kind"] == "tabular" else given[0]
+        if value is None:
+            raise ValueError(app.strings["choosePicture"] + ".")
+        why = app.explain(model, value)
+    except Exception as error:
+        raise gr.Error(str(error))
+    about = "How far each part moved the answer for " + str(why["about"]) + "."
+    if why["kind"] == "picture":
+        return about, why["picture"], None
+    return about, None, [["Part", "Effect"]] + App.why_rows(why)
+
+
+def why_tab():
+    parts = [component(field) for field in app.fields] if app.input["kind"] == "tabular" else ([gr.Textbox(lines=4, label=app.strings["enterText"])] if app.input["kind"] == "text" else [gr.Image(type="pil", label=app.strings["choosePicture"])])
+    return gr.Interface(fn=why_answer, inputs=parts, outputs=[gr.Markdown(), gr.Image(label="Where it looked"), gr.Dataframe(label="Effects")], flagging_mode="never")
 `;
 
 const TAIL = String.raw`
@@ -199,7 +228,8 @@ if __name__ == "__main__":
 export function gradioApp(signature: ModelSignature): string {
   const kind = signature.input.kind;
   const input = kind === "tabular" ? TABULAR : kind === "text" ? TEXT : kind === "image" ? IMAGE : TENSOR;
-  return `${HEAD}${input}${kind === "tabular" ? BATCH_BUILD : BUILD}${TAIL}`;
+  const why = kind === "tabular" || kind === "text" || kind === "image" ? WHY_TAB : "\nWHY_SHOWN = False\n";
+  return `${HEAD}${input}${why}${kind === "tabular" ? BATCH_BUILD : BUILD}${TAIL}`;
 }
 
 export function gradioFiles(bundle: BuiltBundle, runtime: PythonRuntimeFiles): BundleFile[] {

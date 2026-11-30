@@ -1,0 +1,133 @@
+{
+  "formatVersion": 1,
+  "page": {
+    "title": "customer",
+    "tagline": "Enter the values below to see which class it belongs to.",
+    "description": "",
+    "language": "en",
+    "logo": "",
+    "socialImage": ""
+  },
+  "look": {
+    "theme": "auto",
+    "accent": "#6366f1",
+    "radius": "soft",
+    "customCss": ""
+  },
+  "blocks": [
+    {
+      "id": "header",
+      "enabled": true
+    },
+    {
+      "id": "description",
+      "enabled": true
+    },
+    {
+      "id": "inputs",
+      "enabled": true
+    },
+    {
+      "id": "results",
+      "enabled": true
+    },
+    {
+      "id": "examples",
+      "enabled": true
+    },
+    {
+      "id": "batch",
+      "enabled": true
+    },
+    {
+      "id": "details",
+      "enabled": true
+    },
+    {
+      "id": "disclaimer",
+      "enabled": true
+    }
+  ],
+  "fields": {
+    "score": {
+      "control": "slider"
+    },
+    "income": {
+      "control": "number"
+    }
+  },
+  "results": {},
+  "lowConfidence": {
+    "below": 0,
+    "message": "The model is not very sure about this one. Treat the answer with care."
+  },
+  "examples": [
+    {
+      "label": "A typical customer",
+      "values": {
+        "age": 41,
+        "income": 60000,
+        "member": true,
+        "plan": "2",
+        "score": 6.5
+      }
+    }
+  ],
+  "disclaimer": "",
+  "footer": "",
+  "card": {
+    "summary": "",
+    "intendedUse": "",
+    "limits": "",
+    "license": ""
+  },
+  "strings": {
+    "loading": "Loading the model…",
+    "privacy": "Runs on your device. Nothing you enter is sent anywhere.",
+    "run": "Run",
+    "running": "Running…",
+    "clear": "Clear",
+    "examples": "Try an example",
+    "sure": "{percent} sure",
+    "outsideRange": "Outside what the model was trained on: {fields}. The answer may be less reliable.",
+    "enterText": "Enter some text",
+    "choosePicture": "Choose a picture",
+    "dropPicture": "Drop a picture here, paste one, or",
+    "useCamera": "Use the camera",
+    "cameraRefused": "The camera could not be used: {reason}",
+    "takePhoto": "Take photo",
+    "cancel": "Cancel",
+    "batchTitle": "Score a CSV",
+    "batchHelp": "Choose a CSV file with a column for each of: {columns}. Every row gets an answer, and nothing leaves this page.",
+    "batchChoose": "Choose a CSV",
+    "batchProgress": "Scored {done} of {total}…",
+    "batchDone": "Scored {total} rows ({failed} could not be scored).",
+    "batchDownload": "Download the results",
+    "details": "About this model",
+    "hardware": "Running on {backend}",
+    "parameters": "{count} parameters",
+    "speedCheck": "Speed on this device",
+    "speedRunning": "Timing the model…",
+    "speedAgain": "Measure again",
+    "speedResult": "Ran on {backend}: first answer {first} ms, typical answer {median} ms (of {runs} runs). Nothing was sent anywhere.",
+    "speedCopy": "Copy code",
+    "speedCopied": "Copied",
+    "speedFailed": "The model could not be timed: {reason}",
+    "noAnswer": "Run the model to see its answer here.",
+    "why": "Why?",
+    "whyRunning": "Working out why… {done} of {total}",
+    "whyAbout": "About the chance of {label}.",
+    "whyAboutNumber": "About the predicted {name}.",
+    "whyFields": "How far each value moved the answer from what the model says for typical values.",
+    "whyTypical": "For typical values: {typical}. For yours: {value}.",
+    "whyWords": "How far the answer moves when each word is left out.",
+    "whyPicture": "The warmer a square, the more the answer fell when that part of the picture was covered.",
+    "whyNothing": "No single part moved the answer much.",
+    "whyLeftOut": "Not compared, as no typical value is known: {fields}.",
+    "whyReadings": "Worked out on your device from {readings} runs of the model. An estimate of what the model leans on, not a reason.",
+    "whyFailed": "The answer could not be explained: {reason}"
+  },
+  "offline": false,
+  "speedCheck": false,
+  "explain": false
+}

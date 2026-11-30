@@ -19,6 +19,8 @@ import { EXIT_DEV_SERVER } from './smoke-helpers.mjs';
 const SMOKES = [
   { name: 'storage', file: 'storage-ui-smoke.mjs' },
   { name: 'model-builder', file: 'model-builder-ui-smoke.mjs' },
+  // Error analysis: a two-class model's Errors tab, the threshold explorer's cut-off kept on the model, and Deployment saying it uses it.
+  { name: 'errors', file: 'errors-ui-smoke.mjs' },
   { name: 'builder-hub', file: 'builder-hub-smoke.mjs' },
   { name: 'builder-handoff', file: 'builder-handoff-smoke.mjs' },
   { name: 'fine-tune', file: 'fine-tune-ui-smoke.mjs' },
@@ -26,10 +28,16 @@ const SMOKES = [
   { name: 'head-tune-images', file: 'head-tune-images-smoke.mjs', network: true },
   { name: 'head-tune-images-gpu', file: 'head-tune-images-smoke.mjs', network: true, env: { SMOKE_ENCODER_DTYPE: 'fp32' } },
   { name: 'head-graph', file: 'head-graph-ui-smoke.mjs', network: true },
+  { name: 'explain-words', file: 'explain-words-ui-smoke.mjs', network: true },
+  { name: 'head-graph-pictures', file: 'head-graph-pictures-ui-smoke.mjs', network: true },
+  { name: 'explain-regions', file: 'explain-regions-ui-smoke.mjs', network: true },
+  { name: 'imagefolder-table', file: 'imagefolder-table-ui-smoke.mjs', network: true },
   // Deployment: the page and every target (the downloaded sites load TensorFlow.js from jsDelivr), then publishing, with Hugging Face and GitHub answered by the test itself.
   { name: 'deploy', file: 'deploy-ui-smoke.mjs', network: true },
   // The ONNX side: the export held to TensorFlow.js in a sandboxed frame, pages on ONNX Runtime Web, smaller weights, files brought in. Writes the files it brings in with the unit tests' own code.
   { name: 'deploy-onnx', file: 'deploy-onnx-smoke.mjs', network: true },
+  // The WebGPU choice: off by default, on puts the back end in the page, and the downloaded page runs on it (the page loads TF.js from jsDelivr).
+  { name: 'deploy-webgpu-ui', file: 'deploy-webgpu-ui-smoke.mjs', network: true },
   { name: 'deploy-publish', file: 'deploy-publish-smoke.mjs' },
   { name: 'deploy-prep', file: 'deploy-prep-smoke.mjs' },
   { name: 'deploy-heldout', file: 'deploy-heldout-smoke.mjs' },

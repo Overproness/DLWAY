@@ -58,7 +58,7 @@ function moduleReadme(bundle: BuiltBundle): string {
     "## Files",
     "",
     "- `dlway-model.d.ts`: the types of `predict()`, written from what the model takes and gives.",
-    `- \`runtime/dlway-runtime.mjs\`: the runtime as an ES module. It takes the ${libraryOfManifest(bundle.manifest).name} you import (\`npm install ${libraryOfManifest(bundle.manifest).npm}\`).`,
+    libraryOfManifest(bundle.manifest).id === "none" ? "- `runtime/dlway-runtime.mjs`: the runtime as an ES module. It scores the model itself: nothing else to install." : `- \`runtime/dlway-runtime.mjs\`: the runtime as an ES module. It takes the ${libraryOfManifest(bundle.manifest).name} you import (\`npm install ${libraryOfManifest(bundle.manifest).npm}\`).`,
     "- `model/`, `dlway.json`, `tests.json`: the model, what it takes and gives, and sample inputs with the answers the Studio got. `await model.runTests()` checks that this copy answers the same.",
     "",
   );
@@ -67,6 +67,9 @@ function moduleReadme(bundle: BuiltBundle): string {
 
 function modelFilesReadme(bundle: BuiltBundle, withOnnx = false): string {
   const onnxOnly = bundle.manifest.model.format === "onnx";
+  if (bundle.manifest.model.format === "classical") {
+    return [`# ${bundle.name}: model files`, "", `The model as DLWAY saves a classical model (\`${bundle.manifest.model.url}\`): JSON with the columns it reads, how it reads them and its fitted numbers. The runtime in a web app target scores it; so can your own code.`, "", "`dlway.json` says what the model takes and gives, with the hash of every file. `MODEL_CARD.md` says what it is for and where it falls short.", ""].join("\n");
+  }
   return [
     `# ${bundle.name}: model files`,
     "",

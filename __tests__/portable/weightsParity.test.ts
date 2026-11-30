@@ -112,7 +112,8 @@ describe.skipIf(!pythonCanRun())("weights through safetensors, both ways, in eve
       const converted = canonicalToTfjs(tensors, ir);
       if (!converted.ok) throw new Error(converted.problems.join("; "));
       for (const w of converted.weights) {
-        const [layer, variable] = w.name.split("/");
+        const [layer, ...rest] = w.name.split("/");
+        const variable = rest.join("/");
         variablesOf(model, layer).get(variable)!.write(tf.tensor(w.data, w.shape));
       }
       const x = inputs[`c${index}`];

@@ -79,12 +79,15 @@ export function resultKey(
   });
 }
 
-/** The visual's numbers from the cache, worked out (and kept) when they are not there. */
-export function cachedResult<V>(cache: ResultCache<V>, key: string | null, datasetId: string | null | undefined, compute: () => V): V {
+/**
+ * The visual's numbers from the cache, worked out (and kept) when they are not there. `keep` says whether a worked-out value is worth keeping: a visual whose rows have not
+ * arrived yet (a page just made, the dataset still loading) works out to nothing, and keeping that would show it empty for as long as the cache holds the key, long after the rows came.
+ */
+export function cachedResult<V>(cache: ResultCache<V>, key: string | null, datasetId: string | null | undefined, compute: () => V, keep: (value: V) => boolean = () => true): V {
   if (key === null) return compute();
   const found = cache.get(key);
   if (found !== undefined) return found;
   const value = compute();
-  cache.set(key, value, datasetId ?? null);
+  if (keep(value)) cache.set(key, value, datasetId ?? null);
   return value;
 }

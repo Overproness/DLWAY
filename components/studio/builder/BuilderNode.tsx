@@ -7,7 +7,8 @@
 
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { AlertTriangle, Database, Lock } from "lucide-react";
+import { AlertTriangle, Database, Lock, ScanLine } from "lucide-react";
+import { xrayTint } from "./XrayViews";
 import { cn } from "@/lib/utils";
 import { formatCompact } from "../datahub/ui/format";
 import { getLayerDef } from "./layerRegistry";
@@ -25,12 +26,22 @@ export interface BuilderNodeFlowData extends Record<string, unknown> {
   problem: "error" | "warning" | null;
   /** The layer is frozen: its weights are kept as they are while the model trains. */
   frozen?: boolean;
+  /** Drawn in a preview of a proposal that is not applied yet: a layer the edit would add (dashed, marked new). */
+  ghost?: boolean;
+  /** Drawn in a preview of a proposal: a layer whose settings the edit would change. */
+  changed?: boolean;
   /** Why this layer keeps the design from being carried to another runtime; unset when it does not. */
   unportable?: string;
+  /** What the browser does with this layer: leaves it out of the model it trains, or builds a stand-in for it. */
+  build?: "skipped" | "placeholder";
   /** A Hugging Face model whose weights are not trained, drawn with a band: "FROZEN BACKBONE". */
   band?: string;
   /** A line under the shape where a layer has no parameter count to show (an adapter's share of its model). */
   note?: string;
+  /** The X-ray view: how large this layer's gradient is among the layers (a level for the tint, its norm in words) and the worst thing found about it. */
+  xrayLevel?: number | null;
+  xrayText?: string;
+  xrayFinding?: "error" | "warning" | "info" | null;
   /** Only set on Input layers, for the dataset preview. */
   dataset?: SharedDataset | null;
   /** Group boxes only. */
@@ -64,12 +75,17 @@ export const LayerNode = memo(function LayerNode({ data, selected }: BuilderNode
   const def = getLayerDef(data.nodeType);
   return (
     <div
-      style={{ width: NODE_WIDTH }}
+      style={{ width: NODE_WIDTH, ...(data.xrayLevel !== undefined ? { backgroundImage: data.xrayLevel === null ? undefined : `linear-gradient(${xrayTint(data.xrayLevel)}, ${xrayTint(data.xrayLevel)})` } : null) }}
+      title={data.xrayText}
       className={cn(
         "group relative rounded-[10px] border bg-card text-foreground transition-[border-color,box-shadow]",
+        data.ghost && "border-dashed border-primary/70 bg-primary/[0.06]",
+        data.changed && !data.ghost && "border-hub-warn/70 ring-2 ring-hub-warn/30",
         selected
           ? "border-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]"
-          : data.problem === "error"
+          : data.ghost || data.changed
+            ? ""
+            : data.problem === "error"
             ? "border-hub-danger/60"
             : "border-border shadow-[0_1px_2px_hsl(240_20%_4%/0.06)] hover:border-foreground/25",
       )}
@@ -83,8 +99,24 @@ export const LayerNode = memo(function LayerNode({ data, selected }: BuilderNode
         <LayerBadge type={data.nodeType} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-[12.5px] font-semibold leading-[1.25]">{data.title}</span>
+            <span className={cn("truncate text-[12.5px] font-semibold leading-[1.25]", data.build === "skipped" && "line-through decoration-hub-danger/60")}>{data.title}</span>
+            {data.build && (
+              <span
+                title={data.build === "skipped" ? "TF.js has no such layer, so the model trains without it." : "TF.js has no such layer, so the browser builds a plain Dense layer in its place."}
+                className={cn(
+                  "shrink-0 rounded-[4px] border px-1 font-mono text-[8.5px] font-semibold uppercase leading-[14px] tracking-[0.06em]",
+                  data.build === "skipped" ? "border-hub-danger/45 bg-hub-danger/[0.1] text-hub-danger" : "border-hub-warn/45 bg-hub-warn/[0.1] text-hub-warn",
+                )}
+              >
+                {data.build === "skipped" ? "not built" : "placeholder"}
+              </span>
+            )}
+            {data.ghost && <span className="shrink-0 rounded-[4px] border border-primary/45 bg-primary/[0.1] px-1 font-mono text-[8.5px] font-semibold uppercase leading-[14px] tracking-[0.06em] text-primary">new</span>}
+            {data.changed && !data.ghost && <span className="shrink-0 rounded-[4px] border border-hub-warn/45 bg-hub-warn/[0.1] px-1 font-mono text-[8.5px] font-semibold uppercase leading-[14px] tracking-[0.06em] text-hub-warn">changed</span>}
             {data.frozen && <Lock aria-label="Frozen" className="h-3 w-3 shrink-0 text-primary" />}
+            {data.xrayFinding && (
+              <ScanLine aria-label={`The X-ray found ${data.xrayFinding === "error" ? "an error" : data.xrayFinding === "warning" ? "a warning" : "something worth knowing"} here`} className={cn("h-3 w-3 shrink-0", data.xrayFinding === "error" ? "text-hub-danger" : data.xrayFinding === "warning" ? "text-hub-warn" : "text-muted-foreground")} />
+            )}
             {data.unportable && (
               <span
                 title={data.unportable}
@@ -102,7 +134,12 @@ export const LayerNode = memo(function LayerNode({ data, selected }: BuilderNode
         </div>
         {data.shape && (
           <div className="shrink-0 text-right font-mono leading-[1.25]">
-            <div className={cn("text-[10.5px]", selected ? "text-primary" : "text-foreground/75")}>{data.shape}</div>
+            <div
+              title={data.shape === "?" ? "Depends on an earlier problem" : undefined}
+              className={cn("text-[10.5px]", data.shape === "?" ? "text-muted-foreground" : selected ? "text-primary" : "text-foreground/75")}
+            >
+              {data.shape}
+            </div>
             {!!data.params && <div className="mt-[3px] text-[10px] text-muted-foreground/90">{formatCompact(data.params)}</div>}
             {!data.params && data.note && <div className="mt-[3px] text-[10px] text-muted-foreground/90">{data.note}</div>}
           </div>

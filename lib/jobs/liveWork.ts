@@ -5,6 +5,7 @@
 // What these produce is kept in the project as they go (a search saves after every trial; an explanation is saved when it ends), which is what a reload keeps.
 
 import { useJobStore } from "./jobStore";
+import { guardWithBattery } from "@/lib/training/batteryPolicy";
 import { PauseGate } from "./pauseGate";
 import { registerJobHandler } from "./runner";
 import type { Job, JobContext, JobHandler, JobKind } from "./types";
@@ -20,13 +21,15 @@ interface Entry {
   run: LiveWork;
   gate: PauseGate;
   stopListening: () => void;
+  /** Work that honours its gate: the one the battery watch may pause. */
+  pausable: boolean;
 }
 
 const works = new Map<string, Entry>();
 
 export interface LiveJobInput {
   projectId: string;
-  kind: Extract<JobKind, "explain" | "tune">;
+  kind: Extract<JobKind, "explain" | "tune" | "error-analysis">;
   title: string;
   /** What the job is about, for a screen that wants to find its own job again (JSON, not the rows). */
   input?: Record<string, unknown>;
@@ -46,7 +49,7 @@ export function enqueueLiveJob(input: LiveJobInput): Job {
   const stopListening = gate.subscribe(() => {
     useJobStore.getState().updateJob(id, { pause: gate.idle ? "paused" : gate.requested ? "pausing" : undefined });
   });
-  works.set(id, { run: input.run, gate, stopListening });
+  works.set(id, { run: input.run, gate, stopListening, pausable: !!input.pausable });
   useJobStore.getState().enqueue({ id, projectId: input.projectId, kind: input.kind, title: input.title, input: input.input ?? {} });
   if (input.pausable) useJobStore.getState().updateJob(id, { pausable: true });
   return useJobStore.getState().jobs[id];
@@ -55,9 +58,12 @@ export function enqueueLiveJob(input: LiveJobInput): Job {
 export const liveJobHandler: JobHandler = async (ctx) => {
   const entry = works.get(ctx.job.id);
   if (!entry) throw new Error("This was started from a page that has since been reloaded, and its rows went with it. Start it again from its screen.");
+  // A search that can pause pauses itself on a low battery (when unplugged, below the set charge) and goes on when the charger is back. Work that cannot pause is not asked to.
+  const battery = entry.pausable ? await guardWithBattery(entry.gate, { onMessage: (message) => ctx.log("warn", message) }).catch(() => ({ stop: () => {} })) : { stop: () => {} };
   try {
     return await entry.run({ ...ctx, pause: entry.gate });
   } finally {
+    battery.stop();
     entry.stopListening();
     works.delete(ctx.job.id);
     useJobStore.getState().updateJob(ctx.job.id, { pause: undefined });
@@ -68,6 +74,7 @@ export const liveJobHandler: JobHandler = async (ctx) => {
 export function registerLiveJobHandlers(): void {
   registerJobHandler("explain", liveJobHandler);
   registerJobHandler("tune", liveJobHandler);
+  registerJobHandler("error-analysis", liveJobHandler);
 }
 
 /** Asks a pausable job to stop starting new pieces. It finishes the piece it is in. */

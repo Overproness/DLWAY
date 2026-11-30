@@ -11,6 +11,8 @@ import type { OnMount } from "@monaco-editor/react";
 import { getAISettings } from "@/lib/account-store";
 import { supportsToolAgent } from "@/lib/copilot/providerRoute";
 import { requestOpenView } from "@/lib/studioNavigation";
+import { getLocalModelName, isOfflineAi } from "@/lib/ai/offline";
+import { useOfflineAi } from "../ai/OfflineIndicator";
 import { Segmented } from "../datahub/ui/hub";
 import { ChatMode } from "./ChatMode";
 import { AgentMode } from "./AgentMode";
@@ -30,7 +32,8 @@ interface CopilotPanelProps {
  *  only renders in the browser. */
 function initialMode(): { agentAvailable: boolean; mode: Mode } {
   const settings = getAISettings();
-  const agentAvailable = supportsToolAgent(settings.provider) && settings.agentMode.enabled;
+  // Offline, the model on this computer is used whatever provider is set up.
+  const agentAvailable = (isOfflineAi() || supportsToolAgent(settings.provider)) && settings.agentMode.enabled;
   let stored: Mode | null = null;
   try {
     stored = localStorage.getItem(MODE_KEY) as Mode | null;
@@ -44,6 +47,7 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
   const projectId = useSyncExternalStore(subscribeProject, getActiveProjectId, () => null);
   const [initial] = useState(initialMode);
   const { agentAvailable } = initial;
+  const offline = useOfflineAi();
   const [mode, setMode] = useState<Mode>(initial.mode);
 
   const selectMode = (next: Mode) => {
@@ -83,6 +87,23 @@ export function CopilotPanel({ editorRef, activeFile, fileContent, onClose }: Co
       </div>
 
       <AiFeatureGate feature="copilot" projectId={projectId}>
+      {offline && (
+        <div className="shrink-0 border-b border-border/60 px-3 py-2 text-[11.5px] leading-snug text-muted-foreground">
+          {getLocalModelName() ? (
+            <>
+              Offline AI: <span className="font-medium text-foreground">{getLocalModelName()}</span> on this computer answers. Agent mode needs a model that can use tools, with a context of 16k or more.
+            </>
+          ) : (
+            <>
+              Offline AI is on and no model on this computer is connected.{" "}
+              <button type="button" onClick={() => requestOpenView({ view: "settings", target: { section: "ai" } })} className="font-medium text-primary hover:underline">
+                Connect one
+              </button>
+              .
+            </>
+          )}
+        </div>
+      )}
       {!agentAvailable && (
         <div className="shrink-0 border-b border-border/60 px-3 py-2 text-[11.5px] leading-snug text-muted-foreground">
           Enable coding agent mode in global AI settings to read, edit and run project files.{" "}

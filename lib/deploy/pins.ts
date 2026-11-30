@@ -22,3 +22,14 @@ export const ORT_URL = `${ORT_BASE_URL}ort.wasm.min.js`;
 export const ORT_INTEGRITY = "sha384-vcmuHpLg/7cMNc2xLbKJNiop7RMdBLCNwpzYYoSUH7uPzww0XCamVUond2+HCzhc";
 /** The engine's two files, beside the script: the loader and the WebAssembly. */
 export const ORT_ENGINE_FILES = ["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"] as const;
+
+/** ONNX Runtime Web's WebGPU build, which a page loads only when its deployment asked for WebGPU and the visitor's browser has it (module plan M11 §4.4); everywhere else the page keeps the
+ *  WebAssembly build above. Its engine (ort-wasm-simd-threaded.asyncify.mjs and .wasm, 23.6 MB) is fetched beside it. The hash is of the installed dist/ort.webgpu.min.js. */
+export const ORT_WEBGPU_URL = `${ORT_BASE_URL}ort.webgpu.min.js`;
+export const ORT_WEBGPU_INTEGRITY = "sha384-la1CEm8Rj8QNlGXdBmO45m4XbFJhFIeTto+G5rjvbN5ozJLeSjm5nther/z0y6yQ";
+export const ORT_WEBGPU_ENGINE_FILES = ["ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"] as const;
+
+/** TF.js's WebGPU back end, which a page loads beside TF.js on the same terms. The Studio does not install it: the hash is of dist/tf-backend-webgpu.min.js in the npm package
+ *  @tensorflow/tfjs-backend-webgpu at TF.js's version (the same bytes jsDelivr serves; __tests__/live/webgpuPins.live.test.ts fetches it again and checks). */
+export const TFJS_WEBGPU_URL = `https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@${TFJS_VERSION}/dist/tf-backend-webgpu.min.js`;
+export const TFJS_WEBGPU_INTEGRITY = "sha384-0cz8Hmjyhn7MyeyzI7MSTOuEdxiSNiwpDDPakM6XjdtC/Fb5/qRxkmLrTJROQqjQ";

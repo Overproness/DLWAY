@@ -1,0 +1,180 @@
+{
+  "webllm": null,
+  "adapter": null,
+  "models": [
+    {
+      "model": "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+      "available": true,
+      "adapter": {
+        "vendor": "nvidia",
+        "architecture": "ampere",
+        "f16": true
+      },
+      "error": "Failed to fetch",
+      "wallSeconds": 34.141,
+      "scores": [],
+      "validJson": 0,
+      "rightEdit": 0,
+      "tasks": 8,
+      "consoleTail": [
+        "The powerPreference option is currently ignored when calling requestAdapter() on Windows. See https://crbug.com/369219127",
+        "load 12% Fetching param cache[0/8]: 32MB fetched. 11% completed, 30 secs elapsed. It can ",
+        "load 24% Fetching param cache[1/8]: 64MB fetched. 23% completed, 30 secs elapsed. It can ",
+        "Failed to load resource: net::ERR_CONNECTION_CLOSED"
+      ]
+    },
+    {
+      "model": "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+      "available": true,
+      "adapter": {
+        "vendor": "nvidia",
+        "architecture": "ampere",
+        "f16": true
+      },
+      "loadSeconds": 213.679,
+      "answers": [
+        {
+          "say": "add a conv block with 64 filters after MaxPool2D 1",
+          "text": "{\n  \"op\": \"addBlock\",\n  \"block\": \"conv\",\n  \"after\": \"MaxPool2D 1\",\n  \"fields\": {\n    \"filters\": 64,\n    \"kernel_size\": 3,\n    \"padding\": \"same\",\n    \"activation\": \"relu\"\n  }\n}",
+          "parsed": {
+            "op": "addBlock",
+            "block": "conv",
+            "after": "MaxPool2D 1",
+            "fields": {
+              "filters": 64,
+              "kernel_size": 3,
+              "padding": "same",
+              "activation": "relu"
+            }
+          },
+          "error": null,
+          "ms": 7138
+        },
+        {
+          "say": "make Dense 1 narrower, 64 units",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"What should be the number of units in Dense layer 1?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "What should be the number of units in Dense layer 1?"
+          },
+          "error": null,
+          "ms": 2413
+        },
+        {
+          "say": "remove Dropout 1",
+          "text": "{\n  \"op\": \"removeLayer\",\n  \"layer\": \"Dropout 1\"\n}",
+          "parsed": {
+            "op": "removeLayer",
+            "layer": "Dropout 1"
+          },
+          "error": null,
+          "ms": 1714
+        },
+        {
+          "say": "set the dropout rate to 0.3",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"What is the current dropout rate, and how should it be changed?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "What is the current dropout rate, and how should it be changed?"
+          },
+          "error": null,
+          "ms": 2438
+        },
+        {
+          "say": "put a dropout after Dense 1",
+          "text": "{\n  \"op\": \"addBlock\",\n  \"block\": \"dropout\",\n  \"after\": \"Dense 1\"\n}",
+          "parsed": {
+            "op": "addBlock",
+            "block": "dropout",
+            "after": "Dense 1"
+          },
+          "error": null,
+          "ms": 2379
+        },
+        {
+          "say": "train for 20 epochs with batch size 64",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"Is the input shape (28x28x1) or (28x28x10)?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "Is the input shape (28x28x1) or (28x28x10)?"
+          },
+          "error": null,
+          "ms": 2821
+        },
+        {
+          "say": "change Conv2D 2 to 128 filters",
+          "text": "{\n  \"op\": \"removeLayer\",\n  \"layer\": \"Conv2D 2\"\n}",
+          "parsed": {
+            "op": "removeLayer",
+            "layer": "Conv2D 2"
+          },
+          "error": null,
+          "ms": 1659
+        },
+        {
+          "say": "make the Dense narrower",
+          "text": "{\n  \"op\": \"clarify\",\n  \"question\": \"What should the new Dense layer have fewer units in?\"\n}",
+          "parsed": {
+            "op": "clarify",
+            "question": "What should the new Dense layer have fewer units in?"
+          },
+          "error": null,
+          "ms": 2023
+        }
+      ],
+      "tokensPerSecond": 11.556086869772413,
+      "wallSeconds": 236.835,
+      "scores": [
+        {
+          "say": "add a conv block with 64 filters after MaxPool2D 1",
+          "valid": true,
+          "right": true
+        },
+        {
+          "say": "make Dense 1 narrower, 64 units",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "remove Dropout 1",
+          "valid": true,
+          "right": true
+        },
+        {
+          "say": "set the dropout rate to 0.3",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "put a dropout after Dense 1",
+          "valid": true,
+          "right": true
+        },
+        {
+          "say": "train for 20 epochs with batch size 64",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "change Conv2D 2 to 128 filters",
+          "valid": true,
+          "right": false
+        },
+        {
+          "say": "make the Dense narrower",
+          "valid": true,
+          "right": true
+        }
+      ],
+      "validJson": 8,
+      "rightEdit": 4,
+      "tasks": 8,
+      "consoleTail": [
+        "load 61% Fetching param cache[16/30]: 510MB fetched. 61% completed, 129 secs elapsed. It ",
+        "load 74% Fetching param cache[20/30]: 610MB fetched. 73% completed, 154 secs elapsed. It ",
+        "load 86% Fetching param cache[24/30]: 711MB fetched. 85% completed, 177 secs elapsed. It ",
+        "load 97% Fetching param cache[28/30]: 804MB fetched. 96% completed, 196 secs elapsed. It "
+      ]
+    }
+  ]
+}

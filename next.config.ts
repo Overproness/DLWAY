@@ -1,9 +1,13 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { NextConfig } from "next";
 import { duckdbBundleVersion } from "./scripts/duckdb-bundle.mjs";
 import { tesseractBundleVersion } from "./scripts/tesseract-bundle.mjs";
 
 const DUCKDB_BUNDLE = duckdbBundleVersion(process.cwd());
 const TESSERACT_BUNDLE = tesseractBundleVersion(process.cwd());
+// PDF.js's worker, fonts and decoders are served under its version (scripts/postinstall-pdf.mjs).
+const PDFJS_VERSION = (JSON.parse(readFileSync(join(process.cwd(), "node_modules/pdfjs-dist/package.json"), "utf8")) as { version: string }).version;
 
 // Content-Security-Policy is generated per-request in middleware.ts instead of
 // here, because Next's own RSC-streaming inline scripts need a fresh nonce on
@@ -77,6 +81,11 @@ const nextConfig: NextConfig = {
       },
       {
         source: `/duckdb/${DUCKDB_BUNDLE}/:file`,
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      // Cached for good like the OCR engine, so that scanned pages can still be read offline once these have been fetched.
+      {
+        source: `/pdfjs/${PDFJS_VERSION}/:path*`,
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
       ...(TESSERACT_BUNDLE

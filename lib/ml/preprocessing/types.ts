@@ -43,6 +43,7 @@ export type TransformCategory =
   | "text"
   | "datetime"
   | "timeseries"
+  | "signal"
   | "imbalance"
   | "validation"
   | "mlprep"
@@ -54,7 +55,9 @@ export type TransformCategory =
   | "row"
   | "aggregate"
   | "derive"
-  | "code";
+  | "code"
+  /** A step a person wrote themselves (lib/ml/preprocessing/customSteps). */
+  | "custom";
 
 // ── Params schema (for dynamic UI form generation) ────────────────────────────
 
@@ -231,6 +234,12 @@ export interface Transform<
   fitMulti?(inputs: DataFrame[], params: P): S;
   transformMulti?(inputs: DataFrame[], params: P, state: S): TransformResult;
   fitTransformMulti?(inputs: DataFrame[], params: P): { result: TransformResult; state: S };
+  /** The same for a multi-input step that must await a sandbox (a step a person wrote in Python or JavaScript). Preferred over the synchronous ones when present. */
+  fitMultiAsync?(inputs: DataFrame[], params: P): Promise<{ result: TransformResult; state: S }>;
+  transformMultiAsync?(inputs: DataFrame[], params: P, state: S): Promise<TransformResult>;
+
+  /** Set only on a step a person wrote: the code and settings it was made from, so the export can write the same step into the Python script. */
+  readonly customStep?: { language: "python" | "javascript"; code: string; learns: boolean; twoInputs: boolean; trainingOnly: boolean; params: { key: string; type: string; default?: unknown }[] };
 
   /** Human-readable summary of what was fitted (shown in StepCard tooltip). */
   describeFit?(state: S): string;

@@ -1,18 +1,17 @@
 "use client";
-// The classical models of the open project, which Deployment does not list, and why. They are neither hidden nor refused silently: a package runs a TensorFlow.js network
-// or a Hugging Face model in the browser, and a classical model is a different kind of file. What a classical model can leave as is a file other tools read: PMML (KNIME, R, JPMML,
-// SAS, Spark) and ONNX (onnxruntime) for the models that can be written in them, and a PMML or ONNX file made elsewhere can be brought in as a model of the project.
+// The classical models of the open project. Each deploys as a web page (scored by the Studio's own code, carried in the page), and can leave as a file other tools read: PMML (KNIME, R, JPMML,
+// SAS, Spark) and ONNX (onnxruntime) for the models that can be written in them. A PMML or ONNX file made elsewhere can be brought in as a model of the project.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { subscribeProject } from "@/lib/project-store";
 import { downloadBlob } from "@/lib/download";
-import { classicalDeploymentRefusal, listClassicalModelAssets, loadClassicalModelOfAsset, registerClassicalModel } from "@/lib/ml/classical/register";
+import { listClassicalModelAssets, loadClassicalModelOfAsset, registerClassicalModel } from "@/lib/ml/classical/register";
 import { fromOnnx, onnxRefusal, toOnnx } from "@/lib/ml/classical/onnx";
 import { fromPmml, pmmlRefusal, toPmml } from "@/lib/ml/classical/pmml";
 
 const safeName = (name: string): string => name.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "model";
 
-export function ClassicalModelsNote({ projectId }: { projectId: string | null }) {
+export function ClassicalModelsNote({ projectId, onDeploy }: { projectId: string | null; onDeploy?: (assetId: string, name: string) => void }) {
   const [tick, setTick] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -56,8 +55,8 @@ export function ClassicalModelsNote({ projectId }: { projectId: string | null })
     <div className="rounded-md border border-dashed border-studio-border p-3 text-xs text-muted-foreground" data-testid="classical-models-note">
       {models.length > 0 && (
         <>
-          <p className="font-medium text-foreground">{models.length === 1 ? "1 classical model is not listed here" : `${models.length} classical models are not listed here`}</p>
-          <p className="mt-1">{classicalDeploymentRefusal(models.length === 1 ? models[0].name : "A classical model", models.length === 1 ? models[0].metadata?.algorithm : undefined)}</p>
+          <p className="font-medium text-foreground">{models.length === 1 ? "1 classical model" : `${models.length} classical models`}</p>
+          <p className="mt-1">Deploy one as a web page, or save it as a file other tools read.</p>
           <ul className="mt-1 space-y-1">
             {models.slice(0, 8).map((m) => {
               const pending = loadedHint(m.metadata?.algorithm);
@@ -66,6 +65,11 @@ export function ClassicalModelsNote({ projectId }: { projectId: string | null })
                   <span>
                     {m.name} · {String(m.metadata?.algorithm ?? "classical").replace(/_/g, " ")}
                   </span>
+                  {onDeploy && (
+                    <button type="button" className="rounded border border-primary/50 px-1.5 py-0.5 font-medium text-primary hover:bg-primary/10" onClick={() => onDeploy(m.id, m.name)} aria-label={`Deploy ${m.name}`}>
+                      Deploy
+                    </button>
+                  )}
                   <button type="button" className="rounded border px-1.5 py-0.5 hover:bg-muted" onClick={() => void save(m.id, m.name, "pmml")} title={pending.pmml ?? "Save as a PMML file"} disabled={!!pending.pmml}>
                     PMML
                   </button>

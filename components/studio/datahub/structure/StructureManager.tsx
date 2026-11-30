@@ -98,6 +98,8 @@ import {
 } from "../ui/hub";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { getActiveProject } from "@/lib/project-store";
+import { DatasetOcrBanner } from "../DatasetOcrBanner";
+import { CloudBucketProvenance } from "../CloudBucketProvenance";
 import { putBlob, getBlobByHash } from "@/lib/dataHub/storage/opfs";
 import { detectTemplates, type TemplateDetectionResult } from "@/lib/dataHub/structure/detectTemplate";
 import { summarizeRules, matchPath, type StructureRule } from "@/lib/dataHub/structure/rules";
@@ -108,6 +110,7 @@ import {
   type SplitStrategy,
 } from "@/lib/dataHub/structure/splits";
 import { buildManifestDataFrame, type ExtractedColumn } from "@/lib/dataHub/structure/manifest";
+import { buildPictureTable, classesFromFolders, countClasses } from "@/lib/dataHub/structure/pictureTable";
 import { readImageDimensions, type ImageDimensions } from "@/lib/dataHub/structure/imageDimensions";
 import { dataFrameToJsonl } from "@/lib/dataHub/transform/dataFrameToJsonl";
 import { createEngine } from "@/lib/dataHub/engine";
@@ -126,6 +129,7 @@ import { parseCocoJson, checkCocoLinks, type CocoLinkReport, type ParsedCoco } f
 import { verifyCocoDetectionFromText, type CocoVerificationResult } from "@/lib/dataHub/structure/verifyCocoDetection";
 import { deriveClassLabelByImagePath, computeSplitClassStats } from "@/lib/dataHub/structure/deriveClassLabels";
 import { RowSplitPanel } from "./RowSplitPanel";
+import type { SplitMode } from "@/lib/dataHub/transform/rowSplit";
 import { checkYoloLinks } from "@/lib/dataHub/structure/yoloLinks";
 import { checkVocLinks } from "@/lib/dataHub/structure/vocLinks";
 import { buildCocoAnnotationTable } from "@/lib/dataHub/structure/annotationTable";
@@ -303,20 +307,20 @@ async function saveDataFrameAsFileDataset(projectId: string, fileName: string, d
 }
 
 /** Splits for the rows of a table, in the same place as the file splits below: the screen looks at the dataset and shows the right one. */
-function TableSplitsScreen({ datasetId, onClose }: { datasetId: string; onClose: () => void }) {
+function TableSplitsScreen({ datasetId, onClose, initialSplit }: { datasetId: string; onClose: () => void; initialSplit?: { mode: SplitMode; column?: string; identicalOn?: string[] } }) {
   const dataset = useDatasetStore((s) => s.datasets[datasetId]);
   if (!dataset) return null;
   return (
     <HubScreen className="z-40">
       <HubTopBar crumbs={[{ label: "DataHub", onClick: onClose }, { label: dataset.name, strong: true }, { label: "Splits" }]} onClose={onClose} closeTitle="Close the splits screen" />
-      <RowSplitPanel datasetId={datasetId} onSaved={onClose} />
+      <RowSplitPanel key={`${initialSplit?.mode ?? ""}:${initialSplit?.column ?? ""}`} datasetId={datasetId} onSaved={onClose} initial={initialSplit} />
     </HubScreen>
   );
 }
 
-export function StructureManager(props: { datasetId: string; initialDetection?: TemplateDetectionResult; onClose: () => void }) {
+export function StructureManager(props: { datasetId: string; initialDetection?: TemplateDetectionResult; initialSplit?: { mode: SplitMode; column?: string; identicalOn?: string[] }; onClose: () => void }) {
   const kind = useDatasetStore((s) => s.datasets[props.datasetId]?.kind);
-  return kind === "tabular" ? <TableSplitsScreen datasetId={props.datasetId} onClose={props.onClose} /> : <FileStructureManager {...props} />;
+  return kind === "tabular" ? <TableSplitsScreen datasetId={props.datasetId} onClose={props.onClose} initialSplit={props.initialSplit} /> : <FileStructureManager {...props} />;
 }
 
 function FileStructureManager({ datasetId, initialDetection, onClose }: { datasetId: string; initialDetection?: TemplateDetectionResult; onClose: () => void }) {
@@ -344,6 +348,8 @@ function FileStructureManager({ datasetId, initialDetection, onClose }: { datase
   const [justSaved, setJustSaved] = useState(false);
   const [exportingManifest, setExportingManifest] = useState(false);
   const [manifestExportResult, setManifestExportResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [makingPictureTable, setMakingPictureTable] = useState(false);
+  const [pictureTableResult, setPictureTableResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [loaderFramework, setLoaderFramework] = useState<LoaderFramework>("pytorch");
   const [loaderLabelColumn, setLoaderLabelColumn] = useState("");
   const [loaderCopied, setLoaderCopied] = useState(false);
@@ -528,6 +534,24 @@ function FileStructureManager({ datasetId, initialDetection, onClose }: { datase
       }),
     [paths, sizeByPath, roleByPath, splitAssignment, extractedColumns, dimensionsRequested, dimensionsByPath],
   );
+
+  // The pictures as rows, for Fine-Tune and the Model Builder (which read a table, not a tree): each image-role file with its stored file's hash, and its class. An
+  // ImageFolder names a picture's class by the folder it is in; a COCO file by the category most of its objects are. Any other layout names none, so there is nothing
+  // for a table of classes to hold, and the action says so instead of making one of empty labels.
+  const pictureFiles = useMemo(() => {
+    const byPath = new Map((assets ?? []).map((a) => [a.path, a]));
+    return imagePaths.flatMap((path) => {
+      const blob = byPath.get(path)?.blob;
+      return blob ? [{ path, hash: blob.hash, size: blob.size }] : [];
+    });
+  }, [assets, imagePaths]);
+  const pictureClasses = useMemo(() => (templateId === "imagefolder" ? classesFromFolders(imagePaths) : hasClassLabels ? classLabelByPath! : null), [templateId, imagePaths, hasClassLabels, classLabelByPath]);
+  const pictureTableWhy =
+    pictureFiles.length === 0
+      ? "No file has the image role yet: give the pictures that role on the Roles tab."
+      : !pictureClasses
+        ? "This layout names no classes to read. An ImageFolder names a picture's class by its folder, and a COCO file by its category."
+        : null;
 
   // Matches handleExportManifest's own fileName exactly, so the generated loader's pd.read_csv(...)
   // call names the file "Save as dataset (CSV)" actually produces, not a guessed-at name.
@@ -952,6 +976,39 @@ function FileStructureManager({ datasetId, initialDetection, onClose }: { datase
     }
   }, [manifestFileName, manifestDf]);
 
+  // The table of pictures (lib/dataHub/structure/pictureTable.ts), saved as a new tabular dataset the way the exports above are: the same columns a folder dropped on the
+  // library page gives, so Fine-Tune and the Model Builder train on it. Where the Splits tab has put pictures in splits, the table says which, and where the Manifest tab
+  // has worked out their sizes it carries them.
+  const pictureTableFileName = `${dataset?.name ?? "pictures"}-pictures.csv`;
+  const handleMakePictureTable = useCallback(async () => {
+    const projectId = getActiveProject()?.id;
+    if (!projectId) {
+      setPictureTableResult({ ok: false, message: "No active project." });
+      return;
+    }
+    if (!pictureClasses || pictureFiles.length === 0) return;
+    setMakingPictureTable(true);
+    setPictureTableResult(null);
+    try {
+      const table = buildPictureTable({
+        files: pictureFiles,
+        classByPath: pictureClasses,
+        splitByPath: splitStats.length > 0 ? splitAssignment.assignmentByPath : undefined,
+        dimensionsByPath: dimensionsRequested ? dimensionsByPath : undefined,
+      });
+      await saveDataFrameAsFileDataset(projectId, pictureTableFileName, table, "csv");
+      const classes = countClasses(table);
+      setPictureTableResult({
+        ok: true,
+        message: `Made “${pictureTableFileName}”: ${table.rowCount.toLocaleString()} pictures in ${classes} class${classes === 1 ? "" : "es"}. Fine-Tune and the Model Builder can train on it. It points at the pictures in this folder, so keep this dataset.`,
+      });
+    } catch (err) {
+      setPictureTableResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setMakingPictureTable(false);
+    }
+  }, [pictureClasses, pictureFiles, pictureTableFileName, splitStats.length, splitAssignment, dimensionsRequested, dimensionsByPath]);
+
   // Same sequence as the CSV export above, just the JSONL format — closed the Manifest tab's own
   // long-disclosed "Parquet/JSONL export not built yet" note for the JSONL half in an earlier pass.
   const handleExportManifestJsonl = useCallback(async () => {
@@ -1306,6 +1363,7 @@ function FileStructureManager({ datasetId, initialDetection, onClose }: { datase
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        {version?.bucketRef && <CloudBucketProvenance compact datasetId={dataset.id} versionId={version.id} bucketRef={version.bucketRef} />}
         <Spacer />
         {!isAssetsStale && (
           <span className="font-mono text-[11px] text-muted-foreground">
@@ -1320,6 +1378,7 @@ function FileStructureManager({ datasetId, initialDetection, onClose }: { datase
           {justSaved ? "Saved ✓" : "Save mapping"}
         </HubButton>
       </HubTopBar>
+      {version && getActiveProject()?.id && <DatasetOcrBanner key={datasetId} projectId={getActiveProject()!.id!} datasetId={datasetId} version={version} className="mx-3.5 mt-2 shrink-0" />}
 
       {isAssetsStale ? (
         <LoadingMessage>Loading file tree…</LoadingMessage>
@@ -1912,6 +1971,19 @@ function FileStructureManager({ datasetId, initialDetection, onClose }: { datase
             <span className="text-[11.5px] text-muted-foreground">{exportingManifest ? "saving…" : "· each export is saved as a new tabular dataset · the preview follows rules and splits live"}</span>
           </div>
           {manifestExportResult && <span className={cn("text-[11.5px]", manifestExportResult.ok ? "text-hub-success" : "text-hub-danger")}>{manifestExportResult.message}</span>}
+
+          <div className="flex flex-wrap items-center gap-2" data-testid="picture-table">
+            <FieldLabel>for training</FieldLabel>
+            <HubButton variant="outline" size="sm" busy={makingPictureTable} disabled={makingPictureTable || !!pictureTableWhy} onClick={() => void handleMakePictureTable()} title="One row for each picture, with its class: a table Fine-Tune and the Model Builder can read">
+              Make a table for training
+            </HubButton>
+            <span className="text-[11.5px] text-muted-foreground">{pictureTableWhy ?? `· ${pictureFiles.length.toLocaleString()} pictures, each row naming its stored file and its class, saved as a new tabular dataset`}</span>
+          </div>
+          {pictureTableResult && (
+            <span role="status" className={cn("text-[11.5px]", pictureTableResult.ok ? "text-hub-success" : "text-hub-danger")}>
+              {pictureTableResult.message}
+            </span>
+          )}
 
           <div className="mt-2 flex flex-col gap-2 border-t border-border/70 pt-3">
             <div className="flex flex-wrap items-center gap-2.5">

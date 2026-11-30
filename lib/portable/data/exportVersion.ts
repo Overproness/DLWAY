@@ -33,6 +33,8 @@ export interface ExportDatasetInput {
   readImage?: (mediaRef: string) => Promise<Uint8Array>;
   /** Called as images are read, for a progress display. */
   onProgress?: (done: number, total: number) => void;
+  /** The Builder's seed (Training settings), which picks the rows held out for validation. 42 when unset. */
+  holdOutSeed?: number;
 }
 
 export interface ExportedFile {
@@ -78,7 +80,7 @@ export async function exportDatasetVersion(input: ExportDatasetInput): Promise<E
   const versionNumber = dataset.versionNumber ?? 1;
   const folder = `dlway/datasets/${slug}/v${versionNumber}`;
   const imageData = !Array.isArray(data.features);
-  const split = assignSplit({ records, headers: dataset.headers, holdOutColumn: data.task === "regression" ? null : data.target, image: imageData });
+  const split = assignSplit({ records, headers: dataset.headers, holdOutColumn: data.task === "regression" ? null : data.target, image: imageData, seed: input.holdOutSeed });
   const splits: Record<SplitLabel, number> = { train: 0, validation: 0, test: 0, excluded: 0 };
   for (const label of split) splits[label]++;
   if (splits.train === 0) throw new Error(`No row of ${dataset.name} is marked "train", so there is nothing to train on.`);

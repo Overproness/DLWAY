@@ -59,6 +59,9 @@ const product = (shape: readonly number[]) => shape.reduce((a, b) => a * b, 1);
 const sameShape = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((n, i) => n === b[i]);
 const tfName = (p: Parameter) => `${p.tfjs!.layer}/${p.tfjs!.var}`;
 
+/** A weight's name without what TensorFlow.js makes up: a bidirectional layer's two halves are named after layers it counts as it goes (`forward_lstm_LSTM7`), which the table calls `forward` and `backward`. */
+export const stableWeightName = (name: string) => name.replace(/\/(forward|backward)_[^/]+\//, "/$1/");
+
 /** The shape TF.js holds a parameter in: the canonical shape with `perm` undone. */
 export function tfjsShapeOf(parameter: Parameter): number[] {
   const perm = parameter.tfjs?.perm;
@@ -78,7 +81,7 @@ export function tfjsToCanonical(weights: TfjsWeights, ir: Pick<Ir, "ops" | "para
   for (const spec of weights.specs) {
     if (spec.quantization) problems.push(`${spec.name} is stored quantized, which is not converted (save the model without quantization)`);
     else if (spec.dtype !== "float32") problems.push(`${spec.name} is ${spec.dtype}; only float32 weights are converted`);
-    else byName.set(spec.name, { spec, offset });
+    else byName.set(stableWeightName(spec.name), { spec, offset });
     offset += product(spec.shape) * 4;
   }
   if (offset > bytes.byteLength) problems.push(`the weight list needs ${offset} bytes, but the data has only ${bytes.byteLength}`);

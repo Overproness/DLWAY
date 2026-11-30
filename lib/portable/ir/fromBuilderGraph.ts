@@ -14,7 +14,7 @@
 import { fedFeatureColumns, isImageManifest, LOSS_OPTIONS_BY_TASK_TYPE } from "@/components/studio/builder/datasetHints";
 import { getLayerDef, isFrozen, WEIGHTED_LAYER_TYPES } from "@/components/studio/builder/layerRegistry";
 import { layerName } from "@/components/studio/builder/startingWeights";
-import { collectOutputHeads, computeLabelValues, topoSort } from "@/components/studio/builder/tfCodeGenerator";
+import { collectOutputHeads, computeLabelValues, poolStride, recurrentPlan, tfBatchNormMomentum, topoSort } from "@/components/studio/builder/tfCodeGenerator";
 import { DEFAULT_TRAINING, type BuilderNodeData, type ModelGraph, type SharedDataset, type TrainingSettings } from "@/components/studio/builder/types";
 import { IR_VERSION, irSchema, type Ir, type IrOp } from "../schema";
 import { isMergeOp, spatialPads } from "./core";
@@ -166,8 +166,9 @@ export function lowerGraph(graph: ModelGraph): Lowered {
   if (inputs.length === 1) {
     const shape = parseInputShape(inputs[0].config.shape);
     if (shape.length === 1) input = { shape, layout: "NC" };
+    else if (shape.length === 2) input = { shape, layout: "NTC" };
     else if (shape.length === 3) input = { shape, layout: "NHWC" };
-    else blocker(inputs[0], "bad-input-shape", shape.length === 0 ? "Input has no shape." : `Input is [${shape.join(", ")}]. The portable format reads a flat vector or a [height, width, channels] image, not ${shape.length} axes.`);
+    else blocker(inputs[0], "bad-input-shape", shape.length === 0 ? "Input has no shape." : `Input is [${shape.join(", ")}]. The portable format reads a flat vector, a [steps, features] sequence or a [height, width, channels] image, not ${shape.length} axes.`);
   }
   if (collectOutputHeads(nodes).length > 1) {
     for (const head of nodes.filter((node) => node.type === "output" && String(node.config.targetColumn ?? "").trim())) {
@@ -275,10 +276,11 @@ export function lowerGraph(graph: ModelGraph): Lowered {
         case "tanh":
         case "softmax":
           return emit(op(chosen), [after], after.order);
-        case "leaky_relu":
+        // The browser builds a fused SiLU as "swish" and a fused LeakyReLU as a layer of its own (slope 0.01), which is what is carried.
         case "silu":
-          bad("browser-cannot-build", `${label} with a ${chosen === "silu" ? "SiLU" : "LeakyReLU"} activation: TensorFlow.js has no such fused activation, so the browser cannot build this layer. Use a separate ${chosen === "silu" ? "SiLU" : "LeakyReLU"} layer after it.`);
-          return null;
+          return emit({ id: `${id}_act`, nodeId: node.id, kind: "silu", inputs: [after.op], params: {} } as IrOp, [after], after.order);
+        case "leaky_relu":
+          return emit({ id: `${id}_act`, nodeId: node.id, kind: "leaky_relu", inputs: [after.op], params: { negativeSlope: 0.01 } } as IrOp, [after], after.order);
         default:
           bad("unsupported-setting", `${label} with a ${chosen} activation is not in the portable subset yet.`);
           return null;
@@ -350,13 +352,12 @@ export function lowerGraph(graph: ModelGraph): Lowered {
       case "avg_pool2d": {
         const kernel = setting(c.kernel_size, 2);
         if (!wholeNumber(kernel, "Kernel")) break;
-        if (node.type === "max_pool2d" && c.stride !== undefined && setting(c.stride, 2) !== kernel) {
-          note(node, "browser-ignores-stride", `${label} has Stride ${setting(c.stride, 2)}, but the browser builds it without one, so the window moves by its size (${kernel}). The portable model does the same.`);
-        }
+        // The window moves by its Stride; with none set, by its own size (what the browser has always done).
+        const stride = poolStride(c);
         const padding = { mode: "explicit" as const, pads: [0, 0, 0, 0] as [number, number, number, number] };
         out = node.type === "max_pool2d"
-          ? emit({ id, nodeId: node.id, kind: "maxpool2d", inputs: [first.op], params: { kernel: [kernel, kernel], stride: [kernel, kernel], padding } }, [first], null)
-          : emit({ id, nodeId: node.id, kind: "avgpool2d", inputs: [first.op], params: { kernel: [kernel, kernel], stride: [kernel, kernel], padding, countIncludePad: false } }, [first], null);
+          ? emit({ id, nodeId: node.id, kind: "maxpool2d", inputs: [first.op], params: { kernel: [kernel, kernel], stride: [stride, stride], padding } }, [first], null)
+          : emit({ id, nodeId: node.id, kind: "avgpool2d", inputs: [first.op], params: { kernel: [kernel, kernel], stride: [stride, stride], padding, countIncludePad: false } }, [first], null);
         break;
       }
       case "global_avg_pool2d":
@@ -367,23 +368,85 @@ export function lowerGraph(graph: ModelGraph): Lowered {
         out = emit({ id, nodeId: node.id, kind: "flatten", inputs: [first.op], params: {} }, [first], order);
         break;
       }
+      case "lstm":
+      case "gru":
+      case "simple_rnn": {
+        const plan = recurrentPlan(node)!;
+        const units = setting(c.hidden_size, node.type === "simple_rnn" ? 64 : 128);
+        if (!wholeNumber(units, "Hidden Size")) break;
+        const rate = node.type === "lstm" ? Number(c.dropout || 0) : 0;
+        if (!(rate >= 0 && rate < 1)) {
+          bad("bad-setting", `${label}: the dropout rate must be at least 0 and below 1.`);
+          break;
+        }
+        const kernelInit = String(c.kernelInitializer ?? DEFAULT_KERNEL_INIT);
+        const recurrentInit = String(c.recurrentInitializer ?? "orthogonal");
+        const biasInit = String(c.biasInitializer ?? DEFAULT_BIAS_INIT);
+        if (kernelInit !== DEFAULT_KERNEL_INIT || recurrentInit !== "orthogonal" || biasInit !== DEFAULT_BIAS_INIT) {
+          note(node, "initializer", `${label} starts from its own initializers. The portable format starts a recurrent layer from Glorot-uniform and orthogonal weights, so a run on the other runtime starts from those.`);
+        }
+        const gates = node.type === "lstm" ? 4 : node.type === "gru" ? 3 : 1;
+        let current: Tensor = first;
+        for (let step = 0; step < plan.stacked; step++) {
+          const opName = step === 0 ? id : `${id}_${step + 1}`;
+          takenIds.add(opName);
+          const tfLayerName = step === 0 ? layer : `${layer}_${step + 1}`;
+          const returnSequences = step === plan.stacked - 1 ? c.return_sequences === "true" : true;
+          const features = current.shape[1];
+          const next = emit({ id: opName, nodeId: node.id, kind: node.type, inputs: [current.op], params: { units, returnSequences, bidirectional: plan.bidirectional, dropout: rate } } as IrOp, [current], null);
+          if (!next) break;
+          for (const side of plan.bidirectional ? ["forward", "backward"] : [""]) {
+            const prefix = side ? `${side}_` : "";
+            const tfVar = (name: string) => (side ? `${side}/${name}` : name);
+            params([
+              f32(`${opName}.${prefix}kernel`, [features, gates * units], { layer: tfLayerName, var: tfVar("kernel") }),
+              f32(`${opName}.${prefix}recurrent_kernel`, [units, gates * units], { layer: tfLayerName, var: tfVar("recurrent_kernel") }),
+              f32(`${opName}.${prefix}bias`, [gates * units], { layer: tfLayerName, var: tfVar("bias") }),
+            ]);
+          }
+          current = next;
+          out = next;
+        }
+        break;
+      }
+      case "reshape": {
+        if (first.shape.length > 2 || first.order) {
+          bad("unsupported-setting", `${label} of a feature map is not in the portable subset: the two libraries order it differently. Reshape a vector or a sequence only.`);
+          break;
+        }
+        const asked = String(c.shape ?? "").split(",").map((part) => parseInt(part.trim(), 10)).filter((n) => !Number.isNaN(n));
+        const size = first.shape.reduce((a, b) => a * b, 1);
+        const free = asked.filter((n) => n === -1).length;
+        const known = asked.filter((n) => n !== -1).reduce((a, b) => a * b, 1);
+        const target = free === 1 && known > 0 && size % known === 0 ? asked.map((n) => (n === -1 ? size / known : n)) : asked;
+        if (target.length < 1 || target.length > 2 || target.some((n) => n <= 0)) {
+          bad("bad-setting", `${label}: the portable format reads a Target Shape of one or two sizes, such as 3,2.`);
+          break;
+        }
+        out = emit({ id, nodeId: node.id, kind: "reshape", inputs: [first.op], params: { shape: target } }, [first], null);
+        break;
+      }
       case "batch_norm":
       case "layer_norm": {
+        if (first.shape.length === 2 && node.type === "batch_norm") {
+          bad("unsupported-setting", `${label} over a sequence is not in the portable subset yet: the two libraries take different axes as the features. Use Layer Norm, or put it after the recurrent layers.`);
+          break;
+        }
         if (first.order) {
           bad("norm-after-flatten", `${label} right after a Flatten of a feature map is not in the portable subset yet: its per-feature numbers are kept in a different order by the two libraries. Put it before the Flatten, or after a Dense layer.`);
           break;
         }
         const features = first.shape[featureAxis(first.shape, layout)];
         if (node.type === "batch_norm") {
-          const decay = Number(c.momentum) || 0.99;
+          // The canvas's Momentum is PyTorch's (the weight a batch gets); TensorFlow.js's, and the IR's running-average decay, is what the old average keeps.
+          const decay = tfBatchNormMomentum(c.momentum);
           if (!(decay >= 0 && decay < 1)) {
-            bad("bad-setting", `${label}: momentum must be at least 0 and below 1.`);
+            bad("bad-setting", `${label}: momentum must be above 0 and at most 1.`);
             break;
           }
           if (c.num_features !== undefined && Number(c.num_features) !== features) {
             note(node, "size-from-input", `${label} says ${c.num_features} features, but the layer before it makes ${features}. The browser takes the number from the layer before it, and so does the portable model.`);
           }
-          note(node, "momentum", `${label}: Momentum ${decay} is the weight TensorFlow.js gives the old running average (PyTorch's “momentum” is the opposite). The portable model keeps TensorFlow.js's meaning.`);
           out = emit({ id, nodeId: node.id, kind: "batchnorm", inputs: [first.op], params: { epsilon: 0.001, runningAverageDecay: decay } }, [first], null);
           if (out) {
             params([
@@ -446,9 +509,11 @@ export function lowerGraph(graph: ModelGraph): Lowered {
       }
       case "concatenate": {
         const axis = first.shape.length - 1;
-        const dim = c.dim === undefined ? null : Number(c.dim);
-        if (dim !== null && dim !== -1 && dim !== first.shape.length) {
-          note(node, "browser-ignores-dim", `${label} has Dim ${dim}, but the browser always joins on the last axis. The portable model does the same.`);
+        // The browser joins on the Axis field (counted with the batch as axis 0, so -1 or the example's rank is its last axis). The portable model joins on the last axis only.
+        const chosen = c.axis === undefined || c.axis === "" ? null : Number(c.axis);
+        if (chosen !== null && chosen !== -1 && chosen !== first.shape.length) {
+          bad("unsupported-setting", `${label} joins on axis ${chosen}: the portable format joins on the last axis (channels or features) only.`);
+          break;
         }
         out = emit({ id, nodeId: node.id, kind: "concat", inputs: sources.map((s) => s.op), params: { axis } }, sources, sources.some((s) => s.order) ? "mixed" : null);
         break;
@@ -585,9 +650,10 @@ export function fromBuilderGraph(input: CompileInput): CompileResult {
     features = { image: { column: "media_ref", shape: lowered.input.shape.length === 3 ? lowered.input.shape : [1, 1, 1] } };
   } else {
     const columns = fedFeatureColumns(dataset, graph.nodes);
-    if (lowered.input.layout !== "NC") add("input-data-mismatch", `The browser feeds ${dataset.name}'s rows to the model as flat vectors, but the Input is [${lowered.input.shape.join(", ")}]. A model that reads images needs an image dataset.`);
-    else if (columns.length === 0) add("no-features", `${dataset.name} has no feature columns left once the target is taken out.`);
-    else if (columns.length !== lowered.input.shape[0]) add("input-data-mismatch", `Input is [${lowered.input.shape[0]}], but ${dataset.name} feeds ${columns.length} feature ${columns.length === 1 ? "column" : "columns"}.`, inputNodeId(graph));
+    // A table may feed an image- or sequence-shaped Input whose sizes multiply to its columns: the browser reshapes each row, as the Python runner does.
+    const size = lowered.input.shape.reduce((a, b) => a * b, 1);
+    if (columns.length === 0) add("no-features", `${dataset.name} has no feature columns left once the target is taken out.`);
+    else if (columns.length !== size) add("input-data-mismatch", `Input is [${lowered.input.shape.join(", ")}] (${size} numbers), but ${dataset.name} feeds ${columns.length} feature ${columns.length === 1 ? "column" : "columns"}.`, inputNodeId(graph));
     features = columns.length ? columns : ["?"];
   }
 
@@ -621,7 +687,7 @@ export function fromBuilderGraph(input: CompileInput): CompileResult {
     epochs: Math.max(1, Math.floor(settings.epochs)),
     batchSize: Math.max(1, Math.floor(settings.batchSize)),
     shuffle: settings.shuffle,
-    seed: input.seed ?? DEFAULT_SEED,
+    seed: input.seed ?? (typeof settings.seed === "number" && Number.isFinite(settings.seed) ? Math.trunc(settings.seed) : DEFAULT_SEED),
     // The browser's early stopping watches the validation loss, or the training loss when no rows are held out (the per-batch image loop has none).
     earlyStopping: settings.earlyStoppingEnabled ? { monitor: image ? "loss" : "val_loss", patience: Math.max(1, Math.floor(settings.earlyStoppingPatience)) } : null,
   };

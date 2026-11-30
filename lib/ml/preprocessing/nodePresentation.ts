@@ -157,6 +157,19 @@ autocorrelation|Compare a series with its past|Choose the series and lag range t
 decompose-series|Separate trend and seasonality|Choose the series, seasonal period and decomposition settings.|time
 detect-changepoints|Find changes in a series|Choose the series and the method and threshold for detecting changes.|time
 event-paths|Inspect event sequences|Choose event, time and entity fields to assemble ordered paths.|time
+signal-detrend|Remove a slow drift|Choose the channels and whether to remove only the average or the best straight line from each session.|time
+signal-calibrate|Calibrate to real units|Choose the channels, then multiply and add, or give two known readings to turn the board's numbers into units.|time
+signal-filter|Filter frequencies|Choose the channels, the kind of filter and its cutoff in Hz to keep or remove a range of frequencies.|time
+signal-notch|Remove mains hum|Choose the channels and the hum frequency, 50 or 60 Hz, to cut out electrical interference.|time
+signal-smooth|Smooth a signal|Choose the channels, a method and a window to average out jitter and single bad readings.|time
+signal-despike|Remove spikes|Choose the channels and how far from its neighbours a reading may be before it is replaced by the local median.|time
+signal-envelope|Find the envelope|Choose the channels and a method to follow how large the swings of an oscillating signal are over time.|time
+signal-peaks|Find peaks|Choose the channels and the height, spacing and prominence a peak must have to be marked in a true or false column.|time
+signal-magnitude|Combine channels into one size|Choose two or more channels, such as accelerometer axes, to combine into a single vector length.|time
+signal-resample|Resample to a fixed rate|Choose the channels and a new sample rate in Hz so every session has the same regular timing.|time
+signal-spectrum|Show the frequencies in a signal|Choose the channels and a method to make a table of frequency against strength for each session.|time
+signal-spectrogram|Show frequencies over time|Choose the channels and a window to make a table of strength by time and frequency.|time
+signal-window-features|Describe windows of signal|Choose the channels, a window length and the features to calculate, one row per window with its label.|time
 smote|Create synthetic minority records|Choose the target class and neighbor settings for new training records.|categories
 random-oversample|Repeat minority training records|Choose the target class and desired balance, with a reproducible seed.|categories
 random-undersample|Reduce majority training records|Choose the target class and how many training records to retain.|categories
@@ -184,6 +197,15 @@ event-windows|Summarize events in time windows|Choose event timing, window bound
 image-resize|Resize images|Choose image fields, dimensions and how the aspect ratio is handled.|media
 image-normalize|Normalize image values|Choose image fields, numeric range and channel normalization settings.|media
 image-augment|Create image variations|Choose transformations, strengths and randomness for training images.|media
+image-blur|Blur or sharpen pictures|Choose the image column, a method and a size to smooth noise away or make edges crisper.|media
+image-edges|Find the edges in pictures|Choose the image column and a method such as Canny, with its thresholds, to make an edge picture.|media
+image-threshold|Make pictures black and white|Choose the image column and how to split bright from dark, a fixed value, Otsu or an adaptive neighbourhood.|media
+image-morphology|Grow, shrink and clean shapes|Choose the image column, an operation and the size of the brush to remove specks or fill holes in white shapes.|media
+image-contrast|Change grey, contrast and brightness|Choose the image column and a method such as grey, equalise, brightness or gamma to prepare the pictures.|media
+image-color-mask|Pick out a colour|Choose the image column and the range of hue, saturation and brightness that counts as the colour to keep.|media
+image-texture|Describe texture|Choose the image column, how many neighbours and the radius to turn each picture into its local binary pattern.|media
+image-shapes|Find lines and circles|Choose the image column and whether to find straight lines in an edge picture or circles, with how many votes each needs.|media
+image-measure|Measure pictures as numbers|Choose the image column and which numbers to measure, such as brightness, white share, object count and sharpness.|media
 image-quality-check|Check image quality|Choose quality measures and the thresholds used to flag images.|media
 derive-column|Calculate a new column|Write a formula using existing columns and give the result a name.|shape
 column-math|Calculate with numbers|Choose number columns and the mathematical operation to apply.|distribution
@@ -222,6 +244,8 @@ export const TASK_GROUPS = [
   "Dates and time",
   "Images and audio",
   "Specialized and code",
+  "Sensors and signals",
+  "Your steps",
 ];
 const GROUPS: Record<TransformCategory, string> = {
   cleaning: TASK_GROUPS[0],
@@ -239,10 +263,12 @@ const GROUPS: Record<TransformCategory, string> = {
   text: TASK_GROUPS[6],
   datetime: TASK_GROUPS[7],
   timeseries: TASK_GROUPS[7],
+  signal: TASK_GROUPS[10],
   imaging: TASK_GROUPS[8],
   audio: TASK_GROUPS[8],
   specialized: TASK_GROUPS[9],
   code: TASK_GROUPS[9],
+  custom: TASK_GROUPS[11],
 };
 const HELP: Record<string, string> = {
   columns:

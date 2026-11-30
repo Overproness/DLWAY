@@ -8,7 +8,12 @@ import { isClassicalGraph, generateClassicalCode } from "./classicalCodeGenerato
 import type { DatasetMLSchema } from "@/lib/dataHub/schema/mlSchema";
 import { nonFeatureColumnNames } from "@/lib/dataHub/schema/mlSchema";
 import { WEIGHTED_LAYER_TYPES, isFrozen } from "./layerRegistry";
+import { poolStride, tfBatchNormMomentum } from "./layerSettings";
+import { asSeed, slotSeed } from "@/lib/repro/seed";
+import { XRAY_PROBE_HELPER } from "@/lib/xray/probe";
 import { layerName, startingWeightsLines } from "./startingWeights";
+
+export { poolStride, tfBatchNormMomentum };
 
 export interface GenerateTFJSCodeOptions {
   modelName?: string;
@@ -23,6 +28,19 @@ export interface GenerateTFJSCodeOptions {
   batchSize?: number;
   /** Shuffle training rows every epoch. Default true (TF.js's own model.fit() default). */
   shuffle?: boolean;
+  /** Only build the model: every layer is named `S_<nodeId>` (a layer with weights keeps its `L_<nodeId>`), and the script prints what TF.js made of each layer, then ends
+   *  (shapes/verify.ts reads it, to check the shape engine against the real library). No data is read and nothing trains. */
+  buildOnly?: boolean;
+  /** Measure what each layer does after every epoch (lib/xray): activations, gradients and how far the weights moved, on a fixed batch, in inference mode, reported as `xray` frames. Applies to a
+   *  model whose losses are built in; trained on a table, pictures or pages. Training is unchanged: the same seed gives the same weights with it on and off. */
+  xray?: boolean;
+  /** With X-ray: probe about four times an epoch, not once (a run of fewer than five epochs does so in its first epoch anyway). */
+  xrayDetailed?: boolean;
+  /** The run's seed. With one, the starting weights of every layer, dropout and the shuffle all draw from it, so the same code on the same data trains the same way
+   *  (lib/repro/seed.ts), and it picks the rows held out for validation. Without one the code is unseeded, as it always was, and the hold-out is seeded with 42. */
+  seed?: number;
+  /** The seed that draws the hold-out, when not the run's seed: the runs of one group can share a split. */
+  splitSeed?: number;
   earlyStopping?: {
     enabled: boolean;
     /** Epochs with no improvement before stopping. Default 3. */
@@ -37,6 +55,16 @@ export interface GenerateTFJSCodeOptions {
    *  as its input, names the encoder (so Deployment runs it first) and records no feature columns, since the vector's columns are the
    *  encoder's and not the person's. */
   encoder?: ModelEncoderRef;
+  /** Train on a table that is NOT in this script: every page of it is asked for with `dlway.pull` (a pipeline's training step answers from the query engine), so only a page is
+   *  ever held. The classes of each target come from here (the dataset has no rows to read them from). Needs a "split" column; the rows of "train" train, "val" validate and "test"
+   *  are evaluated once at the end. Tabular data only. */
+  paged?: {
+    labelValues: Record<string, string[]>;
+    pageRows: number;
+    trainRows: number;
+    valRows: number;
+    testRows: number;
+  };
 }
 
 export interface BoundDataset {
@@ -107,25 +135,92 @@ function initField(value: unknown, fallback: string): string {
 /** Builds a `, kernelInitializer: '...', biasInitializer: '...'`-style fragment for a weight-
  *  bearing layer. `pairs` is [configKey, tfPropName, fallback][] — only emits the ones present in
  *  the layer's own field set (see layerRegistry.ts's kernelInitField()/biasInitField() calls). */
-function initArgs(c: Record<string, string | number>, pairs: [string, string, string][]): string {
-  return pairs.map(([key, prop, fallback]) => `, ${prop}: '${initField(c[key], fallback)}'`).join("");
+function initArgs(c: Record<string, string | number>, pairs: [string, string, string][], seeding?: InitSeeding): string {
+  return pairs
+    .map(([key, prop, fallback]) => {
+      const name = initField(c[key], fallback);
+      // A seed of its own for each weight of each layer: adding a layer elsewhere does not change this one's starting weights.
+      if (seeding && SEEDABLE_INITIALIZERS.has(name)) return `, ${prop}: tf.initializers.${name}({ seed: ${slotSeed(seeding.seed, seeding.nodeId, `${seeding.prefix ?? ""}${prop}`)} })`;
+      return `, ${prop}: '${name}'`;
+    })
+    .join("");
 }
 
-/** The activation a Conv layer is built with. The registry's "none" is TensorFlow.js's "linear"; passing "none" through makes the layer throw when the model is built. */
+/** What a layer's starting weights are drawn from: the run's seed, mixed with the layer's id and the weight's name. */
+interface InitSeeding {
+  seed: number;
+  nodeId: string;
+  /** Tells apart the layers one node is built as (a stack of recurrent layers). */
+  prefix?: string;
+}
+/** The initializers that draw at random; zeros and ones have nothing to seed. */
+const SEEDABLE_INITIALIZERS = new Set(["glorotUniform", "glorotNormal", "heUniform", "heNormal", "leCunUniform", "leCunNormal", "randomNormal", "randomUniform", "orthogonal"]);
+
+/** The activation a Dense or Conv layer is built with, under TensorFlow.js's names. The registry's "none" is "linear" and SiLU is "swish". TensorFlow.js has no fused LeakyReLU, so
+ *  such a layer is built linear and followed by a LeakyReLU layer of its own (`tfLayers`). */
 function fusedActivation(value: unknown): string {
   const chosen = String(value || "relu");
-  return chosen === "none" ? "linear" : chosen;
+  return chosen === "none" || chosen === "leaky_relu" ? "linear" : chosen === "silu" ? "swish" : chosen;
+}
+/** The layers whose activation is fused in, and whose LeakyReLU therefore becomes a layer after them. */
+const FUSING = new Set(["dense", "conv1d", "conv2d"]);
+export const ATTENTION_TYPES = new Set(["multi_head_attention", "self_attention"]);
+
+/** Multi-head self-attention from TensorFlow.js's own layers (it has none): each head projects queries, keys and values of its own, scores every step against every other (scaled by
+ *  the square root of the head's size), reads the values by those scores, and the heads are joined and projected. A saved model loads with no extra code. */
+export const ATTENTION_HELPER = `
+// Multi-head self-attention built from TensorFlow.js's own layers, so a saved model loads anywhere.
+function dlwayAttention({ heads, dim, dropout, name, seeds }) {
+  const size = dim / heads;
+  const made = [];
+  const keep = (layer) => { made.push(layer); return layer; };
+  const dense = (units, layerName, seed) => keep(tf.layers.dense({ units, name: layerName, ...(seed === undefined ? {} : { kernelInitializer: tf.initializers.glorotUniform({ seed }) }) }));
+  return {
+    apply(x) {
+      const read = [];
+      for (let h = 0; h < heads; h++) {
+        const q = dense(size, name + "_q" + h, seeds && seeds[3 * h]).apply(x);
+        const k = dense(size, name + "_k" + h, seeds && seeds[3 * h + 1]).apply(x);
+        const v = dense(size, name + "_v" + h, seeds && seeds[3 * h + 2]).apply(x);
+        const scores = keep(tf.layers.rescaling({ scale: 1 / Math.sqrt(size), name: name + "_scale" + h })).apply(keep(tf.layers.dot({ axes: [2, 2], name: name + "_scores" + h })).apply([q, k]));
+        let weights = keep(tf.layers.softmax({ axis: -1, name: name + "_weights" + h })).apply(scores);
+        if (dropout > 0) weights = keep(tf.layers.dropout({ rate: dropout, name: name + "_drop" + h })).apply(weights);
+        read.push(keep(tf.layers.dot({ axes: [2, 1], name: name + "_read" + h })).apply([weights, v]));
+      }
+      const joined = heads > 1 ? keep(tf.layers.concatenate({ axis: -1, name: name + "_joined" })).apply(read) : read[0];
+      return dense(dim, name, seeds && seeds[3 * heads]).apply(joined);
+    },
+    countParams: () => made.reduce((sum, layer) => sum + layer.countParams(), 0),
+    get trainableWeights() { return made.flatMap((layer) => layer.trainableWeights); },
+  };
+}`.trim();
+
+/** The heads and size an attention node is built with. */
+export function attentionSettings(node: Pick<BuilderNodeData, "type" | "config">): { heads: number; dim: number; dropout: number } {
+  const heads = Math.max(1, Math.floor(Number(node.config.num_heads ?? (node.type === "multi_head_attention" ? 8 : 4)) || 1));
+  const dim = Math.max(1, Math.floor(Number(node.config.embed_dim ?? 64) || 64));
+  const dropout = Math.max(0, Number(node.config.dropout ?? 0) || 0);
+  return { heads, dim, dropout: dropout < 1 ? dropout : 0 };
 }
 
-function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
+/** One recurrent layer as TF.js builds it. `returnSequences` is whether it hands on every step or only the last. */
+function recurrentCore(type: "lstm" | "gru" | "simple_rnn", c: Record<string, string | number>, returnSequences: boolean, shapeStr: string, seeding?: InitSeeding): string {
+  const initializers = initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["recurrentInitializer", "recurrentInitializer", "orthogonal"], ["biasInitializer", "biasInitializer", "zeros"]], seeding);
+  if (type === "lstm") return `tf.layers.lstm({ units: ${c.hidden_size || 128}, returnSequences: ${returnSequences}, dropout: ${c.dropout || 0}${shapeStr}${initializers} })`;
+  if (type === "gru") return `tf.layers.gru({ units: ${c.hidden_size || 128}, returnSequences: ${returnSequences}${shapeStr}${initializers} })`;
+  return `tf.layers.simpleRNN({ units: ${c.hidden_size || 64}, returnSequences: ${returnSequences}${shapeStr}${initializers} })`;
+}
+
+function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: number[], seed?: number): string {
   const c = node.config;
   const shapeStr = isFirst && inputShape ? `, inputShape: [${inputShape.join(", ")}]` : "";
-  const kernelBias = initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]]);
+  const seeding: InitSeeding | undefined = seed === undefined ? undefined : { seed, nodeId: node.id };
+  const kernelBias = initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]], seeding);
 
   switch (node.type) {
     // ── Dense / Linear ──────────────────────────────────────────────────────
     case "dense":
-      return `tf.layers.dense({ units: ${c.units ?? 128}, activation: '${c.activation === "none" ? "linear" : c.activation || "relu"}', useBias: ${c.use_bias !== "false"}${shapeStr}${kernelBias} })`;
+      return `tf.layers.dense({ units: ${c.units ?? 128}, activation: '${fusedActivation(c.activation)}', useBias: ${c.use_bias !== "false"}${shapeStr}${kernelBias} })`;
 
     // ── Convolutional ────────────────────────────────────────────────────────
     case "conv2d":
@@ -137,21 +232,20 @@ function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: numbe
     case "conv2d_transpose":
       return `tf.layers.conv2dTranspose({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 2}, padding: '${c.padding || "same"}'${shapeStr}${kernelBias} })`;
     case "depthwise_conv2d":
-      return `tf.layers.depthwiseConv2d({ kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr}${initArgs(c, [["depthwiseInitializer", "depthwiseInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
+      return `tf.layers.depthwiseConv2d({ kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr}${initArgs(c, [["depthwiseInitializer", "depthwiseInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]], seeding)} })`;
     case "separable_conv2d":
-      return `tf.layers.separableConv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, padding: '${c.padding || "same"}'${shapeStr}${initArgs(c, [["depthwiseInitializer", "depthwiseInitializer", "glorotUniform"], ["pointwiseInitializer", "pointwiseInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
+      return `tf.layers.separableConv2d({ filters: ${c.out_channels || 32}, kernelSize: ${c.kernel_size || 3}, strides: ${c.stride || 1}, padding: '${c.padding || "same"}'${shapeStr}${initArgs(c, [["depthwiseInitializer", "depthwiseInitializer", "glorotUniform"], ["pointwiseInitializer", "pointwiseInitializer", "glorotUniform"], ["biasInitializer", "biasInitializer", "zeros"]], seeding)} })`;
 
     // ── Recurrent ────────────────────────────────────────────────────────────
+    // One layer; Num Layers and Bidirectional make several of these in `tfLayers` below.
     case "lstm":
-      return `tf.layers.lstm({ units: ${c.hidden_size || 128}, returnSequences: ${c.return_sequences === "true" ? "true" : "false"}, dropout: ${c.dropout || 0}${shapeStr}${initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["recurrentInitializer", "recurrentInitializer", "orthogonal"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
     case "gru":
-      return `tf.layers.gru({ units: ${c.hidden_size || 128}, returnSequences: ${c.return_sequences === "true" ? "true" : "false"}${shapeStr}${initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["recurrentInitializer", "recurrentInitializer", "orthogonal"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
     case "simple_rnn":
-      return `tf.layers.simpleRNN({ units: ${c.hidden_size || 64}${shapeStr}${initArgs(c, [["kernelInitializer", "kernelInitializer", "glorotUniform"], ["recurrentInitializer", "recurrentInitializer", "orthogonal"], ["biasInitializer", "biasInitializer", "zeros"]])} })`;
+      return recurrentCore(node.type, c, c.return_sequences === "true", shapeStr, seeding);
 
     // ── Embedding ────────────────────────────────────────────────────────────
     case "embedding":
-      return `tf.layers.embedding({ inputDim: ${c.num_embeddings || 10000}, outputDim: ${c.embedding_dim || 128}${shapeStr}${initArgs(c, [["embeddingsInitializer", "embeddingsInitializer", "randomUniform"]])} })`;
+      return `tf.layers.embedding({ inputDim: ${c.num_embeddings || 10000}, outputDim: ${c.embedding_dim || 128}${shapeStr}${initArgs(c, [["embeddingsInitializer", "embeddingsInitializer", "randomUniform"]], seeding)} })`;
 
     // ── Reshape / Flatten ─────────────────────────────────────────────────────
     case "flatten":
@@ -163,26 +257,30 @@ function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: numbe
 
     // ── Dropout ──────────────────────────────────────────────────────────────
     case "dropout":
-    case "alpha_dropout":
-    case "spatial_dropout1d":
-    case "spatial_dropout2d":
       return `tf.layers.dropout({ rate: ${c.p ?? 0.5}${shapeStr} })`;
+    // Whole channels dropped together: one keep-or-drop draw per channel, shared across the steps or the pixels.
+    case "spatial_dropout1d":
+      return `tf.layers.dropout({ rate: ${c.p ?? 0.2}, noiseShape: [null, 1, null]${shapeStr} })`;
+    case "spatial_dropout2d":
+      return `tf.layers.dropout({ rate: ${c.p ?? 0.2}, noiseShape: [null, 1, 1, null]${shapeStr} })`;
+    case "alpha_dropout":
+      return `tf.layers.alphaDropout({ rate: ${c.p ?? 0.1}${shapeStr} })`;
 
     // ── Normalization ─────────────────────────────────────────────────────────
     case "batch_norm":
-      return `tf.layers.batchNormalization({ momentum: ${c.momentum || 0.99}${shapeStr} })`;
+      return `tf.layers.batchNormalization({ momentum: ${tfBatchNormMomentum(c.momentum)}${shapeStr} })`;
     case "layer_norm":
       return `tf.layers.layerNormalization(${shapeStr ? `{ ${shapeStr.slice(2)} }` : "{}"})`;
 
     // ── Pooling ───────────────────────────────────────────────────────────────
     case "max_pool1d":
-      return `tf.layers.maxPooling1d({ poolSize: ${c.kernel_size || 2}${shapeStr} })`;
+      return `tf.layers.maxPooling1d({ poolSize: ${c.kernel_size || 2}, strides: ${poolStride(c)}${shapeStr} })`;
     case "max_pool2d":
-      return `tf.layers.maxPooling2d({ poolSize: [${c.kernel_size || 2}, ${c.kernel_size || 2}]${shapeStr} })`;
+      return `tf.layers.maxPooling2d({ poolSize: [${c.kernel_size || 2}, ${c.kernel_size || 2}], strides: [${poolStride(c)}, ${poolStride(c)}]${shapeStr} })`;
     case "avg_pool1d":
-      return `tf.layers.averagePooling1d({ poolSize: ${c.kernel_size || 2}${shapeStr} })`;
+      return `tf.layers.averagePooling1d({ poolSize: ${c.kernel_size || 2}, strides: ${poolStride(c)}${shapeStr} })`;
     case "avg_pool2d":
-      return `tf.layers.averagePooling2d({ poolSize: [${c.kernel_size || 2}, ${c.kernel_size || 2}]${shapeStr} })`;
+      return `tf.layers.averagePooling2d({ poolSize: [${c.kernel_size || 2}, ${c.kernel_size || 2}], strides: [${poolStride(c)}, ${poolStride(c)}]${shapeStr} })`;
     case "global_avg_pool2d":
       return `tf.layers.globalAveragePooling2d(${isFirst && inputShape ? `{ inputShape: [${inputShape.join(", ")}] }` : "{}"})`;
     case "global_max_pool2d":
@@ -199,8 +297,12 @@ function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: numbe
 
     // ── Attention / Transformer ────────────────────────────────────────────────
     case "multi_head_attention":
-    case "self_attention":
-      return `// MultiHeadAttention, use tf.layers.multiHeadAttention if available\ntf.layers.dense({ units: ${c.embed_dim || 64}${shapeStr} }) /* placeholder */`;
+    case "self_attention": {
+      // Not one layer: ATTENTION_HELPER builds it from several, and the model is wired with tensors (never a tf.sequential list).
+      const { heads, dim, dropout } = attentionSettings(node);
+      const seeds = seed === undefined ? "" : `, seeds: [${Array.from({ length: 3 * heads + 1 }, (_, i) => slotSeed(seed, node.id, `attention.${i}`)).join(", ")}]`;
+      return `dlwayAttention({ heads: ${heads}, dim: ${dim}, dropout: ${dropout}, name: ${JSON.stringify(layerName(node))}${seeds} })`;
+    }
 
     // ── Merge layers ───────────────────────────────────────────────────────────
     case "add":      return `tf.layers.add()`;
@@ -222,12 +324,61 @@ function tfLayerCore(node: BuilderNodeData, isFirst: boolean, inputShape?: numbe
 
 /** A layer as written in the code. A layer with weights is given its node's name — what a later run
  *  matches saved weights by — and `trainable: false` when it is frozen. */
-export function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): string {
-  const layer = tfLayerCore(node, isFirst, inputShape);
-  if (!WEIGHTED_LAYER_TYPES.has(node.type)) return layer;
-  const extra = `name: ${JSON.stringify(layerName(node))}${isFrozen(node) ? ", trainable: false" : ""}`;
+export function tfLayer(node: BuilderNodeData, isFirst: boolean, inputShape?: number[], nameAll = false, seed?: number): string {
+  const layer = tfLayerCore(node, isFirst, inputShape, seed);
+  // Attention names its own layers.
+  if (ATTENTION_TYPES.has(node.type)) return layer;
+  if (!WEIGHTED_LAYER_TYPES.has(node.type)) return nameAll && layer.endsWith(" })") || nameAll && layer.endsWith("({})") ? named(layer, unweightedName(node), false) : layer;
+  return named(layer, layerName(node), isFrozen(node));
+}
+
+/** The name an unweighted layer is given when the model is only built, so the report can say which layer is which. */
+export function unweightedName(node: Pick<BuilderNodeData, "id">): string {
+  return `S_${node.id.replace(/[^A-Za-z0-9_]/g, "_")}`;
+}
+
+/** The line a build-only script prints its report after. */
+export const BUILD_REPORT_MARK = "__dlway_layer_shapes__:";
+
+/** The layer text with a name (and `trainable: false`) added to its options. */
+function named(layer: string, name: string, frozen: boolean): string {
+  const extra = `name: ${JSON.stringify(name)}${frozen ? ", trainable: false" : ""}`;
   if (layer.endsWith("({})")) return `${layer.slice(0, -3)}{ ${extra} })`;
   return layer.endsWith(" })") ? `${layer.slice(0, -3)}, ${extra} })` : layer;
+}
+
+/** How many layers a node builds, and whether each is wrapped to read the steps both ways. Only a recurrent node has more than one layer or a direction. */
+export function recurrentPlan(node: BuilderNodeData): { stacked: number; bidirectional: boolean } | null {
+  if (node.type !== "lstm" && node.type !== "gru" && node.type !== "simple_rnn") return null;
+  const count = Math.floor(Number(node.config.num_layers ?? 1));
+  return { stacked: Number.isFinite(count) && count > 1 ? Math.min(count, 16) : 1, bidirectional: node.type !== "simple_rnn" && node.config.bidirectional === "true" };
+}
+
+/** Every layer a node is built as, in order. One for nearly every node; a recurrent node with Num Layers above 1 is a stack (each layer but the last hands its steps
+ *  on), and with Bidirectional each layer reads the steps both ways and joins the two. The first layer keeps the node's name, so a saved model's weights find it; the
+ *  others are `<name>_2`, `<name>_3`. */
+export function tfLayers(node: BuilderNodeData, isFirst: boolean, inputShape?: number[], nameAll = false, seed?: number): string[] {
+  const plan = recurrentPlan(node);
+  if (FUSING.has(node.type) && node.config.activation === "leaky_relu") return [tfLayer(node, isFirst, inputShape, nameAll, seed), named(`tf.layers.leakyReLU({ alpha: 0.01 })`, `${layerName(node)}_2`, false)];
+  if (!plan || (plan.stacked === 1 && !plan.bidirectional)) return [tfLayer(node, isFirst, inputShape, nameAll, seed)];
+  const type = node.type as "lstm" | "gru" | "simple_rnn";
+  const c = node.config;
+  const frozen = isFrozen(node);
+  const shape = isFirst && inputShape ? `, inputShape: [${inputShape.join(", ")}]` : "";
+  const layers: string[] = [];
+  for (let step = 0; step < plan.stacked; step++) {
+    const last = step === plan.stacked - 1;
+    const returnSequences = last ? c.return_sequences === "true" : true;
+    const name = step === 0 ? layerName(node) : `${layerName(node)}_${step + 1}`;
+    if (plan.bidirectional) {
+      // TF.js builds the backward layer from the forward layer's own settings, so a seed given here would start both directions from the same weights: they draw from the run's generator instead.
+      const inner = recurrentCore(type, c, returnSequences, "");
+      layers.push(named(`tf.layers.bidirectional({ layer: ${inner}, mergeMode: 'concat'${step === 0 ? shape : ""} })`, name, frozen));
+    } else {
+      layers.push(named(recurrentCore(type, c, returnSequences, step === 0 ? shape : "", seed === undefined ? undefined : { seed, nodeId: node.id, prefix: `${step}.` }), name, frozen));
+    }
+  }
+  return layers;
 }
 
 // TF.js has no native AdamW — its `adamax` isn't AdamW (different second-moment formula, no
@@ -459,8 +610,8 @@ const EPOCH_METRICS_LINE =
  *  training. `column` is the label column, or null for a regression target, where the rows are drawn
  *  from one pool. This is the code the generated script carries; the same text is what the tests run. */
 export const HOLD_OUT_HELPER = [
-  "function __holdOut(rows, column, fraction) {",
-  "  let seed = 42;",
+  "function __holdOut(rows, column, fraction, seedValue) {",
+  "  let seed = seedValue === undefined ? 42 : seedValue | 0;",
   "  const random = () => {",
   "    seed = (seed + 0x6D2B79F5) | 0;",
   "    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);",
@@ -512,7 +663,7 @@ export function generateTFJSCode(
   // graph to classicalCodeGenerator.ts instead of falling through to the NN-layer path below.
   // Every call site of generateTFJSCode gets this for free with no changes on their end.
   if (isClassicalGraph(nodes)) {
-    return generateClassicalCode(nodes, dataset);
+    return generateClassicalCode(nodes, dataset, options?.seed !== undefined && Number.isFinite(options.seed) ? { seed: options.seed } : {});
   }
 
   const sorted = topoSort(nodes, connections);
@@ -560,6 +711,36 @@ export function generateTFJSCode(
     inputShape = [featureHeaders.length];
   }
 
+  // A table may feed a model that reads pictures or sequences (8 × 8 × 1 from 64 columns): the model reshapes each row itself, so everything that feeds it keeps giving flat rows.
+  const reshapeRows = !!dataset && !isImageManifest && !options?.encoder && inputNodes.length > 0 && inputShape.length > 1 && inputShape.reduce((a, b) => a * b, 1) === featureHeaders.length ? inputShape : null;
+  if (reshapeRows) inputShape = [featureHeaders.length];
+
+  const buildOnly = options?.buildOnly === true;
+  // X-ray (lib/xray): layers are named from their nodes so a finding lands on the right one, and a probe runs after each epoch.
+  const xrayLoss = (() => {
+    if (options?.xray !== true || buildOnly) return null;
+    const known = (name: string) => ["categoricalCrossentropy", "binaryCrossentropy", "meanSquaredError"].includes(name);
+    // Several outputs: each with its own loss, summed.
+    if (outputHeads.length >= 2) {
+      const heads = outputHeads.map((head) => ({ output: head.name, loss: TFJS_LOSS_NAMES[head.lossFn] ?? "categoricalCrossentropy" }));
+      return heads.every((head) => known(head.loss)) ? heads : null;
+    }
+    const name = outputHeads.length === 1 ? (TFJS_LOSS_NAMES[outputHeads[0].lossFn] ?? "categoricalCrossentropy") : legacyLoss;
+    return known(name) ? name : null;
+  })();
+  /** The probes around a fit() on tensors: after each epoch, and (detailed, or the first epoch of a short run) about four times within it. */
+  const xrayFit = (xs: string, ys: string) => (xrayLoss === null ? [] : [
+    `const __xraySteps = Math.max(1, Math.ceil(${xs}.shape[0] / ${batchSize}));`,
+    "const __xrayEvery = Math.max(1, Math.round(__xraySteps / 4));",
+    "let __xrayEpoch = 0, __xraySince = 0;",
+    `async function __xrayNow(epoch) { const __frame = await __xray.probe(model, ${xs}, ${ys}, ${JSON.stringify(xrayLoss)}, epoch, __xraySince); __xraySince = 0; if (__frame) dlway.reportMetrics(__frame); }`,
+  ]);
+  const xrayCallbacks = () => (xrayLoss === null ? [] : [
+    "      onEpochBegin: async (epoch) => { __xrayEpoch = epoch; },",
+    `      onBatchEnd: async (batch) => { __xraySince++; if ((${options?.xrayDetailed === true} || (TOTAL_EPOCHS < 5 && __xrayEpoch === 0)) && (batch + 1) % __xrayEvery === 0 && batch + 1 < __xraySteps) await __xrayNow(__xrayEpoch + (batch + 1) / __xraySteps); },`,
+  ]);
+  // The seed the weights, dropout and shuffle draw from (a build-only script draws nothing).
+  const runSeed = buildOnly ? undefined : asSeed(options?.seed);
   const modelName = options?.modelName?.trim() || "my-model";
   const checkpointFrequency = options?.checkpointFrequency ?? 0;
   const resume = options?.resume ?? false;
@@ -590,7 +771,7 @@ export function generateTFJSCode(
     const monitor = hasVal ? "val_loss" : "loss";
     return `${indent}}), tf.callbacks.earlyStopping({ monitor: ${JSON.stringify(monitor)}, patience: ${earlyStoppingPatience} })],`;
   }
-  const modality: ModelArtifactModality = options?.encoder ? { input: options.encoder.kind, output: "classification" } : inferModality(nodes, connections);
+  const modality: ModelArtifactModality = options?.encoder ? { input: options.encoder.kind, output: "classification" } : reshapeRows ? { ...inferModality(nodes, connections), input: "tabular" } : inferModality(nodes, connections);
   const modalityLiteral = JSON.stringify(modality);
   const modelNameLiteral = JSON.stringify(modelName);
   const multiOutput = outputHeads.length >= 2;
@@ -616,6 +797,21 @@ export function generateTFJSCode(
 
   lines.push("const tf = require('@tensorflow/tfjs');");
   lines.push("");
+  if (xrayLoss !== null) {
+    lines.push(XRAY_PROBE_HELPER);
+    lines.push("");
+  }
+  if (runSeed !== undefined) {
+    lines.push(`// Seeded run (seed ${runSeed}): the starting weights, dropout and the shuffle of the rows draw from this seed, so this code on the same data trains the same way.`);
+    lines.push(`if (typeof dlway !== "undefined" && dlway.seedRandom) dlway.seedRandom(${runSeed});`);
+    lines.push("");
+  }
+
+  const attention = moduleNodes.some((node) => ATTENTION_TYPES.has(node.type));
+  if (attention) {
+    lines.push(ATTENTION_HELPER);
+    lines.push("");
+  }
 
   if (needsAdamW) {
     lines.push(ADAMW_OPTIMIZER_HELPER);
@@ -632,20 +828,22 @@ export function generateTFJSCode(
   // the freshly-built architecture below with its own trained weights.
   const modelDecl = resume ? "let" : "const";
 
-  const branched = moduleNodes.some(node => connections.filter(edge => edge.toNode === node.id).length > 1) ||
+  // Attention is wired with tensors, so it takes the functional form even in a single chain.
+  const branched = attention || moduleNodes.some(node => connections.filter(edge => edge.toNode === node.id).length > 1) ||
     [...inputNodes, ...moduleNodes].some(node => connections.filter(edge => edge.fromNode === node.id).length > 1);
   if (branched && !multiOutput) {
-    if (inputNodes.length !== 1) throw new Error('Branched models require exactly one explicit input.');
-    const tensors = new Map<string, string>([[inputNodes[0].id, '__input']]);
+    if (inputNodes.length !== 1) throw new Error(attention ? 'Attention reads a sequence: give the design one Input of steps × features.' : 'Branched models require exactly one explicit input.');
+    const tensors = new Map<string, string>([[inputNodes[0].id, reshapeRows ? '__rows' : '__input']]);
     lines.push(`const __input = tf.input({ shape: [${inputShape.join(", ")}] });`);
+    if (reshapeRows) lines.push(`const __rows = tf.layers.reshape({ targetShape: [${reshapeRows.join(", ")}] }).apply(__input);`);
     for (const [index, node] of moduleNodes.entries()) {
       const inputs = connections.filter(edge => edge.toNode === node.id).sort((a, b) => a.toPort - b.toPort).map(edge => tensors.get(edge.fromNode));
       if (!inputs.length || inputs.some(input => !input)) throw new Error('Graph input is missing or cyclic for ' + node.id);
-      const merge = ['add', 'multiply', 'average', 'concatenate'].includes(node.type), layer = tfLayer(node, false);
-      if (!layer || layer.startsWith('//') || layer.startsWith('/*')) throw new Error('No faithful functional mapping for ' + node.type);
+      const merge = ['add', 'multiply', 'average', 'concatenate'].includes(node.type), stack = tfLayers(node, false, undefined, buildOnly || xrayLoss !== null, runSeed);
+      if (!stack.length || stack.some(layer => !layer || layer.startsWith('//') || layer.startsWith('/*'))) throw new Error('No faithful functional mapping for ' + node.type);
       if (!merge && inputs.length !== 1) throw new Error(node.id + ' needs one input tensor.');
       const variable = '__node_' + index; tensors.set(node.id, variable);
-      lines.push(`const ${variable} = ${layer}.apply(${merge ? '[' + inputs.join(', ') + ']' : inputs[0]});`);
+      lines.push(`const ${variable} = ${stack.reduce((applied, layer) => `${layer}.apply(${applied})`, merge ? '[' + inputs.join(', ') + ']' : inputs[0]!)};`);
     }
     const outputNode = sorted.find(node => node.type === 'output'), outputEdge = outputNode && connections.find(edge => edge.toNode === outputNode.id);
     const output = outputEdge ? tensors.get(outputEdge.fromNode) : tensors.get(moduleNodes.at(-1)!.id);
@@ -663,22 +861,24 @@ export function generateTFJSCode(
     // from that head's task type.
     lines.push("// ─── Multi-output model (Functional API): shared trunk + one head per target ────");
     lines.push(`${modelDecl} __input = tf.input({ shape: [${inputShape.join(", ")}] });`);
-    lines.push("let __x = __input;");
+    lines.push(reshapeRows ? `let __x = tf.layers.reshape({ targetShape: [${reshapeRows.join(", ")}] }).apply(__input);` : "let __x = __input;");
     moduleNodes.forEach((node) => {
-      const layer = tfLayer(node, false, undefined);
-      if (!layer) return;
-      if (layer.startsWith("//") || layer.startsWith("/*")) lines.push(layer);
-      else lines.push(`__x = ${layer}.apply(__x);`);
+      for (const layer of tfLayers(node, false, undefined, buildOnly || xrayLoss !== null, runSeed)) {
+        if (!layer) continue;
+        if (layer.startsWith("//") || layer.startsWith("/*")) lines.push(layer);
+        else lines.push(`__x = ${layer}.apply(__x);`);
+      }
     });
     lines.push("");
 
     outputHeads.forEach((head) => {
       if (head.taskType !== "regression") {
-        const labelValues = dataset ? computeLabelValues(dataset, head.targetColumn) : [];
+        const labelValues = options?.paged ? (options.paged.labelValues[head.targetColumn] ?? []) : dataset ? computeLabelValues(dataset, head.targetColumn) : [];
         lines.push(`const labelValues_${head.name} = ${JSON.stringify(labelValues)};`);
       }
       const { units, activation } = headUnitsAndActivation(head, `labelValues_${head.name}`);
-      lines.push(`const __out_${head.name} = tf.layers.dense({ units: ${units}, activation: '${activation}', name: ${JSON.stringify(head.name)} }).apply(__x);`);
+      const headInit = initArgs({}, [["kernelInitializer", "kernelInitializer", "glorotUniform"]], runSeed === undefined ? undefined : { seed: runSeed, nodeId: head.name });
+      lines.push(`const __out_${head.name} = tf.layers.dense({ units: ${units}, activation: '${activation}', name: ${JSON.stringify(head.name)}${headInit} }).apply(__x);`);
     });
     lines.push("");
     lines.push(`${modelDecl} model = tf.model({ inputs: __input, outputs: [${outputHeads.map((h) => `__out_${h.name}`).join(", ")}] });`);
@@ -690,19 +890,29 @@ export function generateTFJSCode(
     lines.push(`${modelDecl} model = tf.sequential({`);
     lines.push("  layers: [");
 
+    if (reshapeRows) lines.push(`    tf.layers.reshape({ targetShape: [${reshapeRows.join(", ")}], inputShape: [${inputShape.join(", ")}] }),`);
     moduleNodes.forEach((node, i) => {
-      const layer = tfLayer(node, i === 0, inputShape);
-      if (!layer) return;
-      const isComment = layer.startsWith("//") || layer.startsWith("/*");
-      if (isComment) {
-        lines.push(`    ${layer}`);
-      } else {
-        lines.push(`    ${layer},`);
-      }
+      tfLayers(node, i === 0 && !reshapeRows, inputShape, buildOnly || xrayLoss !== null, runSeed).forEach((layer) => {
+        if (!layer) return;
+        const isComment = layer.startsWith("//") || layer.startsWith("/*");
+        if (isComment) {
+          lines.push(`    ${layer}`);
+        } else {
+          lines.push(`    ${layer},`);
+        }
+      });
     });
 
     lines.push("  ],");
     lines.push("});");
+  }
+
+  if (buildOnly) {
+    lines.push("");
+    lines.push("// Build only: say what TF.js made of each layer, then stop.");
+    lines.push("const __built = model.layers.map((layer) => ({ name: layer.name, shape: layer.outputShape, params: layer.countParams() }));");
+    lines.push(`console.log(${JSON.stringify(BUILD_REPORT_MARK)} + JSON.stringify(__built));`);
+    return lines.join("\n");
   }
 
   lines.push("");
@@ -806,6 +1016,7 @@ export function generateTFJSCode(
       if (earlyStoppingEnabled) {
         lines.push(`let __bestLoss = Infinity, __patienceCount = 0;`);
       }
+      if (xrayLoss !== null) lines.push("const __probeBatch = await loadImageBatch(__trainRows.slice(0, 64));");
       lines.push("for (let epoch = __startEpoch; epoch < TOTAL_EPOCHS; epoch++) {");
       if (shuffle) {
         lines.push("  for (let i = __trainRows.length - 1; i > 0; i--) {");
@@ -827,6 +1038,7 @@ export function generateTFJSCode(
       lines.push("  const __avgLoss = epochLoss / Math.max(1, batches);");
       lines.push("  console.log(`Epoch ${epoch + 1}: loss=${__avgLoss.toFixed(4)}`);");
       lines.push('  dlway.reportMetrics({ kind: "epoch", epoch: epoch + 1, totalEpochs: TOTAL_EPOCHS, loss: __avgLoss });');
+      if (xrayLoss !== null) lines.push(`  { const __frame = await __xray.probe(model, __probeBatch.xs, __probeBatch.ys, ${JSON.stringify(xrayLoss)}, epoch + 1, batches); if (__frame) dlway.reportMetrics(__frame); }`);
       if (checkpointFrequency > 0) {
         lines.push(`  if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
         lines.push(`    await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, {});`);
@@ -840,6 +1052,99 @@ export function generateTFJSCode(
         lines.push("  }");
       }
       lines.push("}");
+      if (xrayLoss !== null) lines.push("__xray.done();\n__probeBatch.xs.dispose();\nif (__probeBatch.ys instanceof tf.Tensor) __probeBatch.ys.dispose(); else Object.values(__probeBatch.ys).forEach((t) => t.dispose());");
+    } else if (options?.paged) {
+      const paged = options.paged;
+      lines.push("// Paged training: the table is not in this worker. Each page of rows is asked for with dlway.pull(),");
+      lines.push("// so only one page is held at a time. Pages come in the table's own order (a Split step that wrote the");
+      lines.push("// table shuffled makes every page a fair sample); the page order is shuffled each epoch, and the rows");
+      lines.push("// of a page are shuffled by fit().");
+      lines.push(`const TOTAL_EPOCHS = ${epochs};`);
+      lines.push(`const featureHeaders = ${JSON.stringify(featureHeaders)};`);
+      lines.push(`const __PAGE_ROWS = ${paged.pageRows};`);
+      lines.push(`const __TRAIN_PAGES = Math.ceil(${paged.trainRows} / __PAGE_ROWS);`);
+      const heads: OutputHeadConfig[] = outputHeads.length > 0 ? outputHeads : [];
+      if (heads.length === 0) throw new Error("Paged training needs an Output node with a target column.");
+      if (!multiOutput) {
+        const head = heads[0];
+        if (head.taskType !== "regression") {
+          lines.push(`const labelValues = ${JSON.stringify(paged.labelValues[head.targetColumn] ?? [])};`);
+        }
+      }
+      const labelsVar = (h: OutputHeadConfig) => (multiOutput ? `labelValues_${h.name}` : "labelValues");
+      // The page's tensors: the features, and each head's target the way the in-memory code builds it (ysExpr above).
+      lines.push("async function __page(split, offset) {");
+      lines.push("  const reply = await dlway.pull({ kind: 'page', split, offset, limit: __PAGE_ROWS });");
+      lines.push("  if (!reply || !reply.rows) return null;");
+      lines.push("  const xs = tf.tensor2d(reply.features, [reply.rows, featureHeaders.length]);");
+      heads.forEach((h, i) => {
+        const target = `reply.targets[${i}]`;
+        if (h.taskType === "regression") lines.push(`  const y${i} = tf.tensor2d(${target}, [reply.rows, 1]);`);
+        else if (h.taskType === "binary" || h.lossFn === "sparse_categorical_crossentropy") lines.push(`  const y${i} = tf.tensor2d(${target}, [reply.rows, 1]);`);
+        else lines.push(`  const y${i} = tf.oneHot(tf.tensor1d(Int32Array.from(${target}), 'int32'), ${labelsVar(h)}.length);`);
+      });
+      const ysObject = multiOutput ? `{ ${heads.map((h, i) => `${h.name}: y${i}`).join(", ")} }` : "y0";
+      lines.push(`  return { xs, ys: ${ysObject}, rows: reply.rows, tensors: [${heads.map((_, i) => `y${i}`).join(", ")}] };`);
+      lines.push("}");
+      lines.push("function __free(page) { page.xs.dispose(); page.tensors.forEach((t) => t.dispose()); }");
+      lines.push("function __shuffled(n) {");
+      lines.push("  const order = Array.from({ length: n }, (_, i) => i);");
+      lines.push(`  if (${shuffle}) for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }`);
+      lines.push("  return order;");
+      lines.push("}");
+      // The loss and accuracy of a model over every page of one partition, weighted by the rows of each page.
+      lines.push("async function __evaluate(split, rowsInSplit) {");
+      lines.push("  let loss = 0, accuracy = 0, rows = 0, hasAccuracy = false;");
+      lines.push("  for (let offset = 0; offset < rowsInSplit; offset += __PAGE_ROWS) {");
+      lines.push("    const page = await __page(split, offset);");
+      lines.push("    if (!page) break;");
+      lines.push(`    const result = await model.evaluate(page.xs, page.ys, { batchSize: ${batchSize} });`);
+      lines.push("    const values = (Array.isArray(result) ? result : [result]).map((t) => { const v = t.dataSync()[0]; t.dispose(); return v; });");
+      lines.push("    loss += values[0] * page.rows;");
+      lines.push("    if (values.length === 2 && Number.isFinite(values[1])) { accuracy += values[1] * page.rows; hasAccuracy = true; }");
+      lines.push("    rows += page.rows;");
+      lines.push("    __free(page);");
+      lines.push("  }");
+      lines.push("  return rows ? { loss: loss / rows, accuracy: hasAccuracy ? accuracy / rows : undefined, rows } : null;");
+      lines.push("}");
+      lines.push("");
+      if (earlyStoppingEnabled) lines.push("let __bestLoss = Infinity, __patienceCount = 0;");
+      if (xrayLoss !== null) lines.push("const __probePage = await __page('train', 0);");
+      lines.push("for (let epoch = __startEpoch; epoch < TOTAL_EPOCHS; epoch++) {");
+      lines.push("  let epochLoss = 0, epochAccuracy = 0, seen = 0, hasAccuracy = false;");
+      lines.push("  for (const pageIndex of __shuffled(__TRAIN_PAGES)) {");
+      lines.push("    const page = await __page('train', pageIndex * __PAGE_ROWS);");
+      lines.push("    if (!page) continue;");
+      lines.push(`    const history = await model.fit(page.xs, page.ys, { epochs: 1, batchSize: ${batchSize}, shuffle: ${shuffle} });`);
+      lines.push("    epochLoss += (history.history.loss?.[0] ?? 0) * page.rows;");
+      lines.push("    const acc = history.history.acc?.[0] ?? history.history.accuracy?.[0];");
+      lines.push("    if (typeof acc === 'number') { epochAccuracy += acc * page.rows; hasAccuracy = true; }");
+      lines.push("    seen += page.rows;");
+      lines.push("    __free(page);");
+      lines.push("  }");
+      lines.push("  const __avgLoss = epochLoss / Math.max(1, seen);");
+      lines.push(`  const __val = ${paged.valRows > 0 ? `await __evaluate('val', ${paged.valRows})` : "null"};`);
+      lines.push("  console.log(`Epoch ${epoch + 1}: loss=${__avgLoss.toFixed(4)}${__val ? ` val_loss=${__val.loss.toFixed(4)}` : ''}`);");
+      lines.push("  dlway.reportMetrics({ kind: 'epoch', epoch: epoch + 1, totalEpochs: TOTAL_EPOCHS, loss: __avgLoss, valLoss: __val ? __val.loss : undefined, accuracy: hasAccuracy ? epochAccuracy / Math.max(1, seen) : undefined, valAccuracy: __val ? __val.accuracy : undefined });");
+      if (xrayLoss !== null) lines.push(`  if (__probePage) { const __frame = await __xray.probe(model, __probePage.xs, __probePage.ys, ${JSON.stringify(xrayLoss)}, epoch + 1, Math.ceil(seen / ${batchSize})); if (__frame) dlway.reportMetrics(__frame); }`);
+      if (earlyStoppingEnabled) {
+        lines.push("  const __watched = __val ? __val.loss : __avgLoss;");
+        lines.push("  if (__watched < __bestLoss) { __bestLoss = __watched; __patienceCount = 0; }");
+        lines.push(`  else if (++__patienceCount >= ${earlyStoppingPatience}) {`);
+        lines.push(`    console.log(\`Early stopping at epoch \${epoch + 1} (no improvement for ${earlyStoppingPatience} epochs)\`);`);
+        lines.push("    break;");
+        lines.push("  }");
+      }
+      lines.push("}");
+      if (xrayLoss !== null) lines.push("__xray.done();\nif (__probePage) __free(__probePage);");
+      // The held-out test rows are evaluated once, after training, as in the in-memory code.
+      if (paged.testRows > 0) {
+        lines.push(`const __test = await __evaluate('test', ${paged.testRows});`);
+        lines.push("if (__test) {");
+        lines.push("  console.log(`Test evaluation (${__test.rows} held-out rows): ${__test.loss.toFixed(4)}${__test.accuracy !== undefined ? ', ' + __test.accuracy.toFixed(4) : ''}`);");
+        lines.push("  dlway.reportMetrics({ kind: 'test', rows: __test.rows, loss: __test.loss, accuracy: __test.accuracy });");
+        lines.push("}");
+      }
     } else if (dataset.queryBacked) {
       lines.push("// Query-backed database dataset, streams pages via dlway.datasetBatches() rather");
       lines.push("// than relying on hubData (which only holds the preview, not the full table).");
@@ -910,7 +1215,9 @@ export function generateTFJSCode(
           ? (singleHead.taskType === "regression" ? null : singleHead.targetColumn)
           : (legacyLoss === "meanSquaredError" || legacyLoss === "huberLoss" ? null : (labelHeader ?? null));
       lines.push("if (valRows.length === 0) {");
-      lines.push(`  const __held = __holdOut(trainRows, ${JSON.stringify(holdOutColumn)}, ${FALLBACK_VALIDATION_SPLIT});`);
+      const splitSeed = options?.splitSeed ?? options?.seed;
+      const holdOutSeed = splitSeed !== undefined && Number.isFinite(splitSeed) && Math.trunc(splitSeed) !== 42 ? `, ${Math.trunc(splitSeed)}` : "";
+      lines.push(`  const __held = __holdOut(trainRows, ${JSON.stringify(holdOutColumn)}, ${FALLBACK_VALIDATION_SPLIT}${holdOutSeed});`);
       lines.push("  trainRows = __held.train;");
       lines.push("  valRows = __held.val;");
       lines.push(`  if (valRows.length) console.log(\`Validating on \${valRows.length} of \${hubData.length} rows, held out at random${holdOutColumn ? " from every class" : ""} (the same rows every run); training on \${trainRows.length}.\`);`);
@@ -941,6 +1248,7 @@ export function generateTFJSCode(
         outputHeads.forEach((head) => {
           lines.push(`  const valYs_${head.name} = ${ysExpr(head, "valRows", `labelValues_${head.name}`)};`);
         });
+        lines.push(...xrayFit("xs", `{ ${outputHeads.map((h) => `${h.name}: ys_${h.name}`).join(", ")} }`).map((line) => `  ${line}`));
         lines.push(`  await model.fit(xs, { ${outputHeads.map((h) => `${h.name}: ys_${h.name}`).join(", ")} }, {`);
         lines.push("    epochs: TOTAL_EPOCHS,");
         lines.push("    initialEpoch: __startEpoch,");
@@ -948,9 +1256,11 @@ export function generateTFJSCode(
         lines.push(`    shuffle: ${shuffle},`);
         lines.push(`    validationData: [valXs, { ${outputHeads.map((h) => `${h.name}: valYs_${h.name}`).join(", ")} }],`);
         lines.push(callbacksOpen("    "));
+        lines.push(...xrayCallbacks());
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
         lines.push(EPOCH_METRICS_LINE);
+        if (xrayLoss !== null) lines.push("        await __xrayNow(epoch + 1);");
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss });`);
@@ -961,6 +1271,7 @@ export function generateTFJSCode(
         lines.push("  });");
         lines.push(`  valXs.dispose(); ${outputHeads.map((h) => `valYs_${h.name}.dispose();`).join(" ")}`);
         lines.push("} else {");
+        lines.push(...xrayFit("xs", `{ ${outputHeads.map((h) => `${h.name}: ys_${h.name}`).join(", ")} }`).map((line) => `  ${line}`));
         lines.push(`  await model.fit(xs, { ${outputHeads.map((h) => `${h.name}: ys_${h.name}`).join(", ")} }, {`);
         lines.push("    epochs: TOTAL_EPOCHS,");
         lines.push("    initialEpoch: __startEpoch,");
@@ -968,9 +1279,11 @@ export function generateTFJSCode(
         lines.push(`    shuffle: ${shuffle},`);
         lines.push(`    validationSplit: ${FALLBACK_VALIDATION_SPLIT},`);
         lines.push(callbacksOpen("    "));
+        lines.push(...xrayCallbacks());
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
         lines.push(EPOCH_METRICS_LINE);
+        if (xrayLoss !== null) lines.push("        await __xrayNow(epoch + 1);");
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss });`);
@@ -980,11 +1293,13 @@ export function generateTFJSCode(
         lines.push(callbacksClose("    ", true));
         lines.push("  });");
         lines.push("}");
+        if (xrayLoss !== null) lines.push("__xray.done();");
         lines.push(`xs.dispose(); ${outputHeads.map((h) => `ys_${h.name}.dispose();`).join(" ")}`);
       } else {
         lines.push("if (valRows.length) {");
         lines.push("  const valXs = tf.tensor2d(valRows.map((r) => featureHeaders.map((h) => Number(r[h]) || 0)));");
         lines.push(`  const valYs = ${ysExpr(singleHead ?? { name: "output", targetColumn: labelHeader!, taskType: "classification", lossFn: "categorical_crossentropy", lossWeight: 1 }, "valRows", "labelValues")};`);
+        lines.push(...xrayFit("xs", "ys").map((line) => `  ${line}`));
         lines.push("  await model.fit(xs, ys, {");
         lines.push("    epochs: TOTAL_EPOCHS,");
         lines.push("    initialEpoch: __startEpoch,");
@@ -992,9 +1307,11 @@ export function generateTFJSCode(
         lines.push(`    shuffle: ${shuffle},`);
         lines.push("    validationData: [valXs, valYs],");
         lines.push(callbacksOpen("    "));
+        lines.push(...xrayCallbacks());
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
         lines.push(EPOCH_METRICS_LINE);
+        if (xrayLoss !== null) lines.push("        await __xrayNow(epoch + 1);");
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
@@ -1005,6 +1322,7 @@ export function generateTFJSCode(
         lines.push("  });");
         lines.push("  valXs.dispose(); valYs.dispose();");
         lines.push("} else {");
+        lines.push(...xrayFit("xs", "ys").map((line) => `  ${line}`));
         lines.push("  await model.fit(xs, ys, {");
         lines.push("    epochs: TOTAL_EPOCHS,");
         lines.push("    initialEpoch: __startEpoch,");
@@ -1012,9 +1330,11 @@ export function generateTFJSCode(
         lines.push(`    shuffle: ${shuffle},`);
         lines.push(`    validationSplit: ${FALLBACK_VALIDATION_SPLIT},`);
         lines.push(callbacksOpen("    "));
+        lines.push(...xrayCallbacks());
         lines.push("      onEpochEnd: async (epoch, logs) => {");
         lines.push("        console.log(`Epoch ${epoch + 1}: loss=${logs.loss.toFixed(4)} val_loss=${logs.val_loss?.toFixed(4)}`);");
         lines.push(EPOCH_METRICS_LINE);
+        if (xrayLoss !== null) lines.push("        await __xrayNow(epoch + 1);");
         if (checkpointFrequency > 0) {
           lines.push(`        if ((epoch + 1) % ${checkpointFrequency} === 0) {`);
           lines.push(`          await dlway.saveCheckpoint(model, ${modelNameLiteral}, epoch + 1, TOTAL_EPOCHS, { loss: logs.loss, accuracy: logs.acc });`);
@@ -1024,6 +1344,7 @@ export function generateTFJSCode(
         lines.push(callbacksClose("    ", true));
         lines.push("  });");
         lines.push("}");
+        if (xrayLoss !== null) lines.push("__xray.done();");
         lines.push("xs.dispose(); ys.dispose();");
       }
       // A held-out "test" split is evaluated exactly once, after training finishes — never seen
@@ -1031,6 +1352,16 @@ export function generateTFJSCode(
       // indirectly react to across epochs), so this is the honest, final "how does this model
       // actually do" number the split was for. Silently skipped when the dataset has no
       // "test"-labeled rows, since there's nothing to hold out in that case.
+      // The model's answers on the rows held out for validation, kept with the run so a repeat can be compared row by row.
+      const firstHead = outputHeads[0] ?? null;
+      const answer = firstHead?.taskType === "regression" || (!firstHead && (legacyLoss === "meanSquaredError" || legacyLoss === "huberLoss")) ? "Math.round(row[0] * 1000) / 1000" : "row.length > 1 ? row.indexOf(Math.max(...row)) : row[0] > 0.5 ? 1 : 0";
+      lines.push("if (typeof dlway !== \"undefined\" && typeof dlway.reportHeldOut === \"function\" && valRows.length) {");
+      lines.push("  const __rows = tf.tensor2d(valRows.slice(0, 20000).map((r) => featureHeaders.map((h) => Number(r[h]) || 0)));");
+      lines.push("  const __out = model.predict(__rows, { batchSize: 256 });");
+      lines.push("  const __answers = await (Array.isArray(__out) ? __out[0] : __out).array();");
+      lines.push(`  dlway.reportHeldOut(__answers.map((row) => ${answer}));`);
+      lines.push("  tf.dispose([__rows, __out]);");
+      lines.push("}");
       lines.push("if (testRows.length) {");
       lines.push("  const testXs = tf.tensor2d(testRows.map((r) => featureHeaders.map((h) => Number(r[h]) || 0)));");
       if (multiOutput) {

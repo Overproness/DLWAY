@@ -209,14 +209,31 @@ globals().get("_dlway_procs", {}).pop(_p["dir"], None)
 _out = {"removed": not _os.path.exists(_d)}
 `;
 
-/** What starts the script: installs only what the kernel lacks (Kaggle and Colab have most of it), then runs it, and says how it ended. */
-export const RUNNER_PY = `import importlib, importlib.util, json, os, runpy, subprocess, sys, time, traceback
+/** What starts the script: installs only what the kernel lacks (Kaggle and Colab have most of it), then runs it as a process of its own, and says how it ended.
+ *  A script that ends with exit code 3 is asking for a restart from its last checkpoint (the GPU ran out of memory in a way a new process mends, lib/training/oom):
+ *  it is run again with `--resume`, at most twice. */
+export const RUNNER_PY = `import importlib, importlib.util, json, os, subprocess, sys, time, traceback
 
-NEEDED = [("transformers", "transformers>=4.44"), ("peft", "peft>=0.12"), ("datasets", "datasets>=2.20"), ("accelerate", "accelerate>=0.33"), ("pandas", "pandas"), ("torch", "torch>=2.2")]
+NEEDED = [("transformers", "transformers>=4.46"), ("peft", "peft>=0.12"), ("datasets", "datasets>=2.20"), ("accelerate", "accelerate>=0.33"), ("pandas", "pandas"), ("torch", "torch>=2.2")]
+EXIT_RESTART = 3  # the script's way of asking to be run again from its last checkpoint
+MAX_RESTARTS = 2
 
 def note(kind, **fields):
     with open("metrics.jsonl", "a", encoding="utf-8") as handle:
         handle.write(json.dumps({"kind": kind, "t": time.time(), **fields}) + "\\n")
+
+def run_script(resume):
+    """Runs finetune.py, copies what it prints to this process's own output (the run's log), and keeps the last lines for an error note."""
+    command = [sys.executable, "-u", "finetune.py"] + (["--resume"] if resume else [])
+    tail = []
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, encoding="utf-8", errors="replace")
+    for line in process.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        tail.append(line)
+        del tail[:-60]
+    process.wait()
+    return process.returncode, "".join(tail)
 
 code = 0
 try:
@@ -229,7 +246,14 @@ try:
         except subprocess.CalledProcessError:
             raise RuntimeError("Could not install " + ", ".join(missing) + ". The kernel needs a way to the Python package index (on Kaggle, turn Internet on in the notebook's settings). What pip said is in what the kernel printed.")
         importlib.invalidate_caches()
-    runpy.run_path("finetune.py", run_name="__main__")
+    restarts = 0
+    while True:
+        code, _ = run_script(resume=restarts > 0)
+        if code == EXIT_RESTART and restarts < MAX_RESTARTS:
+            restarts += 1
+            note("stage", stage="loading", message="Starting again from the last checkpoint (restart %d of %d)" % (restarts, MAX_RESTARTS))
+            continue
+        break  # a script that ended without saying how is reported from this exit code and the tail of the log, by the one that reads the run
 except SystemExit as stop:
     code = stop.code if isinstance(stop.code, int) else (0 if stop.code is None else 1)
 except BaseException as error:

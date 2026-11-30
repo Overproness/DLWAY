@@ -14,12 +14,16 @@
 // kept and offer the next step without owning any of this.
 
 import { useSyncExternalStore } from "react";
+import { track } from "@/lib/analytics/track";
 import { getActiveProject, getActiveProjectId, getAsset, getProjectAssets, setActiveAsset, subscribeProject, upsertAsset, type ProjectAsset, type ProjectAssetModule } from "@/lib/project-store";
 import { getRunConsole, type RunEpoch } from "@/lib/studio/runConsole";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { browserModelAssetId, browserModelPath, isBrowserModelPath, registerBrowserModel } from "./browserModels";
 import { isValidModelArtifactFile } from "./modelArtifact";
 import type { DesignSnapshot, RunContext } from "./runContext";
+import type { ModelArtifactFile } from "./modelArtifact";
+import type { ClassificationMetrics, RegressionMetrics } from "./metrics";
+import { classicalRunMetrics } from "./classical/runMetrics";
 
 export interface KeepModelOptions {
   /** The file the run was started from. A run of the builder's generated code is linked to its graph. */
@@ -28,7 +32,7 @@ export interface KeepModelOptions {
   datasetName?: string | null;
   module?: ProjectAssetModule;
   /** What the run reported, when it is not the shared run console's (tests; a run read back later). */
-  run?: { runId: number; epochs: RunEpoch[]; startedAt: number | null; result?: Record<string, unknown> | null };
+  run?: { runId: number; epochs: RunEpoch[]; startedAt: number | null; result?: Record<string, unknown> | null; runInfo?: Record<string, unknown> | null };
   /** What the run belongs to, fixed when it started (lib/ml/runContext.ts). Without it the run is filed
    *  under whichever project and graph are active when it ends, which is only right if nothing changed meanwhile. */
   context?: RunContext | null;
@@ -54,11 +58,12 @@ function graphTarget(graph: ProjectAsset | null, options: KeepModelOptions): str
   return targets.length === 1 ? targets[0] : null;
 }
 
-/** The text column a head drawn on an encoder reads, for the model to remember: the steps that score a model on a table need it. */
+/** The text column (or, for a picture encoder, the column naming each picture's file) a head drawn on an encoder reads, for the model to
+ *  remember: the steps that score a model on a table need it. */
 function graphTextColumn(graph: ProjectAsset | null): string | null {
   const nodes = (graph?.metadata?.graph as { nodes?: { type?: unknown; config?: Record<string, unknown> }[] } | undefined)?.nodes;
   if (!Array.isArray(nodes)) return null;
-  const column = nodes.find((node) => node?.type === "hf_text")?.config?.column;
+  const column = nodes.find((node) => node?.type === "hf_text" || node?.type === "hf_image")?.config?.column;
   return typeof column === "string" && column.trim() ? column.trim() : null;
 }
 
@@ -142,7 +147,7 @@ export function useKeptModel(): KeptModel | null {
 /** The training settings the run was generated from: the copy taken when it started, else what the graph asset holds. */
 function settingsOf(graph: ProjectAsset | null, options: KeepModelOptions): Record<string, unknown> {
   const training = designOf(graph, options)?.training ?? {};
-  const pick = ["epochs", "batchSize", "shuffle", "earlyStoppingEnabled", "earlyStoppingPatience", "startFrom"] as const;
+  const pick = ["epochs", "batchSize", "shuffle", "earlyStoppingEnabled", "earlyStoppingPatience", "startFrom", "seed", "runSeed", "splitSeed", "group", "repeats"] as const;
   return Object.fromEntries(pick.filter((key) => training[key] !== undefined).map((key) => [key, training[key]]));
 }
 
@@ -228,12 +233,18 @@ export async function keepTrainedModel(artifact: unknown, options: KeepModelOpti
       ...(dataset ? { datasetAssetId: dataset.id } : {}),
       ...versionFacts,
       taskType,
+      // A model made by a verification (lib/repro/verify) is not "the newest model": model pickers leave it out unless they are asked for it.
+      ...(context?.capsule?.verifyOf ? { role: "verification", verifyOf: context.capsule.verifyOf } : null),
     },
   });
   if (!registered) return null;
 
+  // A model a verification made again is not a model someone trained.
+  if (!context?.capsule?.verifyOf) track("model_trained", { kind: "neural" });
   const path = browserModelPath(registered.asset.id);
   if (run) upsertAsset({ ...(getAsset(run.id, projectId) ?? run), metadata: { modelPath: path, modelAssetId: registered.asset.id } }, projectId);
+  if (run) await attachCapsule(run.id, projectId, options, { assetId: registered.asset.id, path, artifact });
+  if (run) await attachXray(run.id, projectId, options);
   noteKept({ runId: (options.run ?? getRunConsole()).runId, projectId, name: artifact.modelName, location: "browser", path, assetId: registered.asset.id, trainingRunId: run?.id ?? null, modelGraphId: graph?.id ?? null });
   return registered.asset;
 }
@@ -257,7 +268,106 @@ export function recordFolderModel(info: { name: string; path: string }, options:
     projectId,
   );
   noteKept({ runId: (options.run ?? getRunConsole()).runId, projectId, name: info.name, location: "folder", path: info.path, assetId: null, trainingRunId: run?.id ?? null, modelGraphId: graph?.id ?? null });
+  // The model is read back from the folder, so the capsule has a hash of its weights (without one when the file cannot be read).
+  if (run && options.context?.capsule)
+    void (async () => {
+      const { readSavedModel } = await import("./readSavedModel");
+      const artifact = await readSavedModel(info.path, 5000).catch(() => null);
+      await attachCapsule(run.id, projectId, options, { assetId: null, path: info.path, artifact });
+    })();
   return run;
+}
+
+/** Records a classical model's run, so Runs and Experiments list it beside the networks. Only the Builder's own runs, as for a network. It has no epochs; its capsule holds the fitted
+ *  model's hash and its figures, which a repeat is judged on. */
+export function recordClassicalTraining(
+  fitted: { model: ProjectAsset; algorithm: string; seed: number | null; evaluations: readonly ProjectAsset[]; startedAt: number | null; endedAt: number },
+  options: KeepModelOptions = {},
+): ProjectAsset | null {
+  const projectId = projectOf(options);
+  if (!projectId || !isBuilderRun(options.filename)) return null;
+  const { graph, dataset, version } = modelSources(options);
+  const context = options.context?.source === "builder" ? options.context : null;
+  const settings = settingsOf(graph, options);
+  const parts = fitted.evaluations.flatMap((evaluation) => {
+    const metrics = evaluation.metadata.metrics as ClassificationMetrics | RegressionMetrics | undefined;
+    return metrics && typeof evaluation.metadata.partition === "string" ? [{ partition: evaluation.metadata.partition, metrics }] : [];
+  });
+  const record = upsertAsset(
+    {
+      type: "trainingRun",
+      name: `${fitted.model.name}, training`,
+      status: "ready",
+      module: "modelBuilder",
+      inputs: [graph?.id, dataset?.id, version?.id].filter((id): id is string => !!id),
+      metadata: {
+        engine: "classical",
+        kind: "train",
+        method: "from-scratch",
+        algorithm: fitted.algorithm,
+        modelGraphId: graph?.id,
+        datasetAssetId: dataset?.id,
+        ...(context?.datasetVersionId ? { dataVersionId: context.datasetVersionId, datasetVersionNumber: context.datasetVersionNumber ?? undefined } : null),
+        ...(context?.design ? { design: context.design } : null),
+        modelName: fitted.model.name,
+        modelAssetId: fitted.model.id,
+        location: "browser",
+        // A network's settings (epochs, batch size) say nothing about a classical fit; what carries over is the seed and the group of several runs.
+        hyperparams: Object.fromEntries((["seed", "runSeed", "group"] as const).filter((key) => settings[key] !== undefined).map((key) => [key, settings[key]])),
+        ...(fitted.seed !== null ? { seed: fitted.seed } : null),
+        metrics: classicalRunMetrics(parts),
+        history: [],
+        epochsCompleted: 0,
+        durationMs: fitted.startedAt ? fitted.endedAt - fitted.startedAt : undefined,
+        ranAt: fitted.endedAt,
+      },
+    },
+    projectId,
+  );
+  const figures = Object.fromEntries(Object.entries(classicalRunMetrics(parts) ?? {}).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1])));
+  if (record) void attachCapsule(record.id, projectId, options, { assetId: fitted.model.id, path: null, artifact: null, weightsHash: typeof fitted.model.metadata.hash === "string" ? fitted.model.metadata.hash : null }, figures);
+  return record;
+}
+
+/** Finishes the capsule of a Builder run that ended, and keeps it on the run's record. A run that began without one (an older queue, a run from the Code editor) has none stored; the run's
+ *  capsule is then built from what it kept when it is looked at (lib/repro/capsule/read.ts). Nothing here may fail the keeping of the model. */
+async function attachCapsule(runAssetId: string, projectId: string, options: KeepModelOptions, model: { assetId: string | null; path: string | null; artifact: ModelArtifactFile | null; weightsHash?: string | null }, metrics?: Record<string, number>): Promise<void> {
+  const start = options.context?.capsule;
+  if (!start) return;
+  try {
+    const run = options.run ?? getRunConsole();
+    const { finishFor } = await import("@/lib/repro/capsule/builder");
+    const { readBrowserFacts } = await import("@/lib/repro/capsule/environment");
+    const capsule = await finishFor({
+      start,
+      runId: runAssetId,
+      projectId,
+      startedAt: run.startedAt,
+      finishedAt: Date.now(),
+      epochs: run.epochs.map(({ epoch, loss, accuracy, valLoss, valAccuracy }) => ({ epoch, ...(loss !== undefined ? { loss } : null), ...(accuracy !== undefined ? { accuracy } : null), ...(valLoss !== undefined ? { valLoss } : null), ...(valAccuracy !== undefined ? { valAccuracy } : null) })),
+      runInfo: ("runInfo" in run ? run.runInfo : null) ?? null,
+      browser: await readBrowserFacts().catch(() => null),
+      model,
+      ...(metrics ? { metrics } : {}),
+    });
+    const current = getAsset(runAssetId, projectId);
+    if (current) upsertAsset({ ...current, metadata: { capsule, ...(start.verifyOf ? { verifyOf: start.verifyOf } : null) } }, projectId);
+    // A run that repeated another is judged against it, and the verdict is written on the original.
+    if (start.verifyOf) await (await import("@/lib/repro/verify/record")).recordVerification(projectId, capsule);
+  } catch {
+    // The run and its model are kept without a capsule.
+  }
+}
+
+/** The run's X-ray frames kept with its record (lib/xray/store). */
+async function attachXray(runAssetId: string, projectId: string, options: KeepModelOptions): Promise<void> {
+  const run = options.run ?? getRunConsole();
+  const frames = (("xray" in run ? run.xray : null) ?? []) as Record<string, unknown>[];
+  const context = options.context?.source === "builder" ? options.context : null;
+  if (!frames.length || !context?.design) return;
+  const design = context.design as unknown as { nodes: import("@/components/studio/builder/types").BuilderNodeData[]; connections: import("@/components/studio/builder/types").Connection[]; training?: { batchSize?: number } };
+  const { keepXray } = await import("@/lib/xray/store");
+  await keepXray(runAssetId, projectId, { frames, epochs: run.epochs, nodes: design.nodes, connections: design.connections, batchSize: Number(design.training?.batchSize ?? 32), rows: null });
 }
 
 // ── From a model back to its design ─────────────────────────────────────────

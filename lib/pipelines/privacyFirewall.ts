@@ -19,7 +19,7 @@ const DATASET_READERS: Record<string, (config: Record<string, unknown>) => strin
 /** Steps that read from a database connection. */
 const DATABASE_READERS = new Set(["data.refreshDatabase"]);
 /** Steps that write to a database connection: the only steps that put rows outside the project. */
-const DATABASE_WRITERS = new Set(["data.writeDatabase"]);
+const DATABASE_WRITERS = new Set(["data.writeDatabase", "files.saveToBucket"]);
 
 const nameOf = (node: PipelineNode, config: Record<string, unknown>, fallback: string): string => (typeof config.connectionName === "string" && config.connectionName !== "" ? config.connectionName : typeof config.label === "string" && config.label !== "" ? config.label : fallback);
 

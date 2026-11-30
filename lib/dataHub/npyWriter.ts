@@ -7,6 +7,11 @@ const MAGIC = [0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59]; // "\x93NUMPY"
 
 /** Encodes a row-major (C-order) Float32Array with the given shape as a .npy v1.0 file. */
 export function encodeNpyFloat32(data: Float32Array, shape: number[]): Blob {
+  return new Blob([npyFloat32Bytes(data, shape) as BlobPart], { type: "application/octet-stream" });
+}
+
+/** The same file as bytes. */
+export function npyFloat32Bytes(data: Float32Array, shape: readonly number[]): Uint8Array {
   const shapeStr = shape.length === 1 ? `(${shape[0]},)` : `(${shape.join(", ")})`;
   let header = `{'descr': '<f4', 'fortran_order': False, 'shape': ${shapeStr}, }`;
   const preambleLen = 6 + 2 + 2; // magic (6) + version (2) + uint16 header-length field (2)
@@ -27,5 +32,5 @@ export function encodeNpyFloat32(data: Float32Array, shape: number[]): Blob {
   bytes.set(headerBytes, preambleLen);
   new Float32Array(buffer, preambleLen + headerBytes.length, data.length).set(data);
 
-  return new Blob([buffer], { type: "application/octet-stream" });
+  return bytes;
 }

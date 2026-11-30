@@ -2,6 +2,8 @@
 
 import type { BuilderNodeData, Connection } from "./BuilderCanvas";
 import { getLayerDef, isFrozen } from "./layerRegistry";
+import { poolStride } from "./layerSettings";
+import { inferGraphShapes } from "./shapes";
 
 export interface LayerEstimate {
   params: number;
@@ -77,10 +79,35 @@ function num(v: string | number | undefined, fallback: number): number {
 }
 
 /**
- * Estimate parameters and VRAM for a model graph.
- * Walks the graph in topological order, propagating shapes and counting params.
+ * Estimate parameters and VRAM for a model graph. The shapes and weight counts are the shape engine's (shapes/), which holds every rule to TensorFlow.js's own
+ * answer, so the memory check, the warm-start plan, the Resources tab and the Train dialog all read exact numbers. A layer the engine cannot give a shape
+ * (the model is wrong there, or upstream of it) has `outputShape: []` and no parameters, as a layer no Input reaches always had.
  */
-export function estimateModelResources(
+export function estimateModelResources(nodes: BuilderNodeData[], connections: Connection[]): ModelEstimate {
+  if (nodes.length === 0) return estimateByApproximation(nodes, connections);
+  const report = inferGraphShapes({ nodes, connections });
+  if (report.unchecked) return estimateByApproximation(nodes, connections);
+
+  const perLayerParams = new Map<string, LayerEstimate>();
+  const warnings: string[] = [];
+  let totalParams = 0;
+  let frozenParams = 0;
+  for (const node of nodes) {
+    const shapes = report.nodes.get(node.id);
+    const params = shapes?.params ?? 0;
+    const frozen = isFrozen(node);
+    totalParams += params;
+    if (frozen) frozenParams += params;
+    perLayerParams.set(node.id, { params, outputShape: (shapes?.output ?? []).map((d) => d ?? 1), ...(frozen ? { frozen } : null) });
+    if (node.type === "embedding" && params > 2_000_000) warnings.push(`Embedding layer has ${(params / 1e6).toFixed(1)}M params`);
+  }
+  if (totalParams > 50_000_000) warnings.push(`Model has ${(totalParams / 1e6).toFixed(1)}M total parameters, may be very slow in-browser`);
+  // Weights, their gradients and the optimizer's state, in float32.
+  return { totalParams, trainableParams: totalParams - frozenParams, frozenParams, estimatedVRAMBytes: totalParams * 4 * 3, perLayerParams, warnings };
+}
+
+/** What the estimate says when the shape engine (shapes/) has no opinion: the old, approximate walk, kept for graphs the engine does not check. */
+function estimateByApproximation(
   nodes: BuilderNodeData[],
   connections: Connection[]
 ): ModelEstimate {
@@ -279,8 +306,8 @@ export function estimateModelResources(
       case "self_attention":
       case "cross_attention": {
         const embedDim = num(cfg.embed_dim, 512);
-        // Q, K, V projections + output projection
-        params = 4 * (embedDim * embedDim + embedDim);
+        // Q, K, V projections from the input's features, and the output projection (as the browser builds them)
+        params = 3 * (inputSize * embedDim + embedDim) + embedDim * embedDim + embedDim;
         outShape = [...inputShape.slice(0, -1), embedDim];
         break;
       }
@@ -378,7 +405,7 @@ export function estimateModelResources(
       // ── Pooling ──
       case "max_pool1d":
       case "avg_pool1d": {
-        const stride = num(cfg.stride, 2);
+        const stride = poolStride(cfg);
         outShape = inputShape.length > 1
           ? [Math.max(1, Math.floor(inputShape[0] / stride)), ...inputShape.slice(1)]
           : inputShape;
@@ -386,7 +413,7 @@ export function estimateModelResources(
       }
       case "max_pool2d":
       case "avg_pool2d": {
-        const stride = num(cfg.stride, 2);
+        const stride = poolStride(cfg);
         outShape = inputShape.length > 2
           ? [Math.max(1, Math.floor(inputShape[0] / stride)), Math.max(1, Math.floor(inputShape[1] / stride)), ...inputShape.slice(2)]
           : inputShape;

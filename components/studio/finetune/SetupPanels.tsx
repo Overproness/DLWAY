@@ -213,7 +213,7 @@ export function DatasetCard({ ft }: { ft: FineTuneController }) {
           {folders.length > 0 && (
             <>
               {" "}
-              {folders.map((name) => `“${name}”`).join(", ")} {folders.length === 1 ? "is a folder" : "are folders"} of files, kept for the Structure manager, with no rows to read. To tune on its pictures, drop the folder on the Data Hub&apos;s library page instead: that reads every picture into one table.
+              {folders.map((name) => `“${name}”`).join(", ")} {folders.length === 1 ? "is a folder" : "are folders"} of files, kept for the Structure manager, with no rows to read. To tune on its pictures, open its Structure manager, go to the Manifest tab and press <strong>Make a table for training</strong>; dropping the folder on the Data Hub&apos;s library page instead reads every picture into one table too.
             </>
           )}
         </p>

@@ -88,8 +88,24 @@ export function usePythonRuntime() {
     else local.stop();
   }, [interruptRemote, local, remoteAttached]);
 
+  const whenReady = useCallback((): Promise<boolean> => {
+    if (!remoteAttached) return local.whenReady();
+    const settled = (state: string) => (state === "ready" || state === "running" ? true : state === "connecting" || state === "reconnecting" ? null : false);
+    const now = settled(useRemoteRuntimeStore.getState().status);
+    if (now !== null) return Promise.resolve(now);
+    return new Promise<boolean>((resolve) => {
+      const unsubscribe = useRemoteRuntimeStore.subscribe((state) => {
+        const next = settled(state.status);
+        if (next === null) return;
+        unsubscribe();
+        resolve(next);
+      });
+    });
+  }, [local, remoteAttached]);
+
   return {
     status,
+    whenReady,
     runCode,
     installPackages,
     checkSyntax,

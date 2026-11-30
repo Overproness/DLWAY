@@ -25,6 +25,8 @@ The workspace is one research session at a time: a header (session switcher, **I
 | Residual/branched classifier | Add/concat with checked shapes | Functional add/concat with checked shapes | — |
 | Explicit logistic-regression baseline | — | — | Declared probability output, numeric tabular features |
 
+An experiment whose network the paper does not write out completely (no input size, no layers or no output) is still listed, after the complete ones, with what else was read of it; Review says generation is blocked and the compiler refuses it.
+
 Neural operators: dense, conv2d, max/average pooling, flatten, global average pooling, ReLU, tanh, sigmoid, softmax, dropout, batch normalization, add and concat. Unknown operators, unsupported operation fields, cycles, incompatible shapes and unsupported task/target pairs fail explicitly. Native cross-entropy classifiers require logits. Native pooling requires numeric or valid padding; unsupported same-padding pooling is rejected. Architecture dimensions are preserved during smoke checks.
 
 The full tabular path supports numeric features, explicit target/class order, seeded splits or a declared split column, and training-only fitted standardization. It rejects missing/nonfinite input and target values. Image full runs use native train/validation/test class folders with exact model dimensions; images are not silently resized. Image directories must already exist on the chosen native machine. Browser full runs currently support tabular JSON rows.
@@ -52,12 +54,20 @@ A PDF page is judged when the file is added, from its own contents and without d
 
 Each of these detaches the current specification, as changing a source's role does, because the text it was made from has changed. Nothing changes a source while OCR is reading it, and a change cannot overlap another.
 
-### Reading pages with your AI provider (opt-in)
+### Reading pages with a model (opt-in)
 
-OCR on this device reads tables, equations and poor scans badly. For those pages the model your Research connection points at can read the page from a picture instead.
+OCR on this device reads tables, equations and poor scans badly. For those pages a model can read the page from a picture instead: **Read with a model…** (on a source, or in a page's tools) opens a dialog that offers three readers.
+
+- **A model on this computer.** The vision model on the server connected in Settings → AI controls (Ollama, llama.cpp, LM Studio). The browser sends each page straight to it; nothing passes through DLWAY and nothing leaves the computer. The model must take images.
+- **GLM-OCR in this browser** (experimental). A 0.9 billion parameter OCR model (`onnx-community/GLM-OCR-ONNX`, about 600 MB, downloaded once from Hugging Face) run on this device's graphics card with WebGPU.
+- **Your AI provider**, described below.
+
+The first two keep the page on the device, so they need no setting and no budget, only your confirmation. All three give the same result: text marked *AI read*, boxes borrowed from the local OCR, numbers the local OCR did not see underlined, and every value marked for review.
+
+#### Your AI provider
 
 - **Off until you turn it on.** **Allow sending page images to your AI provider** in Settings → Research is off by default. Without it nothing in this section runs, and the only thing ever sent is the text of included sources when you choose Analyze.
-- **You confirm each run.** **Read with AI provider…** (on a source, or in a page's tools) opens a dialog that lists the pages, says where the pictures go (provider and model), shows how many requests and tokens the run can use of the session's budget, and sends nothing until you confirm. A run that would exceed the budget cannot be confirmed.
+- **You confirm each run.** With your provider chosen, the dialog lists the pages, says where the pictures go (provider and model), shows how many requests and tokens the run can use of the session's budget, and sends nothing until you confirm. A run that would exceed the budget cannot be confirmed.
 - **What is sent.** One request per page: a JPEG of about 1,800 pixels on the long side (at most 2 MB; not the PDF) and the local OCR text of that page as a layout hint, through DLWAY's server (authentication, a rate limit of 30 pages a minute, the shared daily budget and the private-address guard apply as for analysis) to the provider, with your key. The model is told to transcribe exactly, to write `[illegible]` where it cannot read, to give tables as pipe tables and equations as LaTeX, and to treat the page as data.
 - **Test image input.** In Settings, **Test image input** sends a small picture of a few words made by DLWAY, nothing of yours, and records whether the model read it. A connection whose model failed the test cannot be used for page images until a test passes.
 - **What is stored.** The model's text replaces the page's text as blocks labelled *AI read*, in the place of the local OCR block each one matches (boxes are borrowed from the local reading; text that matches nothing has no highlight). Numbers in the model's text that the local reading does not contain, and every `[illegible]`, are underlined as doubtful. Every value whose only evidence is a model's reading is marked **needs review**, exactly like OCR values.
@@ -66,6 +76,10 @@ OCR on this device reads tables, equations and poor scans badly. For those pages
 ### Check against the page
 
 Review shows each value read from a picture with the line it came from cut out of the page, the quote, and a **doubtful** tag when the engine was unsure of that text or the two readings disagree about it.
+
+### Scans that carry their own text layer
+
+Archives such as JSTOR, archive.org, Google Books and NASA's report server often lay an invisible OCR layer, made elsewhere, over each page picture. It is long and plausible, and often wrong in its numbers. A page whose text is drawn invisibly over a full-page picture is therefore treated as a scan: this device reads it again, the invisible layer is replaced, and its values are marked for review. **Use the PDF's own text** brings the layer back, still marked for review.
 
 ## Configuration and generated files
 
@@ -137,6 +151,8 @@ Run-generated files include figure status and source measurements with hashes. N
 Shared profiles support Anthropic Messages, OpenAI Responses, Gemini Interactions, DeepSeek Chat Completions, and compatible Anthropic/OpenAI endpoints. The native wire formats have deterministic mocked contract tests. Existing Copilot connections migrate idempotently with preferences/model/endpoint preserved; malformed newer records remain available for recovery. Manual model IDs remain possible when discovery is unavailable.
 
 The existing Kimi Anthropic-compatible profile (`k3`) passed a real connection test and all five extraction stages on the original acceptance source on 4 October 2026. Research reused the shared Copilot connection without another credential entry. Other providers and broad model/corpus behavior remain covered by deterministic protocol tests rather than live conformance claims. See the [browser QA report](research-qa-2026-10-04.md) for failures found, fixes and limits. Provider transports do not execute source instructions or offer execution tools. Source quotes must match supplied document/page/block/hash/offset/method exactly; offset alignment requires an exact, uniquely identifiable quote in the same source block. One bounded schema/evidence repair is allowed; failure remains explicit.
+
+**A model on this machine or network** (an OpenAI-compatible server at `localhost`, a private address or a `.local` name, such as Ollama, LM Studio or llama.cpp) is read another way, because a small model cannot fill the whole extraction shape. It is shown the paper as numbered lines (the cells of a table row joined), asked only for what one stage needs (the instruction before and after the lines), held to a strict JSON schema at temperature 0 (also written into the request, except when picking results), asked not to think first, and given 600 seconds a call, for page reading too, one page at a time. It points at a line for everything it says and picks reported results by a tag on each number instead of typing them; a result is filed under the dataset its table column is headed with, else the one its caption or sentence names. Each value is then looked for in that line, and what is not there is left out and listed in Review; nothing else fails the analysis. The records produced, and the evidence rule on them, are the same as for every other provider (`lib/research/extraction/local.ts`). Hosted providers are not affected by this. To use one, the DLWAY server must be able to reach it: run the Studio locally, or set `AI_PROVIDER_ALLOW_PRIVATE_HOST=true` on a production server. Tried with Ollama only: `qwen3.5:9b` reads settings and page images noticeably better than `qwen2.5:7b` and takes about twice as long; neither reads a real paper's network completely ([measurements](module-plans/M9-paper-to-baseline.md#16-real-papers-with-a-local-model-27-and-28-november-2026)).
 
 Limits: 10 sources; 25 MiB/PDF; 100 MiB sources/session; 200 pages/document; 500 pages/session; two parser slots; two AI slots per client/server process; bounded 16,000-character stage input; 1 MiB request; 2 MiB provider response; 120-second upstream deadline; two retry attempts for transient transport failures and one schema repair. Token/request reservations are saved before dispatch and charged conservatively when actual usage is unknown. Unknown prices cannot honor a currency budget, so Research stops rather than guessing a cost.
 

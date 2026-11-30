@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "next dev",
     "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs && node scripts/postinstall-tesseract.mjs && node scripts/postinstall-tfjs.mjs",
-    "prebuild": "npm run check:search-catalog && npm run check:bundle-discipline && npm run check:deploy-runtime",
+    "prebuild": "npm run check:search-catalog && npm run check:bundle-discipline && npm run check:deploy-runtime && npm run check:oom-guard && npm run check:image-explain",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -23,7 +23,11 @@
     "build:portable-schema": "node scripts/build-portable-schema.mjs",
     "check:portable-schema": "node scripts/build-portable-schema.mjs --check",
     "build:portable-runner": "node scripts/build-portable-runner.mjs",
-    "check:portable-runner": "node scripts/build-portable-runner.mjs --check"
+    "check:portable-runner": "node scripts/build-portable-runner.mjs --check",
+    "build:image-explain": "node scripts/build-image-explain.mjs",
+    "check:image-explain": "node scripts/build-image-explain.mjs --check",
+    "build:oom-guard": "node scripts/build-oom-guard.mjs",
+    "check:oom-guard": "node scripts/build-oom-guard.mjs --check"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",

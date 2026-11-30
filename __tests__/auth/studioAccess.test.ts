@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ cookie: vi.fn(), verify: vi.fn(), valid: vi.fn(), user: vi.fn() }));
-vi.mock("next/headers", () => ({ cookies: async () => ({ get: mocks.cookie }) }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: mocks.cookie }), headers: async () => new Headers() }));
 vi.mock("next/navigation", () => ({ redirect: (url: string) => { throw new Error(`redirect:${url}`); } }));
 vi.mock("@/app/api/auth/_lib", () => ({ verifyRefreshToken: mocks.verify, isRefreshTokenValid: mocks.valid, findUserById: mocks.user }));
 vi.mock("@/components/studio/StudioShell", () => ({ Studio: () => null }));

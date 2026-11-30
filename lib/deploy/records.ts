@@ -96,9 +96,11 @@ export interface ModelFormat {
   /** What runs it in the Python apps: ONNX Runtime wherever the model can be exported and the export passed the gate ("auto"), or Keras. */
   python: "auto" | "keras";
   weights: WeightPrecision;
+  /** The web app runs the model on its library's WebGPU build where a visitor's browser has WebGPU, and as usual everywhere else (lib/deploy/runtime/gpu.ts). Off unless the person turns it on. */
+  webgpu: boolean;
 }
 
-export const DEFAULT_FORMAT: ModelFormat = { web: "tfjs", python: "auto", weights: "float32" };
+export const DEFAULT_FORMAT: ModelFormat = { web: "tfjs", python: "auto", weights: "float32", webgpu: false };
 
 export function readFormat(raw: unknown): ModelFormat {
   const m = (raw && typeof raw === "object" ? raw : {}) as Partial<Record<keyof ModelFormat, unknown>>;
@@ -106,6 +108,7 @@ export function readFormat(raw: unknown): ModelFormat {
     web: m.web === "onnx" ? "onnx" : DEFAULT_FORMAT.web,
     python: m.python === "keras" ? "keras" : DEFAULT_FORMAT.python,
     weights: m.weights === "float16" || m.weights === "uint8" ? m.weights : DEFAULT_FORMAT.weights,
+    webgpu: m.webgpu === true,
   };
 }
 

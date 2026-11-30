@@ -1,6 +1,8 @@
 import { resolveDatasetVersion } from "@/lib/pipelines/assets/resolveDatasetVersion";
 import { useDatasetStore } from "./store/datasetStore";
 import { getBlobByHash } from "./storage/opfs";
+import { isPartitionManifestAsset } from "./partitions/manifest";
+import { readManifest } from "./partitions/read";
 import { getBlob } from "./storage";
 import { getDatasetSource } from "./sourceLinks";
 import { probeFile } from "@/lib/studio/folderWatch";
@@ -22,6 +24,13 @@ export async function assertDatasetAvailable(projectId: string, datasetId: strin
   const blob = asset.parquet ?? asset.parsedTable ?? asset.blob;
   if (!blob || !await getBlobByHash(projectId, blob.hash)) {
     throw new Error(`The stored file for dataset "${datasetId}" is unavailable. Restore or re-import it in Data Hub.`);
+  }
+  // A table kept as partitions is only whole when every partition is there.
+  if (isPartitionManifestAsset(asset)) {
+    const manifest = await readManifest(projectId, asset);
+    for (const partition of manifest.partitions) {
+      if (!await getBlobByHash(projectId, partition.hash)) throw new Error(`The partition "${partition.key}" of dataset "${datasetId}" is unavailable, so the table is not whole. Restore or re-import it in Data Hub.`);
+    }
   }
   if (asset.rowIndex && !await getBlobByHash(projectId, asset.rowIndex.hash)) {
     throw new Error("The dataset's row index is missing. Re-import it in Data Hub.");

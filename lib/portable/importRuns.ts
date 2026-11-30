@@ -19,6 +19,8 @@ import { dismissedRunIds, portableRunIdOf } from "./dismissed";
 import { setRunFolders } from "./runFolders";
 import { scoreImportedRun } from "./scoreImport";
 import { PortableWriteError, readProjectIndex } from "./write";
+import type { ShapExplanation } from "@/lib/ml/explain/types";
+import type { ExplainedImage } from "@/lib/ml/explain/image/run";
 
 /** The project's folder as `ProjectFiles` reads it. */
 export function folderFiles(root: FileSystemDirectoryHandle): ProjectFiles {
@@ -119,6 +121,8 @@ export async function recordImportedRun(projectId: string, imported: ImportedRun
         portableRunId: imported.runId,
         portableRunPath: imported.runPath,
         ...(imported.onnxPath ? { portableOnnxPath: imported.onnxPath } : {}),
+        // What the run's own model answered for a few rows: Deployment holds a published copy to these.
+        ...(imported.samples ? { nativeSamples: imported.samples } : {}),
         // Nothing is read twice: the record is settled, with a model or with the reason it has none.
         importState: model.ok ? "model" : "record",
         ...(model.ok ? {} : { modelNote: model.note }),
@@ -159,6 +163,53 @@ export async function recordImportedRun(projectId: string, imported: ImportedRun
 async function modelTools() {
   const tf = await import("@tensorflow/tfjs");
   return { tf, serialize: serializeModelArtifact };
+}
+
+/** The X-ray frames a run's event log holds (the runner's --xray), kept with its record. */
+export function xrayFramesIn(log: string): Record<string, unknown>[] {
+  return log.split("\n").flatMap((line) => {
+    if (!line.includes('"xray"')) return [];
+    try {
+      const event = JSON.parse(line) as { kind?: unknown; frame?: unknown };
+      return event.kind === "xray" && event.frame ? [{ kind: "xray", ...(event.frame as Record<string, unknown>) }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+async function keepImportedXray(projectId: string, files: ReturnType<typeof folderFiles>, imported: ImportedRun): Promise<void> {
+  try {
+    const bytes = await files.bytes(`${imported.runPath}/events.jsonl`);
+    const frames = bytes ? xrayFramesIn(new TextDecoder().decode(bytes)) : [];
+    if (!frames.length) return;
+    const design = imported.designSnapshot as { nodes?: never[]; connections?: never[] } | null | undefined;
+    const { keepXray } = await import("@/lib/xray/store");
+    await keepXray(runAssetId(imported.runId), projectId, { frames, epochs: imported.history, nodes: design?.nodes ?? [], connections: design?.connections ?? [], batchSize: imported.settings.batchSize, rows: null });
+  } catch {
+    // The run is imported without its X-ray.
+  }
+}
+
+/** The explanations a run made with Captum (the runner's --explain), kept as the model's own: a table's as its SHAP values, pictures as a batch of picture explanations. */
+export async function keepImportedExplanations(projectId: string, files: ReturnType<typeof folderFiles>, imported: ImportedRun): Promise<void> {
+  try {
+    const bytes = await files.bytes(`${imported.runPath}/explanations.json`);
+    if (!bytes) return;
+    const record = JSON.parse(new TextDecoder().decode(bytes)) as { format?: string; version?: number; tabular?: ShapExplanation | null; images?: ExplainedImage[] | null; labels?: string[] };
+    if (record.format !== "dlway-run-explanations" || record.version !== 1) return;
+    const id = modelAssetId(imported.runId);
+    if (record.tabular?.rows?.length && Array.isArray(record.tabular.features)) {
+      const { saveExplanation } = await import("@/lib/ml/explain/record");
+      await saveExplanation(projectId, { model: { id, name: imported.modelName }, shap: record.tabular, inputs: [id] });
+    }
+    if (record.images?.length) {
+      const { keepBatch } = await import("@/lib/ml/explain/image/store");
+      await keepBatch(projectId, id, { at: imported.finishedAt, part: "test", methods: ["integrated", "gradcam"], steps: record.images[0].maps.integrated?.steps ?? 50, classIndex: null, images: record.images, sanity: [], labels: {} });
+    }
+  } catch {
+    // The run is imported without its explanations.
+  }
 }
 
 // ── Looking at the folder ───────────────────────────────────────────────────
@@ -209,6 +260,8 @@ async function look(projectId: string, options: { prompt: boolean; now?: number 
       }
       const read = await readFinishedRun({ files, index, run: folder.run, runPath: folder.path, tools: modelTools });
       const summary = await recordImportedRun(projectId, read.imported, read.model);
+      await keepImportedXray(projectId, files, read.imported);
+      if (summary.hasModel) await keepImportedExplanations(projectId, files, read.imported);
       // Scored on the folder's own data and split, so Compare lists it. An extra: whatever happens, the run is imported.
       if (summary.hasModel && read.model.ok) {
         const trainingRun = getAsset(runAssetId(read.imported.runId), projectId);

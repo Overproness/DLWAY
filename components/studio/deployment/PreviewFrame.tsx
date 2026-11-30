@@ -152,7 +152,8 @@ export function PreviewFrame({ bundle, app, width, onFrame, apiRef, title }: Pre
         (engine) => loadedKey.current === key && post({ type: "load", id, files, ort: engine }),
         (error) => onFrame({ error: error instanceof Error ? error.message : String(error) }),
       );
-    } else post({ type: "load", id, files: filesOf(bundle), tfFile: TF_FILE });
+    } else if (bundle.manifest.runtime.backend === "classical") post({ type: "load", id, files: filesOf(bundle), library: "none" });
+    else post({ type: "load", id, files: filesOf(bundle), tfFile: TF_FILE });
   }, [ready, bundle, key, post, onFrame]);
 
   // The page as it is being edited: redrawn in place, with the Studio's theme where the page says "automatic". It is drawn again when the description changes or the frame has been given

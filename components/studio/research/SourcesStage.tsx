@@ -213,7 +213,9 @@ export function SourcesStage({ r }: { r: ResearchController }) {
               <div className="mt-4 space-y-2.5 border-t border-border pt-3.5">
                 <Meter label="Requests" value={r.usage.requests} max={r.usage.maxRequests} display={`${r.usage.requests} / ${r.usage.maxRequests}`} />
                 <Meter label="Tokens" value={r.usage.tokens} max={r.usage.maxTokens} display={`${formatCompact(r.usage.tokens)} / ${formatCompact(r.usage.maxTokens)}`} />
-                <p className="text-[11px] leading-snug text-muted-foreground">This session&apos;s budget. Each request is reserved before it is sent; analysis stops at the cap rather than guess a cost.</p>
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  {r.provider.local ? "A model on this machine: its requests are counted here, and not capped." : "This session\u2019s budget. Each request is reserved before it is sent; analysis stops at the cap rather than guess a cost."}
+                </p>
               </div>
             )}
 
@@ -232,7 +234,7 @@ export function SourcesStage({ r }: { r: ResearchController }) {
             </p>
             {r.provider.shareImages && (
               <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">
-                Page images are allowed in Settings, so a picture of a page can also be sent, but only when you choose <span className="font-medium text-foreground/90">Read with AI provider</span> for chosen pages and confirm.
+                Page images are allowed in Settings, so a picture of a page can also be sent, but only when you choose <span className="font-medium text-foreground/90">Read with a model</span> and your provider for chosen pages, and confirm.
               </p>
             )}
           </Card>
@@ -442,17 +444,17 @@ function OcrControls({ r, source, locked }: { r: ResearchController; source: Pap
   }
 
   const stored = !!source.blobHash;
-  const viaProvider = (job?.input as { mode?: string } | undefined)?.mode === "vision";
-  // A source that has scanned pages, or has had them, can have them read by the provider's model as well.
-  const offersProvider = source.source !== "manual" && stored && !!source.ocr;
+  const viaModel = (job?.input as { mode?: string } | undefined)?.mode === "vision";
+  // A source that has scanned pages, or has had them, can have them read by a model as well.
+  const offersModel = source.source !== "manual" && stored && !!source.ocr;
   return (
     <>
       {job?.state === "failed" && (
         <Caution className="mt-1 text-[11.5px]">
-          {viaProvider ? "Reading with the AI provider stopped" : "OCR stopped"}: {job.error?.message ?? "it could not finish."} Pages already read are kept.
+          {viaModel ? "Reading with a model stopped" : "OCR stopped"}: {job.error?.message ?? "it could not finish."} Pages already read are kept.
         </Caution>
       )}
-      {(pending > 0 || offersProvider) && (
+      {(pending > 0 || offersModel) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
           {pending > 0 && (
             <HubButton size="sm" variant="outline" disabled={locked || !stored} onClick={() => r.runOcr(source)}>
@@ -460,10 +462,10 @@ function OcrControls({ r, source, locked }: { r: ResearchController; source: Pap
               Run OCR
             </HubButton>
           )}
-          {offersProvider && (
-            <HubButton size="sm" variant="outline" disabled={locked} onClick={() => r.askVision(source)} title="Send pictures of chosen pages to your AI provider to be read. Asks first.">
+          {offersModel && (
+            <HubButton size="sm" variant="outline" disabled={locked} onClick={() => r.askVision(source)} title="Have chosen pages read by a model: your AI provider, or one that keeps them on this computer. Asks first.">
               <Sparkles aria-hidden className="h-3 w-3" />
-              Read with AI provider…
+              Read with a model…
             </HubButton>
           )}
           {pending > 0 && (

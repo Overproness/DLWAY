@@ -11,14 +11,26 @@ export type JobKind =
   | "pipelineStep"
   | "researchStage"
   | "ocr"
+  | "integrity"
   | "explain"
-  | "tune";
+  | "tune"
+  | "error-analysis";
 
 /** Jobs whose work lives in the memory of the page that started them (the rows it holds, the closures that report back), so one cannot be re-run from its saved record: after a reload
  *  it is gone and is started again from the screen that offered it. */
-export const LIVE_WORK_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(["explain", "tune"]);
+export const LIVE_WORK_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(["explain", "tune", "error-analysis"]);
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
+
+/**
+ * A job that downloads a file through the download manager (lib/net/downloads), which keeps every whole part it fetched: a Kaggle import, or a Hugging Face import that copies the
+ * files. Such a job is not lost by a reload: it is held, and when it is resumed it carries on from the last whole part.
+ */
+export function isDownloadJob(job: Pick<Job, "kind" | "input">): boolean {
+  if (job.kind !== "import" || !job.input || typeof job.input !== "object") return false;
+  const input = job.input as { kaggleImport?: unknown; hfImport?: unknown; mode?: unknown };
+  return input.kaggleImport === true || (input.hfImport === true && input.mode !== "live");
+}
 
 export type JobProgressUnit = "rows" | "bytes" | "files" | "steps";
 

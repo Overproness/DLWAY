@@ -131,6 +131,7 @@ const CODES: Record<string, string> = {
   svm: "SVM",
   density_estimation: "DEN",
   hf_text: "TX",
+  hf_image: "PX",
   hf_pretrained: "HF",
   hf_lora: "LR",
   hf_head: "HD",
@@ -285,6 +286,7 @@ const SUMMARY: Record<string, (type: string, config: Config) => string> = {
   sgd: (type, config) => joined(learningRate(type, config), `momentum ${read(type, config, "momentum")}`),
   rmsprop: learningRate,
   hf_text: (type, config) => joined(String(config.column ?? "").trim() || "no column chosen", Number(read(type, config, "maxTokens")) > 0 && `${read(type, config, "maxTokens")} tokens`),
+  hf_image: (type, config) => String(config.column ?? "").trim() || "no column chosen",
   hf_pretrained: (type, config) => String(config.modelId ?? "").trim() || "no model chosen",
   hf_lora: (type, config) => joined(`r ${read(type, config, "r")}`, `α ${read(type, config, "alpha")}`, String(config.targetModules ?? "").trim().replace(/\s*,\s*/g, ",")),
   hf_head: (type, config) => joined(String(read(type, config, "task")), `lr ${read(type, config, "learningRate")}`),
@@ -320,4 +322,19 @@ export function nodeTitle(node: Pick<BuilderNodeData, "type" | "config">): strin
   }
   if (node.type === "group_box") return String(node.config.label ?? def.label) || def.label;
   return def.label;
+}
+
+/** A name for every layer that tells it from the others: its title, numbered from the top of the canvas when several layers share one ("Dense 1", "Dense 2"). */
+export function layerNames(nodes: readonly BuilderNodeData[]): Map<string, string> {
+  const byTitle = new Map<string, BuilderNodeData[]>();
+  for (const node of nodes) {
+    const title = nodeTitle(node);
+    byTitle.set(title, [...(byTitle.get(title) ?? []), node]);
+  }
+  const names = new Map<string, string>();
+  for (const [title, group] of byTitle) {
+    if (group.length === 1) names.set(group[0].id, title);
+    else [...group].sort((a, b) => a.y - b.y || a.x - b.x).forEach((node, index) => names.set(node.id, `${title} ${index + 1}`));
+  }
+  return names;
 }

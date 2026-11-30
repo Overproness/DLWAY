@@ -10,6 +10,9 @@ import { FORMULA_PYTHON_RUNTIME } from "../../formula/pythonRuntime";
 import { FORMULA_PYTHON_DATES } from "../../formula/pythonDates";
 import { FORMULA_PYTHON_ROWS } from "../../formula/pythonRows";
 import { FORMULA_PYTHON_TEXT } from "../../formula/pythonText";
+import { SIGNAL_PYTHON_RUNTIME } from "./transforms/signal/pythonSteps";
+import { CUSTOM_STEP_PYTHON_RUNTIME } from "./customSteps/pythonRuntime";
+import { getTransform } from "./registry";
 
 export const PREPFLOW_REMOTE_RESULT_MARKER = "__DLWAY_PREPFLOW_GRAPH_RESULT__";
 
@@ -30,6 +33,13 @@ const REMOTE_UNSUPPORTED = new Set([
   "image-normalize",
   "image-quality-check",
   "image-resize",
+  "image-blur",
+  "image-edges",
+  "image-threshold",
+  "image-morphology",
+  "image-contrast",
+  "image-color-mask",
+  "image-measure",
 ]);
 
 function packageBootstrap(packages: string[]): string {
@@ -1059,12 +1069,20 @@ def _apply_step(step_id, frames, params, target_columns):
         if not isinstance(result, pd.DataFrame): result = pd.DataFrame(result)
         return result, ["Executed custom Python"]
 
+    if step_id.startswith("signal-"):
+        return _signal_step(step_id, df, params)
+
+    if step_id in CUSTOM_STEPS:
+        return _custom_step(step_id, frames, params)
+
     raise NotImplementedError("Remote Python support is not implemented for PrepFlow transform: " + step_id)
 ` +
   FORMULA_PYTHON_RUNTIME +
   FORMULA_PYTHON_DATES +
   FORMULA_PYTHON_TEXT +
-  FORMULA_PYTHON_ROWS;
+  FORMULA_PYTHON_ROWS +
+  SIGNAL_PYTHON_RUNTIME +
+  CUSTOM_STEP_PYTHON_RUNTIME;
 
 export interface GeneratedPrepFlowPython {
   code: string;
@@ -1108,6 +1126,15 @@ export function generatePrepFlowPython(
         .filter((id) => REMOTE_UNSUPPORTED.has(id)),
     ),
   ];
+  // The steps a person wrote are written into the script as they are: Python ones run there; a JavaScript one cannot, and is named as unsupported.
+  const customSteps: Record<string, NonNullable<ReturnType<typeof getTransform>>["customStep"]> = {};
+  for (const node of steps) {
+    if (node.data.kind !== "step" || !node.data.enabled) continue;
+    const custom = getTransform(node.data.transformId)?.customStep;
+    if (!custom) continue;
+    if (custom.language === "python") customSteps[node.data.transformId] = custom;
+    else if (!unsupportedTransformIds.includes(node.data.transformId)) unsupportedTransformIds.push(node.data.transformId);
+  }
   const usesSentenceEmbeddings = steps.some(
     (node) =>
       node.data.kind === "step" && node.data.transformId === "sentence-embed",
@@ -1151,6 +1178,7 @@ export function generatePrepFlowPython(
     "SOURCE_ROWS = DLWAY_SOURCE_ROWS",
     `STEP_PLAN = json.loads(${JSON.stringify(JSON.stringify(stepPlan))})`,
     `TARGET_COLUMNS = ${JSON.stringify(targetColumns)}`,
+    `CUSTOM_STEPS = json.loads(${JSON.stringify(JSON.stringify(customSteps))})`,
     "results = {node_id: pd.DataFrame(rows) for node_id, rows in SOURCE_ROWS.items()}",
     "payload = {}",
     "for step in STEP_PLAN:",

@@ -38,6 +38,8 @@ export interface WidgetResult {
   rowCount: number;
   rows: ResultRow[];
   truncated: boolean;
+  /** Set for a chart whose totals were asked of the database rather than worked out from rows held here. */
+  origin?: "database";
 }
 
 export interface SkippedWidget {
@@ -57,6 +59,20 @@ export interface DashboardChartResults {
 
 export type ResultsDocument = Pick<DashboardDocument, "pages" | "globalFilters" | "parameters" | "calculatedFields">;
 
+/** Chart types that work out their own statistics when drawn: there is no table behind them to keep. */
+export function isSelfComputedChart(chartType: string): boolean {
+  return SELF_COMPUTED_CHART_TYPES.has(chartType);
+}
+
+/** The first rows of a chart's data as stored: numbers and text, nothing else. */
+export function toResultRows(chartData: readonly Record<string, unknown>[]): ResultRow[] {
+  return chartData.slice(0, MAX_RESULT_ROWS).map((row) => {
+    const out: Record<string, ResultCell> = {};
+    for (const [key, value] of Object.entries(row)) out[key] = cell(value);
+    return out as ResultRow;
+  });
+}
+
 /** NaN and infinities have no JSON form; they are stored as null so what is stored equals what is read back. */
 function cell(value: unknown): ResultCell {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -64,7 +80,7 @@ function cell(value: unknown): ResultCell {
   return value === null || value === undefined ? null : String(value);
 }
 
-function describeWidget(widget: DashboardWidget): string {
+export function describeWidget(widget: DashboardWidget): string {
   const title = widget.marks?.title?.trim();
   if (title) return title;
   const measures = [...widget.shelves.rows, ...widget.shelves.columns].filter((f) => f.type === "measure").map((f) => (f.agg === "none" ? `${f.name} (not summarized)` : `${f.agg ?? "sum"} of ${f.name}`));

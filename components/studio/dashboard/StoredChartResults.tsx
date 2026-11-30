@@ -15,11 +15,12 @@ const cellText = (value: number | string | null | undefined) => (value === null 
  * from the data it has loaded — which shows whether the dashboard has moved on since the refresh (a newer
  * dataset version, an edited filter or chart).
  */
-export function StoredChartResults({ projectId, summary, live }: { projectId: string; summary: StoredResultsSummary; live?: () => DashboardChartResults | null }) {
+export function StoredChartResults({ projectId, summary, live }: { projectId: string; summary: StoredResultsSummary; live?: () => DashboardChartResults | null | { results: DashboardChartResults | null; notes?: string[] } | Promise<DashboardChartResults | null | { results: DashboardChartResults | null; notes?: string[] }> }) {
   const hash = "hash" in summary ? summary.hash : undefined;
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState<{ hash: string; results: DashboardChartResults | null } | null>(null);
-  const [comparison, setComparison] = useState<WidgetComparison[] | "not-loaded" | null>(null);
+  const [comparison, setComparison] = useState<WidgetComparison[] | "not-loaded" | "working" | null>(null);
+  const [notes, setNotes] = useState<string[]>([]);
 
   useEffect(() => {
     if (!open || !hash || loaded?.hash === hash) return;
@@ -37,9 +38,19 @@ export function StoredChartResults({ projectId, summary, live }: { projectId: st
   const storedHash = summary.hash;
   const results = loaded && loaded.hash === storedHash ? loaded.results : undefined;
   const compare = async () => {
+    setComparison("working");
+    setNotes([]);
     const stored = results ?? (await loadChartResults(projectId, storedHash));
     if (!stored) return setComparison("not-loaded");
-    const now = live?.();
+    let answer: Awaited<ReturnType<NonNullable<typeof live>>> | undefined;
+    try {
+      answer = await live?.();
+    } catch (err) {
+      setNotes([err instanceof Error ? err.message : String(err)]);
+      return setComparison("not-loaded");
+    }
+    const now = answer && "widgets" in answer ? answer : (answer?.results ?? null);
+    if (answer && !("widgets" in answer) && answer.notes?.length) setNotes(answer.notes);
     setComparison(now ? compareResults(stored, now) : "not-loaded");
   };
   const differing = Array.isArray(comparison) ? comparison.filter((c) => c.status === "differs") : [];
@@ -48,6 +59,7 @@ export function StoredChartResults({ projectId, summary, live }: { projectId: st
     <div className="space-y-1 text-[10px]" data-testid="stored-chart-results">
       <p className="text-muted-foreground">
         Stored results · {summary.widgets} chart{summary.widgets === 1 ? "" : "s"} · {summary.rows.toLocaleString()} rows kept
+        {summary.fromDatabase ? ` · ${summary.fromDatabase} asked of the database` : ""}
         {summary.skipped > 0 ? ` · ${summary.skipped} with nothing to keep` : ""}
         {summary.truncated > 0 ? ` · ${summary.truncated} cut to the first rows` : ""}{" "}
         <button type="button" className="text-primary underline-offset-2 hover:underline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -63,7 +75,9 @@ export function StoredChartResults({ projectId, summary, live }: { projectId: st
         )}
       </p>
 
-      {comparison === "not-loaded" && <p className="leading-snug text-hub-warn">The dashboard hasn&rsquo;t loaded this dataset on the page you&rsquo;re on, so nothing could be compared. Open a page that draws it.</p>}
+      {comparison === "working" && <p className="leading-snug text-muted-foreground">Working out what the dashboard draws now…</p>}
+      {comparison === "not-loaded" && <p className="leading-snug text-hub-warn">Nothing could be compared{notes.length > 0 ? `: ${notes.join(" ")}` : ", the data the dashboard reads could not be read here."}</p>}
+      {comparison !== "not-loaded" && notes.length > 0 && <p className="leading-snug text-hub-warn">{notes.join(" ")}</p>}
       {Array.isArray(comparison) && (
         <div className="space-y-0.5" data-testid="stored-results-comparison">
           <p className={differing.length > 0 ? "font-medium text-hub-warn" : "font-medium text-hub-success"}>
@@ -90,7 +104,7 @@ export function StoredChartResults({ projectId, summary, live }: { projectId: st
             return (
               <div key={w.widgetId}>
                 <p className="text-muted-foreground">
-                  <span className="text-foreground/90">{w.label}</span> · {w.pageName} · {w.rowCount.toLocaleString()} row{w.rowCount === 1 ? "" : "s"}
+                  <span className="text-foreground/90">{w.label}</span> · {w.pageName}{w.origin === "database" ? " · from the database" : ""} · {w.rowCount.toLocaleString()} row{w.rowCount === 1 ? "" : "s"}
                   {w.truncated ? ` (first ${w.rows.length.toLocaleString()} kept)` : ""}
                 </p>
                 <table className="text-left">

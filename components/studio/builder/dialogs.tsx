@@ -5,7 +5,7 @@
 // changes that would bring it down.
 
 import { useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Download, FileUp } from "lucide-react";
+import { AlertTriangle, Cpu, Download, FileUp } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { formatBytes, formatCompact } from "../datahub/ui/format";
@@ -13,6 +13,8 @@ import { HubButton, Pill, Segmented } from "../datahub/ui/hub";
 import type { ModelRegistryEntry } from "@/lib/ml/modelRegistry";
 import { CopyButton, SelectField, Switch, TextInput } from "../research/kit";
 import { isImageManifest } from "./datasetHints";
+import { CheckpointSettings } from "./BrowserCheckpoints";
+import { TrainingPresets } from "./TrainingPresets";
 import { MemoryBars, MemoryBudgetControl, MemoryFixes, budgetText } from "./MemoryCheck";
 import type { MemoryBudget } from "./memoryBudget";
 import type { MemoryEstimate, MemoryFix } from "./memoryEstimate";
@@ -21,7 +23,9 @@ import type { ModelEstimate } from "./resourceEstimator";
 import type { StartingModel } from "./useStartingModel";
 import type { BuilderNodeData, RuntimeTarget, SharedDataset, TrainingSettings } from "./types";
 import { LayerBadge, MicroLabel } from "./ui";
-import type { GraphProblem } from "./validation";
+import type { GraphFix } from "./shapes";
+import { fixesOf, type GraphProblem } from "./validation";
+import type { IntegrityReport } from "@/lib/dataHub/integrity/types";
 
 const SHELL = "gap-0 overflow-hidden rounded-[14px] border-border bg-background p-0 sm:rounded-[14px]";
 
@@ -147,7 +151,7 @@ function trainingPlan(training: TrainingSettings, dataset: SharedDataset | null,
   plan.push(
     remote
       ? `Saves the trained model to ${name}.keras on the kernel.`
-      : `Saves the trained model as “${name}”. ${training.checkpointFrequency > 0 ? "Checkpoints go to the project folder, which they need; the model goes" : "It goes"} to the project folder when one is open, and is kept in this browser when none is.`,
+      : `Saves the trained model as “${name}”. ${training.checkpointFrequency > 0 ? "Checkpoints go to the project folder, or to this browser when there is none (Save progress in this browser); the model goes" : "It goes"} to the project folder when one is open, and is kept in this browser when none is.`,
   );
   return plan;
 }
@@ -168,6 +172,10 @@ interface TrainingDialogProps {
   start: StartingModel;
   nodes: BuilderNodeData[];
   onShowCode: () => void;
+  /** "Train on this computer's GPU": opens the design in DLWAY Desktop (lib/portable). Absent when the screen offers no such thing. */
+  onTrainOnGpu?: () => void;
+  /** Why it cannot be offered for this design (it is browser only), shown in place of the button's hint. */
+  gpuBlockedNote?: string | null;
 }
 
 /** "Start from": the weights training begins with, and which layers would take them. */
@@ -226,7 +234,7 @@ function StartFrom({ training, setTraining, models, encoderModels = 0, start, no
   );
 }
 
-export function TrainingDialog({ open, onOpenChange, training, setTraining, dataset, runtimeTarget, classical, models, encoderModels, start, nodes, onShowCode }: TrainingDialogProps) {
+export function TrainingDialog({ open, onOpenChange, training, setTraining, dataset, runtimeTarget, classical, models, encoderModels, start, nodes, onShowCode, onTrainOnGpu, gpuBlockedNote }: TrainingDialogProps) {
   const customBatch = !BATCH_SIZES.includes(training.batchSize);
   const off = classical !== null;
   return (
@@ -248,6 +256,8 @@ export function TrainingDialog({ open, onOpenChange, training, setTraining, data
             )}
 
             <StartFrom training={training} setTraining={setTraining} models={models} encoderModels={encoderModels} start={start} nodes={nodes} runtimeTarget={runtimeTarget} disabled={off} />
+
+            {runtimeTarget === "browser" && !off && <TrainingPresets training={training} setTraining={setTraining} />}
 
             <div className={cn("grid grid-cols-[110px_minmax(0,1fr)] gap-4", off && "opacity-50")}>
               <label className="flex flex-col gap-1.5">
@@ -273,6 +283,69 @@ export function TrainingDialog({ open, onOpenChange, training, setTraining, data
             </div>
 
             <SwitchRow id="training-shuffle" label="Shuffle every epoch" checked={training.shuffle} onChange={(shuffle) => setTraining({ shuffle })} disabled={off} />
+
+            <SwitchRow
+              id="training-xray"
+              label="X-ray: look inside each layer after every epoch"
+              hint="Measures what each layer does on a fixed batch of rows (its activations, its gradients, how far its weights moved) and says what looks wrong, at the layer: dead units, gradients that fade, a learning rate that is off. Training is unchanged. Probes fewer rows if it would slow training by more than 5%."
+              checked={training.xray === true}
+              onChange={(xray) => setTraining({ xray: xray ? true : undefined, ...(xray ? null : { xrayDetailed: undefined }) })}
+              disabled={off}
+            />
+            {training.xray === true && (
+              <SwitchRow
+                id="training-xray-detailed"
+                label="Detailed: about four probes an epoch"
+                hint="Short runs (under five epochs) get these in their first epoch anyway."
+                checked={training.xrayDetailed === true}
+                onChange={(xrayDetailed) => setTraining({ xrayDetailed: xrayDetailed ? true : undefined })}
+                disabled={off}
+              />
+            )}
+
+            <div className={cn("flex items-start justify-between gap-4 text-[12.5px] text-foreground/90", off && "opacity-50")}>
+              <span className="min-w-0">
+                Runs
+                <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+                  {(training.repeats ?? 1) > 1
+                    ? `The run and ${(training.repeats ?? 1) - 1} more, each with the next seed, as one group: the Runs tab shows their mean and its 95% interval, which is what a single run cannot say. The others wait in the queue.`
+                    : "One run gives one number, and a different seed would have given another. Three or five runs give the number and how much it moves."}
+                </span>
+              </span>
+              <span role="radiogroup" aria-label="Runs" className="flex shrink-0 gap-1">
+                {[1, 3, 5].map((count) => (
+                  <Pill key={count} role="radio" aria-checked={(training.repeats ?? 1) === count} active={(training.repeats ?? 1) === count} disabled={off} onClick={() => setTraining({ repeats: count === 1 ? undefined : count })} className="font-mono">
+                    {count}
+                  </Pill>
+                ))}
+              </span>
+            </div>
+
+            {(training.repeats ?? 1) > 1 && (
+              <SwitchRow
+                id="training-same-split"
+                label="Hold out the same rows in every run"
+                hint="Then the seeds change only the starting weights, dropout and the order of the rows, and two designs can be compared run against run (pin the seed for both). Off, each seed holds out its own rows, which measures how much the result moves with the rows too. For neural networks on data without a split column."
+                checked={training.sameSplit === true}
+                onChange={(sameSplit) => setTraining({ sameSplit: sameSplit ? true : undefined })}
+                disabled={off}
+              />
+            )}
+
+            <SwitchRow
+              id="training-seed-pin"
+              label="Use the same seed every run"
+              hint="Every run has a seed that decides its starting weights, dropout, the order of the rows and which rows are held out for validation (when the data does not say). A new one is drawn for each run and kept with it, so any run can be done again. Pin one to get the same run each time."
+              checked={training.seed !== undefined}
+              onChange={(pinned) => setTraining({ seed: pinned ? 42 : undefined })}
+              disabled={off}
+            />
+            {training.seed !== undefined && (
+              <label className="flex items-center justify-between gap-4 text-[12.5px] text-foreground/90">
+                <span className="min-w-0">Seed</span>
+                <CountInput value={training.seed} onChange={(seed) => setTraining({ seed })} disabled={off} className="h-7 w-[110px] shrink-0" />
+              </label>
+            )}
 
             <div className="space-y-3">
               <SwitchRow
@@ -318,6 +391,7 @@ export function TrainingDialog({ open, onOpenChange, training, setTraining, data
                 onChange={(resume) => setTraining({ resume })}
                 disabled={off}
               />
+              {runtimeTarget === "browser" && !classical && <CheckpointSettings disabled={off} />}
             </div>
           </div>
 
@@ -339,6 +413,20 @@ export function TrainingDialog({ open, onOpenChange, training, setTraining, data
           </div>
         </div>
         <Footer>
+          {onTrainOnGpu && (
+            <HubButton
+              variant="outline"
+              disabled={!!gpuBlockedNote}
+              title={gpuBlockedNote ?? "Write this model and its data to the project folder and train it with PyTorch in DLWAY Desktop, on this computer's GPU"}
+              onClick={() => {
+                onOpenChange(false);
+                onTrainOnGpu();
+              }}
+            >
+              <Cpu aria-hidden className="mr-1.5 h-3.5 w-3.5" /> Train on this computer&apos;s GPU
+            </HubButton>
+          )}
+          <span className="flex-1" />
           <HubButton variant="solid" onClick={() => onOpenChange(false)}>
             Done
           </HubButton>
@@ -516,12 +604,15 @@ interface PreTrainDialogProps {
   /** Nothing is bound, so the run would not train on real data. */
   noDataset: boolean;
   canEdit: boolean;
-  onApplyFix: (problem: GraphProblem) => void;
+  onApplyFix: (problem: GraphProblem, fix?: GraphFix) => void;
   onShowLayer: (id: string) => void;
   onShowProblems: () => void;
   onTrain: () => void;
   /** Makes the chosen memory fixes, as one edit, and trains. */
   onApplyAndTrain: (fixes: MemoryFix[]) => void;
+  /** What the check of the data found (lib/dataHub/integrity): the findings that make results unreliable are listed here, and the person can go on regardless. */
+  integrity?: IntegrityReport | null;
+  onOpenDataHub?: () => void;
 }
 
 /** Asked before a run with something against it: a problem in the graph that a run would trip
@@ -539,12 +630,13 @@ export function PreTrainDialog(props: PreTrainDialogProps) {
   );
 }
 
-function PreTrainBody({ onOpenChange, nodes, estimate, memory, memoryCheck, problems, runtimeTarget, noDataset, canEdit, onApplyFix, onShowLayer, onShowProblems, onTrain, onApplyAndTrain }: PreTrainDialogProps) {
+function PreTrainBody({ onOpenChange, nodes, estimate, memory, memoryCheck, problems, runtimeTarget, noDataset, canEdit, onApplyFix, onShowLayer, onShowProblems, onTrain, onApplyAndTrain, integrity, onOpenDataHub }: PreTrainDialogProps) {
+  const dataBlocking = integrity ? integrity.findings.filter((finding) => finding.severity === "blocking") : [];
   const errors = problems.filter((problem) => problem.severity === "error" || problem.fails);
   const cannotGenerate = errors.some((problem) => problem.id === "codegen");
   const heavy = (estimate?.warnings.length ?? 0) > 0;
   const over = memoryCheck !== null;
-  const clear = errors.length === 0 && !heavy && !noDataset && !over;
+  const clear = errors.length === 0 && !heavy && !noDataset && !over && dataBlocking.length === 0;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const heaviest = estimate
     ? [...estimate.perLayerParams.entries()]
@@ -562,7 +654,7 @@ function PreTrainBody({ onOpenChange, nodes, estimate, memory, memoryCheck, prob
 
   return (
     <>
-      <Header title={errors.length > 0 ? "This graph has problems" : noDataset ? "No dataset is bound" : over ? "Estimated memory exceeds the budget" : heavy ? "This is a heavy model" : "Ready to train"}>
+      <Header title={errors.length > 0 ? "This graph has problems" : noDataset ? "No dataset is bound" : over ? "Estimated memory exceeds the budget" : heavy ? "This is a heavy model" : dataBlocking.length > 0 ? "The data may make results look better than they are" : "Ready to train"}>
         {errors.length > 0
           ? "Training may fail or build something other than what the canvas shows."
           : noDataset
@@ -571,7 +663,9 @@ function PreTrainBody({ onOpenChange, nodes, estimate, memory, memoryCheck, prob
               ? needed
               : heavy
                 ? `It may be slow, or run out of memory, ${where}.`
-                : "What was in the way has been repaired."}
+                : dataBlocking.length > 0
+                  ? `The check of the data scored ${integrity!.score} of 100. ${integrity!.headline}`
+                  : "What was in the way has been repaired."}
       </Header>
       <div className={cn("max-h-[min(64vh,520px)] space-y-4 overflow-y-auto px-5 py-4", clear && "hidden")}>
         {noDataset && (
@@ -591,11 +685,14 @@ function PreTrainBody({ onOpenChange, nodes, estimate, memory, memoryCheck, prob
               <li key={problem.id} className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
                 <AlertTriangle aria-hidden className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", problem.severity === "error" ? "text-hub-danger" : "text-hub-warn")} />
                 <span className="min-w-0 flex-1">{problem.message}</span>
-                {problem.fix && canEdit && (
-                  <HubButton size="xs" variant="outline" onClick={() => onApplyFix(problem)}>
-                    {problem.fix.label}
-                  </HubButton>
-                )}
+                {canEdit &&
+                  fixesOf(problem)
+                    .slice(0, 2)
+                    .map((fix) => (
+                      <HubButton key={fix.label} size="xs" variant="outline" onClick={() => onApplyFix(problem, fix)}>
+                        {fix.label}
+                      </HubButton>
+                    ))}
                 {problem.nodeId && (
                   <HubButton
                     size="xs"
@@ -612,6 +709,25 @@ function PreTrainBody({ onOpenChange, nodes, estimate, memory, memoryCheck, prob
             ))}
             {errors.length > 5 && <li className="pl-[22px] text-[12px] text-muted-foreground">and {errors.length - 5} more</li>}
           </ul>
+        )}
+
+        {dataBlocking.length > 0 && (
+          <section aria-label="Data" className="space-y-2">
+            <MicroLabel>Data check · {integrity!.context.splitSource === "simulated" ? "on the split this run would make" : integrity!.context.splitSource === "column" ? "on the data's own split" : "no split"}</MicroLabel>
+            <ul className="space-y-2">
+              {dataBlocking.slice(0, 4).map((finding) => (
+                <li key={finding.id} className="flex items-start gap-2 text-[12.5px] leading-snug text-foreground/90">
+                  <AlertTriangle aria-hidden className="mt-[2px] h-3.5 w-3.5 shrink-0 text-hub-danger" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-foreground">{finding.title}</span>
+                    <span className="block text-muted-foreground">{finding.why}</span>
+                  </span>
+                </li>
+              ))}
+              {dataBlocking.length > 4 && <li className="pl-[22px] text-[12px] text-muted-foreground">and {dataBlocking.length - 4} more</li>}
+            </ul>
+            <p className="text-[11.5px] leading-snug text-muted-foreground">Training is not stopped: you can go on, and the run records that you did. {onOpenDataHub && <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => { onOpenChange(false); onOpenDataHub(); }}>Fix it in the Data Hub</button>}</p>
+          </section>
         )}
 
         {memoryCheck && (

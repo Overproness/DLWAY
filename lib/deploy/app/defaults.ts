@@ -91,5 +91,7 @@ export function defaultAppSpec(signature: ModelSignature, name: string): AppSpec
     card: { summary: "", intendedUse: "", limits: "", license: "" },
     strings: { ...DEFAULT_STRINGS },
     offline: false,
+    speedCheck: false,
+    explain: false,
   };
 }

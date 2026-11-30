@@ -1,4 +1,4 @@
-// Reading pages of a stored source with the user's own AI provider.
+// Reading pages of a stored source with a model: the user's own AI provider, a model on this computer, or one in the browser (localReaders.ts).
 //
 // This is the opt-in second reading: the pages a person chose are rendered as JPEG images and sent,
 // one request each, to the model the Research connection points at, which transcribes them. Every
@@ -15,6 +15,7 @@ import type { ContentHash } from "@/lib/dataHub/model/types";
 import type { QuarterTurn } from "@/lib/dataHub/parse/ocr/rotation";
 import type { PageRenderer } from "@/lib/dataHub/parse/ocr/types";
 import { AIError } from "@/lib/ai/errors";
+import { LocalModelError } from "@/lib/ai/local/client";
 import { claimDocument, DOCUMENT_BUSY } from "../documentLock";
 import { fingerprint, sha256 } from "../hash";
 import { RESEARCH_LIMITS } from "../limits";
@@ -37,6 +38,8 @@ export interface VisionOptions {
   report?: (stage: string, done: number, total: number) => void;
   openRenderer?: (pdf: ArrayBuffer) => Promise<PageRenderer>;
   read?: VisionPageReader;
+  /** How many pages are read at once (a model on this computer or in the browser takes one at a time). */
+  lanes?: number;
 }
 
 export interface VisionSummary {
@@ -47,6 +50,8 @@ export interface VisionSummary {
 /** Errors that mean no further page will do any better: the run stops, and what was read stays saved. */
 const STOPS_THE_RUN = new Set(["BUDGET_EXCEEDED", "AUTH_REQUIRED", "AWAITING_CREDENTIALS", "AI_DISABLED", "PROVIDER_AUTH_FAILED", "CAPABILITY_UNSUPPORTED", "MODEL_UNAVAILABLE", "PROVIDER_REFUSAL"]);
 const LANES = RESEARCH_LIMITS.aiCalls;
+/** The same for a model on this computer: a server that is gone, an address that is not here, or a model that takes no pictures. */
+const LOCAL_STOPS = new Set(["unreachable", "not-local", "refused"]);
 const ATTEMPTS = 3;
 
 const defaultOpenRenderer = async (pdf: ArrayBuffer) => (await import("@/lib/dataHub/parse/ocr/renderPage")).openPageRenderer(pdf);
@@ -121,6 +126,7 @@ async function readPages(projectId: string, documentId: string, options: VisionO
   const failed: number[] = [];
   const queue = targets.filter((page) => !readings.has(page.page));
   let fatal: unknown;
+  let why: unknown;
 
   let renderer: PageRenderer | undefined;
   try {
@@ -142,16 +148,19 @@ async function readPages(projectId: string, documentId: string, options: VisionO
             readings.set(page.page, saved);
           } catch (error) {
             if (signal.aborted) throw error;
-            if (error instanceof AIError && STOPS_THE_RUN.has(error.code)) {
+            if ((error instanceof AIError && STOPS_THE_RUN.has(error.code)) || (error instanceof LocalModelError && LOCAL_STOPS.has(error.code))) {
               fatal = error;
               return;
             }
             failed.push(page.page);
+            why = error;
           }
           report(`AI reading · page ${readings.size + failed.length} of ${total}`, readings.size + failed.length, total);
         }
       };
-      await Promise.all(Array.from({ length: Math.min(LANES, queue.length) }, lane));
+      // The app's own reader asks how many pages its provider takes at once; one passed in (a test's) gets the usual number.
+      const lanes = options.lanes ?? (options.read ? LANES : (await import("@/lib/ai/client")).pageReadingLanes());
+      await Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, lane));
     }
   } finally {
     await renderer?.destroy().catch(() => {});
@@ -159,7 +168,8 @@ async function readPages(projectId: string, documentId: string, options: VisionO
   signal.throwIfAborted();
   // Pages already read are saved above and a later run starts from them.
   if (fatal) throw fatal;
-  if (!readings.size) throw new Error("None of the pages could be read.");
+  // the reason of the last page that failed, since with every page failing it is usually the same for all
+  if (!readings.size) throw new Error(why instanceof Error ? `None of the pages could be read. ${why.message}` : "None of the pages could be read.");
 
   assertResearchOwner(projectId);
   const at = Date.now();

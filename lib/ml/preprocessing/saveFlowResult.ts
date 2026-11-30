@@ -8,6 +8,7 @@ import type { Dataset, DatasetVersion } from "../../dataHub/model/types";
 import type { DataSource } from "../../dataHub/types";
 import { createEngine, type EngineHandle } from "../../dataHub/engine";
 import { useDatasetStore } from "../../dataHub/store/datasetStore";
+import { track } from "@/lib/analytics/track";
 import { ensureDatasetStoreLoaded } from "../../pipelines/assets/ensureDatasetStoreLoaded";
 import { buildDataFrameVersionInput, publishDataFrameAsVersion } from "../../pipelines/assets/publishDataFrameAsVersion";
 import { recordLineage } from "../../project-store";
@@ -132,6 +133,7 @@ export async function saveFlowResult(input: SaveFlowResultInput, engineOverride?
     if (target.kind === "version") {
       const version = await publishDataFrameAsVersion({ projectId, datasetId: target.datasetId, df, createdBy: "prepflow", label: input.label, inputVersionIds, engine, modelMeta });
       const dataset = useDatasetStore.getState().datasets[target.datasetId];
+      track("flow_saved");
       return { datasetId: target.datasetId, datasetName: dataset?.name ?? store.datasets[target.datasetId].name, versionId: version.id, versionNumber: version.versionNumber, created: false, bytes: version.stats.totalBytes, rowCount: df.rowCount, columnCount: df.columns.length };
     }
     // A new dataset starts with the result as its first version (made before the dataset exists, so it never has an empty one).
@@ -140,6 +142,7 @@ export async function saveFlowResult(input: SaveFlowResultInput, engineOverride?
     const dataset = await store.addDataset({ name: target.name.trim(), kind: "tabular", origin: "preprocessing_output", mlSchema: inherits, initialVersion });
     recordLineage(input.inputs.map((i) => i.datasetId), dataset.id, projectId);
     if (inputVersionIds.length > 0) recordLineage(inputVersionIds, dataset.currentVersionId, projectId);
+    track("flow_saved");
     return { datasetId: dataset.id, datasetName: dataset.name, versionId: dataset.currentVersionId, versionNumber: 1, created: true, bytes: initialVersion.stats.totalBytes, rowCount: df.rowCount, columnCount: df.columns.length };
   } finally {
     if (ownsEngine) await engine?.close().catch(() => {});

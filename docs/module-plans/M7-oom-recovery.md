@@ -1,6 +1,6 @@
 # M7 — Automatic CUDA out-of-memory recovery
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Phases 0 to 3 built and tested on a CPU with injected errors (24 November 2026); Phases 4 and 5 (real hardware, browser spike) not done. See [§15](#15-implementation-status-24-november-2026). The rest of this document is the plan as written.
 
 **Written:** 31 October 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository. The Desktop IDE (`DLWAY-IDE`) could not be opened from this session; claims about it are marked **(Desktop, unverified)**.
 
@@ -448,3 +448,56 @@ lib/research/schemas.ts                                optional recoveries, fina
 components/studio/research/ResultsStage.tsx            markers, list, ladder label
 scripts/kernel-lora-smoke.mjs                          injected-OOM variant
 ```
+
+---
+
+## 15. Implementation status (24 November 2026)
+
+**Phases 0 to 3 are built and tested on a CPU with injected errors. Phase 4 is measured on the RTX 3050 (not the LoRA run and not a Kaggle T4) and Phase 5 is answered: see [Measured on the reference laptop](#measured-on-the-reference-laptop-26-november-2026).** Nothing is committed.
+
+- **Phase 0:** `lib/training/oom/python/dlway_oom.py` is the one source (classification, the ladder, memory readings, diagnosis, state file, fault injection `DLWAY_OOM_INJECT`, `make_trainer_class` for Hugging Face). `lib/training/oom/guardPy.ts` is generated from it by `scripts/build-oom-guard.mjs` (`npm run build:oom-guard`; `check:oom-guard` is in `prebuild`). Tests: `__tests__/training/oom/guard.test.ts` (classification, divisors, gradient equality of a split step against the whole step, optimizer-phase reload, the recovery limit, state round trip).
+- **Phase 1, Fine-Tune on a kernel:** the generated script, its runner with the exit-code-3 restart loop, `job.ts`, `protocol.ts`, `records.ts`, the run view (markers, list, result card) and the setting **If the GPU runs out of memory**. Tests: `__tests__/fineTune/oomTrainer.test.ts` (a tiny BERT and a tiny GPT-2 from config, no download; recovery, same adapter gradients, restart) and `__tests__/lib/fineTune/oomProtocol.test.ts`.
+- **Phase 2, Research native runtime:** the generated training loop uses the guard, `oomRecovery` is a run setting, exit code 3 is a continuation (at most two restarts), the results stage lists recoveries. Test: `__tests__/research/oomRecovery.test.ts`.
+- **Phase 3, the M3 runner:** `dlway_oom.py` is bundled beside `train.py` (six runner files), `events.jsonl` carries the events, `run.json` gets `recoveries` and `finalTraining`, `--no-oom-recovery`, the contract in `docs/project-format.md`. Test: `__tests__/portable/runnerOom.test.ts`.
+- **Docs:** the page "When the GPU Runs Out of Memory".
+
+**Findings while building it** (worth knowing for Phase 4):
+- Which loss scale a Hugging Face model needs is not one convention: BERT's loss ignores `num_items_in_batch` and GPT-2's uses it. The trainer adapter decides by a probe, not by a model list.
+- LoRA's A matrices have exactly zero gradient at the start, and Adam turns float noise on them into a visible weight difference. Compare gradients, not final weights, when testing equality.
+- Exit code 3 has two meanings, told apart by `run.json` (see `docs/project-format.md`). A guard that exhausted its ladder must not ask for a restart: the same split would only fail again.
+
+## Measured on the reference laptop (26 November 2026)
+
+RTX 3050 6 GB Laptop GPU with Intel UHD, driver 592.82, Windows 11, PyTorch 2.14.1+cu126, Chromium 153, TensorFlow.js 4.22. Raw output: `docs/measurements/m7-*.json`; the scripts are `scripts/oom-hardware-check.py` and `scripts/webgpu-oom-spike.mjs`. Each figure is one run.
+
+**Phase 4, real hardware.**
+
+| Fact | Measured |
+|---|---|
+| F1, F2: a real error is classified | `torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 512.00 MiB…` is `oom` and the request is read (536,870,912 bytes). On Windows the message's per-process lines are garbage ("Process 10416 has 17179869184.00 GiB memory in use"), so the diagnosis never uses them. |
+| The update is the same | A step of 65,536 rows settled on micro-batches of 32,768 after two recoveries (a retry, then a split); its weights equal the same rows accumulated by hand at that size, difference 0.0. |
+| What splitting costs | 7.0 s for the recovered step against 3.5 s for the same pieces without the failed tries: the tries, paid once. The split is kept for later steps. |
+| What checkpointing costs | step 1.57 s to 2.08 s (×1.33), peak memory 3.64 GB to 2.84 GB (−22%). |
+| F7, expandable segments | Not supported on Windows (`PYTORCH_CUDA_ALLOC_CONF=expandable_segments` has no effect there), so it is set only elsewhere. |
+| F8, another program | A second process holding 3 GB made the recovered step take **225 s** (it settled on 16,384 rows after three recoveries) against about 7 s alone. The diagnosis measured only 0.99 GB of "other programs": the driver had moved part of the hold aside, so `deviceFreeBytes` over-states what is free. |
+
+**A finding that changes the design: Windows lends the card's work to system memory.** With NVIDIA's *CUDA sysmem fallback* (on by default) an allocation beyond the card's own memory succeeds. 10 GB were allocated on the 6 GB card and a pass over them ran at 1/10 to 1/28 of the speed of a pass inside the card; the first calibration put a step of 131,072 rows at 200 s, and no error was ever raised until system memory ran out (9 GB "allocated by PyTorch" on a 6 GB card). The guard as built would have done nothing on this laptop. **Fix, built:** `dlway_oom.cap_device_memory()` holds a Windows process to 95% of what is free on the card (`torch.cuda.set_per_process_memory_fraction`), so a shortfall is a real `OutOfMemoryError` and the ladder runs (a `warning` event says so once; `memory` events carry `capBytes`; `DLWAY_OOM_NO_CAP=1` and the `cap_device_memory` policy switch it off). With the cap the same model failed at a batch of 65,536 instead of crawling at 131,072. Tests: `__tests__/training/oom/guard.test.ts` (three cases against a stand-in `torch.cuda`).
+
+**Not measured:** a LoRA fine-tune of Qwen2.5-0.5B on the kernel, and a Kaggle T4. The model used is a plain MLP made large enough to overflow the card; the Hugging Face trainer paths are tested on a CPU only.
+
+**Phase 5, the browser spike: answered, and the answer is no.** TensorFlow.js was filled in 256 MB tensors until something gave:
+
+| Backend, adapter | What reached the page |
+|---|---|
+| WebGPU, RTX 3050 (Ampere) | after 5,888 MB: an `uncapturederror` (`ID3D12Device::CreateCommittedResource … CheckOutOfMemoryHRESULT`), then `device.lost` (reason `unknown`, "A valid external Instance reference no longer exists") and an `AbortError` from `mapAsync` |
+| WebGPU, Intel UHD (Gen 12) | after 6,144 MB: the same `AbortError` and device loss |
+| WebGL, RTX 3050 | the page stopped answering for 150 s |
+| WebGL, Intel UHD | the tab crashed ("Target crashed") |
+
+So an allocation failure is **not** a catchable error with a device left to use: on WebGPU it arrives as an uncaptured device error followed by device loss, on WebGL the tab goes. D6 says to document that and stop, and the page "When the GPU Runs Out of Memory" now says so. What protects a browser run is the Memory check before it and the browser checkpoints. The follow-up (watch `device.lost`, offer to start again with half the batch) is built, see §16.
+
+**Docs.** The page "When the GPU Runs Out of Memory" has the Windows finding, the browser result and these numbers.
+
+## 16. The browser follow-up, built (29 November 2026)
+
+The Studio's TensorFlow.js worker watches for a lost device (WebGPU `device.lost`, WebGL `webglcontextlost`). The runs in it end saying so, a new worker starts with a fresh backend, and the canvas offers **Resume from epoch N with batch H** (the last checkpoint) or **Train again with batch H** (half). `lib/training/gpuLoss.ts`, `hooks/use-tfjs.tsx`, `BrowserCheckpoints.tsx`. Not tried on a real out-of-memory in a browser.

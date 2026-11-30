@@ -1,5 +1,7 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { later } from "@/lib/analytics/later";
+import { asksNotToBeCounted, recordAccountActive } from "@/lib/analytics/accounts";
 import { verifyRefreshToken, isRefreshTokenValid, findUserById } from "@/app/api/auth/_lib";
 import { StudioAuthGate } from "@/components/auth/StudioAuthGate";
 import type { Metadata } from "next";
@@ -24,6 +26,11 @@ export async function generateMetadata({ params }: { params: Promise<{ view?: st
 export default async function StudioPage() {
   const token = (await cookies()).get("dlway_refresh")?.value;
   const session = token ? await verifyRefreshToken(token) : null;
-  if (!session || !token || !(await isRefreshTokenValid(token)) || !(await findUserById(session.sub))) redirect("/login");
+  if (!session || !token || !(await isRefreshTokenValid(token))) redirect("/login");
+  const user = await findUserById(session.sub);
+  if (!user) redirect("/login");
+  // Opening the Studio counts the account as active today (kept apart from usage events: see lib/analytics/accounts.ts).
+  const optedOut = asksNotToBeCounted(await headers());
+  later(() => recordAccountActive({ userId: user.id, email: user.email, optedOut }));
   return <StudioAuthGate><Studio /></StudioAuthGate>;
 }

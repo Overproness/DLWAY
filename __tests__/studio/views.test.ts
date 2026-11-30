@@ -8,6 +8,7 @@ const VIEWS: StudioView[] = [
   "git",
   "copilot",
   "model",
+  "experiments",
   "data",
   "connections",
   "prepflow",

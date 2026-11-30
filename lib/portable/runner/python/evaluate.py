@@ -31,7 +31,7 @@ def evaluate(args):
     device = common.select_device(args.device)
     model = common.load_model_class(ctx.design_dir)().to(device)
     model.load_state_dict({k: v.to(device) for k, v in load_file(str(weights)).items()})
-    result = common.evaluate(model, ctx.ir, data.x[rows], data.y[rows], device, ctx.ir["training"]["batchSize"])
+    result = common.evaluate(model, ctx.ir, common.take(data.x, rows), data.y[rows], device, ctx.ir["training"]["batchSize"])
     result.update({"split": args.split, "rows": int(len(rows)), "run": run_dir.name, "irHash": ctx.ir_hash})
     common.atomic_json(run_dir / ("evaluation-%s.json" % args.split), result)
     print(json.dumps(result))

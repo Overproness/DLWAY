@@ -272,6 +272,15 @@ interface LoadedEncoder {
 
 const encoders = new Map<string, Promise<LoadedEncoder>>();
 
+/** Whether the browser's Cache API can be used from this page. A frame the Studio sandboxes for its preview throws when `caches` is even looked at. */
+function cacheUsable(): boolean {
+  try {
+    return typeof caches !== "undefined" && !!caches;
+  } catch {
+    return false;
+  }
+}
+
 /** Loads an encoder once per page, from transformers.js, with the settings the model was trained with. */
 export function loadEncoder(ref: ModelEncoderRef, onProgress?: (message: string) => void, library: string = ENCODER_LIBRARY_URL): Promise<LoadedEncoder> {
   const key = [ref.kind, ref.modelId, ref.dtype].join("|");
@@ -280,6 +289,13 @@ export function loadEncoder(ref: ModelEncoderRef, onProgress?: (message: string)
     loading = (async () => {
       // Keep this browser-fetched URL external in Next's bundlers and in Vite-based tests.
       const hf = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ /* @vite-ignore */ library);
+      // transformers.js keeps the files it downloads in the Cache API, and in the preview's sandboxed frame there is none: without this it fails on its first
+      // read of one. The hosted page has it, and the library is left as it is there. (The Hugging Face page's worker, hub/runtime/worker.ts, does the same.)
+      const env = (hf as { env?: { useBrowserCache?: boolean; useWasmCache?: boolean } }).env;
+      if (env && !cacheUsable()) {
+        env.useBrowserCache = false;
+        env.useWasmCache = false;
+      }
       const task = ref.kind === "text" ? "feature-extraction" : "image-feature-extraction";
       const pipe = await hf.pipeline(task, ref.modelId, {
         dtype: ref.dtype,

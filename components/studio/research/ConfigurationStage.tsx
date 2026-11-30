@@ -20,6 +20,7 @@ import { plural } from "../datahub/ui/format";
 import { Card, Facts, MonoChip, PageColumn, SelectField, Switch, TextInput } from "./kit";
 import { TARGET_LABEL, TARGET_SHORT, formatDateTime, formatScalar, originMeta } from "./labels";
 import type { ResearchController } from "./useResearch";
+import { VariantsCard } from "./VariantsCard";
 
 const GROUPS: ParameterGroup[] = ["Model", "Data", "Optimization", "Training", "Evaluation", "Runtime"];
 
@@ -141,6 +142,8 @@ function ConfigurationEditor({ r, experiment }: { r: ResearchController; experim
             to the current choices are left out rather than shown as decoration.
           </p>
         </div>
+
+        <VariantsCard r={r} experiment={experiment} />
 
         <Card className="px-4 py-3">
           <SectionLabel right={errors.architecture ? undefined : `${TARGET_SHORT[target]} shapes, batch dimension excluded`}>Shape trace</SectionLabel>

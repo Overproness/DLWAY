@@ -13,3 +13,10 @@ describe("leaving the tab while work is running", () => {
     expect(hasGuardedJobs({ a: { kind: "gc", state: "running" }, b: { kind: "profile", state: "running" } })).toBe(false);
   });
 });
+
+describe("a held download", () => {
+  it("does not ask before leaving: it is held again, with its parts", () => {
+    expect(hasGuardedJobs({ a: { kind: "import", state: "queued", pause: "paused" } })).toBe(false);
+    expect(hasGuardedJobs({ a: { kind: "import", state: "queued", pause: "paused" }, b: { kind: "import", state: "queued" } })).toBe(true);
+  });
+});

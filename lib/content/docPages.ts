@@ -5,6 +5,115 @@ import type { DocPage } from "./docs";
 
 export const ADDED_DOC_PAGES: { after: string; page: DocPage }[] = [
   {
+    after: "model-builder",
+    page: {
+      slug: "how-the-canvas-checks-shapes",
+      title: "How the Canvas Checks Shapes",
+      description: "Every connection in the Model Builder carries a tensor shape. A connection that cannot work turns red with a reason, and one click mends it. How it is worked out, and how it is checked against TensorFlow.js.",
+      readTime: "6 min read",
+      content: `## What you see
+Hover a connection and it shows what flows through it, such as \`13×13×32\` (a 13 × 13 grid with 32 channels). The ruler button in the canvas toolbar writes the shape on every connection. Each layer's card shows the shape it makes and how many weights it holds. A layer whose input has a problem shows \`?\` instead of a made-up shape: one mistake gets one mark, not twenty.
+
+## A connection that cannot work
+A connection turns **red and dashed** when the model cannot be built or cannot train (an error) and **amber** when it will build but probably does something other than what you drew (a warning). The ⚠ on it says why in plain words, and offers the fixes. A fix is only offered if it was tried on a copy of your graph and made the problem go. Applying one is a single undoable step.
+
+| Code | What is wrong | Example |
+|---|---|---|
+| E1 | A layer needs a different number of axes | Conv2D gets 784 numbers in a row: it offers a Reshape to 28 × 28 × 1 |
+| E2 | A Dense layer gets a grid | Dense gets 7 × 7 × 64 and works on each of its 49 positions: Flatten, or GlobalAvgPool2D |
+| E3 | A window with nothing left to move over | MaxPool2D gets a 1 × 1 grid: remove it, or use same padding before it |
+| E4 | A merge whose inputs do not fit | Add joins 32 and 64 channels: widen the branch, or put a 1 × 1 Conv2D on the shortcut |
+| E5 | A Reshape that does not hold what it gets | Reshape asks for 16 × 16 but gets 784: 28 × 28 would hold them |
+| E6 | The end of the model does not fit the target | The model ends in 7 × 7 × 10 numbers but the target needs 10 |
+| E7 | A size field disagrees with its input | BatchNorm is set to 64 features but its input has 32: let it follow the input |
+| E8 | The browser cannot build the layer | TransformerEncoder is left out of the trained model |
+| E9 | A size is not known | Flatten after a Reshape with -1, which TF.js leaves open until data arrives |
+
+The same list is in the Problems tab, under **Shapes**, and a layer with an error cannot be trained until it is mended or removed.
+
+## Layers the browser does not build
+Seventeen layers on the palette have no TensorFlow.js counterpart: Lambda, Permute, RepeatVector, Conv1DTranspose, Bidirectional (as a layer of its own; set **Bidirectional** on an LSTM or GRU instead), TimeDistributed, CrossAttention, PositionalEncoding, TransformerEncoder, TransformerDecoder, FeedForward, GroupNorm, InstanceNorm, RMSNorm, AdaptiveAvgPool2D, Mish and Subtract, as well as Split. The canvas marks them **not built** and counts the model without them; it does not let you train as if they were there.
+
+MultiHeadAttention and SelfAttention read a sequence (steps × features) and are built as attention from TensorFlow.js's own layers: per head a query, key and value projection, scaled dot-product scores, and the heads joined and projected to the embedding size (which has to divide between the heads). SpatialDropout1D and 2D drop whole channels, and AlphaDropout is TensorFlow.js's own. A Dense or Conv layer's LeakyReLU is added as a layer after it (slope 0.01), and SiLU is Swish.
+
+A table can also feed an Input of several axes (8, 8, 1 from 64 columns, or 12, 4 from 48): when the sizes multiply to the number of feature columns, the model reshapes each row itself, so evaluation and deployment keep sending flat rows.
+
+## What the browser builds from your settings
+- **Pooling:** a window moves by its **Stride**; 0 means its own size.
+- **Concatenate:** joins on its **Axis** (-1 is channels or features, the last axis).
+- **LSTM, GRU, SimpleRNN:** **Num Layers** stacks them (each but the last hands on every step), **Bidirectional** reads each both ways and joins the two, and **Return sequences** says whether the last layer gives every step or only the last.
+- **BatchNorm:** **Momentum** is PyTorch's (0.1 means a batch counts for 10%), and the browser and the Python export agree on it.
+- **A Reshape's -1** stays an open size when the model is built, as TF.js has it.
+
+## Checked against TensorFlow.js
+Each rule is tested against the real TensorFlow.js: for thousands of settings and input shapes, the shape, the weight count and whether the layer refuses must be the library's own. On the **Problems** tab, **Check with TensorFlow.js** builds your model in the TF.js worker (it does not train it) and compares every layer. A match shows **Shapes checked by TF.js** in the header until your next edit. A layer TF.js built differently shows TF.js's shape, marked **TF.js says**; the difference is written to a log in this browser only, and nothing is sent anywhere. If TF.js refuses a model the checker passed, you see TF.js's message and a note that the checker has a gap.
+
+The check also runs when the question before training opens, since the worker is about to be used anyway.
+
+## Try it
+1. Load **Simple CNN (MNIST)** and delete the Flatten layer.
+2. Reconnect MaxPool2D 2 to Dense 1. That connection turns amber; the last one turns red and says the model ends in 7 × 7 × 10 numbers.
+3. Press **Insert Flatten** on the amber connection's ⚠. Both marks go and Dense 1 shows 3,136 numbers in.
+
+See [Visual Model Builder](/docs/model-builder) and [Portable Projects and Scale to GPU](/docs/portable-projects).`,
+    },
+  },
+  {
+    after: "model-builder",
+    page: {
+      slug: "portable-projects",
+      title: "Portable Projects and Scale to GPU",
+      description: "Write a model, its data and a Python runner into the project folder so the same design trains with PyTorch outside the browser, then bring the finished run back. What the Portable badge allows, and what it does not.",
+      readTime: "7 min read",
+      content: `## What it is
+A **portable project** is a folder the Studio and a plain Python install both understand. The Model Builder writes the model you drew (as readable PyTorch code), the dataset it trains on (as Parquet files), a small runner (\`train.py\`, \`evaluate.py\`, \`predict.py\`) and a **run** waiting to be started. Training it with PyTorch can use a GPU the browser cannot, and the result comes back to the Studio as an ordinary run with its model.
+
+It needs a project folder on disk, so it works best in Chrome, Edge and other Chromium browsers. In Firefox and Safari the same project downloads as a \`.dlway-project.zip\`.
+
+## The Portable badge
+The header of the Model Builder shows **Portable** or **Browser only · N**. It is worked out again on every edit, and the popover names each layer or setting that is in the way, with a **Select** button for the layer.
+
+A design is portable when it uses only these layers: Input, Output, Dense, Flatten, Reshape (of a vector or sequence), Conv2D, MaxPool2D, AvgPool2D, GlobalAvgPool2D, LSTM, GRU, SimpleRNN (stacked and bidirectional), BatchNorm, LayerNorm, Dropout, ReLU, LeakyReLU, GELU, SiLU, Softmax, Sigmoid, Tanh, Add and Concatenate, with the loss and optimizer nodes (CrossEntropy, MSE, BCE; Adam, AdamW, SGD, RMSprop). A design is browser only when it has:
+- the Bidirectional or TimeDistributed wrapper node, or an attention or transformer block;
+- another kind of convolution or pooling than the ones above, Permute or RepeatVector, an embedding, a Lambda layer, spatial or alpha dropout, or a layer the browser does not build;
+- a frozen layer, or an activation the portable format has no name for;
+- a Hugging Face block, or a classical algorithm (scikit-learn): those have their own scripts.
+
+The **Layers** rail can show only the portable layers. **Worth knowing** in the popover lists places where the browser does something other than what the canvas shows; those never make a design browser only.
+
+## Scale to GPU
+1. Choose **Scale to GPU** in the header (or **Train on this computer's GPU** in the Training settings, or **Open in Desktop (Scale to GPU)** in the command palette). If the design is browser only, the dialog lists what is in the way and stops.
+2. The Studio asks for the project folder if it does not have it, and writes \`dlway.json\`, the design folder, the dataset version, the environment file and a pending run. Every file is read back before it counts as written, and a file you edited since is never overwritten without asking (**Keep mine**, **Replace** or **Keep both**).
+3. It then opens \`dlway://open?project=<id>&run=<id>\` for DLWAY Desktop, which finds the folder by the project's id.
+4. If nothing answers within a couple of seconds the dialog says **DLWAY Desktop didn't open** and shows the commands to run yourself:
+
+\`\`\`
+python -m pip install -r dlway/designs/<design>/pytorch/requirements.txt
+python dlway/designs/<design>/pytorch/runner/self_check.py --design dlway/designs/<design>
+python dlway/designs/<design>/pytorch/runner/train.py --run dlway/runs/<run> --device cuda
+\`\`\`
+
+Run them from the folder that holds \`dlway.json\`. \`self_check.py\` checks the generated model against the saved shapes before you spend time training.
+
+## Coming back
+Open the **Runs** tab and press **Check for new runs** (it also checks when the tab opens, and when you return to the browser). A finished run is imported only after the Studio checks it against the project: the design was not exported again, the model file is the one the run hashed, and its weights fit the layers exactly. A run that fails a check is listed with the reason and no model. A run still in progress, interrupted or never started shows in an **In the project folder** list; an interrupted run can be resumed with \`train.py --resume\`.
+
+An imported run is a normal run: it can be evaluated, compared, explained and deployed. Its row says where it ran ("Browser", "RTX 3050 Laptop GPU · Desktop", "CPU · Python runner").
+
+## Seeds
+**Training → Seed** picks which rows are held out for validation when the data does not already say, and is the seed of an exported project's first run. It is recorded with every run. The browser does not seed its weight initialisation or shuffling, so a browser run records the seed but does not promise to reproduce from it.
+
+## Two programs, one folder
+- \`dlway.json\` carries a **revision**. If another program (the Desktop, say) wrote the project since the Studio read it, the Studio refuses to write and asks you to open it again, so nothing the other program wrote is lost.
+- A project written by a **newer** format than the Studio understands is read-only: the Studio says so and leaves it alone. Older formats are migrated when they are read.
+- The Desktop writes only inside \`dlway/runs/<its run>/\`.
+- \`model.py\` is generated. Edits are kept, but they detach the design from the canvas: the next export asks whether to keep your file or replace it.
+
+## What is left out
+Neural networks only, and a table feeds the model flat vectors (a **Reshape** layer turns them into a sequence of steps for a recurrent layer). The PyTorch recurrent layers are written out to compute as TensorFlow.js does, step by step, so they are slower than PyTorch's own. No multi-GPU. The folder format is specified in \`docs/project-format.md\` in the repository. See also [Visual Model Builder](/docs/model-builder).`,
+    },
+  },
+  {
     after: "quick-start",
     page: {
       slug: "studio-tour",
@@ -89,6 +198,8 @@ Rename a project from its card. Deleting asks for confirmation, and removes the 
 The **Storage** tab beside **Projects** shows where the space goes. At the top, how much of the browser's allowance is used (with a warning at 80%) and a button to ask the browser to keep this data. Below, one bar for each module, largest first, so the module taking the most is the first one you see; each file is counted once, in the first module that uses it, so the bars add up to the project's total. Choose a module to list exactly what is in it, largest first.
 
 Every item shows two sizes: what it **holds**, and what deleting it **frees**. They differ when a file is shared: a copy of a dataset uses the same file, so deleting one of the two gives nothing back until the other goes too, and the row says which it shares with. Delete asks the module that owns the item to do it, names what refers to it first ("used by the pipeline Weekly refresh"), and shows what it will give back. A pipeline's run history can be trimmed to its newest runs, and a dataset's older versions removed (the current, pinned, recent and used ones always stay, and the confirm step names each one that stays and why). A package a pipeline built is listed under Deployment with its targets and the model it came from; deleting it says that files you already downloaded from it, and anything you published, keep working. **Unused files**, which nothing in the project names, are listed as one item you can delete. Sizes of files are exact; records such as a pipeline's runs are measured as saved text, so those are about.
+
+Under the bars for this browser, a list says what the total is made of: this project, the **downloaded models**, **downloads kept in pieces**, **training checkpoints**, the files of **other projects**, and what is left, which is the app's own files and databases. A file you download (a Kaggle or Hugging Face dataset, a link) is saved in the browser first, so a dropped connection carries on, and the dataset is built from it. It is removed once the dataset is in your library, but one whose import was cancelled or failed is kept, for a day (a stopped download for a week), so trying again does not download it again. It belongs to no project, so it never appears among a project's items; the **Downloads kept in pieces** card lists each with its size and a Delete.
 
 Encoder models the browser downloaded for a head are listed apart, since they belong to the whole browser and not to one project: delete one and it is downloaded again the next time it is needed. You can look at another project's storage here, and delete only from the project that is open. Your own files and the Studio's small bookkeeping records are shown with a lock and are not deleted from here.
 
@@ -278,6 +389,7 @@ You can also drop files or a folder onto the library, use **Add files**, **Add f
 - **A folder:** loaded as one structured dataset. DLWAY looks at the paths and suggests a layout. See [Folders and structure](/docs/folders-and-structure).
 - **A URL:** a public address to a file. Invalid URLs, unsupported protocols and HTTP errors such as 404 show a visible error and keep the confirm button disabled.
 - **Kaggle** and **Hugging Face:** see [Kaggle and Hugging Face](/docs/kaggle-and-huggingface).
+- **Cloud buckets:** Amazon S3 and S3-compatible stores, Google Cloud Storage and Azure Blob Storage, read straight from your browser. See [Cloud buckets](/docs/cloud-buckets).
 - **A live database:** see [Database connections](/docs/database-connections).
 
 ## Supported formats
@@ -291,7 +403,9 @@ The format is detected from the file's extension and its content.
 - **Annotations:** COCO, YOLO, Pascal VOC and LabelMe
 - **Archives:** ZIP, TAR and gzip, whose contents become datasets of their own
 
-Documents, media, images and meshes are imported as a table of metadata, one row per file. For example, an MP3 and an MP4 each become a one-row table with duration, sample rate and channel information, and a PDF becomes a row with its extracted text and an OCR flag. Video support reads container metadata; there is no playback or frame extraction.
+Documents, media, images and meshes are imported as a table of metadata, one row per file. For example, an MP3 and an MP4 each become a one-row table with duration, sample rate and channel information, and a PDF becomes one row per page with its text and an OCR flag. Video support reads container metadata; there is no playback or frame extraction.
+
+**Read scans and pictures.** When pages of a PDF are scans without usable text (including archive scans that carry someone else's invisible OCR layer), the dataset's preview offers **Read them with OCR**: they are read on this device into a new version, with an **ocr_confidence** column; the PDF itself is kept as it was. A picture, or a folder of pictures, offers **Read with OCR**, which writes a new text dataset with one row per picture. The languages are the ones chosen in Settings → Research. Check numbers read this way against the original.
 
 ## Parse options
 For delimited and similar text files you can adjust how the file is read before confirming: the **delimiter**, whether the first row is a **header**, the **text encoding** (including UTF-16) and whether to read every column as **text** instead of guessing types. Your choices are saved with the dataset and carried into profiles, bundles and re-imports.
@@ -419,12 +533,57 @@ Searching and downloading contacts Kaggle or Hugging Face; that is the only time
   {
     after: "kaggle-and-huggingface",
     page: {
+      slug: "cloud-buckets",
+      title: "Cloud Buckets",
+      description: "Read files from Amazon S3, Cloudflare R2 and other S3-compatible stores, Google Cloud Storage and Azure Blob Storage straight from your browser: connect, browse, download or query Parquet in place, check for updates, and export back.",
+      readTime: "6 min read",
+      content: `## How it works
+Your browser talks to the bucket directly. Nothing passes through DLWAY's server: the key you give is used on your device to sign or authorise each request, and is sent to the store and nowhere else. Open **Add data → Cloud bucket** (or paste an \`s3://\`, \`gs://\` or \`az://\` link into **From URL**, which hands it over).
+
+## Connecting
+- **Amazon S3, Cloudflare R2, MinIO, Backblaze B2, Wasabi, DigitalOcean Spaces:** the bucket, an access key id and its secret (plus a session token for temporary keys). Leave the store address empty for Amazon S3. You do not need to know the region: when Amazon refuses the one in the form, DLWAY finds the right one. For any other store, give its address.
+- **Google Cloud Storage:** three ways in. **Public bucket** needs no key. **Access token** takes the output of \`gcloud auth print-access-token\`; it lasts about an hour, and DLWAY asks for a new one when it runs out. **HMAC key** uses Google's S3-compatible interface.
+- **Azure Blob Storage:** the storage account, the container and a SAS (paste the whole SAS link and the form fills in). Make the SAS for the container with **Read** and **List** only, HTTPS only, and an expiry. A public container needs no SAS. DLWAY never asks for the account key.
+
+Use a key that may only read what you want to bring in. **Remember on this device** (the default) keeps it in this browser's storage; untick it to keep it for this session only. An S3 secret is kept as a key that can sign but cannot be read back out.
+
+## When the bucket says no: CORS
+A web page may only read another site's answer when that site allows it. A bucket has to name DLWAY's address in its CORS rule (Azure: on the storage account's Blob service). When it does not, DLWAY shows the exact rule to paste, filled in with this site's address, and the command that applies it. Reading needs \`GET\` and \`HEAD\`; writing also needs \`PUT\`. Google's JSON interface (public buckets and access tokens) needs no rule at all.
+
+If you cannot change the bucket, DLWAY also shows the command to download the folder with the provider's own tool (\`aws s3 sync\`, \`gcloud storage cp\`, \`az storage blob download-batch\`); then drop the folder into the Data Hub.
+
+## Picking and bringing in
+Browse by folder, tick files, or tick a folder to take everything under it (up to 100,000 files). A folder keeps its layout, so a COCO, YOLO or image-folder dataset is recognised as when you drop it from disk.
+- **Download** copies the files into this browser in 8 MB parts, so a dropped connection resumes. One CSV, TSV or PSV file up to 64 MB first shows its parse options (delimiter, header row, a preview).
+- **Query in place** (Parquet only) copies nothing: each query reads only the parts of the files it needs. A folder of Hive partitions (\`year=2025/month=1/\`) is read as one table with its partition columns. Private S3 files are read by the data engine itself, which needs the secret: tick **Allow query in place** when you connect. One private S3 connection is read at a time.
+
+## Keeping up to date
+A dataset from a bucket shows where it came from in its top bar. **Check for updates** lists the bucket again and says what changed, was added (in a folder you took whole) or was removed. **Pull** makes the next version and downloads only what changed. A pipeline can follow one file with **Refresh from bucket**, which downloads it only when its tag (ETag) changes.
+
+## Writing back
+Writing is off until you turn it on for a connection (**Connections → Cloud storage → Allow writing…**), optionally limited to one folder. Then:
+- **To a bucket…** in the library writes the selected datasets as their original files, as Parquet, or as one .dlway bundle.
+- The pipeline step **Save to bucket** saves what a pipeline made.
+
+Nothing is ever deleted, and nothing is written over unless you choose **Replace**. By default an export stops, having written nothing, when a name is taken, and each file is sent so that the store itself refuses to write over one that appeared in the meantime.
+
+A write is never sent twice. Each file carries a note of who wrote it: the run and the step (or "export"), and a fingerprint of its content, as the object's metadata (\`dlway-write\`, \`dlway-step\`, \`dlway-run\`, \`dlway-sha256\`). The project also keeps a list of what it sent. When a run stops part-way and you run it again, or a scheduled run's output has not changed, a file that this same step already put there with the same content is left as it is, and the step says *Nothing new to save* or *already there from this step, not sent again*. That file is not numbered and is not a reason to stop. A file someone else wrote under that name, or different content, still follows the rule you chose. If the browser was closed during a save, the run's history names the files that step had sent.
+
+On S3, the browser can read that note only if the bucket's CORS rule exposes it. The rule DLWAY suggests for writing does this. Without it, the project's own list is used instead.
+
+## Not supported
+Requester-pays buckets, objects encrypted with a key their owner keeps (SSE-C), S3 directory buckets, and archived objects (Glacier, Azure's Archive tier) until they are restored. Each is named when it is met. Downloading costs the bucket's owner transfer fees; sizes are shown before anything starts.`,
+    },
+  },
+  {
+    after: "cloud-buckets",
+    page: {
       slug: "profile-versions-lineage",
       title: "Profiles, Versions and Lineage",
       description: "What the Data Hub knows about a dataset: its column profile and quality checks, schema roles and constraints, version history with diff and rollback, a lineage graph, storage usage and portable bundles.",
       readTime: "7 min read",
       content: `## The library
-The Data Hub opens on a **dataset library**. Search by dataset or column name (Ctrl+K), switch between grid and list, sort, tag datasets, group them into collections, and archive or delete in bulk. Archive hides a dataset and keeps its history; deleted datasets go to a trash from which they can be restored. Smart collections filter on properties such as format or tags.
+The Data Hub opens on a **dataset library**. Search by dataset or column name (Ctrl+K), switch between grid and list, sort, tag datasets, group them into collections, and archive or delete in bulk. Archive hides a dataset and keeps its history; deleted datasets go to a trash from which they can be restored. **Select all**, then Delete, moves every dataset in view to the trash in one step, and **Delete forever** from the trash removes them together and shows how far it has got ("Deleting 120 of 240…"). Smart collections filter on properties such as format or tags.
 
 Opening a dataset shows tabs: **Preview**, **Columns**, **Files** (for folder datasets), **Versions** and **Lineage**, with the schema editor one click away.
 
@@ -461,6 +620,66 @@ The **Lineage** tab draws what a dataset came from and what was built from it. *
 **Export bundle** packages datasets and their versions into one archive, including parsing choices, so an imported copy keeps its version numbers and profile settings. Choose which versions to include (a bundle holds at most 4 GB) and where to save: **Downloads** (built in memory, so very large bundles may fail) or a **project folder** (streams to disk). Importing a bundle restores the datasets in another project.
 
 For folder datasets you can also export a **manifest** (one row per file) as CSV, JSONL or Parquet. See [Folders and structure](/docs/folders-and-structure).`,
+    },
+  },
+  {
+    after: "kaggle-and-huggingface",
+    page: {
+      slug: "working-with-slow-internet",
+      title: "Working with Slow Internet",
+      description: "Big downloads that carry on after a dropped connection, a Data saver mode for connections you pay for by the megabyte, a meter of what a tab has downloaded, and pausing long work on a low battery.",
+      readTime: "5 min read",
+      content: `## Downloads that carry on
+A Hugging Face import and a Kaggle import are fetched in **parts** of 8 MB, each written to this browser's file storage as it arrives, with a record of how far it got. If the connection drops, the import **waits and carries on by itself** when it is back (it retries after 1, 2, 4 … up to 60 seconds, or as soon as the browser says it is online). If the tab is closed, the browser is killed or the power goes, importing the same dataset again **carries on from the last whole part** instead of starting the file again. A Hugging Face download that was running is **held** when the page comes back, rather than failed or started again by itself: press **Resume** on its notice (bottom right) or in Data Hub → **Jobs**, and it carries on from the last whole part. Other background jobs that were running come back as failed, "Interrupted by reload", with **Retry**; a job started from files you dropped is not kept across a reload, since the files are not.
+
+What it checks: a file's size against what the server said it would be. A file that changed on the server in the meantime is noticed (its version tag no longer matches) and fetched again from the start, with a note; a server that does not support parts is fetched in one go, and the download says it cannot resume. The parts are removed when the import has read the file, and a download nobody asks for again is cleared after a week (a finished one after a day).
+
+- **Hugging Face** files come straight from the Hub to your browser, as before, and a rejected token or a dataset that needs its terms accepted says so in the same words.
+- **Kaggle** archives come through DLWAY's server in parts (one request per part), so the dataset is no longer limited to what one request can carry; the old 150 MB limit applies only when this browser cannot keep parts or Kaggle will not serve the archive in parts, in which case the import is one request as before.
+- Where the browser has no private file storage or IndexedDB, the plain download is used.
+
+## Stopping an import, and slowing it down
+Any import can be **stopped**. In **Add data**, a file, a zip, a folder, a Hugging Face or cloud-bucket import shows a **Cancel** button while it works, with where it has got to ("Reading files… 1,240 of 25,000 files"); a Kaggle download and a link fetch show their bytes and a Cancel too. Cancelling a download throws away the parts fetched so far, and cancelling an unpacking or a read adds **nothing** to the library (the archive that was downloaded stays for a day, so that trying again does not download it again; it is listed under **Storage** as a kept download, with a Delete) (the Jobs screen can also cancel any import). A Cancel never touches datasets that were already there.
+
+Two settings slow an import down, for a laptop that struggles or a connection you share. They are under **Settings → Compute → Data saver and data used → Import speed**, and under any import in Add data. **Gentle import** takes effect at once, even on an import that is already running; the **download speed limit** is read when a download starts, so set it before you press Attach or Fetch:
+- **Limit download speed to** 2 MB/s, 1 MB/s, 500 KB/s or 250 KB/s (no limit by default). It applies to Kaggle, Hugging Face and links. A capped download is fetched in small parts (about two seconds each), so the bar keeps moving and Cancel is answered at once.
+- **Gentle import** unpacks and reads one file at a time and rests between files, so the page keeps answering while thousands of files are read. It is slower on purpose.
+
+A zip, or a dropped or picked folder, of **pictures, sound or scans is one dataset**, one row for each file (its name, folder, size, and for pictures the width and height; the folder name is the label). It is not one dataset for each picture. Other files in the same zip (a labels table, a readme) are imported as datasets of their own, and a message names them when the import ends: DLWAY deletes none of them, so you decide what to keep. The same message names any picture that could not be read (it is not in the table), and counts the files a zip tool adds for itself (\`__MACOSX\`, \`.DS_Store\`, \`Thumbs.db\`), which are the only files not imported.
+
+## Data saver
+**Settings → Compute → Data saver and data used.** Data saver follows your browser by default (on when it asks sites for less data, or the connection is 2G); choose **On** or **Off** to decide yourself. While it is on, the Hugging Face import opens **sample-first**: only the first split is ticked and it is read in place (nothing is copied) until you tick more or choose Download.
+
+## Data used this session
+Under it, a table of what this tab has downloaded since it opened: datasets, libraries and runtimes, models, AI requests, everything else. It is an **estimate** from the size each response says it has (a response that does not say is not counted, and the table says how many); it does not include the Studio page itself or anything the browser downloads outside the page. An optional **price per GB** turns it into a rough cost. **Reset** starts it again. Nothing in it is sent anywhere.
+
+## A low battery
+**Settings → Compute → Pause long work on a low battery** (shown only in browsers that report a battery, which today means Chromium). On a laptop that is not plugged in, a tuning search in the job centre pauses itself below the charge you choose (20% by default) and goes on by itself when the charger is back; a pause you asked for yourself is never undone by the charger. A training run is not paused this way: it saves its weights after each checkpoint, so a dead battery costs one epoch. See [Saving Training Progress in the Browser](/docs/saving-training-progress-in-the-browser).
+
+## Share one download with a whole lab: packs
+When thirty computers need the same Python packages or the same encoder model, one downloads them once and the others import a **pack**. Open **Settings → Compute → Packs**.
+- **Python:** the Pyodide runtime and the packages a Python step has used (after you chose *Keep for offline use* in a Code step and ran it once online).
+- **Models:** the encoder models and the WebAssembly files that run them, as Hugging Face imports and Fine-Tune have downloaded them.
+- **Studio libraries:** TensorFlow.js with its WebGPU and WebAssembly parts, the TypeScript compiler and the code editor. Press **Keep on this computer** first. The code editor's files are kept as you use it, so open a code file once before exporting. These make the libraries load without the internet; the Studio's own pages still need its server.
+
+**Export** writes a zip. Copy it to the other computers on a USB stick or a shared folder, or put it on any static file server the lab already has. On each of them, **Import a pack or .dlway file**, or paste its address under **or from an address** (the server has to allow the Studio to read it, which is a CORS setting on the server). The next Python step on that computer starts with no download.
+
+Every file in a pack has a SHA-256, and every file is checked when it is imported. A pack with one file changed, cut short, missing, listed twice, or aimed at an address it may not hold (a Python pack may only hold Pyodide's files, PyPI's pages and PyPI's file host) is refused whole and changes nothing. A pack is read into memory, so one is kept to 1.5 GB. A Python step that is **locked** still checks its files at run time: a lock made from the first computer is satisfied by an imported copy, because the bytes are the same.
+
+Datasets do not need a pack: they travel as the **.dlway** bundle from the Data Hub.
+
+## A lab, step by step
+Before the class, on one computer with the internet (the teacher's):
+1. **Python.** In a pipeline's Code step (Python), press **Keep Python for offline use**, with the packages the exercises import in the step; press it again after adding more. Then **Settings → Compute → Packs → Python → Export**.
+2. **Models.** Run once what downloads the models the class needs (a Hugging Face import, a Fine-Tune head on the encoder they will use). Then export the **Models** pack.
+3. **Libraries.** Under **Studio libraries** press **Keep on this computer**, open a code file once (for the editor's files), then export.
+4. **Data.** Export the datasets as **.dlway** bundles from the Data Hub.
+5. **Native runs** (a design run in Python on the lab's computers rather than in the browser): every exported design carries \`make_wheelhouse.py\`. Run it once, for the lab's platform and Python, to download the wheels into a \`wheelhouse\` folder; the design's README gives the install line that reads only from it.
+
+Put the zips and the bundles on a USB stick, a shared folder, or a static file server on the lab's network (for an address, the server must send a CORS header that allows the Studio). On each computer: **Settings → Compute → Packs → Import a pack or .dlway file** for each pack and each bundle (a bundle goes into the open project; the Data Hub imports it too). The same card exports the project's datasets as a bundle. To check it, turn the network off and run a Python step: it starts with no download.
+
+What packs do not cover: the Studio's own pages still come from its server, so each computer needs to reach the Studio (over the lab's network is enough when the Studio runs there). Everything a pack holds is checked by its SHA-256 on import, so a stick passed from hand to hand cannot slip a changed file in.
+`,
     },
   },
   {
@@ -533,7 +752,7 @@ For YOLO and VOC, confidence is the genuine fraction of files that have a partne
 ## The Structure Manager tabs
 - **Roles:** tag files by glob rule, such as \`images/**/*.jpg\` as image or \`train/**\` as train. Rules show unmapped files so nothing is silently ignored.
 - **Links:** pairs images with their labels or annotations (COCO, YOLO and VOC), and shows how many pairs matched. Image dimensions are read so they are available as columns.
-- **Manifest:** a table with one row per file. Add columns by extracting values from paths with a regular expression, for example \`scene_(\\d+)/\` into a scene column. Export the manifest as CSV, JSONL or Parquet.
+- **Manifest:** a table with one row per file. Add columns by extracting values from paths with a regular expression, for example \`scene_(\\d+)/\` into a scene column. Export the manifest as CSV, JSONL or Parquet. For an ImageFolder (or a COCO file with categories), **Make a table for training** saves a table of the pictures as a new dataset: a row for each picture with its stored file in media_ref and its class in label (from the folder it is in, or its category), and its split when the Splits tab has assigned one. Fine-Tune and the Model Builder train on it. It points at the pictures in this folder, so the folder dataset has to stay.
 - **Splits:** assign each file to train, validation or test by **folder rule**, **random** percentages with a seed (optionally grouped by a regex so related files stay together), or **stratified** on class labels.
 
 You can also create empty folders inline and drag files between folders; each change is a new version in the dataset's history.
@@ -649,7 +868,26 @@ On a remote kernel, steps that read browser-only media cannot run. See the limit
 - **IP Address Conversion** and **URL Parameter Parsing** for specialised string fields.
 
 ## Custom code
-**Custom Code** runs your own Python on the data inside the graph when no built-in step fits.
+**Custom Code** runs your own Python on the data inside the graph when no built-in step fits. For something you will use more than once, write a step of your own.
+
+## Your own steps
+In the palette, choose **Your steps: write your own, or manage them**. A step you write has a name, the settings it asks for, and code in **Python** or **JavaScript**. Saved, it sits in the palette under **Your steps** and works like any other step: you add it to a flow, fill in its form, see its result, save the flow, and run the flow in a pipeline. Steps belong to the project; **Download** one as a file and **Import a step file** in another project to share it.
+
+Write two functions, or one:
+- **transform(df, params, state)** is always there. df is the rows, each a dict (Python) or an object (JavaScript) of column name to value. Return the rows, a pandas DataFrame in Python, or a dict or object with rows, notes and passed. A step may return any table: rows added or taken away, columns added, changed or dropped.
+- **fit(df, params)** is there only when you turn on **Learns from the data**. It looks at the rows and returns what to remember: a mean, a vocabulary, the numbers of a small model, anything that is plain data. It is kept with the step and given to transform as state, on these rows and on new rows later. When the table has been split, fit sees the training rows only, and transform is then applied to every row, as with the built-in scalers and encoders.
+
+List only the arguments you use: transform(df) and transform(df, params) work. The settings you declare (a number, text, yes or no, a choice, a column, several columns) become the step's form, with the rules you give them, and reach your code in params; a one-column setting arrives as the column's name.
+
+What else a step can be:
+- **A check.** Return rows, notes and passed set to false and the step fails the run, with your notes as the reason.
+- **Two tables.** Turn on **Takes two tables**; the second arrives as other: transform(df, other, params).
+- **Training only.** The step runs on the training rows of a split table and does nothing when the model is used, for resampling.
+- **Packages.** In Python, what you import (numpy, pandas, scipy, scikit-learn) is loaded for you.
+
+**Try it on a sample** runs the code as written on the first rows of a table open in PrepFlow, before you save. A step starts from an example (a new column, keeping some rows, a scaler that learns, resampling, a check, a lookup in a second table), in either language.
+
+Limits. A step runs in a worker on up to 500,000 rows; for more, sample first. Python steps are written into the exported Python script and run there as they do here; a JavaScript step is named as unsupported in the export. A model deployed to a web page cannot include a step written in code, and the deployment says which step stopped it.
 
 ## How PrepFlow differs from the Transform window
 The Data Hub's [Transform window](/docs/transform-window) covers plain wrangling and compiles to SQL for larger tables. PrepFlow is for machine-learning preparation and fitted transforms, and it adds the target, splits and a graph you can reuse.`,
@@ -957,14 +1195,20 @@ Open **Deployment** and press **+ New**, or press **Deploy** on a model in the M
 - **A model file:** bring in a model made somewhere else: an **ONNX** file, a TensorFlow.js model (its \`model.json\` with the \`.bin\` files beside it), or the zip a **Teachable Machine** project downloads, with its labels. The files are read in this browser and go nowhere else. What a file says becomes the model's signature; what it cannot say (what the columns and the classes are called, how pictures were scaled, whether scores are probabilities) is asked for in **Inputs and outputs**. See "How the model runs" below.
 - **A Hugging Face model:** put a public model in front of people without training anything. Search the Hub for a model that transformers.js can run, paste a model's ID or address, or start from a small one for each task. Before you choose, the card says whether it runs in a browser, the precisions it comes in and their sizes, its licence and whether it is gated. See "A Hugging Face model as a page" below.
 
-Models that are not neural networks (trees, forests, support vector machines and the rest) are listed with a note on what each can be saved as: PMML, or ONNX for the ones that can be written in it. They cannot be deployed as a page yet.
+Classical models (regression, trees, forests, boosting, nearest neighbours, naive Bayes, support vector machines) are listed under **Models you trained** with a **Deploy** button, and can also be saved as PMML, or as ONNX for the ones that can be written in it. See "A classical model as a page" below.
 
 Each deployment is listed on the left with its state (draft, ready, published or failing), what it builds and when. Packages built by a pipeline are listed below it. The line at the foot says what this project's deployments hold in the browser and links to **Manage storage**.
 
+## A classical model as a page
+The page carries the saved model and scores it with **the same code the Studio scores it with**, so its answers are the Studio's to the last digit, including which class a threshold or a forest's vote chooses. It loads no library: the whole site is a few tens of kilobytes plus the model. A column the model read as text becomes a list of the categories it learned; a numeric column gets the range the data had. A model trained on data that a pipeline's fitted preprocessing made (scaled, one-hot, dates split into parts) asks for the **values as they are in your data**, and the preparation travels with it, as for a network: **What visitors enter** on the Inputs tab switches between those and the model's own numbers. The Python apps take classical models too, with the same answers. A nearest-neighbours model keeps its training rows inside it, and the screen warns before you publish them. SVM and AdaBoost percentages rank the classes; they are not calibrated probabilities, and the page's findings say so.
+
 ## The model and the page
-DLWAY reads the model and the table it was trained on and writes down what goes in and what comes out: the fields with their types, ranges and categories, an image's size, the class labels, each output of a model with several. That is the model's **signature**, and everything below is made from it, so the page, the module and the checks cannot disagree about what the model takes.
+DLWAY reads the model and the table it was trained on and writes down what goes in and what comes out: the fields with their types, ranges and categories, an image's size, the class labels, each output of a model with several. That is the model's **signature**, and everything below is made from it, so the page, the module and the checks cannot disagree about what the model takes. A field's range, starting value and typical value come from the data the model was trained on: if you never profiled that dataset in the Data Hub, Deployment works them out when you open the deployment.
 
 Under **Inputs and outputs** you can correct it. (A Hugging Face model has **Model** here instead.) A fact that could not be found (the labels of a model saved from code, a field's range) is listed as a finding with one control to answer it. A blank required field is an error on the page, never a 0.
+
+## A model trained outside the browser
+A run made by the Python runner on your GPU and brought back (see [Portable Projects](/docs/portable-projects)) deploys like any other model. If the run recorded its sample answers (runs made from now on do), the checks include **Answers as the run that trained it**: the converted copy in the page is asked the same rows and has to give the same numbers, or publishing is blocked (with weights stored at lower precision it is reported instead). The model card says where it was trained.
 
 ## Visitors enter their own values
 A model trained on prepared data reads numbers a visitor does not have: a standardised income, a column of 0 and 1 for each plan. When the project knows how the data was prepared, Deployment can ask for the values as they are in your data (the income in money, the plan from a list, a date from a date control) and do the preparation itself, with the numbers it learned.
@@ -1018,10 +1262,23 @@ Keras 3 cannot read the layers TensorFlow.js writes, which is why an app on Kera
 The **Targets** section starts with a card, **How the model runs**:
 
 - **In the browser** the page runs the model on TensorFlow.js, or, once the ONNX file is offered, on **ONNX Runtime Web**. ONNX Runtime Web is a 50 KB script and a 13 MB engine from jsDelivr (pinned, the script under an integrity hash, kept by the browser); TensorFlow.js is 1.5 MB. The answers are the same.
+- **WebGPU** is off unless you turn it on ("Where the visitor's browser has it"). Turned on, a page opened in a browser that has WebGPU also loads its library's WebGPU build (TensorFlow.js's WebGPU back end, 318 KB; or ONNX Runtime's WebGPU build, a 22.6 MB engine in place of the 12.4 MB one), runs the model's sample inputs on it, and uses it only if every answer matches. Anywhere else, or if an answer differs, the page runs as it does without the option (TensorFlow.js on WebGL, ONNX Runtime on WebAssembly), and its details say why. On one laptop, one answer at a time, TensorFlow.js was faster on WebGPU (4 to 8 ms against 10 to 16 on WebGL) and ONNX Runtime slower (5 to 16 ms against under 2 on WebAssembly for small models); larger models, phones, Firefox and Safari were not measured. The preview always runs the usual engine; turn on "Speed on this device" and open the published page to time WebGPU. A page that works offline keeps the WebGPU files once a visit has fetched them with its worker running (from the second visit).
 - **In Python** the apps run on ONNX Runtime wherever they can, and on Keras otherwise or when you ask for it.
 - **Weights** can be stored as 32-bit numbers (as trained), 16-bit floats (half the size) or 8-bit integers (a quarter), in the standard TensorFlow.js way, which TensorFlow.js and the Python runtime both read. The card shows the size each saves and how far the answers move before you choose, measured on inputs made from the shape of what the model reads (not on your data's held-out rows, which a deployment does not keep: score a smaller model on your own data before relying on it). The ONNX file is written from the same numbers as 32-bit values, so it stays the same size.
 
 An ONNX file is offered only after a check. DLWAY writes the model as ONNX (every layer the Model Builder draws is covered: dense, merge, normalisation, convolution and pooling in one to three dimensions, separable and transposed, embeddings, simple, LSTM and GRU layers, bidirectional wrappers), TensorFlow.js answers some inputs made from the shape of the model's input, and ONNX Runtime Web, running in a sandboxed frame like the preview, answers them again from the ONNX file, together with the bundle's own sample inputs. Every number has to agree. A layer the exporter does not know is named, and the model carries on as TensorFlow.js and Keras. Nothing under a page you published changes until you publish again.
+
+### Size and speed
+Under the weights card, **Size & speed** lists every way the model can run side by side: each engine (TensorFlow.js, ONNX Runtime Web on WebAssembly) at each weight precision, with the **download** a visitor fetches the first time (the browser keeps it after that), the **memory** the model needs, its **held-out score** at the precision you chose, the **first** and **typical** prediction time, and how far its answers move from the 32-bit reference.
+
+**Measure on this device** times the model here, with the page's own runtime. Two things to know about what it shows:
+- TensorFlow.js widens 16- and 8-bit weights to 32-bit when it loads them, so a prediction takes the same time at every precision. What a smaller precision changes is the download and, a little, the answers. The table says so, and measures once.
+- The table may suggest a precision (for example when 8-bit is a quarter of the size and its answers match on the sample inputs). It **never applies it**: nothing changes until you choose it.
+
+### Speed on a visitor's device
+Turn on **Let visitors time the model on their own device** under **App** (off by default), publish, and the page's About section gains **Speed on this device**. It runs the model ten times on the visitor's device and shows a short code such as \`DL1~ios~safari~webgl~88~61~10~6~4~QK\`: a coarse device class (Android, iPhone or iPad, computer), a browser class, the engine, the first and typical time in tenths of a millisecond, and the cores and memory the browser reports. **Nothing is sent anywhere**: the visitor reads the code out or copies it.
+
+Paste a code into **Measured on other devices** in the Targets tab. Two letters at its end are checked, so a mistyped character is refused instead of believed. The table then lists "iPhone or iPad, Safari: 7 ms" beside your own measurement.
 
 ### Bringing in a model file
 **A model file** on the start screen takes an ONNX file or a TensorFlow.js model. The file is read here, and what it says becomes the signature: the shape of the input says whether it is a row of numbers, a picture (channels first, as PyTorch writes it, or last) or raw numbers; the operator that ends the model says whether its scores are probabilities. A file with several inputs, a size that is not fixed, a batch fixed above 1, weights kept in other files, or an output that is a list of maps cannot be made into a page, and the card says which and how to export it again (for PyTorch, \`external_data=False\`; for scikit-learn's skl2onnx, \`options={id(model): {'zipmap': False}}\`). A scikit-learn classifier's probabilities are read as probabilities, and its label is shown beside them. For an ONNX file there is no TensorFlow.js model to say what the sample inputs should answer, so ONNX Runtime does, when the file is brought in: they hold every copy of the page and every Python app to those answers, and they do not show that the model is right. A Teachable Machine download is opened, its labels become the classes, and its pixel values are set to the range -1 to 1.
@@ -1144,6 +1401,10 @@ Use **Refresh models**, select an available model ID, then **Test connection**. 
 
 These URLs are reached from the DLWAY backend. \`localhost\` refers to that backend's machine or container, and cannot reach a hosted user's laptop. Run DLWAY alongside your local server, configure an address reachable from your backend, or use an approved company gateway. Production blocks private AI hosts by default; the installation operator can explicitly enable \`AI_PROVIDER_ALLOW_PRIVATE_HOST=true\` for an installation that needs them. Development permits them automatically. Industry deployments require approved HTTPS origins, approved models and server-managed internal credentials, even when the underlying model server is Ollama.
 
+**Give a local server a large enough context.** Agent mode sends about 5,000 tokens before your first word, and Research sends whole pages. Ollama's default context on a small graphics card is shorter than that, and it cuts the request without saying so: start it with \`OLLAMA_CONTEXT_LENGTH=16384\`. Models that think before answering are asked not to when they run on your own machine, since on a small card the thinking can take minutes.
+
+What to expect from a small local model: in a check on a 6 GB laptop card with two Qwen models (about 7 and 9 billion parameters), Copilot's chat and agent did a write-and-run task correctly in under half a minute, while the Studio Agent took minutes to plan and often planned something other than what was asked.
+
 See the server documentation for [Ollama](https://docs.ollama.com/api/openai-compatibility), [LM Studio](https://lmstudio.ai/docs/developer/openai-compat), or [vLLM](https://docs.vllm.ai/en/latest/serving/online_serving/openai_compatible_server/).
 
 The built-in model list names Claude Opus 4.8 (most capable), Claude Sonnet 5 (recommended) and Claude Haiku 4.5 (fastest); you can switch model mid-conversation with \`/model\`.
@@ -1217,6 +1478,59 @@ Events are PreToolUse, PostToolUse, UserPromptSubmit, Stop, SubagentStop, PreCom
 
 ## Privacy
 Only the text of your messages and the tool results you allow are sent to the provider you chose. Nothing is sent until you send a message. See [Privacy and storage](/docs/privacy-and-storage).`,
+    },
+  },
+  {
+    after: "ai-copilot",
+    page: {
+      slug: "using-ai-offline",
+      title: "Using AI Offline",
+      description: "Offline AI keeps every AI request on your computer: DLWAY's AI services are refused and analytics is paused. Connect a model running on your own machine and the canvas bar edits your model with it.",
+      readTime: "6 min read",
+      content: `## What Offline AI does
+**Settings → AI controls → Offline AI** is one switch. While it is on:
+- DLWAY's AI services (the Copilot, the Studio Agent, Research extraction, completions, model tests) are **refused in your browser before any request is made**, and any that was already running is stopped;
+- **usage analytics is paused entirely**, not just the AI events;
+- the only AI destination allowed is a model server you run on this computer, called from your browser (below).
+
+The check is made where every request already passes, so it covers \`fetch\`, \`XMLHttpRequest\`, WebSocket and beacon calls. A header mark, **Offline AI**, shows while it is on.
+
+Under the switch, a **request log** lists every request the guard saw while it was on: when, the method, the address (origin and path, never the query), what kind it was, how many bytes were sent, and whether it was allowed. **It never holds a payload, a header or a credential.** Export it as text if an administrator wants to see it.
+
+## What it does not cover
+It is about **AI traffic only**. The Studio page itself is served by DLWAY, so loading it needs the network; something you start yourself (a Kaggle or Hugging Face import, publishing a page) still uses it. A Studio that works with no network at all is a separate piece of work.
+
+With Offline AI on, the **Copilot** (the AI Copilot tab in Explorer) and the **Studio Agent** use the model on this computer connected below, called from your browser, with no key. Without one they say so. The Agent's approvals are then kept in your browser (turn Offline AI off and you review a plan again), after the same checks of scope. An installation under an industry policy records every approval on its server, so its Studio Agent does not run with Offline AI on. Agent work needs a model that can call tools, with a context of 16k or more. The rule-based assistants (formula explanations, fixes, insights) never use a model and keep working.
+
+With Offline AI off they use the provider set under **Copilot Provider**, and their messages go through a DLWAY route. They can run on a model on your computer that way too when the Studio itself runs on your computer (\`npm run dev\`): choose **Custom OpenAI-compatible** under Copilot Provider, with the server's address and \`/v1\` (Ollama: \`http://127.0.0.1:11434/v1\`) and any key. The Copilot's tool loop runs in your browser; the Studio's server only passes the messages on to that address, which a hosted Studio cannot reach. Tried with \`qwen2.5:7b\` and \`qwen3.5:9b\`: the Copilot's chat and agent modes work (a write-and-run task took 14 to 22 seconds); the Studio Agent runs, but plans more slowly and less reliably than with a large hosted model.
+
+## A model on this computer
+In the same card, **A model on this computer** connects the Studio to a server you run yourself: **Ollama**, the **llama.cpp** server or **LM Studio**, anything that speaks the OpenAI chat format on a loopback address (\`localhost\` or \`127.0.0.1\`; any other address is refused).
+1. Start the server so that it allows this page to call it. For Ollama: \`OLLAMA_ORIGINS=<this page's address> ollama serve\`, then \`ollama pull <model>\`. In LM Studio, start the server and turn on "Enable CORS".
+2. Press **Connect**. **Nothing is called until you do.** The Studio asks the server for its models and lists them.
+3. Pick a model and press **Test**. It asks for a one-line JSON answer and tells you how firmly the server can hold the model to a shape: to a JSON schema (best), to "a JSON object", or to plain text that is checked afterwards.
+
+The browser may ask once whether this site may reach devices or apps on your computer. Allow it, or Connect fails.
+
+The Studio calls the server **from your browser**; DLWAY's servers never see the request or the answer. What it sends is the model on your canvas, as text, and your request. No cookie, token or header that identifies you is sent.
+
+Edits have been measured on **one laptop only**, with two Qwen models of about 7 and 9 billion parameters: most requests came out right, and both models often guessed which layer was meant instead of asking. A smaller model is likely to need the typed commands more often. A wrong answer is checked and shown to you before anything changes.
+
+## The canvas bar
+In the Model Builder, **Ctrl J** (⌘ J) opens a bar on the canvas: "Tell the canvas what to change…". It works with **no model and no network**:
+- it reads typed requests such as \`add dropout 0.3 after Dense 1\`, \`add a conv block with 64 filters after MaxPool2D 1\`, \`set Dense 2 to 256 units\`, \`remove Flatten\`, \`connect Conv2D 1 to Dense 1\`, \`train for 20 epochs\`;
+- it **never guesses**: a name that fits two layers ("Dense" with two on the canvas) is a question with buttons; an out-of-range value is refused with the limit; a request it does not fully understand is said not to be understood, not half done;
+- it shows **what the edit would do** (layers added or removed, settings changed, and which layers now receive a different size) and changes nothing until you press **Apply**. Apply is **one undo step**;
+- it **answers questions** about the model from DLWAY's own checks, with what they found shown beside the answer: \`what is wrong?\` (the problems and their fixes, or that there are none), \`explain Dense 1\` or \`explain the first Dense layer\` (what the layer is, what it takes and gives here, its weights and settings), \`what does Dropout do?\`, \`why is my model slow?\` or \`how many parameters?\` (where the weights are, what the model ends in), \`why did training fail?\` (the last run's error, and the problems expected to make a run fail) and \`is ReLU 2 dead?\` (the last run's X-ray findings). No model is asked, so it says nothing the checks did not find. The Studio Agent has the same answers as \`builder.explain\`.
+
+Every edit is run first on a copy of the model and checked by the same engine as the canvas. An edit that would add an **error** is not offered, and the engine's own message is shown; a warning it would add is shown beside it.
+
+While a proposal waits, **the canvas draws what the edit would leave**: new layers dashed and marked *new*, layers whose settings change marked *changed*, and a note that it is not applied yet. Nothing on the canvas can be edited during the preview; **Apply** makes it real, **Discard** (or a new request) puts the canvas back.
+
+With a model on this computer connected, a request the typed commands do not read goes to that model, and what it writes is checked and shown the same way. **Measure on the canvas tasks** (beside Test, in Settings) asks the model the evaluation's requests that the typed commands do not read and DLWAY's checks do not answer, marks its answers, and says what it is good for: *good for edits* (three in four right, few wrong), *edits often wrong: check each*, or *not recommended for edits*. The result is kept in this browser for that server and model. It takes about half a minute for a 7B model on a laptop graphics card. It gets one retry when its answer cannot be used, told why. If it chooses not to edit, its words are shown as its words, not as fact.
+
+## The Studio Agent and the canvas
+When the Studio Agent works on a model design it has two capabilities of its own, \`builder.describe\` (read the design as text under its canvas names) and \`builder.edit\` (up to eight edits, checked the same way, applied together or not at all). An edit it makes is written as a new version of the same design, which the open canvas takes in as one undoable edit, and is covered by the Agent's own **Undo**. They work with whichever model the Agent uses, and need no network of their own.`,
     },
   },
   {
@@ -1295,6 +1609,8 @@ Every setting is listed with where its value came from (the paper, a default, or
 
 - Run a synthetic **smoke** check first. It is labelled as smoke wherever it appears.
 - For a **full** run, bind complete data, the feature order, labels, class order and split protocol. Complete Data Hub CSV, TSV, JSON or derived versions can be copied in; remote, Parquet and preview-only sources must first be materialised into a supported format.
+- When the paper uses MNIST, Fashion-MNIST, CIFAR-10, CIFAR-100 or SVHN, **Get this dataset** opens it in the Hugging Face import. A PyTorch run can instead download it on the machine that runs it (**Benchmark the machine downloads** in Configuration): the pinned files are checked against their hashes, cached, and the official test set is the test set.
+- A browser run uses the CPU unless the **Device** setting is gpu, which trains full runs on the graphics card (WebGL): faster, and not bit for bit the same twice.
 - A run's measured history is drawn as it arrives.
 - A project holds one generated project. After a newer specification revision, run actions wait until you generate again.
 
@@ -1303,13 +1619,35 @@ Results lists runs. Each shows its metrics, training history and confusion count
 
 Figure types are learning curves, complete confusion matrices, single-run method comparison bars, regression predictions and residuals, and ROC and precision-recall curves when the positive class is declared. Curves are never smoothed or invented, and numbers reported in the paper stay separate from your measurements.
 
+## Compare with the paper
+**Analyze** also reads the results the paper reports for its own method, each with the exact cell or sentence it came from. In **Review**, under **What the paper reports**, check each against its quote and press **Confirm** (or correct it, or type one in). Nothing is compared with a number you have not confirmed. Say there too how the paper measured (split, augmentation, evaluation, parameter count) where its words do not.
+
+**Experiment card** shows every line of the experiment and whether it is from the paper, from a supplement, decided by you, assumed, waiting for review or missing; export it as PDF or Markdown.
+
+In **Results**, **Paper vs. ours** puts each confirmed number beside your full runs:
+- **Run 3 seeds** trains the experiment three times with seeds s, s+1 and s+2; the 95% interval of the three is what one run cannot tell you.
+- Say which dataset your bound data is, and whether its split column is the paper's official split. DLWAY does not assume either.
+- A checklist compares dataset, split, metric, model, preprocessing, augmentation, training budget and evaluation. Where one differs, both numbers are shown with **no difference and no verdict**, and why. Where the paper does not say, the item is listed as assumed.
+- Otherwise the verdict is **Matches the paper** (its value is inside your interval or yours inside its spread), **Close** (within one point), or **Above** or **Below**. It says the numbers agree under a matching protocol, never that the paper is right or wrong.
+- **Chart** puts the comparable numbers on a Dashboard page as grouped bars, with an error bar only where it comes from repeated runs.
+
+**Simple baselines** (in Results) trains a fixed set of small models on the same split: a most-common-class guess, logistic or linear regression, a random forest and a two-layer network, or, for pictures, logistic regression on 8 × 8 pixels and a two-layer CNN. They say what the data alone gives and catch a broken binding early. They are never compared with the paper.
+
+## Deploying a run
+On a completed full browser run, **Deploy** makes the run's network into a model of the project and opens Deployment on it. The scaling the run fitted on its training rows is put in front of the network, so a page asks for the raw columns (or pictures) and answers as the run did; a network that gives raw scores gets a softmax. The model card says it is a reproduction of the paper and how its numbers compared. A run that scaled each pixel of a picture by its own mean is not carried: run it with per-channel or no normalisation.
+
+## Variants
+**Edit as a variant** (in Configuration) opens the experiment's network as an ordinary design in the Model Builder. Change it, come back and choose **Add as experiment**: you get a new experiment with the same data and settings, named by what changed (for example *Variant: + dropout 0.3*). The paper's experiment is not touched. A variant's results are shown beside the paper's numbers (as another model, so with no verdict) and against your own reproduction. Layers Research cannot build are named rather than dropped.
+
+The numbers, your answers and the comparison table travel with **Export a Research ZIP**.
+
 ## What it can generate
 - **Tabular MLP** classifiers and regressors
 - **Small image CNNs**
 - **Residual or branched** classifiers with add and concat
 - An explicit **logistic-regression** baseline
 
-in **PyTorch**, **TensorFlow.js** (CPU) or **scikit-learn**, depending on the family. Supported neural operators are dense, conv2d, max and average pooling, flatten, global average pooling, ReLU, tanh, sigmoid, softmax, dropout, batch normalisation, add and concat. Anything else fails explicitly instead of producing a model that looks right and is not. Full tabular runs use numeric features with training-only standardisation; image full runs use train, validation and test class folders at the model's exact dimensions; browser full runs support tabular JSON rows.
+in **PyTorch**, **TensorFlow.js** (CPU, or the graphics card for full runs) or **scikit-learn**, depending on the family. Supported neural operators are dense, conv2d, max and average pooling, flatten, global average pooling, ReLU, tanh, sigmoid, softmax, dropout, batch normalisation, add, concat and zero-padded channel shortcuts (ResNet's option A). Picture experiments can use random horizontal flips and pad-and-crop on training pictures, and normalise by pixel or by colour channel. Anything else fails explicitly instead of producing a model that looks right and is not. Full tabular runs use numeric features with training-only standardisation; image full runs use train, validation and test class folders at the model's exact dimensions; browser full runs support tabular JSON rows.
 
 ## Running outside the browser
 Generated PyTorch and scikit-learn projects run with Python 3.11 or newer:
@@ -1341,7 +1679,7 @@ You can also submit a frozen snapshot to an attached Jupyter kernel. Training ru
 - Up to 10 sources per session, 25 MiB per PDF, 200 pages per document and 500 pages per session
 - One primary reproduction experiment at a time
 - Textless pages need supplied text or must be excluded
-- Multi-paper comparison, generic attention, OCR extraction and arbitrary model families are not supported yet
+- Multi-paper comparison, generic attention and arbitrary model families are not supported yet
 - Local writes require the tab that owns the project; a second tab is blocked
 
 ## Recovery
@@ -1423,6 +1761,717 @@ See [Running pipelines](/docs/pipeline-runs-and-schedules).
 
 ## Still stuck?
 Use the [contact page](/contact) and tell us the module, what you expected and what happened.`,
+    },
+  },
+  {
+    after: "fine-tuning",
+    page: {
+      slug: "gpu-out-of-memory-recovery",
+      title: "When the GPU Runs Out of Memory",
+      description: "A training step that does not fit in GPU memory is redone in smaller pieces of the same batch, so the run goes on instead of ending. What is tried, in what order, what it costs, and where you see it.",
+      readTime: "6 min read",
+      content: `## What happens
+A GPU that is too small for a batch raises an out-of-memory error, and a run that is left alone usually ends there, hours in. On a local or Kaggle GPU run, DLWAY catches that error, frees the memory and redoes **the same step** in smaller pieces. It works on the same rows and takes one update from all of them, so the model gets the update it would have got, and you lose nothing but a little time.
+
+It covers three kinds of runs: a **Hugging Face LoRA fine-tune on a kernel** (Fine-Tune), a **research project's native PyTorch run**, and a **portable project trained with the Python runner** (see [Portable Projects and Scale to GPU](/docs/portable-projects)). Training in the browser is not covered, because the browser gives a page nothing to catch (see [What the browser does](#what-the-browser-does) below).
+
+## What it tries, in order
+1. **A second go.** If much of the memory is held but unused (fragmentation), the cache is emptied and the step is tried again as it was.
+2. **Smaller pieces.** The batch is cut into two, four, eight pieces, each size dividing the batch evenly. A batch of 32 might become 4 rows at a time, 8 times per step. Gradients are added up, so the update is the one a batch of 32 gives.
+3. **Activation checkpointing.** Each layer's work is recomputed in the backward pass instead of kept. The numbers are the same; the step takes longer.
+4. **Half precision**, only if you allowed it. It changes the numbers, so it is off unless you choose **Also allow half precision**, and the run says so when it happens.
+5. **Going back to the last checkpoint** when the optimizer ran out of memory (it may have changed some weights and not others) or the GPU's CUDA context broke. The run restarts itself from its checkpoint, at most twice, and goes on with what it learned.
+
+A run gives up after eight recoveries so it cannot loop. If nothing smaller fits, the run ends with a **measured diagnosis** in place of a stack trace: what was asked for, how much memory the GPU has, how much another program holds, and what to change (a shorter maximum length, a smaller model, closing the program that holds the memory).
+
+## Where you set it and see it
+- **Fine-Tune → Hugging Face Hub → Run it on a kernel:** **If the GPU runs out of memory** has three choices: *Recover automatically (same results per step)*, *Also allow half precision (changes the numbers)* and *Stop the run*. The choice is kept in this browser.
+- **Research → the run settings:** the same three choices as the \`oomRecovery\` setting. It is part of the run's configuration.
+- **A portable project:** the runner recovers by itself; \`--no-oom-recovery\` turns it off. Half precision is never used there.
+
+Every recovery is shown on the run: a dashed line on the chart where it happened, a list of what failed and what was done, and in the result, how many rows at a time the run finished with. A run that never ran short shows nothing.
+
+## What it does not change
+- **The update of a step.** Splitting a batch gives the same gradient up to float rounding; a test compares them. A model with **Dropout** or **BatchNorm** has the batch's randomness and statistics seen in pieces, so those runs are close, not equal, and the run says so.
+- **A run you did not allow to change.** Half precision never switches on unless you chose it.
+
+## Trying it without a GPU
+Set \`DLWAY_OOM_INJECT\` before the run, for example \`step=2,micro>4,phase=backward\`, and DLWAY raises an out-of-memory error at that step, on a CPU. It does nothing when it is not set.
+
+## On Windows, a full graphics card does not always fail
+Windows can lend a graphics card's work to ordinary memory instead of refusing it, and on most laptops it does by default. On an RTX 3050 laptop with 6 GB, a program that asked for 10 GB was given it, and a pass over that memory ran at about **a tenth** of the speed (the plain case, no other program): a training step took 200 seconds instead of a few. There is no error to recover from, only a run that crawls.
+
+So on Windows DLWAY holds a run to what the card has free (95% of it), and a shortfall becomes a real out-of-memory error that the steps above handle. The run notes it once ("This run is held to 4.8 GB of the card"). Set \`DLWAY_OOM_NO_CAP=1\` to turn it off.
+
+If **another program is using the same card**, Windows moves memory between the two programs as they take turns, and a step that fits can still be slow. In one test, a second program holding 3 GB made a recovered step take minutes where it takes seconds alone. The recovery was right (the rows were split and the update was the same); the speed was not. Close the other program, or train on a card it is not using.
+
+## What the browser does
+Training in the browser cannot recover, and this was measured. TensorFlow.js was filled until the graphics card gave up, on an RTX 3050 and on the laptop's Intel graphics:
+- **WebGPU:** the card reported *out of memory* as a device error (\`CreateCommittedResource … out of memory\`), the page's next read failed with an \`AbortError\`, and the device was lost. That happened after about 5.9 GB on the 6 GB card and about 6 GB on the Intel graphics.
+- **WebGL:** the tab stopped answering, or was closed by the browser.
+
+Neither gives a page an error it can catch while the device is still usable, so there is nothing to redo a step with. The Model Builder's **Memory** check before a run, and **Save progress in this browser** (checkpoints), are what protect a browser run: if a tab is lost, the run can start again from its last checkpoint with a smaller batch.
+
+## What was measured, on what
+All on one laptop: an RTX 3050 6 GB Laptop GPU with Intel UHD graphics, PyTorch 2.14 with CUDA 12.6, Windows 11. Each number is one run, not an average.
+- **A real error is recognised.** The allocator's \`OutOfMemoryError\` ("CUDA out of memory. Tried to allocate 512.00 MiB…") is classified as one, and the size it asked for is read from the message.
+- **The update is the same.** A step of 65,536 rows that did not fit was split into pieces of 32,768 after two recoveries, and its weights equal those of the same rows added up by hand at that size, to the last bit.
+- **What splitting costs.** The recovered step took 7.0 s against 3.5 s for the same pieces without the failed first tries: the cost is the tries, once. The split is then kept, so later steps do not fail again.
+- **What checkpointing costs.** On the same model, activation checkpointing made a step 1.3 times slower and used 22% less memory (peak 3.4 GB down to 2.6 GB).
+- **Another program.** The diagnosis reads other programs' memory as free memory subtracted from the card's total and this process's own. On Windows it saw about 1 GB of a 3 GB hold, because the driver had moved part of it aside, so "another program is using…" appears only when more than 30% of the card is measured as taken; a smaller share is not named.
+
+Not measured: a Hugging Face LoRA fine-tune of a 0.5 to 1.1 billion parameter model on the kernel, and a Kaggle T4. The numbers above come from a plain PyTorch model made to need more memory than the card has.
+
+See [Fine-Tune](/docs/fine-tuning) and the [Research Guide](/docs/research-guide).`,
+    },
+  },
+  {
+    after: "model-builder",
+    page: {
+      slug: "explaining-image-models",
+      title: "Explaining Image Models",
+      description: "For a model that reads pictures: where it looked when it gave its answer, drawn over the picture by three methods, and a check that says whether a method's maps can be believed for this model.",
+      readTime: "6 min read",
+      content: `## What it shows
+For a few pictures of your dataset, the **Explain** tab draws where the model's answer comes from: a heat map over each picture, warmer where the answer depends more. It is for a model that reads pictures (a convolutional network trained in the Model Builder on a folder of images). A model that reads a table is explained with SHAP, in the same tab.
+
+Open **Model Builder → Explain**, choose the model (image models say **Image model**), choose which rows' pictures (test rows, else validation, else train), how many (4 to 200), and **Show where it looks**. The pictures are spread over the rows, so they are not all of the first class. Everything runs in your browser and nothing is sent anywhere; the last three batches are kept with the model. **Average per class** shows each class's mean picture and mean map, which means something only for aligned pictures (digits, centred objects). Where the model was evaluated, each answer is checked against the evaluation's, and a picture whose answer has changed gets no map.
+
+## The three methods
+- **Gradient saliency.** Which pixels the answer is most sensitive to: one forward and one backward pass. It is quick, and it is noisy.
+- **Integrated gradients.** Which pixels, added up along a path from a black picture to this one. The numbers add up to the change in the model's answer between the black picture and this one, and each card says how closely ("adds up to 96% of the change"). If it adds up to less than 95% the path is cut into twice as many steps, once.
+- **Grad-CAM.** Which regions of the picture the model's last convolution found for the class: coarse, because that layer sees a small grid, but easy to read. It needs a convolution; a model that branches (a residual or two-path network) is looked at where its paths have come back together.
+
+By default the maps are about the class the model **answered**. Choose another under **Explain the class** to see where the model would look for it.
+
+## Can the map be believed?
+A map can look convincing and say nothing about the model: some methods draw much the same picture whatever the weights are, mostly the picture's own edges (Adebayo et al., "Sanity checks for saliency maps"). So the panel runs the **model-randomisation check** on up to four of the pictures: the same method on the model and on a copy with its weights thrown away, and the rank correlation between the two maps. Under 0.5 it says *Passed: the map changes when the model's weights are randomised*; at 0.5 or above it says *Failed: the map barely changes… so it mostly shows the image's own edges, not the model*.
+
+This is a real result, not a formality. On a model that tells a bright square in one of three places on a dark picture, gradient saliency and Grad-CAM pass and **integrated gradients fail**: its map is the gradient multiplied by how far each pixel is from black, and on a bright-on-dark picture that is mostly the bright square whatever the model learned. A method that fails the check is still drawn, with the verdict above it.
+
+## What it does not tell you
+- A map is what the **answer is sensitive to**, not what is in the picture, and not a cause. A model can look at the wrong thing and be right.
+- Four pictures are a small sample for the check. It says something about these maps for this model, not about the method in general.
+- There is no batch over the whole dataset (200 pictures at most at a time).
+
+See [Reading the X-Ray](/docs/reading-the-x-ray) for what a layer did during training, and [Comparing Runs Honestly](/docs/comparing-runs-honestly).`,
+    },
+  },
+  {
+    after: "explaining-image-models",
+    page: {
+      slug: "explaining-a-model",
+      title: "Explaining a Model",
+      description: "What DLWAY can tell you about why a model answered as it did, for tables, pictures and text, in the Studio and on a published page, and what each method does not tell you.",
+      readTime: "5 min read",
+      content: `## Where it is
+Open **Model Builder → Explain** and choose a model. What you get depends on what the model reads:
+- **A table** (classical models and networks): **SHAP**, which shares each row's answer between its columns; **permutation importance**, how much the score falls when a column is shuffled; for a classical model also a local surrogate (LIME) and what would change a row's answer.
+- **Pictures**: heat maps by gradient saliency, integrated gradients and Grad-CAM, with a check of whether each can be believed. See [Explaining Image Models](/docs/explaining-image-models).
+- **Text, through an encoder** (a head tuned in Fine-Tune): one text at a time, word by word.
+
+## Text, word by word
+Type or paste a sentence, or take one from the open dataset, then choose a method (for a head that predicts a number, the effects are changes in that number):
+- **Leave one word out.** Each word is left out in turn and the change in the chance of the class is its effect: one reading of the text per word, plus one. Up to 80 words. Words that only matter together ("not" and "good") each show less than they should.
+- **SHAP over words.** Shares the answer between the words, so the effects add up to the answer less the answer for an empty text. It reads many more variants of the text (the screen says how many before you start), so it takes up to 64 words. Short texts are exact; longer ones are estimates.
+
+## Why? from the error analysis
+In [Finding Where a Model Fails](/docs/finding-where-a-model-fails), **Why?** on a row explains that row (by its columns, by its words for a text head, or by where a picture model looked, for the answered and the true class), and **Why?** on a failure slice measures permutation importance on the slice's rows, and compares each column's mean |SHAP| in the slice with rows in general.
+
+## Runs made in Python
+The portable runner and the exported PyTorch script take \`--explain N\`: Kernel SHAP of N held-out rows of a table, or integrated gradients and Grad-CAM of N held-out pictures, made with [Captum](https://captum.ai) (\`pip install captum\`). A run read back into the Studio keeps them with its model, where the Explain tab shows them. On the same weights Captum's maps agree with the Studio's (tested).
+
+## The model card
+A model that has been explained says **What it relies on** on its card: the top columns by SHAP or by shuffling, or how its picture maps fared in the randomisation check.
+
+## Why? on a published page
+Under Deployment → App → More, turn on **Offer “Why?” under each answer**. It is off by default. A visitor then gets a button under the answer, and nothing is computed until they press it; it runs on their device and sends nothing.
+- **A table:** SHAP over the fields of the form against a **typical row**: each number's median and each category's most common value. These are column summaries, never a row of your data, and the model card lists them. With up to 8 fields the values are exact; with more they are an estimate.
+- **A text:** each word left out in turn, up to 60 words.
+- **A picture:** the picture is covered one square at a time on a 6 × 6 grid, and the squares whose covering lowers the answer most are warmest.
+
+It works for a model with a class or a number as its answer (the first, if it has several). A page for a model from the Hugging Face Hub offers it for sorting a text or a picture into classes, and the Streamlit and Gradio apps offer it for rows, texts and pictures. Each explanation runs the model many times, which on a slow phone with a large model can take a while.
+
+## What none of this tells you
+An explanation says what the **answer is sensitive to**. It is not the cause of anything in the world, and it does not say the model is right. A model that leans on a column that merely travels with the answer will explain itself convincingly. Check the [data](/docs/is-my-split-trustworthy) and the [errors](/docs/finding-where-a-model-fails) as well.`,
+    },
+  },
+  {
+    after: "model-builder",
+    page: {
+      slug: "capsules-and-verify",
+      title: "Capsules and Verify",
+      description: "Every Model Builder run keeps a capsule: the script that ran, the data's hash, the seed and the environment. Verify runs it again and says whether it comes out the same, within a stated tolerance, or not, and why.",
+      readTime: "7 min read",
+      content: `## What a capsule is
+When a Model Builder run ends, DLWAY keeps a **capsule** with it: one record of what decided the run and what it did.
+
+- **The script** that ran, kept by its hash. It is the text that ran, not what the design would generate today, since the generator changes with the app.
+- **The data**: which dataset version, and a hash of the rows the run read, so a version that has changed since cannot pass for the one the run used.
+- **The seed** and the training settings.
+- **The environment**: the DLWAY version, the TensorFlow.js version and backend (WebGPU, WebGL, WASM or CPU), the GPU, the browser.
+- **The results**: the loss and accuracy by epoch, the model's answers on the rows held out for validation (a network trained on a table), and a hash of the model's weights.
+- **The project's git state**, when it has a repository: the commit, the branch and whether anything was uncommitted.
+
+Classical models, pipeline training steps and Fine-Tune runs keep capsules too. A pipeline's network can be verified from the Runs tab; its classical step and fine-tunes cannot.
+
+The capsule has a hash of its own. Two runs that did the same thing in the same place have the same hash, and a capsule that has been edited no longer matches it. What a run could not record is listed under **Not recorded**, never filled in with a guess.
+
+Open it from the **Runs** tab: select a run and choose **Capsule and Verify**. Runs made before capsules existed get a read-only capsule built from what they kept, marked version 0, which lists what they lack (the script, the data's hash, the environment).
+
+## Every run has a seed
+Training in the browser used to differ from run to run even on the same machine, because the starting weights, dropout and the order of the rows came from the browser's own random numbers. Now each run has a **seed** that decides all of them. A new seed is drawn for each run and kept with it, so any run can be done again. In **Training**, choose **Use the same seed every run** to pin one.
+
+The seed also decides which rows are held out for validation when the data does not say. A run that is not pinned therefore holds out different rows each time, which is what you want when comparing a model across seeds and not what you want when comparing two models on one split: pin the seed for that.
+
+## Verify
+**Verify** runs the script a run kept, on the same data version, with the same seed, and compares the result.
+
+Before it runs anything it checks, and shows you:
+
+- the data is the data the run read (the hash matches). If it changed or is gone, Verify will not run: a repeat would not be a repeat of this run.
+- the script is there. A run that kept none can be run again with today's code, and Verify then says it can only tell you whether the result is **similar**.
+- the design the run started from is on its record.
+
+The repeat is a normal run in the queue. It writes nothing to your project folder, and its model is kept apart so it never passes for the newest model you made.
+
+### The verdicts
+| Verdict | Meaning |
+|---|---|
+| **Identical** | The weights are the same, to the last bit. |
+| **Reproduced within tolerance** | The weights differ, but every number compared (the final metrics, the curve epoch by epoch) is within the tolerance for this case. |
+| **Not reproduced** | Something is outside tolerance. The causes listed are differences that were recorded between the two places the runs ran (a different backend, a different GPU, a different TensorFlow.js). If none was recorded, it says so. |
+| **Could not run** | A check failed before it started. |
+
+### The tolerance
+How close a repeat has to come depends on where it ran. The same CPU gives the same numbers to the last bit. A GPU adds up in an order that depends on the device and the driver, so the same GPU agrees to about the sixth digit, another GPU to about the second, and another backend a little less. The numbers are set from a measurement, not a guess: five model families (a dense network, a small CNN, a residual block, an LSTM, an autoencoder) were trained from one seed on the CPU, WebAssembly, WebGL and WebGPU, on an RTX 3050 and on the Intel graphics of the same laptop, twice each.
+- **The same backend on the same GPU, run twice:** identical in all 20 comparisons, every metric at every epoch.
+- **The same backend on another GPU:** accuracy within 0.001 and every held-out answer the same; a loss within 0.006 (a loss that small is a large share of itself, so a loss is allowed 0.01 or 2%).
+- **Another backend:** WebGPU and WebAssembly agree with the CPU to about 1e-5. WebGL is the one that drifts: a loss up to 0.009 and accuracy 0.002 away, and on one network 97.5% of held-out answers the same. A loss is allowed 0.02 or 4%, and 96% of answers the same.
+
+So the starting tolerances are accuracy within 1e-4 on the same GPU, 0.01 on another, 0.02 on another backend. This is one laptop and small models, so it is a floor for what other machines do, and a verdict says which tolerance it used; you can widen or tighten it in the dialog.
+
+DLWAY promises **a stated tolerance**, not bit-exactness, except where the verdict says Identical.
+
+### What Verify is not
+Verify answers "does this run come out the same when done again?". It does not say whether the run matches a paper's published numbers: that is a different claim, and the Research module keeps the two apart.
+
+A verdict is not certification. It is shown for whoever decides; it does not decide.
+
+## Verify a Research run
+A Research run (Research, **Results**) has the same **Capsule and Verify** card. Verify takes the generated project **as it was frozen** and the configuration that run recorded, never the files as they are in the editor now, and runs it again: in a browser worker for a TensorFlow.js project, or on the connected Python runtime for PyTorch or scikit-learn (a segmented PyTorch run is carried on until it ends).
+
+- The checks first: the generation and specification are kept, the data is part of the frozen project (rows read from the project's files are noted, and their hash is compared), the code has the hash the run recorded, and whether there was a seed.
+- The repeat is listed as a **repeat**. It publishes no figures and counts as no run of its own.
+- The verdict is kept beside the original run, and the **Verified** rung of the reproduction ladder lights once a full run has been done again with the same result.
+- A Python checkpoint file is not the same bytes twice even when the weights are, so for Python runs **Identical** means every epoch's number and every held-out answer is the same.
+
+## Share a run
+**Export capsule** writes \`<model>-<date>.dlway-capsule.zip\`: the capsule, the script, the design, the model, the rows the run read (leave **with the data** off for private data), a Methods paragraph and a model card. Someone who opens it in DLWAY with **Import capsule** (in the Runs tab) can check that nothing in it was changed, and verify it in their own browser with nothing installed.
+
+Opening a capsule checks every file against the manifest, the capsule against its own hash, the script against the capsule's hash, the rows against the hash of what the run read, and the model's weights against theirs. A file that was changed is refused, and the message says which. The archive is read with limits on its size and number of files, and a path that climbs out of its folder is refused.
+
+## Methods and the model card
+**Copy Methods** gives a paragraph for a paper, in Markdown or LaTeX. It is built from the capsule by a template, not written by a language model, so every number in it is in the capsule and a sentence the run could not support is left out, with a list of what is not recorded. **Copy model card** gives a card with the same facts; **Intended use** and **Limitations** say "Not stated" until you write them.
+
+## What this does not do yet
+- The tolerances were measured on one laptop with small models, so they are a floor for other machines.
+- A fine-tune (in the browser or on a kernel) cannot be run again from here: their scripts are not seeded.
+- A Research run's capsule is read from the run itself; it can be verified but not exported as a capsule file (use **Export Research archive**).
+- Picture and paged-table runs do not keep their held-out answers, so Verify compares their weights, metrics and curves.
+
+See [How the Canvas Checks Shapes](/docs/how-the-canvas-checks-shapes) and [Portable Projects and Scale to GPU](/docs/portable-projects).`,
+    },
+  },
+  {
+    after: "model-builder",
+    page: {
+      slug: "is-my-split-trustworthy",
+      title: "Is My Split Trustworthy?",
+      description: "Before a run, DLWAY checks the data for what makes a model look better than it is: rows in training and test, a feature that is the answer, a patient on both sides. What it checks, how the score works, and what to do about each finding.",
+      readTime: "6 min read",
+      content: `## Why it checks
+A model scored on rows it was trained on, or given a column that is the answer, looks excellent and is useless. It is the most common reason a student's result is not valid, and nothing in a number tells you. So before **Train**, the Model Builder looks at the table it is about to train on, on the split it is about to make, and says what it found.
+
+If something would make the results unreliable, the check before training lists it. **Training is never blocked**: you can go on, and the run records that you did.
+
+## What it checks
+| | Check | What it means |
+|---|---|---|
+| **Split** | S1 Copies between parts | Rows in validation or test whose features are the same as a training row's |
+| | S2 Near copies | The same once case, spaces, the sixth digit and the time of day are ignored; texts that differ by a few words |
+| | S3 Groups | A patient, customer or other group with rows in more than one part |
+| | S4 Time order | Test rows older than the training rows, when the data is ordered in time |
+| | S5 Classes | A class in test that training never saw, or a class with one training row |
+| | S6 Sizes | An empty part, under 30 rows, a class missing from a part |
+| | S7 Shift | A feature that looks different in test than in training: a hint the file was split in the order it came |
+| **Leakage** | T1 One feature predicts the target | Measured on the training rows and confirmed on rows the model did not see, so memorisation is not mistaken for a leak |
+| | T2 The order or an id predicts it | A file sorted by label, or an id handed out as outcomes happened |
+| | T3 The target copied | A renamed copy, or one class against the rest written as a column |
+| | T4 Sounds like the outcome | A refund amount, a closing date or a status, beside a target that is one, that also predicts it |
+| **Labels** | L1 Conflicting rows | The same features, different labels |
+| | L2 Neighbours disagree | Rows that look more like another class than their own. Suspects to look at, not errors |
+| | L3 Imbalance | A class under 5% of the training rows |
+| | L4 No label | Rows with no value for the target |
+| **Quality** | Q1, Q2 | A column that is the same in every row, or empty in most |
+
+## The split it checks
+A column given the **split** role in the Schema Editor is the split, whatever it is called (the Model Builder, Fine-Tune and Deployment read it too). Otherwise, if the table has a column named \`split\`, \`fold\`, \`set\` or \`partition\` with train, validation and test values, that is the split. If not, DLWAY **simulates the split the Model Builder would make** (20% held out, drawn from every class, with the run's seed) and says so: the check before training reads *on the split this run would make*. A column that says which rows are for testing replaces it.
+
+Columns you marked in the Schema Editor are respected: an **id** is not a feature, a **group** is checked for rows on both sides, a **timestamp** is the column for time order, and a column set to **ignore** is left out. A column that looks like a group (a name like \`patient_id\` whose values repeat) is checked and reported as a warning that asks you to confirm it.
+
+## The score
+The score is out of 100. Each finding takes points by its severity and by the share of rows it touches (a blocking one 30 to 50, a warning 5 to 15, a note 0 to 2); each kind of problem can take off only so much; and **any blocking finding caps the score at 49**.
+
+| Score | Says |
+|---|---|
+| 90 to 100 | No problems found that would make results unreliable. |
+| 70 to 89 | Usable; some things to look at. |
+| 50 to 69 | Results may be optimistic; see the warnings. |
+| 0 to 49 | Results from this split can't be trusted yet. |
+
+The score is about **this data with this split and these roles**: change the split or a role and it changes. The points are placeholders until they are calibrated on more data; they are written down, not hidden.
+
+## The Health tab in the Data Hub
+Every dataset version has a **Health** tab beside Profile, with the score, the four subscores, what was found and why, and buttons that do something about it:
+
+- **Do not use a column as a feature** (or mark it as an id or a group) changes its role at once, and the version is checked again.
+- **Split again** opens the Splits screen already set to the way that fixes it.
+- **Remove copies** opens Transform with a step that removes them, to review before you apply it. It makes a new version; the checked one is never changed.
+- **View rows** shows the rows behind a finding, side by side for pairs.
+
+A version with a target is checked on its own when it is made or its roles change (a background job, up to 1,000,000 rows), and when you open its Health tab if it has no current result. The score of the last check shows beside the version: in the header, the Versions list and the Model Builder's version menu. The check runs away from the page, so the screen stays responsive.
+
+A version of more than 200,000 rows is not read into the page: the checks between training and test (S1, S3, S4, S5, S6) read every row with the Data Hub's query engine, and the others read a sample of 200,000, which the report says. The **Check data integrity** pipeline step does the same.
+
+For a folder of pictures, the deep check also finds the same picture, or one that looks the same (resized, recompressed or slightly brighter: a difference hash within 4 of 64 bits), in more than one part.
+
+A full **Research** run records the check of its bound data beside its checks (and in \`REPRODUCTION.md\`); **Fine-Tune** on a kernel says when texts are in both the training and validation rows.
+
+## What to do
+- **Copies between parts:** remove the copies from the held-out part, or split again so copies stay together.
+- **A group on both sides:** split again, grouped by that column.
+- **Time order:** split by time, on the date column.
+- **A feature that is the answer:** do not use it as a feature. Ask whether the value is known at the moment the model has to predict.
+- **Conflicting rows and suspect labels:** look at them. Nothing is relabelled or removed for you: a label is only wrong if someone who knows the data says so.
+
+## Limits
+- The deep checks (near copies of rows and texts, shift, neighbours) run on their own only up to 20,000 rows. The Model Builder's check before training reads up to 200,000 rows.
+- A version read in pages (a very large file or a database) cannot be checked yet.
+- Pictures are compared by their content and a difference hash: a copy cropped, rotated or heavily edited is not found.
+- It does not train a model to find mislabelled rows (L2 compares neighbours instead).
+- A passing check is not a proof. It looks for the common ways a split goes wrong, not every way.
+
+The check is kept with the run: **Capsule** shows its score, and the Methods paragraph says what it found. See [Capsules and Verify](/docs/capsules-and-verify) and [Visual Model Builder](/docs/model-builder).`,
+    },
+  },
+  {
+    after: "is-my-split-trustworthy",
+    page: {
+      slug: "finding-where-a-model-fails",
+      title: "Finding Where a Model Fails",
+      description: "See where an evaluated model goes wrong: the mistakes it makes most, the rows it is sure about and wrong, how far to trust its confidence, the groups of rows where it errs more than elsewhere, and where two models disagree.",
+      readTime: "9 min read",
+      content: `## What it is
+A single accuracy figure says how often a model is right, not where it is wrong. Every evaluation DLWAY makes now keeps what the model predicted for **every row it scored**, and the **Errors** tab in the Model Builder's dock turns that into a place to look.
+
+It opens on the evaluation of a model you trained in the Model Builder, or of a model scored by an **Evaluate** step in a [pipeline](/docs/pipeline-steps). Test rows come first in the list, then validation, then train. A few seconds after a run ends, its evaluations are there.
+
+## The sections
+- **Overview.** Rows, accuracy (with a 95% interval), macro F1, Cohen's kappa and the Matthews coefficient for a classifier, and each class's precision, recall (with its own interval), F1 and specificity, the weakest class first. For a regression, the errors that matter: mean and median absolute error, RMSE and R².
+- **Confusion.** The mistakes the model makes most (\`versicolor → virginica: 24 · 39% of versicolor\`), and the pairs of classes it mixes up in both directions. Click one to open its rows.
+- **Hardest rows.** The rows to check first. **Confident mistakes** are wrong and sure of themselves, which is as often a wrong label as a wrong model. **Uncertain rights** are right by a hair. **Highest loss** ranks by how badly the model scored the true answer. In a table of pictures (one with a \`media_ref\` column) the rows are shown as their pictures, and an opened row shows its picture beside its answer. A row that the Data Hub's **Health** check marked as a **label suspect** (another row has the same features and a different label, or its nearest rows mostly carry another label) has a badge: a confident mistake on such a row is as likely a wrong label as a wrong model. The badges come from the last Health check of the dataset version the evaluation read; run it (with the target set in the schema editor) to get them.
+- **Calibration.** Whether "80% sure" means right 80% of the time: a reliability diagram, the calibration error, the Brier score and log loss, and a **threshold explorer** for a two-class model that shows what each cut-off does to precision, recall and the number of rows flagged. **Use … in Deployment** keeps the cut-off on the model: a published page and the Python apps then call the class from it, when the model answers with one probability (a sigmoid output). A model with two outputs (softmax) names the larger score, so for it the cut-off is shown in Deployment as advice. A setting under Deployment → App → Results still wins, and **Clear** goes back to 0.50.
+- **Residuals** (regression). Residual against prediction, to see where the error grows.
+- **Slices.** Groups of rows where the model errs more than anywhere else. Columns that describe people are **left out** of the search unless the project allows them: a column named for a protected characteristic (gender or sex, race or ethnicity, religion, disability, nationality, marital status, pregnancy, sexual orientation, age), one in which the governance classifier finds personal data (a date of birth, a postal code, an email…), and one the schema gives the role *group*. The section names them and has **Look through them too** (and back, **Leave them out**); the setting is the project's. A slice on such a column reads "The error rate differs for …": where the model errs, not a verdict on bias.
+- **Compare groups by** (under the slices) shows how the model does for each group of one column you choose, and is made only when you choose one: the share right with its 95% interval and the rows behind it, and for a two-class model the share called positive, the true and false positive rates and the precision of each group, with the largest gaps between groups of 30 rows or more. A number column is cut into four groups of about the same size. It describes the model's answers on these rows; whether that is fair depends on the use, on what the groups mean and on how the labels were made.
+- **Clusters** (a classifier). The rows grouped by their input values, the groups ranked by how often the model is wrong in them: what sets each group apart (which columns are higher or lower, in standard deviations), the classes that differ most from the whole, and the most common mix-up inside it. Press **Find groups**. The number of groups (2 to 10) is the one with the cleanest separation. For a network trained in this browser, **By what the model learned** groups the rows by what its last hidden layer (the layer before its answer) gives for each row, read by running the model on them: rows the model sees as alike end up together, whatever their columns say. Under the groups, a **map** draws every row (up to 3,000) as a dot at the first two principal components, coloured by its group and solid where the model was wrong; draw round some dots with the pointer to select them, and **Open rows** lists them.
+
+Every rate comes with the number of rows behind it and, where it is a rate, its 95% interval. A class with few rows has a wide one, and the tab says so rather than hiding it.
+
+## Failure slices
+A slice is a group such as \`region = north\`, \`5.7 ≤ sepal_length < 6.0\` or \`region = north and age < 25\`: a value of one column, a range of a number, or two of those together. DLWAY looks at the single ones and at pairs built from the worst of them, and keeps one only if the model's error rate inside it is higher than outside it by more than chance explains.
+
+"More than chance" is tested exactly, and **corrected for how many groups could have been looked at** (Holm's method, at p < 0.05). The note under the list says how many that was. That correction is why a wide table with many columns needs strong evidence before a slice appears, and why a model that is simply noisy shows none: on random data with no real pattern, a slice is reported in a few runs out of a hundred, not in every other one.
+
+A slice says **where** the model errs, not **why**. Click one to see its rows next to what the model said; a slice dominated by one value of a column you would not expect is often a data problem rather than a model problem.
+
+Slices need the dataset the model was evaluated on to be open in the Model Builder (the same version, or for a Builder run the same number of rows), because they are made from the values of its columns. Without it the other sections work and Slices says why it is empty. A column that is nearly all distinct values (an identifier, a name, free text) is left out, since no slice of it could be tested.
+
+## From a pipeline, the Experiments table or Research
+The same panels open without a dataset being open anywhere:
+- a pipeline run's **Evaluate** step has **Open error analysis**;
+- a line of the **Experiments** table has **Errors**;
+- a Research run has **Where it fails** on its Results.
+
+DLWAY reads the rows itself: the dataset version the evaluation (or the training run) recorded, or, for Research, the data file kept with the generation the run was made from. If that version is gone, or too large to hold in one piece, the counts still show and the note says why the rows' values do not. A Research smoke check has synthetic data, so it has no analysis.
+
+## Where two models disagree
+When another classifier was scored on **the same rows** (the same part of the same dataset version), the sections gain **Against another model**: the rows both get right, the rows only one gets right, and the rows both miss, with McNemar's test saying whether the gap is more than chance would give. Click a count to see those rows with both answers side by side. In the Experiments table, select two runs and press **Where they disagree**. Two evaluations whose true labels differ row for row are refused: they are not the same rows.
+
+## Why?
+In a list of rows, **Why?** explains that one row: how far each feature moved the model's answer from the average, about the class it answered. Beside a failure slice, **Why?** measures permutation importance on the slice's rows alone: what the model leans on there. Both use the model's own train rows as the background, like the Model Builder's Explain tab. They need the model in the project and the dataset's values, so a model that reads pictures and a Research run have no **Why?**.
+
+## Save these rows as a dataset
+Open any list of rows (a confusion pair, a slice, the confident mistakes) and press **Save these rows as a dataset**. DLWAY writes them to the Data Hub as a new dataset with every column the data had, then:
+- for a classifier: \`predicted\`, \`confidence\` (how sure the model was of what it predicted) and \`correct\`;
+- for a regression: \`predicted\` and \`error\` (predicted minus actual).
+
+A column of yours that already has one of those names is never overwritten: the model's gets \`_model\` after it. The new dataset is an ordinary one: look for wrong labels, fix them, or train on just those rows.
+
+To look before saving, **Open in a grid** shows every row of the list with every column, in the same grid as the Data Hub.
+
+## What it keeps, and its limits
+- The predictions are kept with the evaluation, in this browser. An evaluation of more than 200,000 rows keeps a sample stratified by class (or, for a regression, by decile of the true value), and says so.
+- A table too large to load into the browser is evaluated in pages through the data engine. Those evaluations have no stable row identities, so they keep no per-row predictions and Errors says so.
+- A model that reads images, or an encoder's vectors, is scored with an Evaluate step in a pipeline; its rows are shown as their pictures when the table names them in a \`media_ref\` column.
+- A Health check keeps the top 50 rows of each label check, so a row with no badge may still be a suspect further down that list.
+- Groups by what the model learned are for a network trained in this browser on a table; a classical model has no hidden layer, and a model that reads pictures is not read inside here. Groups have no significance test behind them: a small group with a high rate may be chance, which its interval shows. Slices are the tested ones.
+- The map is two principal components, not UMAP: the same picture every time, but groups apart in many dimensions can overlap on it.
+- A failure slice opens in a grid here, not as a filter on the dataset's own page in the Data Hub, and does not add itself to a dashboard (Add to Dashboard adds the whole analysis).
+- An evaluation made before predictions were kept has none, and Errors asks you to evaluate again.
+
+See [Capsules and Verify](/docs/capsules-and-verify) for how a run is recorded, and [Is My Split Trustworthy?](/docs/is-my-split-trustworthy) for what to check before a run, so a number worth investigating is not one the split made up.`,
+    },
+  },
+  {
+    after: "gpu-out-of-memory-recovery",
+    page: {
+      slug: "saving-training-progress-in-the-browser",
+      title: "Saving Training Progress in the Browser",
+      description: "A power cut or a closed tab should cost one epoch, not the evening. Progress is saved in this browser after each checkpoint, and a run that stopped part-way offers Resume.",
+      readTime: "4 min read",
+      content: `## The problem
+A long run on a laptop can end without warning: the battery, a closed lid, a crashed tab. Until now a project with **no folder** (one kept in this browser only) had nowhere to save a checkpoint, so everything since the start was lost.
+
+## What is saved
+After each checkpoint (the Training dialog's **Checkpoints** setting; every epoch by default) the model's **weights and the epoch it reached** are written to this browser's private file storage, one slot for each model name, replacing the one before. It is the same file a project folder would hold, written by the same code.
+
+With a **project folder open**, nothing changes: checkpoints go to its \`checkpoints/\` folder as before.
+
+The setting is **Training → Save progress in this browser**, on by default for a project with no folder. Under it each saved slot is listed with its epoch, size and age, and **Discard** deletes it. Deleting a project deletes its slots.
+
+## Runs that were waiting
+Runs you **queued** (the Queue button while another run is going, or the extra runs of a group) are kept across a reload, but they **do not start by themselves**. When you open the project again, a bar above the canvas says, for example: *2 queued runs were kept from your last visit and have not started.* **Start 2** puts them back in the queue, in the order you asked for them, on the version of the data each was asked for and with the design and settings as they were then; **Discard** drops them. The Runs tab lists them as *kept · waiting for OK*. A run that was already going when the page closed is not in this list: its saved progress is the checkpoint below.
+
+## Resuming
+Open the Model Builder after a run stopped part-way (a power cut, a closed browser, or the Stop button) and a bar above the canvas says, for example: *Training fashion-cnn stopped at epoch 7 of 20.* **Resume from epoch 7** starts the run again from the saved weights and the epoch it reached; the run's log says *Resumed fashion-cnn from epoch 7*. **Discard** deletes the slot.
+
+## What cannot be restored
+TensorFlow.js cannot restore an optimizer's internal state, so a resumed run starts with **fresh optimizer moments**: it is a warm start, not a bit-for-bit continuation. Its curve may show a small step at the resume. A resumed run is therefore not expected to match a run that was never interrupted.
+
+Resuming turns the Training dialog's **Resume from the last checkpoint** setting on for that run only, and puts it back afterwards: left on, every later run would start from the end of the last one and train for no epochs.
+
+## Presets for a small laptop
+The Training dialog has three presets, which only fill in settings you can see and change:
+- **Quick check:** one epoch, no checkpoints, no early stopping. Does the model run at all, before an hour is spent on it. It uses all the data; a sample is not offered yet.
+- **Low memory:** batch size 16 and a 2 GB memory budget for the browser, so the memory check says what does not fit and suggests how to shrink it.
+- **Low power:** saves progress after every epoch and stops early after 3 epochs with no improvement.
+
+## In the storage manager
+**Projects → Storage** lists each model's saved progress under Model Builder with its size and the epoch it reached, and deletes one slot at a time.
+
+## Limits
+- Only the weights and the epoch are kept, once per checkpoint. A long epoch is not saved part-way through it.
+- A browser can clear its private storage when the device is short of space. For work that matters, open a project folder.
+- A run that is not a TensorFlow.js run in the browser (a remote kernel, a classical model) has its own checkpoints or none.
+
+See [When the GPU Runs Out of Memory](/docs/gpu-out-of-memory-recovery) for runs that stop for that reason, and [Privacy and Storage](/docs/privacy-and-storage) for what this browser keeps.`,
+    },
+  },
+  {
+    after: "model-builder",
+    page: {
+      slug: "comparing-runs-honestly",
+      title: "Comparing Runs Honestly",
+      description: "One run gives one number, and another seed would have given another. Repeat a run with other seeds, read the mean and its 95% interval, and ask whether A is really better than B.",
+      readTime: "6 min read",
+      content: `## Why one run is not enough
+Train a model twice and you get two accuracies. The starting weights, the dropout and the rows held out for validation all depend on the seed, so a difference of half a point between two models may be nothing but that. Most reported results are a single run. DLWAY makes the repeat cheap and says what it found.
+
+## Repeat a run
+In **Training settings**, under **Runs**, choose **3** or **5**. Train starts the run and queues the others, each with the next seed, as one **group**. They run one after another. In the **Runs** tab each shows *one of 5 runs of this experiment* with the mean of the validation figure and its **95% interval**.
+
+The interval is the mean plus or minus t · s / √n, with t the Student value for n − 1 degrees of freedom. A group of one has a number and no interval (*1 run: no interval*); a group of two has a very wide one and says so.
+
+Each seed changes the rows held out for validation as well as the starting weights. That measures the variation a reader of the result would see. To compare two architectures on the same rows instead, turn on **Hold out the same rows in every run** (under Runs): the seeds then change only the starting weights, dropout and the order of the rows. Pin the same seed for both designs and their runs are paired seed by seed.
+
+## Tags, notes and stars
+Every run can be starred, given tags and a note, in its detail in the Runs tab. They are kept on the run's own record, so they go with it in an export or a capsule.
+
+## The Experiments view
+**Experiments** in the sidebar (also **Open in Experiments** in the Runs tab, or *Go to Experiments* in the command palette) lists every run the project has kept: Model Builder runs (networks and classical models), pipeline training steps, hyperparameter searches, Fine-Tune runs and Research runs, in one table. A classical model is fitted in one go, so it has no curve and no Capsule and Verify. A run whose model has been evaluated carries those figures too: \`testAccuracy\`, \`testMacroF1\`, \`testAuc\`, \`testRmse\`, \`testR2\` and the validation ones, from the Model Builder's scoring or a pipeline's Evaluate step.
+
+- **Filter** with words and keys: \`tag:baseline design:"Simple CNN" data:v3 kind:research status:completed starred valAccuracy>0.9 loss<=0.2\`.
+- **Group by** design, data version, tag or any setting. **Columns** picks settings (the ones that vary come first) and results; click a heading to sort.
+- Runs repeated with other seeds are **one line** with the mean ± the half-width of its 95% interval; open it to see each seed.
+- Tick up to six runs or groups to **draw their curves** on one chart (a group is its mean with its interval as a band), or tick exactly two runs for **Side by side**: what changed in the settings and layers, the data and its hash, where each ran, the lines of the script that differ, and the difference in results.
+- Star runs, tag a selection, and export the table as **CSV** or a **LaTeX** table (mean ± interval; a figure is bold only when it is reliably better than every other, never from one run).
+
+- A search is one line showing its **best** trial; open it to see every trial.
+- **Dashboard** adds an *Experiments* page: each experiment's figure with the 95% interval of its runs, that figure against the setting that varies most, the curves, and the runs. It draws from two live tables, *Experiment runs* and *Experiment curves*, which any dashboard page can use; **Save a copy to Data Hub** freezes one as a dataset you can query with SQL.
+
+The table stores nothing of its own: it reads the records each module keeps, and tags travel with them.
+
+## Is A really better than B?
+**Compare runs** (in the Runs tab, or **Compare** in Experiments) takes two runs or two groups and one number. It gives the difference first, with its 95% interval, then what it rests on.
+
+**Across seeds.** With two or more runs on each side: Welch's t-test, with the Mann-Whitney test beside it, which does not assume a normal distribution. When every run on both sides held out the same rows and the seeds match, it is a paired t-test with Wilcoxon's signed-rank beside it.
+
+**On the same rows.** The scoring of a model keeps its answer for every row. When the runs on both sides were scored on the same data, the rows that every one of them held out are compared: a paired bootstrap of the difference over those rows (accuracy, macro-F1, RMSE or MAE), with McNemar's test (classification) or Wilcoxon's (regression) on the rows where they differ. A group answers each row by the majority of its runs (the mean, for a number). With no split column and a different split per seed, few rows are shared by every run, and the dialog says so.
+
+**The verdict.** *A is better* only when every analysis that could be run puts the whole interval on A's side. Otherwise: *no reliable difference*, which means the difference could not be told apart from the variation between runs. It does not mean the two are the same. It then says how many seeds per model would be needed to detect a difference that matters (half a point for an accuracy), from the spread observed.
+
+When several comparisons are made together the p-values are Holm-adjusted across them; the intervals are not.
+
+## What it does not do
+- It does not call a result significant without saying how large, and never "A wins" from a single run: it says *1 run: its variation is unknown*.
+- It compares what it is given. Two models trained on different data versions differ in the data as well as the model; the dialog says so.
+- AUC is not recomputed on the same rows; compare it across seeds.
+- Runs trained before their models kept row answers can only be compared across seeds. Train them again to compare on the same rows.
+
+See [Capsules and Verify](/docs/capsules-and-verify) for repeating one run to check it, and [Is My Split Trustworthy?](/docs/is-my-split-trustworthy).`,
+    },
+  },
+  {
+    after: "portable-projects",
+    page: {
+      slug: "export-a-design-as-a-notebook",
+      title: "Export a Design as a Notebook",
+      description: "One .ipynb that rebuilds a design's project, trains it with PyTorch and checks the ONNX file it writes, in Colab or Jupyter, with nothing from DLWAY. What is in it and what it needs.",
+      readTime: "4 min read",
+      content: `## What it is
+The **Export** panel (**Export…** on the Model Builder's Code tab, or *Export portable project* in the command palette) lists what the open design can be exported as. Choose one, then **Download** it or **Add to the project** (as files for the Code editor and an attached kernel). **Notebook** saves one \`.ipynb\` file. It is the portable project of [Portable Projects and Scale to GPU](/docs/portable-projects) in a single file, so a design leaves DLWAY without its folder:
+
+1. **Setup**: one \`%pip install\` line with the packages the project pins, and \`onnx\`, \`onnxruntime\` and \`matplotlib\`.
+2. **The model**: the layers as the canvas drew them, as a readable \`nn.Module\` in a cell of its own, written to \`model.py\`. Its layers have the canvas's names. Edit it, and the next cells use what you wrote.
+3. **The project**: the runner that trains, the configuration, the run that was prepared, and the data (as Parquet), written as files by one cell.
+4. **Train**: one cell runs the runner with the settings the canvas had. The same seed gives the same weights on the same machine.
+5. **The curves**: loss and accuracy by epoch.
+6. **The ONNX file**: the runner writes \`model.onnx\`; this cell runs it in ONNX Runtime and in PyTorch on the same rows and prints how far apart the answers are.
+
+Run the cells from the top. On Colab, choose a GPU runtime first.
+
+## What it needs
+- A design the portable format can carry (the badge in the Model Builder says). A design with layers the format does not carry has no notebook, and the dialog says why.
+- Data up to about 6 MB travels inside the notebook. A larger table is not carried: the notebook says so, and a cell checks that you put the project's \`dlway/datasets\` folder beside it.
+
+## What it is tested with
+The notebook is run, cell by cell, in an empty folder with a CPU build of PyTorch: it must train, write the ONNX file, and get answers from ONNX Runtime within 1e-4 of PyTorch's. Colab itself and a GPU run have not been tried.
+
+## The single-file script
+**PyTorch script** in the same panel saves a zip with one PyTorch file, its data as \`data.parquet\`, \`requirements.txt\` and a README. The file reads top to bottom: the settings, the model as a class, repeatability, data loading and the split, the loss and optimizer, the training loop, the evaluation (accuracy, macro F1 and confusion, or RMSE, MAE and R²), and an export that writes the weights and, with \`onnx\` installed, an ONNX file checked against PyTorch.
+
+\`\`\`
+pip install -r requirements.txt
+python iris_mlp_train.py --data data.parquet --epochs 20
+\`\`\`
+
+The loss, TensorFlow.js's optimizers and the evaluation are the runner's own functions copied in, and a test requires the script to train **exactly** the weights the runner trains. \`--data\` takes Parquet or CSV; with a \`__split\` column the rows are split as the Studio split them, otherwise the Model Builder's seeded hold-out is made again. For a picture dataset the zip carries \`labels.parquet\` and the pictures it names.
+
+## Trained weights
+When the design has a run that kept its model, the panel offers **Trained weights** for the PyTorch script, the notebook and the Keras script. The script zip then carries \`weights.safetensors\` (converted to PyTorch's layout) and the README shows how to score the held-out rows with them (\`--weights weights.safetensors --epochs 0\`) or train on from them; the notebook gets a cell that loads them and scores the held-out rows; the Keras zip carries \`weights.npz\` and \`DLWAY_EPOCHS=0\` scores them without training (dense, convolution, embedding and normalisation layers only: TensorFlow.js's recurrent layers use another curve than Keras 3's). Tests require each to answer what the browser's model answers. A run whose design was edited since is refused, saying what differs.
+
+**Trained model as ONNX** writes the run's model as ONNX only after ONNX Runtime Web gives TensorFlow.js's answers from the file, without creating a deployment; a classical model is written by its own writer. Each export is noted in the project's activity.
+
+**TensorFlow.js (Node)** saves the Studio's own training code as \`train.mjs\` with the data as CSV and a \`package.json\`: \`npm install\`, then \`node train.mjs\`. It uses \`@tensorflow/tfjs-node\` when it installs and plain JavaScript otherwise. Tables only.
+
+**Trained model** saves the run's TensorFlow.js model (\`model.json\` and \`weights.bin\`), which \`tf.loadLayersModel\` reads. Binary files are left out when you add an export to the project: download it to get them.
+
+## A Keras or scikit-learn script
+**Keras / scikit-learn** saves the code the Python kernel target generates, as a file that reads \`data.csv\` beside it and installs nothing, with pinned requirements. It works for designs the PyTorch path does not carry too. TensorFlow is in maintenance mode, so prefer the PyTorch script; without a \`split\` column it holds rows out with scikit-learn's generator and numbers classes in sorted order, so its figures can differ from the Studio's.
+
+## What it does not do
+- The notebook's training loop is the runner's, which is held to what the browser trains, not a short loop written for reading (the script's is).
+- It does not include a design the browser cannot train (attention, for one), since the portable format does not carry it yet.`,
+    },
+  },
+  {
+    after: "model-builder",
+    page: {
+      slug: "reading-the-x-ray",
+      title: "Reading the X-ray",
+      description: "Switch on X-ray in Training settings and, after every epoch, DLWAY looks inside each layer and says what is wrong at that layer: dead units, gradients that fade, a learning rate that is off. What each finding means and why its fix helps.",
+      readTime: "6 min read",
+      content: `## What it does
+A loss curve says that training is going badly, not where. With **X-ray** on (Training settings), after every epoch DLWAY runs the model once on a fixed batch of 128 rows (64 pictures), in inference mode, and measures each layer: how much of what it outputs is zero or saturated, how large its gradient is, and how far its weights moved since the last look. Rules read those numbers and the curves and say what is wrong, at the layer, in the Run tab.
+
+It does not change training. The probe draws no random numbers and updates nothing, so a run with X-ray on trains to exactly the weights a run with it off does (a test checks this). If a probe fails, X-ray turns itself off for the rest of the run and says so; the run goes on.
+
+It works for models with built-in losses: one output or several, trained on a table, on pictures or on a large table read in pages. A run of fewer than five epochs is also probed three times within its first epoch, and **Detailed** (Training settings) probes about four times every epoch. If probing took more than a twentieth of the training time, it probes half as many rows and says so.
+
+## The findings
+| Finding | What it says | Why the fixes help |
+|---|---|---|
+| **Dead units** (X1) | In a ReLU layer, a share of units are zero for every probe row, at two probes in a row. Over 40% is a warning, over 80% an error. | A dead unit passes no gradient, so it cannot recover. **LeakyReLU** keeps a small slope below zero; **BatchNorm** recentres what the unit sees; a **lower learning rate** stops the step that killed it. |
+| **Gradients fade** (X2) | The gradient at the first layer is a thousand times smaller than at the last, and the first layers' weights barely move. Saturated sigmoid or tanh outputs are named as the likely cause. | Layers near the input learn nothing. **ReLU** does not saturate; **BatchNorm** keeps each layer's input in the range where the gradient is alive. |
+| **Gradients explode, or the loss is not a number** (X3) | The loss became NaN or infinite (an error), or a gradient grew tenfold twice in a row. | The weights are thrown about instead of nudged. A **lower learning rate** is the first fix. |
+| **Overfitting** (X4) | Validation loss has risen for two epochs while training loss falls, and the gap is over 20% of the training loss. | The model is fitting rows, not the pattern. **Dropout** after the widest layer, **early stopping**, **weight decay**. |
+| **Learning rate** (X5) | Too high: the loss jumps up and down. Too low: the weights barely move and the loss falls under 1% an epoch. | A healthy step changes a weight by about a thousandth of its size. |
+| **Inputs on different scales** (X6) | One column is in the thousands next to one in fractions. | A **BatchNorm** straight after the input rescales them. |
+| **Not learning** (X7) | After three epochs the model does no better than always guessing the commonest class. | Nothing has been learned: a learning rate, the labels, or inputs with no signal. |
+
+A finding that was measured while the run was going says **so far**; when the run ends it is read again and one that recovered is withdrawn. One cause is reported once: a loss that went to NaN is not also reported as a learning rate that was too high.
+
+## The fixes
+Each finding offers fixes that edit the design: switch a layer's activation, add a BatchNorm or Dropout on a connection, change the optimizer's learning rate, turn on early stopping. **Nothing is applied for you**, and nothing is offered while the run is going. A fix to the learning rate or weight decay needs an optimizer layer on the canvas.
+
+## The X-ray view on the canvas
+When the last run had X-ray on, the canvas toolbar gains an **X-ray** button. It colours each layer by the size of its gradient at the latest probe, on a log scale from the smallest layer to the largest, marks the layers something was found about, and lists the gradients by depth beside the graph (click one to go to it). Select a layer and the Inspector shows how its gradient, update ratio, dead and saturated units moved over the probes, and its activations as a stack of histograms, one for each epoch. A kept run keeps its measurements: its detail in the Runs tab says how many errors and warnings it found, shows them again, and downloads the frames as JSON.
+
+## PyTorch runs
+A design exported with X-ray on makes the portable runner record the same measurements (or run it with \`--xray\`); a run read back into the Studio keeps them, under the same layers. The single-file PyTorch script takes \`--xray\` too and writes \`out/xray.json\`.
+
+## What it does not do yet
+- The numbers are measured on a fixed batch in inference mode, not on the batches training saw: dropout is off and batch-norm uses its running statistics. That is enough for orders of magnitude, dead units and saturation, and it is what keeps training unchanged.
+- The thresholds are the plan's starting values, tested on broken models made for each rule and on healthy ones; they have not been calibrated on a wider set of models.
+- The PyTorch code Research generates has no probe yet.
+
+See [Comparing Runs Honestly](/docs/comparing-runs-honestly) to test whether a fix helped, and [How the Canvas Checks Shapes](/docs/how-the-canvas-checks-shapes).`,
+    },
+  },
+  {
+    after: "importing-data",
+    page: {
+      slug: "sensors-and-recording",
+      title: "Sensors and Live Recording",
+      description: "Record a sensor over USB (Arduino, ESP32, Pico, micro:bit) or a simulated board, label what is happening as it happens, and save each recording as a session in a dataset.",
+      readTime: "7 min read",
+      content: `## What it is for
+A project with a sensor (movement, temperature, light, heartbeat) needs the readings in a table before anything can be learned from them. **Data Hub → Add data → Live stream / device → Set up a recording** (or **Ctrl K → Record from a sensor**) reads them straight from a board plugged into your computer, shows them live, and saves them as a dataset in this browser. Nothing is sent to DLWAY.
+
+## Connecting a board
+1. Plug the board in. Upload a sketch that prints one line per reading (the examples are listed at the bottom).
+2. Choose **USB board**, set the **baud rate** to the one in the sketch's Serial.begin(...) (115200 and 9600 are the usual ones) and press **Choose the board and start**. The browser asks which port; pick the board.
+3. A board the browser has allowed before can be chosen from the list and reopened without asking. **Forget** takes it off the list.
+
+USB needs **Chrome, Edge or Opera** on a computer, or **Firefox 151 or newer**. Safari and phones cannot talk to USB devices. If the board never appears in the browser's list, its USB driver is probably missing (many cheap Arduino and ESP32 boards use a CH340 chip that Windows needs a driver for). If opening fails, close the Arduino IDE's Serial Monitor: only one program can hold a port.
+
+No board? Choose **Simulated board**. It prints real-looking readings (a motion sensor that rests, waves, shakes and taps; a noisy signal with 50 Hz hum; a temperature sensor with the odd bad reading; a heartbeat), so the whole path from recording to a trained model can be tried without hardware.
+
+## How the lines are read
+Most sketches print one of these, and DLWAY works out which from the first lines:
+
+| Format | Example line |
+|---|---|
+| Arduino Serial Plotter | temp:23.4,hum:51.2 (or ax:0.01 ay:-0.98 az:0.12; = also works; bare numbers are named value1, value2…) |
+| Columns | t,ax,ay,az on the first line, then 1203,0.01,-0.98,0.12 (commas, tabs, semicolons or spaces) |
+| JSON lines | {"t":1203,"temp":23.4} |
+
+A line that does not fit is counted and shown, never silently dropped, and is left out of the recording. If nothing can be read, DLWAY says so and suggests checking the baud rate. Open **How the readings are read** to choose a format by hand.
+
+## Where the time comes from
+Filters and spectra need to know when each sample was taken. A recording uses, in this order of preference:
+- **The board's own clock.** If a printed value is named ms, millis, micros, us, t or time, it is used (and a wrap at 2³² is handled). This is the most accurate.
+- **A fixed rate**, when the sketch samples at a known number of times a second.
+- **The computer's clock**, the moment each line arrived. USB delivers lines in bursts, so this has a few milliseconds of jitter. DLWAY spreads a burst over the time since the last one to soften this.
+
+The live view shows the measured **rate**, whether the **timing** is even, the number of **gaps** (stalls) and **unreadable** lines, so a problem is seen while there is still time to fix it.
+
+## Labelling while you record
+Type the labels you will need (idle, wave, shake) before you start, or add them during the recording. **Keys 1–9** set the label for every sample from then on, **0** clears it, and **M** drops a marker. The plot shades each labelled stretch. The label becomes a column, so the table is ready to learn from. With the simulated motion board, a hint says what it is doing now, so you can press the matching key.
+
+## The recording goes on
+The recording is not a screen. Close the window and a red button at the bottom left shows it is still running; open PrepFlow or the Model Builder and carry on. Every couple of seconds the new samples are also kept safe in this browser, so a closed tab or a crash loses only the last moments: the next time the project opens, **Recover** offers to save what was kept. An unplugged board ends the recording and saves what arrived. The browser asks before the tab is closed during a recording.
+
+An ordinary recording holds up to 1,000,000 samples (about 2 hours 45 minutes at 100 Hz) in memory while it runs; for anything longer, see Long recordings below. Sleeping the computer suspends the USB connection. The port is read in a worker, off the page's thread, so a busy page does not delay the bytes the board sends; where the browser cannot do that, the page reads the port itself.
+
+## Long recordings
+Tick **A long recording** in the setup and the recording is written out as it goes, in pieces of 50,000 samples, and only the latest samples stay in memory. It is then not limited by memory (up to 20,000,000 samples), and the dataset can be read while it is still recording:
+- **Publish now** makes everything recorded so far the dataset's newest version, and the recording goes on. A pipeline or PrepFlow that reads the dataset then sees it. The setup can also do this every few minutes by itself.
+- Publishing is cheap, because a version only lists the pieces; the pieces already written are the same files in every version.
+- The recording is one session whose samples keep their numbers across the pieces.
+- If the tab closes, **Recover** carries on in the same dataset from what was last published: no sample is lost or doubled. Samples recorded after the last safekeeping copy (a couple of seconds) are lost, as with any recording.
+- The live plot shows the latest samples only. Saved to a dataset made in pieces, a recording is read by the signal steps like any other; for one too big to hold, use the **Process signals** pipeline step.
+
+## Run a model on the live signal
+Open **Run a model on the live signal** on the recording screen, choose a model you trained, and it answers every half second while the board prints. It reads what the model was trained on from the model itself: a model of single readings (inputs named ax, ay, az) is given the latest reading; a model of windows (inputs named ax_mean, ax_std, ax_power_0.5_3, the table the Window features step makes) is given the latest window of the signal, put through that very step, so the numbers are made the same way. Say how long the window is: it must be the one the model was trained with.
+
+Tick **Send the answer back to the board** and each answer is written to the port as a line of text: the label (shake), the label with its confidence (shake,0.93) or the class number. Send only when the answer changes, or only when the model is sure enough, so the board is not flooded. The sketch reads it with Serial.readStringUntil with a newline. Only a USB board can be written to.
+
+## What is saved
+Each recording is a **session** in a dataset. The table has the **session**, the sample number **seq**, the time **t** in seconds, **received_at**, a column for each thing the board printed, and **label** and **marker** columns when you used them. Choose **Save into → Add to an existing dataset** and the next recording is added as another session under the earlier ones (a dataset holds up to 2,000,000 samples this way). Signal steps work on one session at a time, so a filter never runs across two recordings.
+
+## Next
+- Look at it, try a filter and see the frequencies: **Signal Lab** (opened from the saved screen, or **Ctrl K → Open in Signal Lab**).
+- Process it in PrepFlow with the [signal and image steps](/docs/signal-and-vision-steps), then train a classifier from the window features.
+- A pipeline for the whole thing: the **Record from a device, make features, then train and evaluate** template records into the table your PrepFlow flow reads, runs the flow on the version the recording just made, and trains and scores a model. **Process signals (big recordings)** runs a flow of signal steps over a table too big to hold, one session at a time.
+- Record on a schedule or when a pipeline runs: the **Record from a device** pipeline step records a USB board (one the browser already allows), the simulated board or a WebSocket for a set time and adds the run as a session. The tab must be open and the board plugged in.
+
+## WebSocket, and boards the browser cannot open
+**WebSocket** reads a wss:// address (or ws://localhost) where each message is one line in the formats above. A device that speaks only Wi-Fi or Bluetooth serial, or a camera on the local network (which a secure page cannot reach directly), can be passed through a short Python script on your computer that serves its lines on ws://localhost:8765: see the bridge below. Web Bluetooth and MQTT are not built into DLWAY.
+
+## Example sketches
+Open these files, copy them into your board's tools and adjust the pins:
+- [Arduino: one analog reading, 100 times a second](/examples/sketches/arduino_analog_plotter.ino)
+- [Arduino: MPU-6050 accelerometer, 50 times a second](/examples/sketches/arduino_accelerometer_mpu6050.ino)
+- [ESP32: ADC reading with a microsecond clock](/examples/sketches/esp32_adc_serial.ino)
+- [Raspberry Pi Pico (MicroPython)](/examples/sketches/pico_micropython_adc.py)
+- [micro:bit (MakeCode)](/examples/sketches/microbit_makecode.txt)
+- [Optional bridge: a serial port as a local WebSocket](/examples/bridge/serial_to_websocket.py)`,
+    },
+  },
+  {
+    after: "prepflow-transforms",
+    page: {
+      slug: "signal-and-vision-steps",
+      title: "Signal and Image Steps",
+      description: "Filters, spectra, peaks and window features for sensor recordings, and edge detection, thresholds and measurements for pictures, with the Signal Lab and Image Lab to try them first.",
+      readTime: "8 min read",
+      content: `## Why they match the Python you know
+Every signal step is built on the same functions as SciPy and NumPy, and every image step on the same as OpenCV, and they are checked against them: a Butterworth filter, a Welch spectrum, a peak search and a Canny edge map give the numbers the Python gives. The exported Python script for a PrepFlow flow runs these steps with SciPy and pandas and gives the same table (a test runs it in a real Python and compares).
+
+## Signal steps
+They work on a **sensor table**: a **session** column (one value per recording), a **t** column (seconds) and one number column per channel, exactly what a recording makes. Each step processes one session at a time, takes the sample rate from the time column unless you give one, bridges missing readings while it works and leaves them empty afterwards, and by default adds a new column beside the original so the two can be compared.
+
+| Step | What it does |
+|---|---|
+| Remove drift (detrend) | Takes out the average or the best straight line |
+| Calibrate to units | Multiply and add, or two known readings |
+| Filter (Butterworth) | Low-pass, high-pass, band-pass or band-stop, order 1–8, zero phase by default |
+| Remove mains hum (notch) | Cuts 50 or 60 Hz |
+| Smooth | Moving average, median or Savitzky–Golay |
+| Remove spikes (Hampel) | Replaces readings far from their neighbours and flags them |
+| Envelope | Hilbert or RMS outline of an oscillation |
+| Find peaks | Marks peaks by height, spacing, prominence and width in a true or false column |
+| Vector magnitude | Combines axes, for example sqrt(ax² + ay² + az²) |
+| Resample to a fixed rate | Linear (any timing) or polyphase (filtered, exact ratios) |
+| Spectrum (FFT) | A table of frequency against amplitude or Welch power |
+| Spectrogram | Strength by time and frequency |
+| Window features | One row per window with its label: mean, spread, RMS, dominant frequency, band powers and more |
+
+**Window features** is the step between a recording and a model. It cuts each session into windows (say 2 seconds every 1 second), describes each with the features you choose, and gives each window the label that holds most of it (or drops windows that straddle two labels). The result is an ordinary table you can send to **Train classical**, to the Model Builder, or to a pipeline.
+
+A zero-phase filter needs a session longer than about 40 samples; a shorter one is left out and the run says so. A cutoff must be below half the sample rate, and DLWAY says what that is for your recording.
+
+## Signal Lab
+Open it from the recorder's saved screen or with **Ctrl K → Open in Signal Lab**. Pick a session and a channel, switch on a notch, a filter or smoothing, and watch the signal, its frequencies (with the filter's cutoff marked and its response drawn) and a spectrogram change. The lab works on the part you select, up to 300,000 samples. Two tabs write what is on screen as the **SciPy code** and as the **PrepFlow steps** (with their settings) that repeat it on every session; **Add to PrepFlow** puts those steps on the PrepFlow canvas, one after the other, starting at the dataset.
+
+## Image steps
+They work on a column of pictures (a folder of pictures dropped into Data Hub makes a table with the pictures in a column called **media_ref**). The Image Lab's **Add to PrepFlow** button puts the steps you stacked on the canvas, one after the other.
+
+| Step | What it does |
+|---|---|
+| Blur or sharpen | Gaussian, box, median, edge-keeping (bilateral) or sharpen |
+| Detect edges | Canny, Sobel, Scharr or Laplacian |
+| Make pictures black and white | Fixed, Otsu or adaptive threshold |
+| Grow, shrink and clean shapes | Erode, dilate, open, close, outline, top-hat, black-hat |
+| Grey, contrast and brightness | Grey, histogram equalisation, local contrast (CLAHE), brightness and contrast, gamma, invert |
+| Describe texture | Local binary patterns, as a picture or as a ten-bin histogram |
+| Find lines and circles | Hough lines (from an edge picture) and Hough circles, drawn white on black |
+| Pick out a colour | A hue, saturation and brightness range as a mask |
+| Measure pictures | Numbers only: brightness, share of white, number of objects, sharpness, an 8-bin histogram, a ten-bin texture histogram and a 36-number shape descriptor (HOG) |
+
+Each step can add a new picture column, replace the pictures, or only add the measured numbers. The numbers make a table a classical model can learn from without a neural network: the share of edge pixels in a Canny map, the number of objects after a threshold, how sharp a photo is.
+
+## Image Lab
+**Ctrl K → Open Image Lab**, or Add data → Live stream / device → Open the camera. Stack steps on a picture, a sample scene or the **live camera** (Canny edges follow your hand), move the sliders and see the result at once. Tabs show the **OpenCV code** and the **PrepFlow steps** for the stack. With the camera running, **Take a photo** adds it to a set; give a label first and each label becomes a folder, so **Save as an image dataset** makes the folder layout Data Hub reads as classes.
+
+## Limits
+- Image steps run in the browser, on the pictures stored in the project. A remote Python kernel cannot read them, so the exported script marks them as browser-only.
+- The lab previews at up to 640 pixels; the steps run on the full picture.
+- Texture (local binary patterns) and the HOG shape descriptor equal scikit-image's, Hough lines equal cv2.HoughLines line for line, and CLAHE equals cv2's pixel for pixel. Hough circles use OpenCV's method and find the same circles to within a pixel or two, but read each radius a little differently. The 36-number shape descriptor scales the picture to 32 by 32 first.
+- Canny matches OpenCV's cv2.Canny pixel for pixel on the test pictures; blurs on 8-bit pictures can differ by one grey level, because OpenCV uses fixed-point arithmetic there.`,
     },
   },
 ];

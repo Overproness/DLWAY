@@ -30,6 +30,16 @@ function describeWritten(names: string[], unconfirmed = 0): string {
   return `It had already recorded ${names.length} item${names.length === 1 ? "" : "s"} in the project (${shown}${names.length > 3 ? ", …" : ""}); they stay where they are, check them before running again.${never}`;
 }
 
+/** What a step had sent to a cloud bucket before the run was cut off, from the project's record of writes (lib/objectStore/writeRecord.ts); empty when nothing. */
+async function describeBucketWrites(projectId: string, runId: string, nodeId: string): Promise<string> {
+  const { writesOfStep } = await import("@/lib/objectStore/writeRecord");
+  const sent = await writesOfStep(projectId, runId, nodeId).catch(() => []);
+  if (sent.length === 0) return "";
+  const cut = sent.filter((w) => w.status === "sending").length;
+  const keys = sent.slice(0, 3).map((w) => w.key).join(", ");
+  return ` It had sent ${sent.length} file${sent.length === 1 ? "" : "s"} to ${sent[0].connectionName} (${sent[0].bucket}): ${keys}${sent.length > 3 ? ", …" : ""}${cut > 0 ? `, ${cut} of them cut off while being sent` : ""}. Running it again checks them and does not send the same file twice.`;
+}
+
 export async function recoverInterruptedRuns(projectId: string): Promise<void> {
   const db = await openStudioDb();
   const runs = await idbGetAllByIndex<PipelineRun>(db, "pipelineRuns", "by_project", projectId);
@@ -51,7 +61,7 @@ export async function recoverInterruptedRuns(projectId: string): Promise<void> {
         reconcile++;
         const unconfirmed = markStepAssetsUnconfirmed(projectId, run.id, nodeRun.nodeId).map((a) => a.name);
         const written = findStepOutputs(projectId, run.id, nodeRun.nodeId).map((a) => a.name);
-        errorMessage = `Stopped while running, the tab was closed or reloaded. ${written.length > 0 ? describeWritten(written, unconfirmed.length) : "Nothing it wrote was found in the project."}`;
+        errorMessage = `Stopped while running, the tab was closed or reloaded. ${written.length > 0 ? describeWritten(written, unconfirmed.length) : "Nothing it wrote was found in the project."}${await describeBucketWrites(projectId, run.id, nodeRun.nodeId)}`;
         log.add("node.interrupted", { reason: errorMessage }, { nodeId: nodeRun.nodeId });
       } else if (nodeRun.status === "succeeded") {
         // Its outcome was recorded but the run was cut off before the assets were confirmed.

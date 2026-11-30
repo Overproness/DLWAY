@@ -34,7 +34,7 @@ describe("how a deployment's model runs and how its weights are stored", () => {
     const { records, projectStore } = await freshEnv();
     const model = projectStore.upsertAsset({ type: "modelArtifact", name: "m", status: "ready", module: "modelBuilder", inputs: [], metadata: {} }, "proj-1")!;
     const made = records.ensureDeployment("proj-1", { modelAssetId: model.id, modelName: "m" })!;
-    expect(made.format).toEqual({ web: "tfjs", python: "auto", weights: "float32" });
+    expect(made.format).toEqual({ web: "tfjs", python: "auto", weights: "float32", webgpu: false });
   });
 
   it("keeps what is chosen, a part at a time, read back whole", async () => {
@@ -42,9 +42,11 @@ describe("how a deployment's model runs and how its weights are stored", () => {
     const model = projectStore.upsertAsset({ type: "modelArtifact", name: "m", status: "ready", module: "modelBuilder", inputs: [], metadata: {} }, "proj-1")!;
     const id = records.ensureDeployment("proj-1", { modelAssetId: model.id, modelName: "m" })!.asset.id;
     expect(records.saveSettings("proj-1", id, { format: { web: "onnx" } })).toBe(true);
-    expect(records.getDeployment("proj-1", id)!.format).toEqual({ web: "onnx", python: "auto", weights: "float32" });
+    expect(records.getDeployment("proj-1", id)!.format).toEqual({ web: "onnx", python: "auto", weights: "float32", webgpu: false });
     records.saveSettings("proj-1", id, { format: { weights: "uint8", python: "keras" } });
-    expect(records.getDeployment("proj-1", id)!.format).toEqual({ web: "onnx", python: "keras", weights: "uint8" });
+    expect(records.getDeployment("proj-1", id)!.format).toEqual({ web: "onnx", python: "keras", weights: "uint8", webgpu: false });
+    records.saveSettings("proj-1", id, { format: { webgpu: true } });
+    expect(records.getDeployment("proj-1", id)!.format).toEqual({ web: "onnx", python: "keras", weights: "uint8", webgpu: true });
     // Other settings do not undo it.
     records.saveSettings("proj-1", id, { targets: ["webApp", "gradio"] });
     expect(records.getDeployment("proj-1", id)!.format.weights).toBe("uint8");
@@ -54,7 +56,7 @@ describe("how a deployment's model runs and how its weights are stored", () => {
     const { records } = await freshEnv();
     expect(records.readFormat({ web: "pickle", python: 3, weights: "float64" })).toEqual(records.DEFAULT_FORMAT);
     expect(records.readFormat(null)).toEqual(records.DEFAULT_FORMAT);
-    expect(records.readFormat({ web: "onnx", weights: "float16" })).toEqual({ web: "onnx", python: "auto", weights: "float16" });
+    expect(records.readFormat({ web: "onnx", weights: "float16" })).toEqual({ web: "onnx", python: "auto", weights: "float16", webgpu: false });
   });
 });
 

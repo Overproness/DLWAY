@@ -83,13 +83,14 @@ export function notebookJson(bundle: BuiltBundle): string {
   const app = bundle.app;
   const ask = example(signature, app);
   const needsPillow = signature.input.kind === "image";
-  const onnx = pythonBackend(bundle.manifest) === "onnx";
+  const backend = pythonBackend(bundle.manifest);
+  const onnx = backend === "onnx";
   const cells: Cell[] = [
     markdown(
       [
         `# ${bundle.name}`,
         "",
-        onnx ? "A model made with DLWAY, loaded and used from Python. It is an ONNX file, run by ONNX Runtime: no TensorFlow." : "A model made with DLWAY, loaded and used from Python. It runs on Keras, from the layers and weights TensorFlow.js saved.",
+        onnx ? "A model made with DLWAY, loaded and used from Python. It is an ONNX file, run by ONNX Runtime: no TensorFlow." : backend === "classical" ? "A classical model made with DLWAY, loaded and used from Python. It is scored in Python itself, with numpy." : "A model made with DLWAY, loaded and used from Python. It runs on Keras, from the layers and weights TensorFlow.js saved.",
         "",
         `- **Takes:** ${describeInput(signature.input)}`,
         ...signature.outputs.map((o) => `- **Gives:** ${describeOutput(o)}`),
@@ -98,7 +99,9 @@ export function notebookJson(bundle: BuiltBundle): string {
       ].join("\n"),
     ),
     code(
-      (onnx
+      (backend === "classical"
+        ? ["# numpy is all this model needs, and notebooks have it."]
+        : onnx
         ? [
             `# ONNX Runtime ${PYTHON_PINS.onnxruntime} runs the model. Nothing else is needed.`,
             "import importlib.util, subprocess, sys",

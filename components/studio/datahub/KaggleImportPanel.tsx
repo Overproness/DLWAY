@@ -172,6 +172,7 @@ export function KaggleImportPanel({ open, onClose, onImportFile, onImportBackgro
     setImportingRef(dataset.ref);
     setSearchError(null);
     try {
+      // As in the wizard, the file is kept until the person has chosen what to do with it, so its partial files are cleared a day after the download finishes.
       const { file, versionNumber, upstreamLastUpdated } = await downloadKaggleDataset(
         dataset.ownerSlug,
         dataset.datasetSlug,

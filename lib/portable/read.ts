@@ -182,6 +182,28 @@ export interface ImportedRun {
   error: { code: string; message: string } | null;
   /** The IR the run was made from, when it could be read and is the design's. */
   ir: Ir | null;
+  /** A few rows the run's model answered, with its answers (`sample_predictions.json`); null when the run wrote none. */
+  samples: RecordedSamples | null;
+}
+
+/** Rows a native run's model answered, as the layers read them: what a deployed copy of that model is held to. */
+export interface RecordedSamples {
+  shape: number[];
+  inputs: number[][];
+  outputs: number[][];
+}
+
+/** The run's own sample answers, kept only when they belong to the weights run.json hashed and are the size the file says. */
+async function samplesOf(files: ProjectFiles, run: Run, runPath: string): Promise<RecordedSamples | null> {
+  const read = await jsonAt(files, `${runPath}/sample_predictions.json`);
+  if (!read.ok) return null;
+  const value = read.value as { formatVersion?: unknown; weights?: unknown; shape?: unknown; inputs?: unknown; outputs?: unknown } | null;
+  if (!value || value.formatVersion !== 1 || !run.artifacts.weights || `sha256:${String(value.weights).replace(/^sha256:/, "")}` !== run.artifacts.weights.sha256) return null;
+  const rows = (list: unknown): list is number[][] => Array.isArray(list) && list.every((row) => Array.isArray(row) && row.every(finite));
+  if (!Array.isArray(value.shape) || !value.shape.every(finite) || !rows(value.inputs) || !rows(value.outputs)) return null;
+  const width = (value.shape as number[]).reduce((a, b) => a * b, 1);
+  if (value.inputs.length === 0 || value.inputs.length !== value.outputs.length || value.inputs.length > 64 || value.inputs.some((row) => row.length !== width)) return null;
+  return { shape: value.shape as number[], inputs: value.inputs, outputs: value.outputs };
 }
 
 export type ModelOutcome = { ok: true; artifact: ModelArtifactFile } | { ok: false; note: string };
@@ -312,6 +334,7 @@ export async function readFinishedRun(input: ReadRunInput): Promise<{ imported: 
     onnxPath: run.artifacts.onnx?.path ?? null,
     error: run.error ? { code: run.error.code, message: run.error.message } : null,
     ir,
+    samples: await samplesOf(files, run, runPath),
   };
 
   if (run.status === "failed") return { imported, model: { ok: false, note: `the run failed (${run.error?.code ?? "no code"})` } };

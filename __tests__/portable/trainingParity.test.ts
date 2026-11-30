@@ -165,7 +165,8 @@ describe.skipIf(!pythonCanRun())("training in TensorFlow.js and in the runner, f
     const converted = canonicalToTfjs(runnerWeights, ir);
     if (!converted.ok) throw new Error(converted.problems.join("; "));
     for (const w of converted.weights) {
-      const [layer, name] = w.name.split("/");
+      const [layer, ...rest] = w.name.split("/");
+      const name = rest.join("/");
       variablesOf(fresh, layer).get(name)!.write(tf.tensor(w.data, w.shape));
     }
     const fromRunnerInTf = trainedHere(fresh);

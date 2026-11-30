@@ -55,6 +55,10 @@ export interface TfjsRunHandlers {
   onModelSaved?: (info: ModelSavedInfo) => void;
   onModelArtifact?: (captured: CapturedModelArtifact) => void;
   onMetrics?: (metrics: unknown) => void;
+  /** What the run ran on (backend, TensorFlow.js version, flags) and the seed it was seeded with, as the worker says it at the start of a run. */
+  onRunInfo?: (info: Record<string, unknown>) => void;
+  /** Answers what the script asks with `dlway.pull(request)`: a page of a table, say, so the script need not hold the table. Typed arrays in `value` are moved, not copied, when listed in `transfer`. Throwing sends the error to the script. */
+  onPull?: (request: unknown) => Promise<{ value: unknown; transfer?: Transferable[] }> | { value: unknown; transfer?: Transferable[] };
 }
 
 export interface TfjsDiskHandles {
@@ -184,6 +188,10 @@ export class TfjsClient {
       cb?.onModelArtifact?.({ name: data.name as string, artifact: data.artifact });
     } else if (type === "metrics") {
       cb?.onMetrics?.((data as { metrics: unknown }).metrics);
+    } else if (type === "run-info") {
+      cb?.onRunInfo?.((data.info ?? {}) as Record<string, unknown>);
+    } else if (type === "pull") {
+      this.answerPull(cb, data.requestId, data.request);
     } else if (type === "run-error") {
       if (id) this.runErrors.set(id, String(data.text ?? "The script failed."));
     } else if (type === "done") {
@@ -193,6 +201,27 @@ export class TfjsClient {
         this.callbacks.delete(id);
       }
     }
+  }
+
+  /** The script asked the page for something (dlway.pull): the run's handler answers, or the script is told why it cannot. */
+  private answerPull(cb: TfjsRunHandlers | undefined, requestId: unknown, request: unknown): void {
+    const worker = this.worker;
+    if (!worker) return;
+    const reply = (message: Record<string, unknown>, transfer: Transferable[] = []) => {
+      // a worker terminated meanwhile has nobody left to hear it
+      try {
+        (worker as unknown as { postMessage(m: unknown, t?: Transferable[]): void }).postMessage({ type: "pull-result", requestId, ...message }, transfer);
+      } catch {
+        /* the worker is gone */
+      }
+    };
+    if (!cb?.onPull) return reply({ error: "This run has nothing to answer a pull." });
+    void Promise.resolve()
+      .then(() => cb.onPull!(request))
+      .then(
+        (answer) => reply({ value: answer.value }, answer.transfer),
+        (err) => reply({ error: err instanceof Error ? err.message : String(err) }),
+      );
   }
 
   /** Resolves once the worker reports "done" for this run, and rejects with the script's error when

@@ -1,0 +1,43 @@
+name: Tests
+
+# Runs the unit tests, and the tests that need Python (the portable project's runner and the out-of-memory guard against PyTorch). It runs on every pull request, and can be started by
+# hand (Actions tab -> Tests -> Run workflow). `package-lock.json` is in step with `package.json` as of 26 November 2026 (`npm ci --dry-run` and `npm install --package-lock-only --dry-run`
+# both say so), and the `xlsx` package comes from cdn.sheetjs.com, which a GitHub-hosted runner can reach. This workflow has not yet been seen to run on GitHub: the first run may show
+# tests that only pass on the author's Windows machine, and those are to be fixed or skipped with a reason, not left red.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  node-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python packages for the gated tests
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+          .venv/bin/pip install numpy pyarrow safetensors pillow jsonschema onnx scikit-learn
+      - run: npm ci
+      - name: Generated files are up to date
+        run: |
+          npm run check:portable-schema
+          npm run check:portable-runner
+          npm run check:oom-guard
+          npm run check:image-explain
+          npm run check:search-catalog
+          npm run check:bundle-discipline
+      - name: Tests
+        env:
+          DLWAY_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: npx vitest run --testTimeout=120000

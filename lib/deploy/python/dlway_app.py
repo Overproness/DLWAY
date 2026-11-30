@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
 import math
+import random
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -181,6 +183,120 @@ class App:
         """The page's message for an answer the model is not sure of, or an empty string."""
         low = self.low_confidence
         return low.get("message", "") if low.get("below", 0) > 0 and confidence < low["below"] else ""
+
+    # -- Why? --
+
+    MAX_WHY_WORDS = 60
+    WHY_GRID = 6
+    EXACT_FIELDS = 8
+
+    @property
+    def offers_why(self) -> bool:
+        """The page's "Why?" switch, for the inputs it can explain: a row of values, a text or a picture."""
+        return bool(self.spec.get("explain")) and self.input["kind"] in ("tabular", "text", "image")
+
+    @staticmethod
+    def typical(field: dict) -> Any:
+        """The value a field is compared with: its most common value, else its starting value, else the middle of its range or its first choice."""
+        for key in ("typical", "default"):
+            if field.get(key) is not None:
+                return field[key]
+        if field.get("type") == "category" and field.get("options"):
+            return field["options"][0]
+        if field.get("type") == "boolean":
+            return False
+        if field.get("min") is not None and field.get("max") is not None:
+            return (field["min"] + field["max"]) / 2
+        return None
+
+    def explain(self, model: runtime.Model, value: Any) -> dict:
+        """How far each field, word or square of a picture moved the first answer. A field's share is its Shapley value against a typical row (exact for up
+        to 8 fields, sampled above); a word's or a square's is how far the answer falls without it."""
+        first = next(iter(model.predict(value).values()))
+        shown = self.shown(first)
+        about = shown.get("label") if shown["kind"] == "classes" else first["name"]
+
+        def read(given: Any) -> float:
+            result = next(iter(model.predict(given).values()))
+            return result["value"] if result["kind"] == "number" else result["scores"][about]
+
+        if first["kind"] not in ("classes", "binary", "number"):
+            raise ValueError("This model's answer is not a class or a number, so there is nothing to explain.")
+        answer = read(value)
+        kind = self.input["kind"]
+        if kind == "tabular":
+            used = [f for f in self.fields if self.typical(f) is not None]
+            if not used:
+                raise ValueError("The model's fields have no typical values to compare with.")
+            cache: Dict[Tuple[int, ...], float] = {}
+
+            def worth(present: Tuple[int, ...]) -> float:
+                if present not in cache:
+                    row = dict(value)
+                    for i, field in enumerate(used):
+                        if i not in present:
+                            row[field["name"]] = self.typical(field)
+                    cache[present] = read(row)
+                return cache[present]
+
+            n = len(used)
+            shares = [0.0] * n
+            if n <= self.EXACT_FIELDS:
+                orders = list(itertools.permutations(range(n))) if n <= 6 else None
+                if orders is None:
+                    rng = random.Random(1)
+                    orders = [rng.sample(range(n), n) for _ in range(400)]
+            else:
+                rng = random.Random(1)
+                orders = [rng.sample(range(n), n) for _ in range(max(20, 600 // n))]
+            for order in orders:
+                have: Tuple[int, ...] = ()
+                before = worth(have)
+                for i in order:
+                    have = tuple(sorted(have + (i,)))
+                    after = worth(have)
+                    shares[i] += (after - before) / len(orders)
+                    before = after
+            return {"kind": "fields", "about": about, "value": answer, "items": [{"name": App.label(f), "effect": shares[i]} for i, f in enumerate(used)]}
+        if kind == "text":
+            words = str(value).split()
+            if len(words) < 2:
+                raise ValueError("At least two words are needed: with one, leaving a word out leaves nothing to read.")
+            if len(words) > self.MAX_WHY_WORDS:
+                raise ValueError(f"Explaining works on texts of up to {self.MAX_WHY_WORDS} words, and this one has {len(words)}.")
+            return {"kind": "words", "about": about, "value": answer, "items": [{"name": w, "effect": answer - read(" ".join(words[:i] + words[i + 1:]))} for i, w in enumerate(words)]}
+        if kind == "image":
+            from PIL import Image, ImageStat
+
+            picture = value if hasattr(value, "convert") else Image.open(value)
+            picture = picture.convert("RGB")
+            mean = tuple(int(round(v)) for v in ImageStat.Stat(picture).mean)
+            width, height = picture.size
+            effects = []
+            grid = self.WHY_GRID
+            for gy in range(grid):
+                for gx in range(grid):
+                    covered = picture.copy()
+                    box = (gx * width // grid, gy * height // grid, (gx + 1) * width // grid, (gy + 1) * height // grid)
+                    covered.paste(mean, box)
+                    effects.append(answer - read(covered))
+            top = max(max(effects), 1e-12)
+            marked = picture.convert("RGBA")
+            for index, effect in enumerate(effects):
+                if effect <= 0:
+                    continue
+                gx, gy = index % grid, index // grid
+                box = (gx * width // grid, gy * height // grid, (gx + 1) * width // grid, (gy + 1) * height // grid)
+                tint = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), (255, 122, 0, int(170 * effect / top)))
+                marked.alpha_composite(tint, (box[0], box[1]))
+            return {"kind": "picture", "about": about, "value": answer, "effects": effects, "grid": grid, "picture": marked}
+        raise ValueError("This kind of input is not explained.")
+
+    @staticmethod
+    def why_rows(why: dict) -> List[List[Any]]:
+        """The fields or words, largest effect first, as rows to show."""
+        items = sorted(why.get("items", []), key=lambda item: -abs(item["effect"]))
+        return [[item["name"], round(item["effect"], 4)] for item in items[:15]]
 
     # -- Scoring a CSV --
 

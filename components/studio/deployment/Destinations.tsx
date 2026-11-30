@@ -3,9 +3,9 @@
 // Where a build goes: a Hugging Face static Space, GitHub Pages, the project folder, and the link, QR code and embed code once it is live. DLWAY hosts nothing: each
 // of these is the person's own account or their own disk, reached by requests the browser makes itself, and a site stays up until they take it down.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import QRCode from "qrcode";
+import { encodeQr, qrSvg } from "@/lib/deploy/share/qr";
 import { cn } from "@/lib/utils";
 import { getWorkspace, subscribeWorkspace } from "@/lib/workspace-store";
 import { requestOpenView } from "@/lib/studioNavigation";
@@ -412,14 +412,14 @@ export function ProjectFolderDestination({ controller }: { controller: Deploymen
 export function ShareCard({ controller }: { controller: DeploymentController }) {
   const { working, build, app } = controller;
   const live = working ? (working.deployment.publications["huggingface-space"] ?? working.deployment.publications["github-pages"]) : undefined;
-  const [qr, setQr] = useState<{ url: string; image: string } | null>(null);
-  useEffect(() => {
-    if (!live) return;
-    let cancelled = false;
-    void QRCode.toDataURL(live.url, { margin: 1, width: 168 }).then((image) => !cancelled && setQr({ url: live.url, image }));
-    return () => {
-      cancelled = true;
-    };
+  // The code is drawn here (lib/deploy/share/qr.ts): an SVG, no canvas and no package, the same on every device. An address too long for it says so instead of drawing a wrong code.
+  const qr = useMemo(() => {
+    if (!live) return null;
+    try {
+      return { url: live.url, image: `data:image/svg+xml;utf8,${encodeURIComponent(qrSvg(encodeQr(live.url), { label: `QR code for ${live.url}` }))}`, error: null as string | null };
+    } catch (error) {
+      return { url: live.url, image: "", error: error instanceof Error ? error.message : String(error) };
+    }
   }, [live]);
   if (!build.bundle) return null;
   const address = live?.url;
@@ -436,10 +436,11 @@ export function ShareCard({ controller }: { controller: DeploymentController }) 
       <SectionHeader level={3} title="Share it" description={address ? "The page is live. These are for sharing it and for putting it in another page." : "Once the page is live, its link, a QR code and the embed code are here. Until then, put its address in place of YOUR-SITE."} />
       {address && (
         <div className="flex flex-wrap items-center gap-4">
-          {qr?.url === address && (
+          {qr?.url === address && qr.image && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={qr.image} alt={`QR code for ${address}`} width={96} height={96} className="rounded-md border border-border bg-white p-1" />
           )}
+          {qr?.error && <p className="max-w-[220px] text-[11.5px] text-muted-foreground">{qr.error}</p>}
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <p className="flex items-center gap-2 text-[12.5px]">
               <a href={address} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all font-mono text-[12px] text-primary underline-offset-2 hover:underline">

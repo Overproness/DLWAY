@@ -64,7 +64,7 @@ export function PageTools({ r, document, page, onEdit }: { r: ResearchController
           </HubButton>
           <HubButton size="sm" variant="outline" disabled={locked || !stored} onClick={() => r.askVision(document, [page.page])}>
             <Sparkles aria-hidden className="h-3 w-3" />
-            Read with AI provider…
+            Read with a model…
           </HubButton>
           {changed && (
             <HubButton size="sm" variant="outline" disabled={locked || !stored} aria-expanded={panel === "restore"} onClick={() => setPanel(panel === "restore" ? null : "restore")}>

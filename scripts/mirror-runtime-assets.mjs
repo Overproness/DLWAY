@@ -1,9 +1,9 @@
 // Run inside the company build boundary. This copies pinned installed assets and an operator-provided
 // URL manifest into a mirror with the hostname/path layout used by runtimeAssetUrl().
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { resolve, dirname, join } from "node:path";
+import { resolve, dirname, join, relative, isAbsolute } from "node:path";
 const args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
-if (args.includes("--help")) { console.log("node scripts/mirror-runtime-assets.mjs [--output public/runtime-assets] [--manifest FILE]\nManifest: JSON array of {url, sha256}; every download must match its SHA-256. Provision Pyodide and model/package dependencies from reviewed company mirrors."); process.exit(0); }
+if (args.includes("--help")) { console.log("node scripts/mirror-runtime-assets.mjs [--output public/runtime-assets] [--manifest FILE]\nManifest: JSON array of {url, sha256}; every download must match its SHA-256. Provision Pyodide and model/package dependencies from reviewed company mirrors.\nThe in-browser model (WebLLM): node scripts/webllm-manifest.mjs > webllm.json, then --manifest webllm.json."); process.exit(0); }
 const output = resolve(args.includes("--output") ? value("--output") : "public/runtime-assets");
 const installed = [
   ["@tensorflow/tfjs", "4.22.0", "dist"], ["@tensorflow/tfjs-backend-wasm", "4.22.0", "dist"], ["@tensorflow/tfjs-backend-webgpu", "4.22.0", "dist"],
@@ -24,7 +24,9 @@ if (args.includes("--manifest")) {
     const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(120000) }); if (!response.ok) throw new Error(`Mirror download failed (${response.status}).`);
     const bytes = new Uint8Array(await response.arrayBuffer()); if (createHash("sha256").update(bytes).digest("hex") !== entry.sha256) throw new Error("Runtime asset checksum mismatch.");
     const destination = resolve(output, url.hostname, "." + decodeURIComponent(url.pathname));
-    if (!destination.startsWith(output + "/")) throw new Error("Unsafe mirror path.");
+    // relative() so that the check holds with either path separator.
+    const inside = relative(output, destination);
+    if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new Error("Unsafe mirror path.");
     await mkdir(dirname(destination), { recursive: true }); await writeFile(destination, bytes);
   }
 }

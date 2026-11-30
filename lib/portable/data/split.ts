@@ -15,8 +15,8 @@ export const HOLD_OUT_FRACTION = 0.2;
 type Row = Record<string, unknown>;
 
 /** The positions (in `rows`) of the rows held out for validation. `column` is the label column, or null to draw from one pool. */
-export function holdOutPositions(rows: readonly Row[], column: string | null, fraction: number): Set<number> {
-  let seed = 42;
+export function holdOutPositions(rows: readonly Row[], column: string | null, fraction: number, seedValue?: number): Set<number> {
+  let seed = seedValue === undefined ? 42 : seedValue | 0;
   const random = () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -51,10 +51,12 @@ export interface SplitInput {
   /** An image-folder dataset: the browser trains on its images in batches and holds nothing out by itself. */
   image: boolean;
   fraction?: number;
+  /** The run's seed (the Builder's Training settings): which rows are held out. 42 when unset. */
+  seed?: number;
 }
 
 /** The split of every row, in row order. */
-export function assignSplit({ records, headers, holdOutColumn, image, fraction = HOLD_OUT_FRACTION }: SplitInput): SplitLabel[] {
+export function assignSplit({ records, headers, holdOutColumn, image, fraction = HOLD_OUT_FRACTION, seed }: SplitInput): SplitLabel[] {
   const labels: SplitLabel[] = new Array(records.length).fill("excluded");
   const hasSplit = headers.includes("split");
   const train: number[] = [];
@@ -67,7 +69,7 @@ export function assignSplit({ records, headers, holdOutColumn, image, fraction =
   for (const index of train) labels[index] = "train";
   const validating = labels.includes("validation");
   if (!image && !validating) {
-    const held = holdOutPositions(train.map((index) => records[index]), holdOutColumn, fraction);
+    const held = holdOutPositions(train.map((index) => records[index]), holdOutColumn, fraction, seed);
     train.forEach((index, position) => {
       if (held.has(position)) labels[index] = "validation";
     });

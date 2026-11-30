@@ -24,7 +24,7 @@ Both products are built by the same two-person team in parallel. Neither is a si
 | E10 | Real-Time Collaboration | Desktop only | **Not Started** |
 | E11 | Distributed / Multi-Machine Training | Desktop only | **Not Started** |
 | E12 | Headless Terminal-Based IDE | Desktop only | **Not Started** |
-| E13 | Research-Paper Upload → Automated Baseline Generation | Web (primary), shared engine | **Not Started** |
+| E13 | Research-Paper Upload → Automated Baseline Generation | Web (primary), shared engine | **Mostly Done** (see M9) |
 | E14 | Benchmarking, QA & Installers | Both | **In Progress** |
 
 ---
@@ -149,10 +149,10 @@ Both products are built by the same two-person team in parallel. Neither is a si
 
 | Story | Points | Status |
 |---|---|---|
-| Parse an uploaded research paper / dataset description to infer task type and target metric | 8 | Not Started |
-| Auto-run a fixed battery of baseline models (e.g. logistic regression, random forest, small NN) against the linked dataset | 13 | Not Started |
-| Auto-generate comparison charts (metric vs. baseline) and result tables | 8 | Not Started |
-| Surface results as a ready-made report the user can start iterating from | 5 | Not Started |
+| Parse an uploaded research paper / dataset description to infer task type and target metric | 8 | Done (Research) |
+| Auto-run a fixed battery of baseline models (e.g. logistic regression, random forest, small NN) against the linked dataset | 13 | Done (Research → Results → Simple baselines) |
+| Auto-generate comparison charts (metric vs. baseline) and result tables | 8 | Partly: paper vs. ours table and chart, baselines table |
+| Surface results as a ready-made report the user can start iterating from | 5 | Done (experiment card, REPRODUCTION.md, Dashboard) |
 
 *Goal: cut the time from "found a paper/dataset" to "have a baseline to beat" from a full day of boilerplate to minutes — extends the "Researcher / student baseline run" use case in the proposal's Workflow section, which today only covers dropping a dataset in, not a full paper.*
 

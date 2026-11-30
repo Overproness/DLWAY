@@ -7,7 +7,7 @@ import {
   FileCode, Save, X, Columns2, Terminal, Search, GitBranch,
   /* Puzzle, */ Play, RotateCcw, FileText, AlignLeft, Eye,
   Settings, User, BarChart3, Database, Rocket, Boxes, Moon,
-  Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus, FolderKanban, Palette, Shapes
+  Sun, Monitor, Hash, Type, Code, FilePlus, FolderPlus, FolderKanban, Palette, Shapes, Cpu, FlaskConical
 } from "lucide-react";
 import { getWorkspace, subscribeWorkspace } from "@/lib/workspace-store";
 import { getActiveProjectId } from "@/lib/project-store";
@@ -124,8 +124,11 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
     { id: "nav.dataHub", label: "Go to Data Hub", icon: <Database className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dataHub") },
     { id: "nav.dashboard", label: "Go to Dashboard", icon: <BarChart3 className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dashboard") },
     { id: "nav.deploy", label: "Go to Deployment", icon: <Rocket className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.deploy") },
+    { id: "nav.experiments", label: "Go to Experiments", description: "Every run of the project in one table", icon: <FlaskConical className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.experiments") },
+    { id: "experiments.compare", label: "Experiments: is one run better than another?", icon: <FlaskConical className="h-4 w-4" />, group: "Navigate", action: () => trigger("experiments.compare") },
 
     { id: "portable.export", label: "Export portable project", description: "Write the open model, its dataset and a Python runner to the project folder, to train with PyTorch outside the browser", icon: <Boxes className="h-4 w-4" />, group: "Model", action: () => trigger("portable.export") },
+    { id: "portable.desktop", label: "Open in Desktop (Scale to GPU)", description: "Write the open model, its dataset and a run to the project folder, then open DLWAY Desktop to train it on this computer's GPU", icon: <Cpu className="h-4 w-4" />, group: "Model", action: () => trigger("portable.desktop") },
     // Deployment
     { id: "deploy.import", label: "Deployment: bring in a model file", description: "An ONNX file, a TensorFlow.js model or a Teachable Machine download", icon: <Rocket className="h-4 w-4" />, group: "Deployment", action: () => trigger("deploy.import") },
     { id: "deploy.targets", label: "Deployment: how the model runs and what to build", description: "TensorFlow.js or ONNX Runtime, the weights' precision, the targets", icon: <Rocket className="h-4 w-4" />, group: "Deployment", action: () => trigger("deploy.targets") },

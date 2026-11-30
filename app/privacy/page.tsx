@@ -10,7 +10,7 @@ const sections = [
 
 **Account Information:** When you create an account, we collect your name, email address, and password.
 
-**Usage Data:** To find out where people get stuck, DLWAY records a short list of usage events: which page or Studio module you opened and how long you actively used it, which buttons and links you click (their type and short label, never the contents of your data), errors you run into, and when you send us a bug report or suggestion. We never record your files, datasets, code, prompts, API keys or anything you type into a field. File names, web addresses, email addresses and text in quotation marks are removed from error messages before they leave your browser.
+**Usage Data:** To find out where people get stuck, DLWAY records a short list of usage events: which page or Studio module you opened and how long you actively used it, which site sent you here (its name only, plus any campaign tag in the link, never the full address), the country you are in, the kind of device, browser and operating system you use, which buttons and links you click (their type and short label, never the contents of your data), errors you run into, when you send us a bug report or suggestion, and that you did something worth counting, such as making a project, adding a dataset, training a model, running a pipeline or sending a Copilot message (only that it happened, never what was in it). We never record your files, datasets, code, prompts, API keys or anything you type into a field. File names, web addresses, email addresses and text in quotation marks are removed from error messages before they leave your browser.
 
 **Device Information:** We collect information about the device you use to access DLWAY, including the hardware model, operating system and version, and browser type.
 
@@ -29,7 +29,7 @@ const sections = [
 
 **Communications:** To send you technical notices, updates, security alerts, and support messages. With your consent, we may also send promotional communications.
 
-**Analytics:** To see which parts of DLWAY are used, where errors happen and which steps trip people up, so we know what to fix first. Usage events are tied to a random identifier kept in your browser, not to your name or email address, and we do not build profiles of individual people.
+**Analytics:** To see which parts of DLWAY are used, where errors happen and which steps trip people up, so we know what to fix first. Usage events are tied to a random identifier kept in your browser, not to your name or email address, and we do not build profiles of individual people. Separately, when you sign in or open the Studio our server notes that your account was used that day, and when you sign up it notes the day and, if you came from another site, which one. These are kept under a scrambled code made from the account that cannot be turned back into the account, and they are never joined to the usage events, so no click or page visit is linked to anyone. Usage records are deleted automatically after 90 days to 13 months depending on their kind, and the daily account counts after about two years. Your IP address is used only to work out your country and is not stored.
 
 **Security:** To detect, investigate, and prevent fraudulent transactions and other illegal activities and protect the rights and property of DLWAY and others.
 
@@ -40,7 +40,7 @@ const sections = [
     title: "Data Sharing",
     content: `We do not sell, rent, or trade your personal information to third parties for their marketing purposes.
 
-**Service Providers:** We may share your information with third-party vendors and service providers that perform services on our behalf, such as hosting, customer support and analytics. Usage events pass through our own server to PostHog, our analytics provider, without your IP address or any account details. These providers are authorized to use your personal information only as necessary to provide these services.
+**Service Providers:** We may share your information with third-party vendors and service providers that perform services on our behalf, such as hosting, customer support and analytics. Usage events are stored in our own database and are not sent to any analytics company. These providers are authorized to use your personal information only as necessary to provide these services.
 
 **Business Transfers:** If DLWAY is involved in a merger, acquisition, or sale of all or a portion of its assets, your information may be transferred as part of that transaction.
 
@@ -61,6 +61,8 @@ const sections = [
 
 **Execution choices:** DLWAY runs Python locally in your browser via Pyodide (WebAssembly) by default. If you explicitly attach remote Jupyter compute, the code you run and any project files you choose to sync are transmitted to that Jupyter provider. Public-server relay mode also transmits the connection credential and execution data through DLWAY's backend while the request is processed. JavaScript and TensorFlow.js execution remain local unless a feature clearly says otherwise.
 
+**Cloud storage:** When you connect a cloud bucket (Amazon S3 or a compatible store, Google Cloud Storage, Azure Blob Storage), your browser talks to the endpoint you entered directly. The access key, SAS or token you give is kept in your browser only, is used there to sign or authorise each request, and is sent to that storage provider and nowhere else. Nothing you read from or write to a bucket passes through DLWAY's servers.
+
 **Incident Response:** We have procedures in place to respond to security incidents, including notifying affected users when required by applicable law.
 
 Despite our safeguards, no method of transmission over the Internet or electronic storage is 100% secure. We cannot guarantee absolute security of your information.`,
@@ -72,7 +74,7 @@ Despite our safeguards, no method of transmission over the Internet or electroni
 
 **Essential Cookies:** These cookies are necessary for DLWAY to function and cannot be switched off. They are usually only set in response to actions made by you such as logging in or setting your preferences.
 
-**Analytics:** We do not use analytics cookies. Usage analytics keeps a random identifier in your browser's local storage, and nothing is sent when you turn analytics off. You can turn it off at any time in Settings, under Privacy. We also treat the Do Not Track and Global Privacy Control signals from your browser as a request to turn it off, and we do not collect usage events from the accounts our own team uses for testing.
+**Analytics:** We do not use analytics cookies that follow you from site to site. Usage analytics keeps a random identifier in your browser's local storage, and no usage events are sent when you turn analytics off. When you arrive from another site, a small cookie named dlway_src holds that site's name (and any campaign tag) for one hour so that, if you sign up in that hour, the sign-up can be credited to it; it is set only while analytics is on. The daily count of accounts used is made by our server and is not changed by the switch in Settings, but accounts whose browser sends Do Not Track or Global Privacy Control are not counted. You can turn it off at any time in Settings, under Privacy. We also treat the Do Not Track and Global Privacy Control signals from your browser as a request to turn usage events off, and we do not collect usage events from the accounts our own team uses for testing.
 
 **Preference Cookies:** These cookies allow DLWAY to remember choices you make (such as your preferred theme, light or dark mode) and provide enhanced, personalized features.
 

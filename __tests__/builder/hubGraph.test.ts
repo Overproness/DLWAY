@@ -42,7 +42,7 @@ describe("which blocks connect", () => {
   });
 
   it("keeps the two families apart, and says why", () => {
-    expect(refused("i", "m")).toMatch(/Pretrained model takes a Text input, not Input, an ordinary layer/);
+    expect(refused("i", "m")).toMatch(/Pretrained model takes a Text input or a Picture input, not Input, an ordinary layer/);
     expect(refused("d", "h")).toMatch(/Task head takes/);
     // With an adapter or a Task head in the graph, ordinary layers may not follow the model (a graph is a LoRA fine-tune or a head on the encoder).
     expect(refused("m", "d")).toMatch(/Dense cannot follow the Pretrained model while the graph has a LoRA adapter or a Task head/);

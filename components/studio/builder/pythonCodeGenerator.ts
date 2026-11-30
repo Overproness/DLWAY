@@ -7,11 +7,14 @@
 
 import type { BuilderNodeData, Connection, SharedDataset } from "./BuilderCanvas";
 import { CLASSICAL_ALGORITHM_TYPES, isClassicalGraph } from "./classicalCodeGenerator";
-import { isFrozen } from "./layerRegistry";
+import { isFrozen, WEIGHTED_LAYER_TYPES } from "./layerRegistry";
+import { layerName } from "./startingWeights";
 import {
   collectOutputHeads,
   computeLabelValues,
   resolveFeatureHeaders,
+  poolStride,
+  tfBatchNormMomentum,
   topoSort,
   type GenerateTFJSCodeOptions,
 } from "./tfCodeGenerator";
@@ -88,6 +91,23 @@ function incoming(connections: Connection[], nodeId: string): Connection[] {
     .sort((a, b) => a.toPort - b.toPort);
 }
 
+/** A recurrent node as the browser builds it (tfLayers in tfCodeGenerator.ts): Num Layers of them in a row, each but the last passing its steps on, each
+ *  wrapped in Bidirectional when that is set. Written as one nested expression so it stays a single assignment in the model. */
+function recurrentStack(node: BuilderNodeData, input: string): string {
+  const c = node.config;
+  const count = Math.max(1, Math.min(16, Math.floor(number(c.num_layers, 1))));
+  const bidirectional = node.type !== "simple_rnn" && String(c.bidirectional) === "true";
+  let expression = input;
+  for (let step = 0; step < count; step++) {
+    const returnSequences = step < count - 1 ? true : String(c.return_sequences) === "true";
+    const flag = `return_sequences=${returnSequences ? "True" : "False"}`;
+    const inner =
+      node.type === "lstm" ? `layers.LSTM(${number(c.hidden_size, 128)}, dropout=${number(c.dropout, 0)}, ${flag})` : node.type === "gru" ? `layers.GRU(${number(c.hidden_size, 128)}, ${flag})` : `layers.SimpleRNN(${number(c.hidden_size, 64)}, ${flag})`;
+    expression = `${bidirectional ? `layers.Bidirectional(${inner}, merge_mode="concat")` : inner}(${expression})`;
+  }
+  return expression;
+}
+
 function kerasLayerCore(node: BuilderNodeData, inputs: string[]): string {
   const c = node.config;
   const x = inputs[0] ?? "model_input";
@@ -114,25 +134,25 @@ function kerasLayerCore(node: BuilderNodeData, inputs: string[]): string {
     case "conv2d": return `layers.Conv2D(${number(c.out_channels, 32)}, ${number(c.kernel_size, 3)}, strides=${number(c.stride, 1)}, padding=${padding}${commonActivation}${kernelInit}${biasInit})(${x})`;
     case "conv3d": return `layers.Conv3D(${number(c.out_channels, 32)}, ${number(c.kernel_size, 3)}, strides=${number(c.stride, 1)}, padding=${padding}${commonActivation}${kernelInit}${biasInit})(${x})`;
     case "depthwise_conv2d": return `layers.DepthwiseConv2D(${number(c.kernel_size, 3)}, strides=${number(c.stride, 1)}, padding=${padding}, depthwise_initializer=${pyString(initializer(c.depthwiseInitializer))}, bias_initializer=${pyString(initializer(c.biasInitializer ?? "zeros"))})(${x})`;
-    case "separable_conv2d": return `layers.SeparableConv2D(${number(c.out_channels, 64)}, ${number(c.kernel_size, 3)}, padding=${padding}${commonActivation})(${x})`;
+    case "separable_conv2d": return `layers.SeparableConv2D(${number(c.out_channels, 64)}, ${number(c.kernel_size, 3)}, strides=${number(c.stride, 1)}, padding=${padding}${commonActivation})(${x})`;
     case "conv2d_transpose": return `layers.Conv2DTranspose(${number(c.out_channels, 64)}, ${number(c.kernel_size, 3)}, strides=${number(c.stride, 2)}, padding=${padding}${commonActivation})(${x})`;
     case "conv1d_transpose": return `layers.Conv1DTranspose(${number(c.out_channels, 64)}, ${number(c.kernel_size, 3)}, strides=${number(c.stride, 2)}, padding="same"${commonActivation})(${x})`;
-    case "lstm": return `layers.LSTM(${number(c.hidden_size, 128)}, dropout=${number(c.dropout, 0)}, return_sequences=False)(${x})`;
-    case "gru": return `layers.GRU(${number(c.hidden_size, 128)}, return_sequences=False)(${x})`;
-    case "simple_rnn": return `layers.SimpleRNN(${number(c.hidden_size, 64)}, return_sequences=False)(${x})`;
+    case "lstm":
+    case "gru":
+    case "simple_rnn": return recurrentStack(node, x);
     case "bidirectional": {
       const layer = String(c.rnn_type) === "gru" ? "GRU" : "LSTM";
       return `layers.Bidirectional(layers.${layer}(${number(c.hidden_size, 128)}))(${x})`;
     }
     case "time_distributed": return `layers.TimeDistributed(layers.Dense(${number(c.units, 64)}))(${x})`;
     case "multi_head_attention":
-    case "self_attention": return `layers.MultiHeadAttention(num_heads=${number(c.num_heads, 4)}, key_dim=max(1, ${number(c.embed_dim, 256)} // ${number(c.num_heads, 4)}), dropout=${number(c.dropout, 0)})(${x}, ${x})`;
+    case "self_attention": return `layers.MultiHeadAttention(num_heads=${number(c.num_heads, 4)}, key_dim=max(1, ${number(c.embed_dim, 256)} // ${number(c.num_heads, 4)}), output_shape=${number(c.embed_dim, 256)}, dropout=${number(c.dropout, 0)})(${x}, ${x})`;
     case "cross_attention": return `layers.MultiHeadAttention(num_heads=${number(c.num_heads, 8)}, key_dim=max(1, ${number(c.embed_dim, 512)} // ${number(c.num_heads, 8)}))(${x}, ${y})`;
     case "positional_encoding": return `SinusoidalPositionEncoding(${number(c.max_len, 512)}, ${number(c.d_model, 512)})(${x})`;
     case "transformer_encoder": return `TransformerEncoderBlock(${number(c.d_model, 512)}, ${number(c.nhead, 8)}, ${number(c.dim_feedforward, 2048)}, ${number(c.dropout, 0.1)})(${x})`;
     case "transformer_decoder": return `TransformerDecoderBlock(${number(c.d_model, 512)}, ${number(c.nhead, 8)}, ${number(c.dim_feedforward, 2048)}, ${number(c.dropout, 0.1)})(${x}, ${y})`;
     case "feed_forward": return `keras.Sequential([layers.Dense(${number(c.d_ff, 2048)}, activation=${pyString(activation(c.activation) ?? "gelu")}), layers.Dropout(${number(c.dropout, 0.1)}), layers.Dense(${number(c.d_model, 512)})])(${x})`;
-    case "batch_norm": return `layers.BatchNormalization(momentum=${number(c.momentum, 0.9)})(${x})`;
+    case "batch_norm": return `layers.BatchNormalization(momentum=${tfBatchNormMomentum(c.momentum)})(${x})`;
     case "layer_norm": return `layers.LayerNormalization()(${x})`;
     case "group_norm": return `layers.GroupNormalization(groups=${number(c.num_groups, 8)})(${x})`;
     case "instance_norm": return `layers.GroupNormalization(groups=-1)(${x})`;
@@ -141,10 +161,10 @@ function kerasLayerCore(node: BuilderNodeData, inputs: string[]): string {
     case "spatial_dropout1d": return `layers.SpatialDropout1D(${number(c.p, 0.2)})(${x})`;
     case "spatial_dropout2d": return `layers.SpatialDropout2D(${number(c.p, 0.2)})(${x})`;
     case "alpha_dropout": return `layers.AlphaDropout(${number(c.p, 0.1)})(${x})`;
-    case "max_pool1d": return `layers.MaxPooling1D(${number(c.kernel_size, 2)}, strides=${number(c.stride, 2)})(${x})`;
-    case "max_pool2d": return `layers.MaxPooling2D(${number(c.kernel_size, 2)}, strides=${number(c.stride, 2)})(${x})`;
-    case "avg_pool1d": return `layers.AveragePooling1D(${number(c.kernel_size, 2)})(${x})`;
-    case "avg_pool2d": return `layers.AveragePooling2D(${number(c.kernel_size, 2)})(${x})`;
+    case "max_pool1d": return `layers.MaxPooling1D(${number(c.kernel_size, 2)}, strides=${poolStride(c)})(${x})`;
+    case "max_pool2d": return `layers.MaxPooling2D(${number(c.kernel_size, 2)}, strides=${poolStride(c)})(${x})`;
+    case "avg_pool1d": return `layers.AveragePooling1D(${number(c.kernel_size, 2)}, strides=${poolStride(c)})(${x})`;
+    case "avg_pool2d": return `layers.AveragePooling2D(${number(c.kernel_size, 2)}, strides=${poolStride(c)})(${x})`;
     case "global_avg_pool2d": return `layers.GlobalAveragePooling2D()(${x})`;
     case "global_max_pool2d": return `layers.GlobalMaxPooling2D()(${x})`;
     case "adaptive_avg_pool2d": return `layers.GlobalAveragePooling2D()(${x})`;
@@ -157,7 +177,7 @@ function kerasLayerCore(node: BuilderNodeData, inputs: string[]): string {
     case "tanh_act": return `layers.Activation("tanh")(${x})`;
     case "mish": return `layers.Activation("mish")(${x})`;
     case "add": return `layers.Add()([${inputs.join(", ")}])`;
-    case "concatenate": return `layers.Concatenate(axis=${number(c.dim, -1)})([${inputs.join(", ")}])`;
+    case "concatenate": return `layers.Concatenate(axis=${number(c.axis, -1)})([${inputs.join(", ")}])`;
     case "multiply": return `layers.Multiply()([${inputs.join(", ")}])`;
     case "average": return `layers.Average()([${inputs.join(", ")}])`;
     case "subtract": return `layers.Subtract()([${x}, ${y}])`;
@@ -168,12 +188,18 @@ function kerasLayerCore(node: BuilderNodeData, inputs: string[]): string {
 }
 
 
-/** A layer as written in the script; a frozen one is told not to train. */
-function kerasLayer(node: BuilderNodeData, inputs: string[]): string {
-  const layer = kerasLayerCore(node, inputs);
-  if (!isFrozen(node)) return layer;
+/** A layer as written in the script; a frozen one is told not to train, and with `name` it carries the name the browser's layer has, so weights find it. */
+function kerasLayer(node: BuilderNodeData, inputs: string[], name?: string): string {
+  // A fused LeakyReLU is a layer of its own, with the slope the browser uses (Keras's own default is another).
+  const leaky = ["dense", "conv1d", "conv2d", "conv3d"].includes(node.type) && node.config.activation === "leaky_relu";
+  const layer = kerasLayerCore(leaky ? { ...node, config: { ...node.config, activation: "none" } } : node, inputs);
+  const after = (written: string) => (leaky ? `layers.LeakyReLU(negative_slope=0.01)(${written})` : written);
+  const options = [...(isFrozen(node) ? ["trainable=False"] : []), ...(name ? [`name=${pyString(name)}`] : [])];
+  if (options.length === 0) return after(layer);
   const tail = `)(${inputs[0] ?? "model_input"})`;
-  return layer.endsWith(tail) ? `${layer.slice(0, -tail.length)}, trainable=False${tail}` : layer;
+  if (!layer.endsWith(tail)) return after(layer);
+  const head = layer.slice(0, -tail.length);
+  return after(`${head}${head.endsWith("(") ? "" : ", "}${options.join(", ")}${tail}`);
 }
 
 function dependencyBootstrap(packages: string[]): string[] {
@@ -194,14 +220,39 @@ function dependencyBootstrap(packages: string[]): string[] {
   ];
 }
 
-function datasetPrelude(dataset: SharedDataset | null | undefined): string[] {
-  return [
+/** An exported script (lib/export/keras.ts) reads a file beside itself and installs nothing; the kernel target reads the rows DLWAY hands it. */
+export interface PythonTargetOptions {
+  standalone?: boolean;
+}
+
+function datasetPrelude(dataset: SharedDataset | null | undefined, standalone = false): string[] {
+  const head = [
     "import json",
     "import os",
+    ...(standalone ? ["import sys"] : []),
     "import numpy as np",
     "import pandas as pd",
     "",
     `DATASET_NAME = ${pyString(dataset?.name ?? "No dataset")}`,
+  ];
+  if (standalone) {
+    return [
+      ...head,
+      "_dataset_path = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get('DLWAY_DATASET_PATH', '')).strip() or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data.csv')",
+      "_dataset_suffix = os.path.splitext(_dataset_path)[1].lower()",
+      "if _dataset_suffix == '.csv': df = pd.read_csv(_dataset_path)",
+      "elif _dataset_suffix in ('.jsonl', '.ndjson'): df = pd.read_json(_dataset_path, lines=True)",
+      "elif _dataset_suffix == '.json': df = pd.read_json(_dataset_path)",
+      "elif _dataset_suffix in ('.parquet', '.pq'): df = pd.read_parquet(_dataset_path)",
+      "else: raise ValueError('Unsupported data format: ' + _dataset_suffix)",
+      "if df.empty:",
+      "    raise ValueError('The data file has no rows.')",
+      "print(f'Dataset: {DATASET_NAME}: {len(df):,} rows × {len(df.columns)} columns')",
+      "",
+    ];
+  }
+  return [
+    ...head,
     "if 'hubData' in globals():",
     "    df = pd.DataFrame(hubData)",
     "else:",
@@ -221,7 +272,7 @@ function datasetPrelude(dataset: SharedDataset | null | undefined): string[] {
   ];
 }
 
-function classicalCode(nodes: BuilderNodeData[], dataset: SharedDataset | null | undefined, options?: GenerateTFJSCodeOptions): GeneratedPythonModel {
+function classicalCode(nodes: BuilderNodeData[], dataset: SharedDataset | null | undefined, options?: GenerateTFJSCodeOptions, how: PythonTargetOptions = {}): GeneratedPythonModel {
   const node = nodes.find((item) => CLASSICAL_ALGORITHM_TYPES.has(item.type));
   const output = nodes.find((item) => item.type === "output" && String(item.config.targetColumn ?? "").trim());
   const schemaTarget = dataset?.mlSchema?.roles.find((role) => role.role === "target")?.name;
@@ -231,10 +282,10 @@ function classicalCode(nodes: BuilderNodeData[], dataset: SharedDataset | null |
   const needsNonNegativeFeatures = node?.type === "naive_bayes" && c.variant === "multinomial";
   const requirements = BASE_REQUIREMENTS.join("\n") + "\n";
   const lines = [
-    "# Generated by DLWAY Model Builder. Remote Python / scikit-learn target",
+    how.standalone ? "# Generated by DLWAY Model Builder: a scikit-learn script. python this_file.py [data.csv]" : "# Generated by DLWAY Model Builder. Remote Python / scikit-learn target",
     "# This is native Python generated from the graph, not converted JavaScript.",
-    ...dependencyBootstrap(BASE_REQUIREMENTS),
-    ...datasetPrelude(dataset),
+    ...(how.standalone ? [] : dependencyBootstrap(BASE_REQUIREMENTS)),
+    ...datasetPrelude(dataset, how.standalone),
     "from joblib import dump",
     "from sklearn.compose import ColumnTransformer",
     "from sklearn.impute import SimpleImputer",
@@ -348,7 +399,7 @@ function classicalCode(nodes: BuilderNodeData[], dataset: SharedDataset | null |
   return { code: lines.join("\n"), filename: "generated_model.py", requirements, requirementsFilename: "requirements-remote.txt" };
 }
 
-function neuralCode(nodes: BuilderNodeData[], connections: Connection[], dataset: SharedDataset | null | undefined, options?: GenerateTFJSCodeOptions): GeneratedPythonModel {
+function neuralCode(nodes: BuilderNodeData[], connections: Connection[], dataset: SharedDataset | null | undefined, options?: GenerateTFJSCodeOptions, how: PythonTargetOptions = {}): GeneratedPythonModel {
   const packages = [...BASE_REQUIREMENTS, "tensorflow>=2.16"];
   const requirements = packages.join("\n") + "\n";
   const sorted = topoSort(nodes, connections);
@@ -366,10 +417,10 @@ function neuralCode(nodes: BuilderNodeData[], connections: Connection[], dataset
     : tuple(undefined, fallbackInputShape);
   const variables = new Map<string, string>();
   const lines = [
-    "# Generated by DLWAY Model Builder. Remote Python / TensorFlow target",
+    how.standalone ? "# Generated by DLWAY Model Builder: a TensorFlow/Keras script. python this_file.py [data.csv]" : "# Generated by DLWAY Model Builder. Remote Python / TensorFlow target",
     "# This is native Python generated from the graph, not converted JavaScript.",
-    ...dependencyBootstrap(packages),
-    ...datasetPrelude(dataset),
+    ...(how.standalone ? [] : dependencyBootstrap(packages)),
+    ...datasetPrelude(dataset, how.standalone),
     "import tensorflow as tf",
     "from tensorflow import keras",
     "from tensorflow.keras import layers",
@@ -436,7 +487,7 @@ function neuralCode(nodes: BuilderNodeData[], connections: Connection[], dataset
     const vars = incoming(connections, node.id).map((connection) => variables.get(connection.fromNode)).filter((value): value is string => Boolean(value));
     if (vars.length === 0) vars.push(inputNodes.length > 0 ? variables.get(inputNodes[0].id)! : "model_input");
     const variable = `x_${index}_${identifier(node.type, "layer")}`;
-    lines.push(`${variable} = ${kerasLayer(node, vars)}`);
+    lines.push(`${variable} = ${kerasLayer(node, vars, how.standalone && WEIGHTED_LAYER_TYPES.has(node.type) ? layerName(node) : undefined)}`);
     variables.set(node.id, variable);
   }
   const fallbackOutput = moduleNodes.length > 0 ? variables.get(moduleNodes.at(-1)!.id)! : inputNodes.length > 0 ? variables.get(inputNodes[0].id)! : "model_input";
@@ -447,6 +498,12 @@ function neuralCode(nodes: BuilderNodeData[], connections: Connection[], dataset
       const outputNode = sorted.filter((node) => node.type === "output" && String(node.config.targetColumn ?? "").trim())[index];
       const parentId = outputNode ? incoming(connections, outputNode.id)[0]?.fromNode : undefined;
       const parent = (parentId && variables.get(parentId)) || fallbackOutput;
+      // One output: the layers drawn are the whole model, as in the browser, which adds no layer of its own. With several, each head is a Dense of its own (as the browser does).
+      if (outputHeads.length === 1 && moduleNodes.length > 0) {
+        outputVars.push(parent);
+        losses.push(head.lossFn);
+        return;
+      }
       const labels = dataset ? computeLabelValues(dataset, head.targetColumn) : [];
       const units = head.taskType === "regression" || head.taskType === "binary" ? 1 : Math.max(labels.length, 2);
       const headActivation = head.taskType === "regression" ? "linear" : head.taskType === "binary" ? "sigmoid" : "softmax";
@@ -550,10 +607,24 @@ function neuralCode(nodes: BuilderNodeData[], connections: Connection[], dataset
   if (options?.earlyStopping?.enabled) {
     lines.push(`callbacks.append(keras.callbacks.EarlyStopping(monitor="val_loss", patience=${Math.max(1, options.earlyStopping.patience ?? 3)}, restore_best_weights=True))`);
   }
+  const epochs = Math.max(1, Math.floor(options?.epochs ?? 10));
+  if (how.standalone) {
+    lines.push(
+      "# Weights trained in DLWAY, when weights.npz is beside this file: each layer takes the ones of its name. DLWAY_EPOCHS=0 then scores them without training.",
+      "_weights_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'weights.npz')",
+      "if os.path.exists(_weights_path):",
+      "    _weights = np.load(_weights_path)",
+      "    for _layer in model.layers:",
+      "        _keys = sorted((k for k in _weights.files if k.rsplit('#', 1)[0] == _layer.name), key=lambda k: int(k.rsplit('#', 1)[1]))",
+      "        if _keys: _layer.set_weights([_weights[k] for k in _keys])",
+      "    print(f'Loaded the trained weights from {_weights_path}')",
+      `EPOCHS = int(os.environ.get('DLWAY_EPOCHS', '${epochs}'))`,
+    );
+  }
   lines.push(
     "history = model.fit(",
     "    take(X, train_idx), take(Y, train_idx),",
-    `    epochs=${Math.max(1, Math.floor(options?.epochs ?? 10))}, batch_size=${Math.max(1, Math.floor(options?.batchSize ?? 32))}, shuffle=${options?.shuffle === false ? "False" : "True"},`,
+    `    epochs=${how.standalone ? "EPOCHS" : epochs}, batch_size=${Math.max(1, Math.floor(options?.batchSize ?? 32))}, shuffle=${options?.shuffle === false ? "False" : "True"},`,
     "    validation_data=(take(X, val_idx), take(Y, val_idx)) if len(val_idx) else None,",
     "    callbacks=callbacks, verbose=2,",
     ")",
@@ -569,8 +640,9 @@ export function generatePythonModelCode(
   connections: Connection[],
   dataset?: SharedDataset | null,
   options?: GenerateTFJSCodeOptions,
+  how?: PythonTargetOptions,
 ): GeneratedPythonModel {
   return isClassicalGraph(nodes)
-    ? classicalCode(nodes, dataset, options)
-    : neuralCode(nodes, connections, dataset, options);
+    ? classicalCode(nodes, dataset, options, how)
+    : neuralCode(nodes, connections, dataset, options, how);
 }

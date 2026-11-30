@@ -7,9 +7,9 @@
 //
 // What's real:
 //  - Sources: My computer (files or a folder), From URL (a browser fetch — CORS-friendly hosts
-//    only), Kaggle, Hugging Face (browser-direct: download Parquet or query it in place), Paste
-//    table, and Database (hands off to Connections). Cloud buckets aren't offered in a
-//    local-first app and are shown disabled.
+//    only), Kaggle, Hugging Face (browser-direct: download Parquet or query it in place), Cloud
+//    bucket (browser-direct: Amazon S3 and S3-compatible stores, Google Cloud Storage with an HMAC
+//    key; Azure Blob is not built yet), Paste table, and Database (hands off to Connections).
 //  - Duplicate detection: each file is content-hashed before upload and checked against this
 //    project's blob index — "Link it" creates a dataset over the existing blob (no bytes copied),
 //    "Keep copy" imports normally.
@@ -25,6 +25,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getActiveProject } from "@/lib/project-store";
+import { useJobStore } from "@/lib/jobs/jobStore";
+import { cancelJobById } from "@/lib/jobs/enqueueAndAwait";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { findDatasetsByContentHash, type DuplicateDatasetMatch } from "@/lib/dataHub/store/findDuplicateDatasets";
@@ -40,23 +42,31 @@ import { cn } from "@/lib/utils";
 import { DropZone } from "./DropZone";
 import { KaggleSource, type KaggleAttachResult } from "./wizard/KaggleSource";
 import { HuggingFaceSource } from "./wizard/HuggingFaceSource";
+import { CloudBucketSource } from "./wizard/CloudBucketSource";
 import { GenerateTable } from "./wizard/GenerateTable";
 import { WebByExample } from "./wizard/WebByExample";
 import { CustomConnector } from "./wizard/CustomConnector";
 import { WorkbookPasswordRow } from "./wizard/WorkbookPasswordRow";
-import { LiveCapture } from "./wizard/LiveCapture";
+import { LiveDevicePanel } from "./wizard/LiveDevicePanel";
 import { SampleDatasets } from "./wizard/SampleDatasets";
 import { buildCocoShapesSample, buildRetailSample, fetchPublicSampleCsv, type SampleId } from "@/lib/dataHub/samples";
 import { createEngine } from "@/lib/dataHub/engine";
 import { detectLakeTables, folderFromFiles, lakeTableToParquet, readLakeTable, readParquetObjects, type LakeTableRef } from "@/lib/dataHub/lake";
 import { decryptOfficeFile, isEncryptedOfficeFile, OfficePasswordError } from "@/lib/dataHub/parse/officeCrypto";
 import type { HfImportJobInput } from "@/lib/huggingface/importJob";
+import type { BucketImportJobInput } from "@/lib/objectStore/importJob";
+import { downloadForReview, wantsParseStep } from "@/lib/objectStore/reviewDownload";
+import { bucketAddress } from "@/lib/objectStore/parseLocation";
+import type { BucketRef } from "@/lib/dataHub/model/types";
 import { Callout, FieldLabel, HubButton, HubScreen, HubTopBar, Panel, Pill, SectionLabel, Spacer, Toggle, TypeBadge, hubInputClass, hubSelectClass } from "./ui/hub";
 import { formatBytes } from "./ui/format";
+import { ImportPaceControls, ImportProgressLine } from "./ui/ImportProgress";
+import { getDownloadLimit } from "@/lib/net/importPace";
+import { readBody } from "@/lib/net/readBody";
 
-export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "paste" | "generate" | "web" | "connector" | "samples" | "stream";
+export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "cloud" | "paste" | "generate" | "web" | "connector" | "samples" | "stream";
 type WizardStep = 1 | 2 | 3 | 4;
-type UploadRowStatus = "checking" | "duplicate" | "needs-password" | "pending-options" | "uploading" | "done" | "linked" | "error";
+type UploadRowStatus = "checking" | "duplicate" | "needs-password" | "pending-options" | "uploading" | "done" | "linked" | "error" | "cancelled";
 
 interface ParseOverrides {
   delimiter: string;
@@ -77,12 +87,16 @@ interface UploadRow {
   kind: "file" | "folder";
   folderPath?: string;
   status: UploadRowStatus;
+  /** The background job doing the import, once it exists: its progress is shown on the row. */
+  jobId?: string;
   datasetId?: string;
   duplicateOf?: DuplicateDatasetMatch;
   errorMessage?: string;
   kaggleRef?: KaggleRef;
   /** Where the file lives on the person's computer, when the browser gave us a handle to it. */
   sourceHandle?: FileSystemFileHandle;
+  /** The bucket a file fetched for review came from: the dataset it becomes is marked with it. */
+  bucketRef?: BucketRef;
 }
 
 type OpenFilePickerWindow = Window & { showOpenFilePicker?: (options?: { multiple?: boolean }) => Promise<FileSystemFileHandle[]> };
@@ -124,11 +138,11 @@ const DELIMITERS: { value: string; label: string }[] = [
 const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label: string; glyph: string; description: string; disabled?: string }[] = [
   { id: "computer", label: "My computer", glyph: "⌁", description: "files or whole folders, zip / tar auto-extracted, .dlway bundles imported whole" },
   { id: "samples", label: "Sample datasets", glyph: "DB", description: "Iris, Titanic, COCO shapes and retail tables — available any time" },
-  { id: "stream", label: "Live stream / device", glyph: "IO", description: "WebSocket (WSS), Serial / COM and USB, saved for reuse" },
+  { id: "stream", label: "Live stream / device", glyph: "IO", description: "sensors over USB with a live plot and labels, the camera, or a WebSocket feed" },
   { id: "url", label: "From URL", glyph: "⌗", description: "a direct link to a file on a CORS-friendly host" },
   { id: "kaggle", label: "Kaggle", glyph: "K", description: "search or paste a dataset, pulled through the Kaggle API" },
   { id: "huggingface", label: "Hugging Face", glyph: "HF", description: "Hub datasets, download Parquet or query it in place" },
-  { id: "cloud", label: "S3 / GCS / Azure", glyph: "☁", description: "object storage buckets", disabled: "Cloud bucket import isn't available yet" },
+  { id: "cloud", label: "Cloud bucket", glyph: "☁", description: "Amazon S3, R2, MinIO, Backblaze, Wasabi, Google Cloud Storage; your browser reads it directly. Azure Blob is not supported yet" },
   { id: "database", label: "Database", glyph: "⛁", description: "Postgres, Snowflake, BigQuery… tables become datasets" },
   { id: "paste", label: "Paste table", glyph: "⎘", description: "CSV or TSV text copied from anywhere" },
   { id: "generate", label: "Make a table", glyph: "✦", description: "a blank table with chosen columns, or random data with a seed" },
@@ -136,7 +150,7 @@ const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label
   { id: "connector", label: "Custom connector", glyph: "⌬", description: "a source described in a small JSON file, for an API DLWAY does not ship with" },
 ];
 
-const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", paste: "Paste table", generate: "Make a table", web: "Web page by example", connector: "Custom connector", samples: "Sample datasets", stream: "Live stream / device" };
+const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", cloud: "Cloud bucket", paste: "Paste table", generate: "Make a table", web: "Web page by example", connector: "Custom connector", samples: "Sample datasets", stream: "Live stream / device" };
 
 function isDelimitedExt(name: string): boolean {
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
@@ -201,10 +215,13 @@ function inferPreviewType(values: (string | number)[], inferTypes: boolean): str
 
 export interface AddDataWizardProps {
   onClose: () => void;
-  addFile: (file: File, folder?: string, parseOverrides?: ParseOverrides) => Promise<{ loaded: LoadedFile | null; id: string; datasetIds?: string[] }>;
-  addFolderDataset: (datasetName: string, files: FolderIngestFile[]) => Promise<{ datasetId: string } | null>;
+  /** `options.signal` stops the import (the file is not added); `options.onJob` is told the id of the job doing it, to show its progress. */
+  addFile: (file: File, folder?: string, parseOverrides?: ParseOverrides, options?: { signal?: AbortSignal; onJob?: (jobId: string) => void }) => Promise<{ loaded: LoadedFile | null; id: string; datasetIds?: string[] }>;
+  addFolderDataset: (datasetName: string, files: FolderIngestFile[], onJob?: (jobId: string) => void) => Promise<{ datasetId: string } | null>;
   /** Runs a Hugging Face download/link as a background job; resolves with the dataset. */
-  addHuggingFaceDataset: (input: HfImportJobInput) => Promise<{ datasetId: string } | null>;
+  addHuggingFaceDataset: (input: HfImportJobInput, onJob?: (jobId: string) => void) => Promise<{ datasetId: string } | null>;
+  /** Runs a cloud-bucket download as a background job; resolves with the dataset. The input names the connection, never a key. */
+  addBucketDataset: (input: BucketImportJobInput, onJob?: (jobId: string) => void) => Promise<{ datasetId: string } | null>;
   /** Imports a .dlway bundle (every dataset and version inside it). */
   importBundleFile: (file: File) => Promise<{ datasetIds: string[]; names: string[] } | null>;
   onOpenDatabasePanel: () => void;
@@ -213,9 +230,11 @@ export interface AddDataWizardProps {
   onNavigateToView?: (view: "dashboard" | "prepflow" | "model") => void;
   /** Opens straight on a source's Files step (the library's Kaggle / From URL entry points). */
   initialSource?: AddDataSource;
+  /** With `initialSource` "huggingface": the dataset to open. */
+  initialHfRepo?: string;
 }
 
-export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, addHuggingFaceDataset, importBundleFile, onOpenDatabasePanel, onOpenStructureManager, onOpenDataset, onNavigateToView, initialSource }: AddDataWizardProps) {
+export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, addHuggingFaceDataset, addBucketDataset, importBundleFile, onOpenDatabasePanel, onOpenStructureManager, onOpenDataset, onNavigateToView, initialSource, initialHfRepo }: AddDataWizardProps) {
   const beforeLeave = useRef<(() => Promise<boolean>) | null>(null);
   const registerBeforeLeave = useCallback((handler: (() => Promise<boolean>) | null) => { beforeLeave.current = handler; }, []);
   const onClose = useCallback(async () => { if (beforeLeave.current && !(await beforeLeave.current())) return; dismiss(); }, [dismiss]);
@@ -230,6 +249,10 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
   const [kagglePanelOpen, setKagglePanelOpen] = useState(true);
   const [hfUser, setHfUser] = useState<string | null>(null);
   const [hfPanelOpen, setHfPanelOpen] = useState(true);
+  const [cloudBucket, setCloudBucket] = useState<string | null>(null);
+  const [cloudPanelOpen, setCloudPanelOpen] = useState(true);
+  /** A bucket address handed over from From URL: the cloud step opens with it filled in. */
+  const [cloudLink, setCloudLink] = useState<string | null>(null);
 
   const [parseDelimiter, setParseDelimiter] = useState(() => loadParsePrefs()?.delimiter ?? ",");
   const [parseHasHeaderRow, setParseHasHeaderRow] = useState(() => loadParsePrefs()?.hasHeaderRow ?? true);
@@ -250,6 +273,9 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
   const [urlInput, setUrlInput] = useState("");
   const [urlBusy, setUrlBusy] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
+  // A link's download can be stopped, and shows how far it is.
+  const urlAbort = useRef<AbortController | null>(null);
+  const [urlProgress, setUrlProgress] = useState<{ done: number; total?: number } | null>(null);
   const [pasteText, setPasteText] = useState("");
   const [pasteName, setPasteName] = useState("");
   const [collectionInput, setCollectionInput] = useState("");
@@ -257,6 +283,19 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
 
   const filesInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  // One AbortController per file being imported: Cancel on its row aborts it.
+  const importControllers = useRef(new Map<string, AbortController>());
+  /** For a file that came from a download kept in browser storage (Kaggle): what clears that download once the file is in the library. */
+  const releaseDownloads = useRef(new Map<string, () => Promise<void>>());
+  // A row's import is stopped through its AbortController (a file) or its job (a folder, Hugging Face, a bucket).
+  const cancelImport = useCallback((key: string, jobId?: string) => {
+    const controller = importControllers.current.get(key);
+    if (controller) controller.abort();
+    else if (jobId) cancelJobById(jobId);
+  }, []);
+  /** The row's final status for a job that gave nothing back: stopped by the person, or failed. */
+  const jobEnded = (jobId: string | undefined, failure: string): Partial<UploadRow> =>
+    jobId && useJobStore.getState().jobs[jobId]?.state === "cancelled" ? { status: "cancelled" } : { status: "error", errorMessage: failure };
 
   const streamingDelimited = uploadRows.length === 1 && isDelimitedExt(uploadRows[0].name) && (uploadRows[0].file?.size ?? 0) > INLINE_THRESHOLD_BYTES;
   const currentParseOverrides = useMemo<ParseOverrides>(
@@ -274,26 +313,37 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
   const updateRow = (key: string, patch: Partial<UploadRow>) => setUploadRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   /** Imports a file with the parse options on screen; with a split pattern, the file is first cut at the pattern and handed on as comma-separated text. */
-  const importWithOptions = async (row: { key: string; file?: File; folderPath?: string; kaggleRef?: KaggleRef; sourceHandle?: FileSystemFileHandle }, overrides: ParseOverrides | undefined) => {
+  const importWithOptions = async (row: { key: string; file?: File; folderPath?: string; kaggleRef?: KaggleRef; sourceHandle?: FileSystemFileHandle; bucketRef?: BucketRef }, overrides: ParseOverrides | undefined) => {
     if (!row.file) return;
     if (overrides && parsePattern.trim() !== "") {
       try {
         const converted = await patternSplitFile(row.file, { pattern: parsePattern, hasHeaderRow: overrides.hasHeaderRow, encoding: overrides.encoding });
-        await uploadFresh(row.key, converted, row.folderPath, { ...overrides, delimiter: ",", hasHeaderRow: true, quoteChar: '"', encoding: "utf-8" }, row.kaggleRef, row.sourceHandle);
+        await uploadFresh(row.key, converted, row.folderPath, { ...overrides, delimiter: ",", hasHeaderRow: true, quoteChar: '"', encoding: "utf-8" }, row.kaggleRef, row.sourceHandle, row.bucketRef);
       } catch (err) {
         updateRow(row.key, { status: "error", errorMessage: err instanceof Error ? err.message : String(err) });
       }
       return;
     }
-    await uploadFresh(row.key, row.file, row.folderPath, overrides, row.kaggleRef, row.sourceHandle);
+    await uploadFresh(row.key, row.file, row.folderPath, overrides, row.kaggleRef, row.sourceHandle, row.bucketRef);
   };
 
   const uploadFresh = useCallback(
-    async (key: string, file: File, folderPath?: string, parseOverrides?: ParseOverrides, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle) => {
-      updateRow(key, { status: "uploading" });
-      const { loaded, id, datasetIds } = await addFile(file, folderPath, parseOverrides);
+    async (key: string, file: File, folderPath?: string, parseOverrides?: ParseOverrides, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle, bucketRef?: BucketRef) => {
+      updateRow(key, { status: "uploading", jobId: undefined });
+      const controller = new AbortController();
+      importControllers.current.set(key, controller);
+      const { loaded, id, datasetIds } = await addFile(file, folderPath, parseOverrides, { signal: controller.signal, onJob: (jobId) => updateRow(key, { jobId }) });
+      importControllers.current.delete(key);
+      if (!(loaded && id) && controller.signal.aborted) {
+        updateRow(key, { status: "cancelled" });
+        return;
+      }
       if (loaded && id) {
         updateRow(key, { status: "done", datasetId: id });
+        // The file is in the library now: the download it was fetched into is not needed any more. (A cancelled or failed import keeps it, so trying again does not download it again.)
+        const release = releaseDownloads.current.get(key);
+        releaseDownloads.current.delete(key);
+        if (release) void release().catch(() => {});
         const importedIds = datasetIds ?? [id];
         // The dataset is a copy; remembering where it came from lets Studio notice if the original is
         // deleted from the computer (lib/dataHub/sourceWatch.ts).
@@ -306,6 +356,10 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
             .setDatasetKaggleOrigin(datasetId, { ...kaggleRef, importedAt: Date.now() })
             .catch(() => {})));
         }
+        // A file fetched from a bucket for review: the dataset still says which bucket it came from, so it can be checked for updates there.
+        if (bucketRef) {
+          await Promise.all(importedIds.map((datasetId) => useDatasetStore.getState().setDatasetBucketOrigin(datasetId, { ...bucketRef, importedAt: Date.now() }).catch(() => {})));
+        }
       } else {
         updateRow(key, { status: "error", errorMessage: "Import failed, the Jobs screen has the details." });
       }
@@ -316,8 +370,9 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
   /** `awaitOptions` pauses a lone delimited file at "review options" so the parse settings shown are
    *  the ones the import uses; multi-file drops upload immediately. */
   const handleAddSingleFile = useCallback(
-    async (file: File, folderPath?: string, awaitOptions = false, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle) => {
+    async (file: File, folderPath?: string, awaitOptions = false, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle, releaseDownload?: () => Promise<void>, bucketRef?: BucketRef) => {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      if (releaseDownload) releaseDownloads.current.set(key, releaseDownload);
       if (file.name.toLowerCase().endsWith(".dlway")) {
         setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", status: "uploading" }]);
         const imported = await importBundleFile(file);
@@ -329,7 +384,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
         }
         return;
       }
-      setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", folderPath, status: "checking", kaggleRef, sourceHandle }]);
+      setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", folderPath, status: "checking", kaggleRef, sourceHandle, bucketRef }]);
       const projectId = getActiveProject()?.id;
       if (!projectId) {
         updateRow(key, { status: "error", errorMessage: "No active project." });
@@ -360,7 +415,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
         updateRow(key, { status: "pending-options" });
         return;
       }
-      await uploadFresh(key, file, folderPath, undefined, kaggleRef, sourceHandle);
+      await uploadFresh(key, file, folderPath, undefined, kaggleRef, sourceHandle, bucketRef);
     },
     [uploadFresh, importBundleFile],
   );
@@ -403,13 +458,17 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       setFolderIngestPaths(files.map((f) => f.relativePath));
       setUploadRows((prev) => [...prev, { key, name: root, size: files.reduce((s, f) => s + f.file.size, 0), kind: "folder", status: "uploading" }]);
-      const result = await addFolderDataset(root, files);
+      let jobId: string | undefined;
+      const result = await addFolderDataset(root, files, (id) => {
+        jobId = id;
+        updateRow(key, { jobId: id });
+      });
       if (result) {
         updateRow(key, { status: "done", datasetId: result.datasetId });
         setCreatedDatasets((prev) => [...prev, { id: result.datasetId, name: root }]);
         setFolderDatasetId(result.datasetId);
       } else {
-        updateRow(key, { status: "error", errorMessage: "Adding the folder failed. The Jobs screen has the details." });
+        updateRow(key, jobEnded(jobId, "Adding the folder failed. The Jobs screen has the details."));
       }
     },
     [addFolderDataset, importLakeTables],
@@ -467,18 +526,35 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
       return;
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      setUrlError("Only http:// and https:// links are supported.");
+      setUrlError(bucketAddress(trimmed) ? "That is a bucket address, which a browser cannot fetch as it is. Open it as a cloud bucket (below)." : "Only http:// and https:// links are supported.");
       return;
     }
     setUrlBusy(true);
     setUrlError(null);
+    setUrlProgress({ done: 0 });
+    const controller = new AbortController();
+    urlAbort.current = controller;
+    let lastShown = 0;
     try {
-      const res = await fetch(trimmed);
+      const res = await fetch(trimmed, { signal: controller.signal });
       if (!res.ok) throw new Error(`The server answered ${res.status} ${res.statusText}.`);
-      const blob = await res.blob();
+      const blob = await readBody(res, {
+        signal: controller.signal,
+        bytesPerSecond: getDownloadLimit(),
+        onProgress: (done, total) => {
+          const now = Date.now();
+          if (now - lastShown < 200 && !(total && done >= total)) return;
+          lastShown = now;
+          setUrlProgress({ done, total });
+        },
+      });
       setUrlInput("");
       await handleAddSingleFile(new File([blob], filenameFromUrl(trimmed), { type: blob.type }), undefined, true);
     } catch (err) {
+      if (controller.signal.aborted) {
+        setUrlError("Cancelled. Nothing was downloaded.");
+        return;
+      }
       setUrlError(
         err instanceof TypeError
           ? "The browser couldn't fetch that link, usually the host doesn't allow cross-origin downloads. Raw-file hosts like raw.githubusercontent.com work; for others, download the file and drop it here."
@@ -487,6 +563,8 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
             : String(err),
       );
     } finally {
+      urlAbort.current = null;
+      setUrlProgress(null);
       setUrlBusy(false);
     }
   };
@@ -572,7 +650,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
       const opened = await decryptOfficeFile(new Uint8Array(await row.file.arrayBuffer()), password);
       const plain = new File([opened as BlobPart], row.file.name, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       updateRow(row.key, { file: plain, size: plain.size });
-      await uploadFresh(row.key, plain, row.folderPath, undefined, row.kaggleRef, row.sourceHandle);
+      await uploadFresh(row.key, plain, row.folderPath, undefined, row.kaggleRef, row.sourceHandle, row.bucketRef);
       return null;
     } catch (err) {
       return err instanceof OfficePasswordError ? err.message : `The workbook could not be opened: ${err instanceof Error ? err.message : String(err)}`;
@@ -591,10 +669,10 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
       onOpenDatabasePanel();
       return;
     }
-    if (id === "cloud") return;
     setSource(id);
     if (id === "kaggle") setKagglePanelOpen(true);
     if (id === "huggingface") setHfPanelOpen(true);
+    if (id === "cloud") setCloudPanelOpen(true);
     setStep(2);
   };
 
@@ -709,13 +787,18 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
             <span className="h-1.5 w-1.5 rounded-full bg-hub-success" />
             Hugging Face · connected as <span className="font-semibold text-foreground/90">@{hfUser}</span>
           </span>
+        ) : source === "cloud" && cloudBucket ? (
+          <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
+            <span className="h-1.5 w-1.5 rounded-full bg-hub-success" />
+            Cloud bucket · connected to <span className="font-semibold text-foreground/90">{cloudBucket}</span>
+          </span>
         ) : source === "kaggle" && kaggleUser ? (
           <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
             <span className="h-1.5 w-1.5 rounded-full bg-hub-success" />
             Kaggle · connected as <span className="font-semibold text-foreground/90">@{kaggleUser}</span>
           </span>
         ) : (
-          <span className="text-[12.5px] text-muted-foreground">{source === "stream" ? "Closing this screen stops and saves the capture." : "you can leave this screen, but keep this tab open until imports finish"}</span>
+          <span className="text-[12.5px] text-muted-foreground">{source === "stream" ? "A sensor recording keeps going after this screen closes; a raw capture stops and saves." : "you can leave this screen, but keep this tab open until imports finish"}</span>
         )}
       </HubTopBar>
 
@@ -766,7 +849,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
 
         {/* ── Step content ── */}
         <div className="flex min-w-0 flex-1 justify-center overflow-y-auto">
-          <div className={cn("flex h-fit min-h-full w-full flex-col gap-[18px] px-5 pb-8 pt-[34px]", step === 2 && ((source === "kaggle" && kagglePanelOpen) || (source === "huggingface" && hfPanelOpen)) ? "max-w-[1000px]" : "max-w-[780px]")}>
+          <div className={cn("flex h-fit min-h-full w-full flex-col gap-[18px] px-5 pb-8 pt-[34px]", step === 2 && ((source === "kaggle" && kagglePanelOpen) || (source === "huggingface" && hfPanelOpen) || (source === "cloud" && cloudPanelOpen)) ? "max-w-[1000px]" : "max-w-[780px]")}>
             {step === 1 && (
               <>
                 <div className="flex flex-col gap-2">
@@ -796,7 +879,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
 
             {step === 2 && (
               <>
-                {!(source === "kaggle" && kagglePanelOpen) && !(source === "huggingface" && hfPanelOpen) && (
+                {!(source === "kaggle" && kagglePanelOpen) && !(source === "huggingface" && hfPanelOpen) && !(source === "cloud" && cloudPanelOpen) && (
                   <div className="flex flex-col gap-2">
                     <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">{source === "stream" ? "Live stream / device" : source === "samples" ? "Sample datasets" : pendingRow ? "Parse options" : "Files & parse"}</h2>
                     <SourcePills source={source} onChoose={chooseSource} />
@@ -807,18 +890,23 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                   <>
                     <SourcePills source={source} onChoose={chooseSource} />
                     <HuggingFaceSource
+                      initialRepo={initialHfRepo}
                       onUserChange={setHfUser}
                       onImport={async (input) => {
                         const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
                         const size = input.files.reduce((s, f) => s + f.size, 0);
                         setHfPanelOpen(false);
                         setUploadRows((prev) => [...prev, { key, name: input.datasetName, size, kind: input.files.length > 1 && input.mode === "import" ? "folder" : "file", status: "uploading" }]);
-                        const result = await addHuggingFaceDataset(input);
+                        let jobId: string | undefined;
+                        const result = await addHuggingFaceDataset(input, (id) => {
+                          jobId = id;
+                          updateRow(key, { jobId: id });
+                        });
                         if (result) {
                           updateRow(key, { status: "done", datasetId: result.datasetId });
                           setCreatedDatasets((prev) => [...prev, { id: result.datasetId, name: input.datasetName }]);
                         } else {
-                          updateRow(key, { status: "error", errorMessage: "The Hugging Face import failed. The Jobs screen has the details." });
+                          updateRow(key, jobEnded(jobId, "The Hugging Face import failed. The Jobs screen has the details."));
                         }
                       }}
                     />
@@ -827,14 +915,51 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                   <HubButton variant="outline" className="self-start" onClick={() => setHfPanelOpen(true)}>
                     ＋ Add another Hugging Face dataset
                   </HubButton>
+                ) : source === "cloud" && cloudPanelOpen ? (
+                  <>
+                    <SourcePills source={source} onChoose={chooseSource} />
+                    <CloudBucketSource
+                      key={cloudLink ?? "cloud"}
+                      initialLink={cloudLink ?? undefined}
+                      onConnectionChange={setCloudBucket}
+                      onImport={async (input) => {
+                        // One small CSV/TSV gets the parse options step a dropped file gets: it is fetched now (the step's button shows it working), then reviewed, then imported.
+                        if (wantsParseStep(input)) {
+                          const { file, bucketRef } = await downloadForReview(input);
+                          setCloudPanelOpen(false);
+                          await handleAddSingleFile(file, undefined, true, undefined, undefined, undefined, bucketRef);
+                          return;
+                        }
+                        const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                        const size = input.objects.reduce((s, o) => s + o.size, 0);
+                        setCloudPanelOpen(false);
+                        setUploadRows((prev) => [...prev, { key, name: input.datasetName, size, kind: input.objects.length > 1 ? "folder" : "file", status: "uploading" }]);
+                        let jobId: string | undefined;
+                        const result = await addBucketDataset(input, (id) => {
+                          jobId = id;
+                          updateRow(key, { jobId: id });
+                        });
+                        if (result) {
+                          updateRow(key, { status: "done", datasetId: result.datasetId });
+                          setCreatedDatasets((prev) => [...prev, { id: result.datasetId, name: input.datasetName }]);
+                        } else {
+                          updateRow(key, jobEnded(jobId, "The cloud bucket download failed. The Jobs screen has the details."));
+                        }
+                      }}
+                    />
+                  </>
+                ) : source === "cloud" ? (
+                  <HubButton variant="outline" className="self-start" onClick={() => setCloudPanelOpen(true)}>
+                    ＋ Add more from a cloud bucket
+                  </HubButton>
                 ) : source === "kaggle" && kagglePanelOpen ? (
                   <>
                     <SourcePills source={source} onChoose={chooseSource} />
                     <KaggleSource
                       onUsernameChange={setKaggleUser}
-                      onAttach={async ({ file, ref }) => {
+                      onAttach={async ({ file, ref, release }) => {
                         setKagglePanelOpen(false);
-                        await handleAddSingleFile(file, undefined, false, ref);
+                        await handleAddSingleFile(file, undefined, false, ref, undefined, release);
                       }}
                     />
                   </>
@@ -861,7 +986,34 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                       <HubButton variant="gradient" busy={urlBusy} disabled={urlBusy || !urlInput.trim()} onClick={() => void fetchUrl()} className="px-4">
                         Fetch
                       </HubButton>
+                      {urlBusy && (
+                        <HubButton variant="outline" onClick={() => urlAbort.current?.abort()} className="px-4">
+                          Cancel
+                        </HubButton>
+                      )}
                     </div>
+                    {bucketAddress(urlInput) && (
+                      <Callout
+                        tone="accent"
+                        icon="⌗"
+                        actions={
+                          <HubButton
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setCloudLink(urlInput.trim());
+                              void chooseSource("cloud");
+                            }}
+                          >
+                            Open as a cloud bucket →
+                          </HubButton>
+                        }
+                      >
+                        This is an address in {bucketAddress(urlInput)!.store}. As a cloud bucket it can be read with a key, browsed, and taken a whole folder at a time.
+                      </Callout>
+                    )}
+                    {urlBusy && urlProgress && <ImportProgressLine bytes={{ ...urlProgress, label: "Downloading" }} />}
+                    <ImportPaceControls compact />
                     {urlError ? <Callout tone="danger">{urlError}</Callout> : <span className="text-[11.5px] text-muted-foreground">The browser downloads the file directly, so the host must allow cross-origin requests.</span>}
                   </Panel>
                 ) : source === "samples" ? (
@@ -876,7 +1028,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                     }
                   }} />
                 ) : source === "stream" ? (
-                  <LiveCapture registerBeforeLeave={registerBeforeLeave} onSaved={(id, name) => setCreatedDatasets(prev => prev.some(dataset => dataset.id === id) ? prev : [...prev, { id, name }])} />
+                  <LiveDevicePanel registerBeforeLeave={registerBeforeLeave} onSaved={(id, name) => setCreatedDatasets(prev => prev.some(dataset => dataset.id === id) ? prev : [...prev, { id, name }])} />
                 ) : source === "connector" ? (
                   <CustomConnector onCreate={(file) => void handleAddSingleFile(file, undefined, false)} />
                 ) : source === "web" ? (
@@ -932,11 +1084,8 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                               {row.kaggleRef ? ` · kaggle ${row.kaggleRef.ownerSlug}/${row.kaggleRef.datasetSlug}` : ""}
                             </span>
                           </span>
-                          {row.status === "uploading" && (
-                            <span className="relative mt-0.5 block h-[3px] overflow-hidden rounded-full bg-foreground/[0.07]">
-                              <span className="hub-gradient absolute inset-y-0 w-1/3 animate-[hub-indeterminate_1.3s_ease-in-out_infinite] rounded-full" />
-                            </span>
-                          )}
+                          {row.status === "uploading" && <ImportProgressLine jobId={row.jobId} />}
+                          {row.status === "cancelled" && <span className="text-[11.5px] text-muted-foreground">Cancelled before it finished.</span>}
                           {row.status === "error" && row.errorMessage && <span className="text-[11.5px] text-hub-danger">{row.errorMessage}</span>}
                         </span>
                         <span
@@ -954,17 +1103,24 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                           {row.status === "done" && "done ✓"}
                           {row.status === "linked" && "linked ✓"}
                           {row.status === "error" && "failed"}
+                          {row.status === "cancelled" && "cancelled"}
                           {row.status === "duplicate" && "duplicate"}
                           {row.status === "needs-password" && "password needed ↓"}
                           {row.status === "pending-options" && "review options ↓"}
                         </span>
-                        {(row.status === "error" || row.status === "duplicate") && (
+                        {row.status === "uploading" && (
+                          <HubButton size="sm" variant="outline" aria-label={`Cancel importing ${row.name}`} onClick={() => cancelImport(row.key, row.jobId)}>
+                            Cancel
+                          </HubButton>
+                        )}
+                        {(row.status === "error" || row.status === "duplicate" || row.status === "cancelled") && (
                           <button type="button" onClick={() => setUploadRows((prev) => prev.filter((r) => r.key !== row.key))} title="Dismiss" className="shrink-0 text-xs text-muted-foreground/60 hover:text-foreground">
                             ✕
                           </button>
                         )}
                       </div>
                     ))}
+                    {uploadingCount > 0 && <ImportPaceControls className="border-t border-border/55 px-[18px] py-2.5" />}
                     {topDetection && (
                       <div className="flex items-center gap-[9px] bg-primary/[0.05] px-[18px] py-[11px]">
                         <span className="text-[13px] text-primary">◈</span>

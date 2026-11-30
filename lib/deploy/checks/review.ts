@@ -95,6 +95,6 @@ export function reviewBundle({ bundle, app, targets, graphEditedSince }: ReviewI
     const single = bundle.files.filter((f) => f.path.startsWith("model/")).reduce((sum, f) => sum + f.bytes.length, 0) * (4 / 3);
     if (single > SINGLE_FILE_ADVISED_BYTES) items.push({ id: "single-file-large", severity: "warning", message: `As one file the page would be about ${(single / (1024 * 1024)).toFixed(0)} MB, because the model is written into it. The folder is the better form for a model this size.`, fix: { label: "See the targets", tab: "targets" } });
   }
-  items.push({ id: "public-weights", severity: "info", message: "Anyone who can open the page can also download the model. Do not publish a model that must stay private." });
+  items.push({ id: "public-weights", severity: "info", message: bundle.manifest.model.format === "classical" && bundle.manifest.model.algorithm === "knn" ? "Anyone who can open the page can download the model, and a k-nearest-neighbours model holds its training rows. Do not publish it if the data must stay private." : "Anyone who can open the page can also download the model. Do not publish a model that must stay private." });
   return items;
 }

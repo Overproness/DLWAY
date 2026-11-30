@@ -210,3 +210,36 @@ export async function downloadKaggleDatasetArchive(
   }
   return res;
 }
+
+/**
+ * One byte range of the dataset's zip archive. The archive is fetched part by part so that no single request is long or large (the cap and the time limit of one proxied
+ * download no longer bound the dataset), and so a dropped download carries on from the last part. Kaggle answers the first hop with a redirect to a signed storage address; the
+ * range travels with the redirect and the credential does not (the runtime drops it for another origin). Returns the upstream response: 206 when the range was honoured.
+ */
+export async function downloadKaggleDatasetRange(
+  cred: KaggleCredentialInput,
+  ownerSlug: string,
+  datasetSlug: string,
+  range: { from: number; to: number },
+): Promise<Response> {
+  const res = await kaggleFetch(
+    cred,
+    `/datasets/download/${encodeURIComponent(ownerSlug)}/${encodeURIComponent(datasetSlug)}`,
+    { headers: { Range: `bytes=${range.from}-${range.to}`, Accept: "*/*" } },
+    55_000,
+  );
+  if (res.status === 401 || res.status === 403) throw new Error("Kaggle rejected these credentials, check your username and API key.");
+  if (res.status === 404) throw new Error("Dataset not found.");
+  if (res.status === 416) return res;
+  if (!res.ok) throw new Error(`Kaggle download failed: ${res.status} ${res.statusText}`);
+  return res;
+}
+
+/** The numbers in a `Range: bytes=a-b` header, or null when it is not a single closed range of at most `maxBytes`. */
+export function parseByteRange(header: string | null, maxBytes: number): { from: number; to: number } | null {
+  const m = /^bytes=(\d{1,15})-(\d{1,15})$/.exec(header ?? "");
+  if (!m) return null;
+  const from = Number(m[1]);
+  const to = Number(m[2]);
+  return to >= from && to - from + 1 <= maxBytes ? { from, to } : null;
+}

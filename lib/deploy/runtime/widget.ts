@@ -4,6 +4,7 @@
 // other's. The model's files are fetched from `src`, so that host must allow cross-origin reads (GitHub Pages does).
 
 import { ORT_INTEGRITY, ORT_URL, TFJS_INTEGRITY, TFJS_URL } from "../pins";
+import { loadScript, once } from "./script";
 
 interface DlwayGlobals {
   tf?: unknown;
@@ -13,31 +14,6 @@ interface DlwayGlobals {
 
 /** The address this script was loaded from: the runtime is loaded from the same folder. */
 const here = typeof document !== "undefined" ? (document.currentScript as HTMLScriptElement | null)?.src ?? "" : "";
-
-function loadScript(src: string, integrity?: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = src;
-    if (integrity) {
-      script.integrity = integrity;
-      script.crossOrigin = "anonymous";
-    }
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error(`Could not load ${src}`));
-    document.head.appendChild(script);
-  });
-}
-
-const pending = new Map<string, Promise<void>>();
-function once(key: string, load: () => Promise<void>): Promise<void> {
-  let promise = pending.get(key);
-  if (!promise) {
-    promise = load();
-    pending.set(key, promise);
-    promise.catch(() => pending.delete(key));
-  }
-  return promise;
-}
 
 class DlwayModelElement extends HTMLElement {
   private started = false;
@@ -63,7 +39,7 @@ class DlwayModelElement extends HTMLElement {
         .catch(() => null)) as { runtime?: { backend?: string } } | null;
       if (manifest?.runtime?.backend === "onnx") {
         if (!globals.ort) await once("ort", () => loadScript(ORT_URL, ORT_INTEGRITY));
-      } else if (!globals.tf) await once("tf", () => loadScript(TFJS_URL, TFJS_INTEGRITY));
+      } else if (manifest?.runtime?.backend !== "classical" && !globals.tf) await once("tf", () => loadScript(TFJS_URL, TFJS_INTEGRITY));
       if (!globals.DLWAY) await once("runtime", () => loadScript(new URL("dlway-runtime.js", here).href));
       await globals.DLWAY!.mountApp(host, { base, fullPage: false });
     })().catch((error) => show(`Could not load the model: ${error instanceof Error ? error.message : String(error)}`));

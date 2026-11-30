@@ -22,6 +22,8 @@ export interface RowSplitConfig {
   seed: number;
   /** Stratified: the column to balance. Grouped: the column that says which rows belong together. By time: the date column. */
   column?: string;
+  /** Grouped, instead of a column: rows that are copies of each other (the same value in every one of these columns) stay in the same part. */
+  identicalOn?: string[];
   /** The column whose value identifies a row (an id), so a row keeps its part whatever its position. */
   keyColumn?: string;
   /** Keep the rows already in "test" there, and deal the others between train and validation. */

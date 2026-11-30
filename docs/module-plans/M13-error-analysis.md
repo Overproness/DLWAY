@@ -1,6 +1,6 @@
 # M13 — Automatic error analysis
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Largely built (26 November 2026; see the last section). The rest of this document is the plan as written.
 
 **Written:** 1 November 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository.
 
@@ -316,3 +316,63 @@ components/studio/research/ResultsStage.tsx  error analysis for Research runs
 public/tfjs-worker.js (via M10's probe code)  penultimate activations for evaluated rows
 README.md                                    D8
 ```
+
+---
+
+## 13. Implementation status (26 November 2026)
+
+**How this was found out.** Another session built most of this module and left it uncommitted. This section is from reading that code, its tests and its docs page, which lists its own limits; the Errors tab was not clicked through in a browser in this pass.
+
+**Built by the other session (found in the working tree).**
+- **The analysis, in `lib/ml/errors/`:** `overview.ts` (per-class precision, recall, F1, specificity with intervals), `confusion.ts`, `hardest.ts`, `calibration.ts` (reliability bins, expected calibration error, the threshold explorer), `slices.ts` (candidates, tests, Holm correction, ranking, deduplication, a support floor), `clusters.ts` (k-means with a silhouette-chosen k, summaries), `regression.ts`, `disagreements.ts` (the two-model 2 × 2), `features.ts`, `featureMatrix.ts`, `rowPredictions.ts` (per-row predictions kept with the evaluation, sampled above 200,000 rows), `job.ts`, `store.ts`, `saveRows.ts` (save a set of rows as a dataset with `predicted`, `confidence`, `correct`), `dashboardPage.ts` and `dashboardTables.ts` (an Add-to-Dashboard page of the analysis).
+- **The Errors dock tab:** `components/studio/ml/errors/ErrorsView.tsx` with seven sections (overview, confusion pairs, hardest rows, calibration with the threshold explorer, residuals, slices, clusters), each count opening its rows, Save as a dataset, Add to Dashboard.
+- **Tests:** `__tests__/ml/errors/` (clusters, dashboardTables, featureMatrix, functions, job, rowPredictions, saveRows, slices, store).
+- **Docs:** the page "Finding where a model fails", which states its limits.
+
+**Not built** (several of these were built on 27 November, see §15).
+- **Disagreements between two models in the UI** (`disagreements.ts` is a library only).
+- **"Errors" links and badges in the Runs tab and the experiments view, "Open error analysis" in a pipeline run's details, and the Research results.**
+- **A failure slice opening in the Data Hub's grid** (evidence-to-grid navigation shared with M8).
+- **"Why?"** from a failing row to an explanation (the one-row tabular explanation exists in the Explain tab; an image model's maps now exist, M22, but the link between the two is not made).
+- **The scikit-learn reference test** the plan's Phase 1 asks for (`reference.test.ts`: per-row log loss, calibration bins, ECE, Brier and top confusions against scikit-learn, Python-gated), the 100-repetition null calibration of the slice finder, and `scripts/errors-ui-smoke.mjs`.
+- **Group-role and governance-sensitive columns** appearing in slices only when the project's policy allows it (§3.4): not found.
+- **Image previews** in the hardest rows ("there is no picture preview in the Errors tab yet", the docs page).
+- **Penultimate-layer embeddings for clusters:** clusters use the numeric input columns, not what the model learned inside (M10's probe is the plan's way to get them).
+
+## 14. Added in this pass (27 November 2026)
+
+- **The scikit-learn reference test** (`__tests__/ml/errors/reference.test.ts`, 5 tests): on 700 rows of a 3-class model, accuracy, kappa, MCC, macro and weighted F1, per-class precision, recall and F1, the confusion matrix and its top mix-ups, log loss, the Brier score (multi-class and one class), the reliability curve bin by bin and the expected calibration error all agree with scikit-learn 1.8.
+- **"Where it fails" and "Explain" buttons** on a run in the Runs tab, which open those dock tabs (the tabs choose their own model; they are not pre-selected to this run).
+
+## 15. The remaining links (27 November 2026)
+
+- **Opened without an open dataset:** `lib/ml/errors/sources.ts` reads the rows from the dataset version the evaluation (or its model's training run) recorded, or from a Research generation's data file. `components/studio/ml/errors/ErrorsDialogs.tsx`: **Open error analysis** in a pipeline run's Evaluate step, **Errors** on a line of the Experiments table, **Where it fails** on a Research run.
+- **Disagreements in the UI:** an **Against another model** section (2 × 2, McNemar, rows with both answers), and **Where they disagree** for two selected runs in Experiments. Offered only for classifiers scored on the same part of the same data; a pairing whose true labels differ is refused.
+- **Evidence to grid:** **Open in a grid** on any list of rows (all columns plus the model's answer). It is a grid in a dialog, as in M8's Health tab, not a filter on the Data Hub page.
+- **Why?:** one row (SHAP waterfall about the answered class) and a slice (permutation importance on its rows), through a `records` option on `explainModel` and `permutationOfModel`.
+- `ErrorsView` is split: `ErrorsPanels` (sections), `RowsTable`, `WhyDialog`, `DisagreementsPanel`.
+- Tests `__tests__/ml/errors/sources.test.ts`. Not clicked in a browser at the time of writing.
+
+**Still not built:** ~~run badges and automatic analysis~~ (built 29 November, below); penultimate-layer embeddings and the UMAP map with lasso for clusters; picture previews; governance policy for sensitive columns and the opt-in fairness report; M8 label-suspect badges; handing a threshold to Deployment's signature in one click; the 100-repetition null calibration and `scripts/errors-ui-smoke.mjs`.
+
+**In a browser (27 November, later):** the Errors tab's Why? and grid, Against another model, Errors and Where they disagree from Experiments, and Where it fails on a Research run all worked. Two runs of one design had the same name in every list (and a duplicate React key); they now carry their time, and the comparison says "this model" and "the other". Not clicked: Open error analysis in a pipeline run.
+
+**Clicked (29 November).** From a "retrain and evaluate" pipeline run it opened, but said "The dataset version could not be read" and showed no row values: the page read the version twice at once, both reads registered the file in the database engine under one name, and the first to finish dropped it from under the other (`lib/dataHub/model/toLegacyDataSource.ts`; a name per read now, with a test). After the fix the overview and the hardest rows showed their values.
+
+**Automatic analysis and run badges (29 November).** After a Builder or pipeline evaluation keeps its predictions, the light analysis of the held-out parts (up to 200,000 rows) runs as a job a moment later (`lib/ml/errors/auto.ts`); the training part only when it is all there is. What is worth a look ("2 failure slices", a confused pair, calibration) is kept as words on the evaluation and shown beside the run in the Runs tab and in a pipeline run's evaluation. Clusters still run when opened. Tests: `__tests__/ml/errors/job.test.ts`. Not clicked in a browser.
+
+**Checked by the user (25 November).** In a project kept in a folder: a model trained in the Builder appears in the Errors tab a few seconds after the run (it was empty before 24 November: a model saved only to the folder had no evaluation), and **Add to Dashboard** makes a page whose three charts draw (they were blank: an empty result was cached before the dataset loaded).
+
+## 16. Added on 29 November (a later pass)
+
+- **The threshold to Deployment in one click.** The threshold explorer's **Use … in Deployment** keeps the cut-off on the model asset (`decisionThreshold`: value, class, how it was chosen, the evaluation; `lib/ml/errors/decisionThreshold.ts`), with **Clear**. Deployment's signature (`lib/deploy/signature/resolve.ts`) uses it for a model with one probability (a sigmoid output): the page, the Python apps and the API then call the class from it, and the Inputs tab says "Uses the cut-off 0.42 for “yes” (the best F1, from …)". A cut-off for the first class is turned round onto the second. A model with two outputs (softmax) is told it is advice; a page setting under App → Results still wins. Tests: `__tests__/deploy/decisionThreshold.test.ts`.
+- **Picture previews.** In a table that names files (`media_ref`), the hardest rows are shown as their pictures and an opened row shows its picture (`components/studio/ml/errors/MediaThumb.tsx`, read from the project's store, let go when hidden). Seen in a browser (13 pictures decoded in the list, one in the rows table).
+- **M8 label-suspect badges.** A hardest row that the Data Hub's Health check named in L1 (same features, another label) or L2 (neighbours disagree) has a "label suspect" badge, and the list says how many are marked, or how to get them (`lib/ml/errors/labelSuspects.ts`; read from the scan kept for the evaluation's dataset version, by row position). Seen in a browser: 6 of 20 confident mistakes marked on a table with 25% flipped labels. Tests: `__tests__/ml/errors/labelSuspects.test.ts`.
+- **`scripts/errors-ui-smoke.mjs`** (in `run-smokes.mjs` as `errors`): a two-class model trained in the Builder, the run's own badge ("1 failure slice +2", so the automatic analysis of §15 is now seen in a browser), the overview, hardest rows, the threshold kept on the model, the planted slice `north = 1` found and its rows opened in a grid, and Deployment's Inputs tab saying it uses the cut-off. Passes. The smoke helpers now sign in through the real form when `DLWAY_EMAIL` and `DLWAY_PASSWORD` are set, since the Studio page now checks the refresh token on the server and the mocked cookie no longer passes.
+- **The 100-repetition null calibration** was already in `__tests__/ml/errors/slices.test.ts` ("finds nothing … at most 5% of repeats"); §13 listed it as missing by mistake.
+
+**Still not built:** penultimate-layer embeddings and the map with a lasso for clusters; the governance policy for sensitive columns and the opt-in fairness report.
+- **Governance-sensitive columns and the opt-in fairness report (§3.4, D6).** `lib/ml/errors/sensitive.ts` finds the input columns that describe people (a protected characteristic by name, personal data by the governance classifier, the schema's *group* role); the slices leave them out unless the project's setting (kept in this browser, `errors-policy:<project>`, off by default) allows them, and a slice on one reads "The error rate differs for …". The Slices section names them, with **Look through them too** / **Leave them out**, and the kept analysis is worked out again when the setting changes. **Compare groups by** (`lib/ml/errors/groups.ts`) is made only for a chosen column: each group's share right with its interval, and for two classes `fairnessReport`'s rates and gaps (groups under 30 rows are shown but kept out of the gaps), with a sentence that it is not a verdict. Tests: `__tests__/ml/errors/sensitive.test.ts`, a case in `job.test.ts`; in `errors-ui-smoke.mjs` (an `age` column left out, compared in four groups, the setting turned on and off).
+- **Clusters by what the model learned, and the map with a lasso.** `embedRows` (`lib/pipelines/ml/predictRows.ts`) runs a script in the TF.js worker that reads the layer before the answer (the last layer that is not an output, a dropout or an activation; flattened when it has positions) for the evaluated rows; `lib/ml/errors/embeddings.ts` feeds it the rows in the model's own column order, and `clusterFailures` groups on those vectors (its summaries still describe the input columns). `ClusterMap.tsx` draws up to 3,000 rows at the first two principal components (power iteration, seeded), coloured by group, solid where wrong; a drawn line selects dots and opens their rows. **Deviation from the plan:** principal components, not UMAP (no library, the same picture every time, quick); said on the map and in the docs. Tests: `__tests__/ml/errors/embeddings.test.ts` (the script against a known network, through the same worker protocol; the map's first axis; the lasso test). In `errors-ui-smoke.mjs`: groups from the layer, the map, a line drawn round 295 rows and their rows opened.
+
+**M13 has nothing left from its plan** but what needs a person: reviewing a sample of the explanations by hand, and the demo.

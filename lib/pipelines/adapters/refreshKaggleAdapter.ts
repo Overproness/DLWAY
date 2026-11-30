@@ -109,6 +109,8 @@ export const refreshKaggleAdapter: OperationAdapter<RefreshKaggleAdapterConfig> 
     // Take the table file out of it.
     ctx.onProgress?.(0.92, "Opening the download…");
     const archive = new Uint8Array(await download.file.arrayBuffer());
+    // The archive is in memory now; the partial files it was fetched into are not needed any more.
+    await download.release?.().catch(() => {});
     let names: string[];
     try {
       names = listZipEntries(archive);

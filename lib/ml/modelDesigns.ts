@@ -130,14 +130,14 @@ function emptyTraining(modelName: string): TrainingSettings {
   return { ...DEFAULT_TRAINING, modelName };
 }
 
-/** Adds a design to the project and opens it. Starts empty, or from `from`. */
-export function createModelDesign(projectId: string, options: { name?: string; from?: { graph: ModelGraph; training: TrainingSettings; gridSnap?: boolean } } = {}): ProjectAsset | null {
+/** Adds a design to the project and opens it (`activate: false` leaves the open one open). Starts empty, or from `from`. */
+export function createModelDesign(projectId: string, options: { name?: string; from?: { graph: ModelGraph; training: TrainingSettings; gridSnap?: boolean }; activate?: boolean } = {}): ProjectAsset | null {
   if (!peekProject(projectId)) return null;
   const name = uniqueDesignName(projectId, options.name?.trim() || options.from?.training.modelName.trim() || "Untitled model");
   const training = { ...(options.from?.training ?? emptyTraining(name)), modelName: name };
   const graph = options.from ? structuredClone(options.from.graph) : { nodes: [], connections: [] };
   // A design of its own, so it gets an id of its own rather than being saved over the open one.
-  return saveModelGraph(projectId, null, { graph, training, gridSnap: options.from?.gridSnap ?? true }, { activate: true, newId: createAssetId("modelGraph") });
+  return saveModelGraph(projectId, null, { graph, training, gridSnap: options.from?.gridSnap ?? true }, { activate: options.activate !== false, newId: createAssetId("modelGraph") });
 }
 
 /** A copy of a design, opened. The copy starts with the original's layers and settings under a new name. */

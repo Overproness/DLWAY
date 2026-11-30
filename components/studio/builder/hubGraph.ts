@@ -33,9 +33,15 @@ export interface HubData {
   records: Record<string, unknown>[];
 }
 
-export const HUB_TYPES: ReadonlySet<string> = new Set(["hf_text", "hf_pretrained", "hf_lora", "hf_head"]);
+export const HUB_TYPES: ReadonlySet<string> = new Set(["hf_text", "hf_image", "hf_pretrained", "hf_lora", "hf_head"]);
 
 export const isHubType = (type: string): boolean => HUB_TYPES.has(type);
+
+/** What a head on an encoder reads: a text, or a picture. The encoder chosen has to read the same. */
+export type HeadInput = "text" | "image";
+
+/** The blocks that start a graph: a column of texts, or a column of pictures. */
+export const isHubInput = (type: string): boolean => type === "hf_text" || type === "hf_image";
 
 /** Whether a graph is a Hugging Face fine-tune: it has at least one of the blocks. */
 export function isHubGraph(nodes: readonly { type: string }[]): boolean {
@@ -48,9 +54,9 @@ export const hubTaskIsLabelled = (task: string): boolean => LABELLED_TASKS.has(t
 
 // ─── Which blocks connect ───────────────────────────────────────────────────
 
-/** What each block takes as its input. A block that is not listed takes nothing (a Text input). */
+/** What each block takes as its input. A block that is not listed takes nothing (a Text input, a Picture input). */
 const TAKES: Record<string, string[]> = {
-  hf_pretrained: ["hf_text"],
+  hf_pretrained: ["hf_text", "hf_image"],
   hf_lora: ["hf_pretrained"],
   hf_head: ["hf_pretrained", "hf_lora"],
 };
@@ -69,9 +75,10 @@ const hasAdapter = (nodes: readonly { type: string }[]): boolean => nodes.some((
 export type HubFamily = "lora" | "head";
 
 /** Which kind of fine-tune a graph of these blocks is: a head on the encoder once ordinary layers are drawn and there is no adapter or
- *  Task head, a LoRA fine-tune otherwise (including a graph that has only begun, and one that mixes the two, which says so). */
+ *  Task head, a LoRA fine-tune otherwise (including a graph that has only begun, and one that mixes the two, which says so). A graph that
+ *  starts at a Picture input is a head from its first block: there is no LoRA fine-tune of pictures for it to be the beginning of. */
 export function hubFamily(nodes: readonly { type: string }[]): HubFamily {
-  return nodes.some((node) => isOrdinaryLayer(node.type)) && !hasAdapter(nodes) ? "head" : "lora";
+  return (nodes.some((node) => isOrdinaryLayer(node.type)) || nodes.some((node) => node.type === "hf_image")) && !hasAdapter(nodes) ? "head" : "lora";
 }
 
 /** Why `from → to` may not be drawn, or null when it may. Only connections that cross between the
@@ -84,6 +91,9 @@ export function connectionRefusal(nodes: readonly { id: string; type: string }[]
   if (isHubType(target.type)) {
     const accepted = TAKES[target.type] ?? [];
     if (accepted.includes(source.type)) {
+      if ((target.type === "hf_lora" || target.type === "hf_head") && nodes.some((node) => node.type === "hf_image")) {
+        return `${label(target.type)} belongs to a LoRA fine-tune, which DLWAY writes for text only. A model that reads pictures is a head on the encoder: draw Dense layers after the Pretrained model and an Output after them.`;
+      }
       const headStarted = connections.some((link) => {
         const [first, second] = [nodes.find((node) => node.id === link.fromNode), nodes.find((node) => node.id === link.toNode)];
         return first?.type === "hf_pretrained" && !!second && isOrdinaryLayer(second.type);
@@ -110,6 +120,10 @@ export function connectionRefusal(nodes: readonly { id: string; type: string }[]
 
 export interface HubParts {
   text: BuilderNodeData[];
+  /** Picture inputs: a head on a picture encoder starts at one of these in place of a Text input. */
+  image: BuilderNodeData[];
+  /** Whichever of the two are drawn, in the order they are on the canvas. */
+  input: BuilderNodeData[];
   model: BuilderNodeData[];
   adapter: BuilderNodeData[];
   head: BuilderNodeData[];
@@ -122,6 +136,8 @@ export function hubParts(graph: ModelGraph): HubParts {
   const of = (type: string) => graph.nodes.filter((node) => node.type === type);
   return {
     text: of("hf_text"),
+    image: of("hf_image"),
+    input: graph.nodes.filter((node) => isHubInput(node.type)),
     model: of("hf_pretrained"),
     adapter: of("hf_lora"),
     head: of("hf_head"),
@@ -137,11 +153,29 @@ export function hubTask(graph: ModelGraph): string {
   return text(hubParts(graph).head[0]?.config.task) || "text-classification";
 }
 
-/** The columns of the dataset the graph reads: its text, and the labels its Output names (none for a task without labels). */
-export function hubColumns(graph: ModelGraph): { textColumn: string; labelColumn: string | null } {
+/** What a graph's first input reads: pictures when it starts at a Picture input and no Text input, text otherwise. */
+export function headInputKind(graph: Pick<ModelGraph, "nodes">): HeadInput {
+  const first = graph.nodes.find((node) => isHubInput(node.type));
+  return first?.type === "hf_image" ? "image" : "text";
+}
+
+/** The column a Picture input names when none was set: what a table of pictures calls the column of its files. The inspector shows it as the value
+ *  of an input that has none (a field shows its default), so it counts as chosen: a graph from a template, or pasted without the setting, is not
+ *  told it has no picture column while its inspector says it has one. A Text input has no such default; a text column is always chosen. */
+export const PICTURE_COLUMN = "media_ref";
+
+/** The column a Text input or a Picture input reads: what it was set to, or for a Picture input, the default. Empty when it is neither. */
+export function inputColumnOf(node: { type: string; config: Record<string, unknown> } | undefined): string {
+  if (!node) return "";
+  return text(node.config.column) || (node.type === "hf_image" ? PICTURE_COLUMN : "");
+}
+
+/** The columns of the dataset the graph reads: the one that holds its texts (or names its pictures), and the labels its Output names (none for a
+ *  task without labels). */
+export function hubColumns(graph: ModelGraph): { inputColumn: string; labelColumn: string | null } {
   const parts = hubParts(graph);
   const label = text(parts.output[0]?.config.targetColumn);
-  return { textColumn: text(parts.text[0]?.config.column), labelColumn: hubTaskIsLabelled(hubTask(graph)) && label ? label : null };
+  return { inputColumn: inputColumnOf(parts.input[0]), labelColumn: hubTaskIsLabelled(hubTask(graph)) && label ? label : null };
 }
 
 /** The classes of a label column, as the script is told them: its distinct values, sorted. */
@@ -181,7 +215,9 @@ export function hubGraphProblems(graph: ModelGraph, dataset?: HubData | null, co
     if (nodes.length === 0) error(`missing:${type}`, `The model has no ${what}. ${advice}`);
     else if (nodes.length > 1) error(`several:${type}`, `The model has ${nodes.length} ${what}s; a Hugging Face fine-tune has one.`, nodes[1].id);
   };
-  exactly(parts.text, "hf_text", "Text input", "Add one and choose the column that holds the text.");
+  // A LoRA script reads text. A Picture input is a head's: it is said, once, and is not also reported as a missing Text input.
+  if (parts.image.length > 0) error(`picture-script:${parts.image[0].id}`, "A LoRA fine-tune reads text: DLWAY writes no script for tuning a model on pictures. A picture encoder is used as a head instead: take the LoRA adapter and Task head out, then draw Dense layers after the Pretrained model and an Output after them.", parts.image[0].id);
+  else exactly(parts.text, "hf_text", "Text input", "Add one and choose the column that holds the text.");
   exactly(parts.model, "hf_pretrained", "Pretrained model", "Add one and choose a model from the Hub.");
   exactly(parts.adapter, "hf_lora", "LoRA adapter", "DLWAY tunes a pretrained model through an adapter; add one after the model.");
   exactly(parts.head, "hf_head", "Task head", "Add one to say what the model is tuned to do.");
@@ -198,20 +234,26 @@ export function hubGraphProblems(graph: ModelGraph, dataset?: HubData | null, co
   if (dataset) {
     if (parts.text[0] && !text(parts.text[0].config.column)) error(`no-column:${parts.text[0].id}`, "No text column is chosen.", parts.text[0].id);
     if (labelled && parts.output.length === 1 && !text(parts.output[0].config.targetColumn)) error(`no-label:${parts.output[0].id}`, "The Output layer has no target column. Choose the column that holds the labels.", parts.output[0].id);
-    const { textColumn, labelColumn } = hubColumns(graph);
-    if (textColumn && !dataset.headers.includes(textColumn)) error(`text-missing:${parts.text[0].id}`, `${dataset.name} has no column “${textColumn}”.`, parts.text[0].id);
+    const { inputColumn: textColumn, labelColumn } = hubColumns(graph);
+    if (textColumn && !dataset.headers.includes(textColumn)) error(`text-missing:${parts.input[0].id}`, `${dataset.name} has no column “${textColumn}”.`, parts.input[0].id);
     if (labelColumn && !dataset.headers.includes(labelColumn)) error(`label-missing:${parts.output[0].id}`, `${dataset.name} has no column “${labelColumn}”.`, parts.output[0].id);
     if (labelColumn && labelColumn === textColumn) error(`same-column:${parts.output[0].id}`, "The labels cannot be the text column.", parts.output[0].id);
   }
   return problems;
 }
 
-/** Problems of a head on the encoder: a Text input, a Pretrained model, and layers of the builder's own that end in an Output naming
- *  the classes. What the layers themselves get wrong (units against classes, an unconnected layer) is said by the ordinary checks,
+/** A table is one of pictures when it is the manifest the Data Hub's image import leaves: `media_ref` naming each file, `sample_id` each row. */
+export const isPictureTable = (headers: readonly string[]): boolean => headers.includes("media_ref") && headers.includes("sample_id");
+
+/** Problems of a head on the encoder: a Text input or a Picture input, a Pretrained model, and layers of the builder's own that end in an Output
+ *  naming the classes. What the layers themselves get wrong (units against classes, an unconnected layer) is said by the ordinary checks,
  *  run on `headGraphToModelGraph`'s graph; these are what is wrong with the blocks and with how they meet the data. */
 function headGraphProblems(graph: ModelGraph, dataset: HubData | null | undefined, context: HubContext): GraphProblem[] {
   const problems: GraphProblem[] = [];
   const parts = hubParts(graph);
+  const kind = headInputKind(graph);
+  const inputName = kind === "image" ? "Picture input" : "Text input";
+  const thing = kind === "image" ? "picture" : "text";
   const error = (id: string, message: string, nodeId?: string) => problems.push({ id, severity: "error", message, ...(nodeId ? { nodeId } : null) });
 
   for (const connection of graph.connections) {
@@ -225,7 +267,9 @@ function headGraphProblems(graph: ModelGraph, dataset: HubData | null | undefine
     if (nodes.length === 0) error(`missing:${what}`, `The model has no ${what}. ${advice}`);
     else if (nodes.length > 1) error(`several:${what}`, `The model has ${nodes.length} ${what}s; a head on an encoder has one.`, nodes[1].id);
   };
-  exactly(parts.text, "Text input", "Add one and choose the column that holds the text.");
+  // One block reads the data: a Text input or a Picture input, not both and not neither.
+  if (parts.input.length === 0) error("missing:Text input", "The model has no Text input or Picture input. Add one and choose the column that holds the texts, or the pictures' files.");
+  else if (parts.input.length > 1) error("several:input", `The model has ${parts.input.length} inputs; a head on an encoder reads one: a Text input or a Picture input.`, parts.input[1].id);
   exactly(parts.model, "Pretrained model", "Add one and choose an encoder from the Hub.");
   exactly(parts.output, "Output layer", "Add one and choose the column that holds the classes.");
 
@@ -233,10 +277,18 @@ function headGraphProblems(graph: ModelGraph, dataset: HubData | null | undefine
   const context_ = context.encoder;
   if (parts.model[0] && text(parts.model[0].config.modelId) && context_) {
     if (!context_.usable) error(`encoder:${parts.model[0].id}`, `${text(parts.model[0].config.modelId)} cannot be an encoder here. ${context_.reason}`, parts.model[0].id);
-    else if (context_.kind !== "text") error(`encoder-kind:${parts.model[0].id}`, `${text(parts.model[0].config.modelId)} reads pictures, and the Text input reads text. Choose a text encoder, such as Xenova/all-MiniLM-L6-v2.`, parts.model[0].id);
+    else if (context_.kind !== kind) {
+      error(
+        `encoder-kind:${parts.model[0].id}`,
+        kind === "text"
+          ? `${text(parts.model[0].config.modelId)} reads pictures, and the Text input reads text. Choose a text encoder, such as Xenova/all-MiniLM-L6-v2.`
+          : `${text(parts.model[0].config.modelId)} reads text, and the Picture input reads pictures. Choose a picture encoder, such as Xenova/dinov2-small.`,
+        parts.model[0].id,
+      );
+    }
   }
   if (parts.model[0] && !graph.connections.some((link) => link.toNode === parts.model[0].id)) {
-    error(`unconnected:${parts.model[0].id}`, "The Pretrained model has no input. Connect the Text input into it.", parts.model[0].id);
+    error(`unconnected:${parts.model[0].id}`, `The Pretrained model has no input. Connect the ${inputName} into it.`, parts.model[0].id);
   }
   // An Output that says nothing about its task is read as a classifier, as the generator reads it; one that says it is something else is refused.
   if (parts.output[0] && text(parts.output[0].config.taskType) && !["classification", "binary"].includes(text(parts.output[0].config.taskType))) {
@@ -244,12 +296,18 @@ function headGraphProblems(graph: ModelGraph, dataset: HubData | null | undefine
   }
 
   if (dataset) {
-    if (parts.text[0] && !text(parts.text[0].config.column)) error(`no-column:${parts.text[0].id}`, "No text column is chosen.", parts.text[0].id);
+    const input = parts.input[0];
+    if (input && !inputColumnOf(input)) error(`no-column:${input.id}`, `No ${thing} column is chosen.`, input.id);
     if (parts.output.length === 1 && !text(parts.output[0].config.targetColumn)) error(`no-label:${parts.output[0].id}`, "The Output layer has no target column. Choose the column that holds the classes.", parts.output[0].id);
-    const { textColumn, labelColumn } = hubColumns(graph);
-    if (textColumn && !dataset.headers.includes(textColumn)) error(`text-missing:${parts.text[0].id}`, `${dataset.name} has no column “${textColumn}”.`, parts.text[0].id);
+    const { inputColumn, labelColumn } = hubColumns(graph);
+    if (inputColumn && input && !dataset.headers.includes(inputColumn)) error(`text-missing:${input.id}`, `${dataset.name} has no column “${inputColumn}”.`, input.id);
     if (labelColumn && !dataset.headers.includes(labelColumn)) error(`label-missing:${parts.output[0].id}`, `${dataset.name} has no column “${labelColumn}”.`, parts.output[0].id);
-    if (labelColumn && labelColumn === textColumn) error(`same-column:${parts.output[0].id}`, "The classes cannot be the text column.", parts.output[0].id);
+    if (labelColumn && labelColumn === inputColumn) error(`same-column:${parts.output[0].id}`, `The classes cannot be the ${thing} column.`, parts.output[0].id);
+    // Pictures are read from the files the Data Hub's image import keeps, named by the table's media_ref. A table that is not that manifest has
+    // nothing to read them from, which is better said now than when Train finds no picture it can open.
+    if (kind === "image" && input && inputColumn && dataset.headers.includes(inputColumn) && !isPictureTable(dataset.headers)) {
+      problems.push({ id: `not-pictures:${input.id}`, severity: "warning", message: `${dataset.name} does not look like a table of pictures: a folder of pictures dropped on the Data Hub's library makes one, with a media_ref column naming each file. Each value in “${inputColumn}” is read as the name of a stored picture, and a row whose file is not found is left out.`, nodeId: input.id });
+    }
     if (dataset.records.length > HEAD_GRAPH_MAX_ROWS) error("too-many-rows", `${dataset.name} has ${dataset.records.length.toLocaleString()} rows; a head drawn as a graph reads up to ${HEAD_GRAPH_MAX_ROWS.toLocaleString()} (Fine-Tune tunes a head on up to 20,000). Take a sample in PrepFlow first.`);
   }
   return problems;
@@ -257,7 +315,7 @@ function headGraphProblems(graph: ModelGraph, dataset: HubData | null | undefine
 
 // ─── A head on the encoder, as an ordinary graph ────────────────────────────
 
-/** The Input that stands in for a Text input and a Pretrained model once they have turned each text into a vector. */
+/** The Input that stands in for a Text input (or a Picture input) and a Pretrained model once they have turned each text or picture into a vector. */
 export const HEAD_VECTOR_ID = "hf_vector";
 
 /** How many numbers an encoder makes of one text, as its `config.json` says; null when it does not. Used until the encoder has run and
@@ -274,7 +332,7 @@ export function headDimensionFromConfig(config: Record<string, unknown> | null |
  *  model were, and every other layer as drawn. The memory check, the validation and the code generator all run on it. */
 export function headGraphToModelGraph(graph: ModelGraph, dimension: number): ModelGraph {
   const model = graph.nodes.find((node) => node.type === "hf_pretrained");
-  const dropped = new Set(graph.nodes.filter((node) => node.type === "hf_text" || node.type === "hf_pretrained").map((node) => node.id));
+  const dropped = new Set(graph.nodes.filter((node) => isHubInput(node.type) || node.type === "hf_pretrained").map((node) => node.id));
   const input: BuilderNodeData = { id: HEAD_VECTOR_ID, type: "input", x: model?.x ?? 0, y: model?.y ?? 0, config: { ...defaultsOf("input"), shape: String(dimension) } };
   const connections = graph.connections.flatMap((link) => {
     if (link.fromNode === model?.id) return dropped.has(link.toNode) ? [] : [{ ...link, fromNode: HEAD_VECTOR_ID, fromPort: 0 }];
@@ -294,8 +352,8 @@ export function headVectorColumns(dimension: number, labelColumn: string): strin
  *  split value, when the data has a split column). Null while the data has no columns for the graph. */
 export function headDatasetShell(dataset: HubData | null | undefined, graph: ModelGraph, dimension: number): SharedDataset | null {
   if (!dataset) return null;
-  const { textColumn, labelColumn } = hubColumns(graph);
-  if (!labelColumn || !textColumn || !dataset.headers.includes(labelColumn) || !dataset.headers.includes(textColumn)) return null;
+  const { inputColumn, labelColumn } = hubColumns(graph);
+  if (!labelColumn || !inputColumn || !dataset.headers.includes(labelColumn) || !dataset.headers.includes(inputColumn)) return null;
   const vectors = headVectorColumns(dimension, labelColumn);
   const splitColumn = dataset.headers.find((header) => header.trim().toLowerCase() === "split") ?? null;
   const splits = splitColumn ? [...new Set(dataset.records.map((record) => String(record[splitColumn] ?? "")))] : [null];
@@ -333,6 +391,10 @@ export interface HubRunSettings {
   outputDir: string;
   /** Write the script that DLWAY runs as a background job on a kernel: it reports to a file, stops when asked, and saves into `output`. */
   kernel?: boolean;
+  /** What a kernel run does when the GPU runs out of memory (hfFineTuneCodeGenerator.ts). */
+  oomRecovery?: "same-numbers" | "allow-precision-change" | "off";
+  /** Rows in each pass to start with: the split an earlier run on this GPU finished at. */
+  microBatch?: number;
 }
 
 /** The script, requirements, notebook and rows for a graph. Refused, with the first thing that is wrong, while it is incomplete. */
@@ -343,7 +405,7 @@ export function hubScriptFromGraph(graph: ModelGraph, run: HubRunSettings, datas
 
   const parts = hubParts(graph);
   const [model, adapter, head] = [parts.model[0], parts.adapter[0], parts.head[0]];
-  const { textColumn, labelColumn } = hubColumns(graph);
+  const { inputColumn: textColumn, labelColumn } = hubColumns(graph);
   const task = hubTask(graph);
   const maxTokens = Number(parts.text[0].config.maxTokens);
   const maxLength = maxTokens > 0 ? Math.floor(maxTokens) : suggestMaxLength(dataset.records.map((record) => record[textColumn]));
@@ -365,7 +427,7 @@ export function hubScriptFromGraph(graph: ModelGraph, run: HubRunSettings, datas
     labelColumn: labelColumn ?? undefined,
     classNames: labelColumn ? classNames : undefined,
     outputDir: run.kernel ? "output" : run.outputDir || "finetuned-model",
-    ...(run.kernel ? { kernel: true } : null),
+    ...(run.kernel ? { kernel: true, ...(run.oomRecovery ? { oomRecovery: run.oomRecovery } : null), ...(run.microBatch ? { microBatch: run.microBatch } : null) } : null),
     modelType: detail?.modelType,
     maxLength,
     splitColumn: findSplitColumn({ name: dataset.name, headers: dataset.headers, records: dataset.records }) ?? undefined,
@@ -428,6 +490,9 @@ export function hubGraphFromSettings(settings: HubSettings): ModelGraph {
 
 export interface HeadGraphSettings {
   modelId: string;
+  /** What the encoder reads; text when omitted. */
+  kind?: HeadInput;
+  /** The column that holds each text, or names each picture's file (`media_ref`). */
   textColumn: string;
   /** The column of classes. */
   labelColumn: string;
@@ -442,7 +507,8 @@ export interface HeadGraphSettings {
 export function headGraphFromSettings(settings: HeadGraphSettings): ModelGraph {
   const at = (index: number) => ({ x: 400, y: 40 + index * STEP });
   const node = (id: string, type: string, index: number, config: BuilderNodeData["config"]): BuilderNodeData => ({ id, type, ...at(index), config: { ...defaultsOf(type), ...config } });
-  const nodes: BuilderNodeData[] = [node("hf_text", "hf_text", 0, { column: settings.textColumn }), node("hf_model", "hf_pretrained", 1, { modelId: settings.modelId })];
+  const inputType = settings.kind === "image" ? "hf_image" : "hf_text";
+  const nodes: BuilderNodeData[] = [node(inputType, inputType, 0, { column: settings.textColumn }), node("hf_model", "hf_pretrained", 1, { modelId: settings.modelId })];
   if (settings.hidden && settings.hidden > 0) {
     nodes.push(node("head_hidden", "dense", nodes.length, { units: settings.hidden, activation: "relu" }));
     if (settings.dropout && settings.dropout > 0) nodes.push(node("head_dropout", "dropout", nodes.length, { p: settings.dropout }));

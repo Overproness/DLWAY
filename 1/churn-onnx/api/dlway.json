@@ -1,0 +1,127 @@
+{
+  "formatVersion": 1,
+  "kind": "dlway-bundle",
+  "name": "binary-model",
+  "model": {
+    "format": "onnx",
+    "url": "model/model.onnx",
+    "name": "binary-model",
+    "onnx": {
+      "opset": 17,
+      "exporter": "1",
+      "parameters": 25,
+      "inputs": [
+        {
+          "name": "input",
+          "type": "float",
+          "shape": [
+            null,
+            2
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "float",
+          "shape": [
+            null,
+            1
+          ]
+        }
+      ]
+    }
+  },
+  "signature": {
+    "version": 1,
+    "input": {
+      "kind": "tabular",
+      "fields": [
+        {
+          "name": "x",
+          "label": "X",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 1,
+          "default": 0.5
+        },
+        {
+          "name": "y",
+          "label": "Y",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 1,
+          "default": 0.4
+        }
+      ]
+    },
+    "outputs": [
+      {
+        "kind": "binary",
+        "name": "prediction",
+        "labels": [
+          "no",
+          "yes"
+        ],
+        "threshold": 0.5
+      }
+    ]
+  },
+  "runtime": {
+    "version": "3ae841439483",
+    "backend": "onnx",
+    "onnx": {
+      "version": "1.26.0-dev.20260416-b7804b056c",
+      "url": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0-dev.20260416-b7804b056c/dist/ort.wasm.min.js",
+      "integrity": "sha384-vcmuHpLg/7cMNc2xLbKJNiop7RMdBLCNwpzYYoSUH7uPzww0XCamVUond2+HCzhc"
+    }
+  },
+  "tests": {
+    "url": "tests.json",
+    "count": 6
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "size": 2129,
+      "hash": "sha256-789a44c43328d45b52cc0724b0ddca592beca0a002ee9a6df2c66391734c919a"
+    },
+    {
+      "path": "app.json",
+      "size": 3927,
+      "hash": "sha256-4eb3f0dbe59c2e1548ff652e0e33b40617683891da64e32bc3fe2e9c1fb7e0ae"
+    },
+    {
+      "path": "index.html",
+      "size": 901,
+      "hash": "sha256-2b92da178ce7b3d60d717abc5a9a4c11772dd5c2f2c1f4a2b344f0354fecf9ce"
+    },
+    {
+      "path": "model/model.onnx",
+      "size": 961,
+      "hash": "sha256-2bc31ce4ff42ea7440293612e1a0ed60b9d1bbc3e533fa857ab0aadaf5b172bb"
+    },
+    {
+      "path": "runtime/dlway-runtime.js",
+      "size": 79041,
+      "hash": "sha256-c4cca5ea3b805853bac5ce860301679ea73fd05e33d9c91e992f00f54bbf349f"
+    },
+    {
+      "path": "runtime/dlway-runtime.mjs",
+      "size": 78545,
+      "hash": "sha256-a3d4e7e9a1167f47015e8a9909a50b639502e65624744785dd59938da1b62240"
+    },
+    {
+      "path": "runtime/dlway-widget.js",
+      "size": 1857,
+      "hash": "sha256-11392624c91b3fb7869b43351224f9de9bdfdb83f7773bd339e59a44563ed5a6"
+    },
+    {
+      "path": "tests.json",
+      "size": 702,
+      "hash": "sha256-7a0e105024d53310f832d5ebf4ef02a29a53c5f3362e582b685b1131c66d6bce"
+    }
+  ]
+}

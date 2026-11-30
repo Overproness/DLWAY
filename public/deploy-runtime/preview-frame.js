@@ -7,6 +7,7 @@
 // Messages from the Studio (all carry the `dlway-preview` channel):
 //   load     { id, files, tfFile }   load TensorFlow.js, then draw the bundle's page from `files` (path → string or ArrayBuffer)
 //   load     { id, files, ort }      a bundle whose model is an ONNX file: load ONNX Runtime (its script from our own origin, its engine from the two files in `ort`) in place of TensorFlow.js
+//   load     { id, files, library: "none" }   a classical model: the bundle's runtime scores it, with no library
 //   remote-open  { id, files, ort }          load an ONNX bundle's model without drawing a page, to be asked questions (the Studio checks a model this way, in a frame of its own)
 //   remote-call  { id, method, args }        ask the model that was opened: predictRaw, predictZeros, predictTensor, predict, runTests
 //   remote-close { id }                      let it go
@@ -160,7 +161,7 @@
     hubMode = false;
     var onnx = null;
     // The library the bundle's model runs on: ONNX Runtime for an ONNX file, TensorFlow.js otherwise.
-    var library = message.ort ? loadOrt(message.ort).then(function (settings) { onnx = settings; }) : loadTensorFlow(message.tfFile);
+    var library = message.library === "none" ? Promise.resolve() : message.ort ? loadOrt(message.ort).then(function (settings) { onnx = settings; }) : loadTensorFlow(message.tfFile);
     return library
       .then(function () { return loadRuntime(); })
       .then(function () {
@@ -172,6 +173,8 @@
           tf: message.ort ? undefined : window.tf,
           ort: message.ort ? window.ort : undefined,
           onnx: onnx || undefined,
+          // The preview shows the usual engine: a page published with WebGPU tries it on the visitor's device, not here.
+          webgpu: false,
           capture: function () { return capture("image"); },
           reportHeight: false,
           onLoaded: function (info) { send({ type: "loaded", id: message.id, backend: info.backend, loadMs: info.loadMs, parameterCount: info.parameterCount }); },

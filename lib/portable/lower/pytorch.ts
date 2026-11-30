@@ -97,7 +97,7 @@ export function lowerToPyTorch(ir: Ir, options: LowerOptions = {}): string {
     `Input:  [N, ${first.join(", ")}]${isImageLayout(layout) ? ` (${layout}, as the data is stored; the model moves a feature map to channel-first itself)` : ""}`,
     `Output: [N, ${outputShape.join(", ")}], ${ir.output.kind}`,
     "",
-    "state_dict() keys are exactly the `parameters` names of ir.json. Every layer starts from Glorot-uniform weights and zero biases.",
+    `state_dict() keys are exactly the \`parameters\` names of ir.json. Every layer starts from Glorot-uniform weights and zero biases${ir.ops.some((op) => op.kind === "lstm" || op.kind === "gru" || op.kind === "simple_rnn") ? " (recurrent weights orthogonal)" : ""}.`,
     '"""',
   ].filter((line): line is string => line !== null);
 
@@ -109,6 +109,7 @@ export function lowerToPyTorch(ir: Ir, options: LowerOptions = {}): string {
     "",
     "",
     ...(ir.ops.some((op) => op.kind === "batchnorm") ? BATCH_NORM_HELPER : []),
+    ...(ir.ops.some((op) => op.kind === "lstm" || op.kind === "gru" || op.kind === "simple_rnn") ? RECURRENT_HELPER : []),
     "class Model(nn.Module):",
     "    def __init__(self):",
     "        super().__init__()",
@@ -156,6 +157,72 @@ const BATCH_NORM_HELPER = [
   "",
   "class BatchNorm2d(nn.BatchNorm2d):",
   "    forward = _batch_norm_forward",
+  "",
+  "",
+];
+
+/**
+ * TensorFlow.js's recurrent layers. PyTorch's own differ (a sigmoid where TensorFlow.js has a hard sigmoid, two biases per gate, the GRU's reset gate applied after the recurrent
+ * weights), so the same weights would not give the same answers. This is TensorFlow.js's arithmetic, step by step, with its weight layout.
+ */
+const RECURRENT_HELPER = [
+  "def _hard_sigmoid(x):",
+  "    return torch.clamp(0.2 * x + 0.5, 0.0, 1.0)",
+  "",
+  "",
+  "class TfRecurrent(nn.Module):",
+  '    """An LSTM, GRU or SimpleRNN as TensorFlow.js computes it, over x of shape [N, steps, features]."""',
+  "",
+  "    def __init__(self, kind, features, units, return_sequences, bidirectional=False, dropout=0.0):",
+  "        super().__init__()",
+  "        self.kind, self.units, self.return_sequences = kind, units, return_sequences",
+  '        self.sides = ["forward_", "backward_"] if bidirectional else [""]',
+  "        self.drop = nn.Dropout(dropout)",
+  '        gates = {"lstm": 4, "gru": 3, "simple_rnn": 1}[kind]',
+  "        for side in self.sides:",
+  "            kernel = nn.Parameter(torch.empty(features, gates * units))",
+  "            recurrent = nn.Parameter(torch.empty(units, gates * units))",
+  "            bias = nn.Parameter(torch.zeros(gates * units))",
+  "            nn.init.xavier_uniform_(kernel)",
+  "            nn.init.orthogonal_(recurrent)",
+  '            if kind == "lstm":',
+  "                with torch.no_grad():",
+  "                    bias[units : 2 * units] = 1.0  # as TensorFlow.js starts the forget gate",
+  '            setattr(self, side + "kernel", kernel)',
+  '            setattr(self, side + "recurrent_kernel", recurrent)',
+  '            setattr(self, side + "bias", bias)',
+  "",
+  "    def _run(self, x, side):",
+  '        recurrent = getattr(self, side + "recurrent_kernel")',
+  '        projected = x @ getattr(self, side + "kernel") + getattr(self, side + "bias")',
+  "        u = self.units",
+  "        h = projected.new_zeros(x.shape[0], u)",
+  "        c = projected.new_zeros(x.shape[0], u)",
+  "        outputs = []",
+  "        for t in range(x.shape[1]):",
+  "            p = projected[:, t]",
+  '            if self.kind == "lstm":',
+  "                i, f, g, o = (p + h @ recurrent).split(u, dim=1)",
+  "                c = _hard_sigmoid(f) * c + _hard_sigmoid(i) * torch.tanh(g)",
+  "                h = _hard_sigmoid(o) * torch.tanh(c)",
+  '            elif self.kind == "gru":',
+  "                z, r = _hard_sigmoid(p[:, : 2 * u] + h @ recurrent[:, : 2 * u]).split(u, dim=1)",
+  "                candidate = torch.tanh(p[:, 2 * u :] + (r * h) @ recurrent[:, 2 * u :])",
+  "                h = z * h + (1 - z) * candidate",
+  "            else:",
+  "                h = torch.tanh(p + h @ recurrent)",
+  "            outputs.append(h)",
+  "        return torch.stack(outputs, dim=1)",
+  "",
+  "    def forward(self, x):",
+  "        x = self.drop(x)",
+  "        forward = self._run(x, self.sides[0])",
+  "        if len(self.sides) == 1:",
+  "            return forward if self.return_sequences else forward[:, -1]",
+  "        backward = self._run(x.flip(1), self.sides[1])",
+  "        if self.return_sequences:",
+  "            return torch.cat([forward, backward.flip(1)], dim=2)",
+  "        return torch.cat([forward[:, -1], backward[:, -1]], dim=1)",
   "",
   "",
 ];
@@ -217,6 +284,10 @@ function lowerOp(op: IrOp, c: Context): void {
       c.out(`${c.source}.mean(dim=(2, 3))`, "global average pooling");
       return;
 
+    case "reshape":
+      c.out(`${c.source}.reshape(${c.source}.shape[0], ${op.params.shape.join(", ")})`);
+      return;
+
     case "flatten":
       c.out(`${c.source}.flatten(1)`, c.rank === 3 ? "C·H·W order" : undefined);
       return;
@@ -242,6 +313,13 @@ function lowerOp(op: IrOp, c: Context): void {
       return;
     }
 
+    case "lstm":
+    case "gru":
+    case "simple_rnn":
+      c.add(`${attr} = TfRecurrent(${JSON.stringify(op.kind)}, ${c.inShape[1]}, ${op.params.units}, ${op.params.returnSequences ? "True" : "False"}, bidirectional=${op.params.bidirectional ? "True" : "False"}, dropout=${py(op.params.dropout)})`);
+      c.out(`${attr}(${c.source})`);
+      return;
+
     case "dropout":
       c.add(`${attr} = nn.Dropout(p=${py(op.params.rate)})`);
       c.out(`${attr}(${c.source})`);
@@ -266,8 +344,8 @@ function lowerOp(op: IrOp, c: Context): void {
       c.out(`torch.tanh(${c.source})`);
       return;
     case "softmax":
-      // The IR's last axis: the classes of a vector, or the channels of a feature map (dim 1 once channel-first).
-      c.out(`F.softmax(${c.source}, dim=1)`);
+      // The IR's last axis: the classes of a vector, the features of a sequence, or the channels of a feature map (dim 1 once channel-first).
+      c.out(`F.softmax(${c.source}, dim=${c.rank === 2 ? -1 : 1})`);
       return;
 
     case "add":

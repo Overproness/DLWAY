@@ -162,7 +162,7 @@ interface StepInfo {
 
 function useStageInfo(r: ResearchController): Record<Stage, StepInfo> {
   const { session, spec, generation, runs, publications, staged, pendingPublications, activeJob, chosenExperiment, target, live } = r;
-  const progress = spec ? projectProgress(spec, generation, runs, publications) : null;
+  const progress = spec ? projectProgress(spec, generation, runs, publications, r.verifications, r.paper) : null;
 
   const configuration = useMemo<StepInfo>(() => {
     if (!chosenExperiment) return { state: "todo", text: "After analysis" };

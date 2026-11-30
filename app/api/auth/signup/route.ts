@@ -9,6 +9,8 @@ import {
 } from "@/app/api/auth/_lib";
 import { logger } from "@/lib/logger";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
+import { later } from "@/lib/analytics/later";
+import { parseSourceCookie, recordSignup } from "@/lib/analytics/accounts";
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
@@ -94,6 +96,7 @@ export async function POST(req: NextRequest) {
     );
 
     setRefreshCookie(res, refreshToken);
+    later(() => recordSignup({ userId: id, email, method: "email", source: parseSourceCookie(req.cookies.get("dlway_src")?.value) }));
 
     logger.info(
       {

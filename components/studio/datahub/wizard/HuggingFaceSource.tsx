@@ -7,7 +7,8 @@
 // on this device (remembered by default, or for the session only) and sent only to huggingface.co.
 // Two ways in: download the Parquet files into this browser, or query them in place over HTTP.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useDataSaver } from "@/hooks/use-data-saver";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -33,7 +34,7 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input: HfImportJobInput) => Promise<void>; onUserChange?: (name: string | null) => void }) {
+export function HuggingFaceSource({ onImport, onUserChange, initialRepo }: { onImport: (input: HfImportJobInput) => Promise<void>; onUserChange?: (name: string | null) => void; /** A dataset to open at once (Research's "Get this dataset"). */ initialRepo?: string }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<string | null>(null);
   const [tokenOpen, setTokenOpen] = useState(false);
@@ -42,6 +43,7 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
   const [tokenBusy, setTokenBusy] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
   const connection = useHfConnection();
+  const dataSaverActive = useDataSaver().active;
   const signedIn = connection?.state === "signed-in";
 
   const [refInput, setRefInput] = useState("");
@@ -142,13 +144,23 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
         const first = listing.configs[0];
         setConfig(first?.config ?? "");
         const splits = first?.splits.map((s) => s.split) ?? [];
-        setSelectedSplits(new Set(splits));
+        // With Data saver on, a dataset opens sample-first: its first split only, read in place, so nothing large is copied until the person asks for it.
+        setSelectedSplits(new Set(dataSaverActive ? splits.slice(0, 1) : splits));
+        if (dataSaverActive) setMode("live");
       } catch (err) {
         setDetail((prev) => ({ ...(prev?.repo === repo ? prev : { repo }), error: errorMessage(err) }));
       }
     },
-    [token],
+    [token, dataSaverActive],
   );
+
+  // A dataset asked for by name is opened once the saved token (if any) has been read.
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialRepo || asked.current === initialRepo) return;
+    asked.current = initialRepo;
+    queueMicrotask(() => void loadDetail(initialRepo));
+  }, [initialRepo, loadDetail]);
 
   const fetchRef = () => {
     const repo = parseRepoInput(refInput);
@@ -375,7 +387,8 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
                         value={config}
                         onChange={(e) => {
                           setConfig(e.target.value);
-                          setSelectedSplits(new Set(listing.configs.find((c) => c.config === e.target.value)?.splits.map((s) => s.split) ?? []));
+                          const splits = listing.configs.find((c) => c.config === e.target.value)?.splits.map((s) => s.split) ?? [];
+                          setSelectedSplits(new Set(dataSaverActive ? splits.slice(0, 1) : splits));
                         }}
                       >
                         {listing.configs.map((c) => (
@@ -414,6 +427,7 @@ export function HuggingFaceSource({ onImport, onUserChange }: { onImport: (input
                     ))}
                   </div>
                   {listing.partial && <Callout tone="warn">The Hub converted only part of this dataset to Parquet, so the rows available are a subset.</Callout>}
+                  {dataSaverActive && <Callout tone="accent">Data saver is on, so only the first split is ticked and it is read in place instead of copied. Tick more splits, or choose Download, when you want them here.</Callout>}
 
                   <div className="flex items-center gap-2.5">
                     <FieldLabel>how</FieldLabel>

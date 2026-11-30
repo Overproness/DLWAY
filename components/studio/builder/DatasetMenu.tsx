@@ -14,6 +14,7 @@ import type { DatasetVersionChoice } from "@/lib/dataHub/versionSource";
 import { cn } from "@/lib/utils";
 import { formatCompact } from "../datahub/ui/format";
 import { Dot, Tag } from "../datahub/ui/hub";
+import { IntegrityPill } from "../datahub/IntegrityPill";
 import type { RemoteRuntimeStatus, RuntimeTarget } from "./types";
 
 const PILL = "flex h-8 min-w-0 shrink items-center gap-2 rounded-[9px] border border-border bg-foreground/[0.03] px-2.5 text-left transition-colors hover:bg-foreground/[0.07]";
@@ -148,6 +149,9 @@ export function VersionMenu({ choices, selectedId, loading, unreadable, onChange
   const selected = choices.find((choice) => choice.id === selectedId) ?? choices.find((choice) => choice.current) ?? null;
   if (choices.length === 0) return null;
   return (
+    <>
+    {/* the score of the version chosen, when it has been checked: low means the split cannot be trusted */}
+    {selected && <span className="hidden shrink-0 @4xl:inline-flex"><IntegrityPill versionId={selected.id} /></span>}
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
@@ -190,6 +194,7 @@ export function VersionMenu({ choices, selectedId, loading, unreadable, onChange
                       {choice.columns !== null ? ` · ${choice.columns} cols` : ""}
                     </span>
                   </span>
+                  <IntegrityPill versionId={choice.id} />
                   {choice.current && <Tag tone="success" title="The version the rest of the Studio uses">current</Tag>}
                   {choice.pinned && <Tag tone="neutral" title="Pinned for training in Data Hub">pinned</Tag>}
                   {chosen && <Check aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />}
@@ -201,6 +206,7 @@ export function VersionMenu({ choices, selectedId, loading, unreadable, onChange
         {unreadable && <p className="border-t border-border px-3.5 py-2 text-[11.5px] text-hub-danger">This version could not be read, so there is nothing to train on. It may be too large to hold in memory, or its data may be gone.</p>}
       </PopoverContent>
     </Popover>
+    </>
   );
 }
 

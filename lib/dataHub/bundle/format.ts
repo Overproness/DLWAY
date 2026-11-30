@@ -142,6 +142,7 @@ export function remapDatasetEntry(entry: BundleDatasetEntry, opts: RemapOptions)
     parentVersionId: v.parentVersionId ? (versionIds.get(v.parentVersionId) ?? null) : null,
     recipeRef: v.recipeRef ? { ...v.recipeRef, assetId: recipeIds.get(v.recipeRef.assetId) ?? v.recipeRef.assetId } : undefined,
     hfRef: v.hfRef ? { ...v.hfRef, files: v.hfRef.files.map((f) => ({ ...f, hash: f.hash ? hash(f.hash) : undefined })) } : undefined,
+    bucketRef: v.bucketRef ? { ...v.bucketRef, objects: v.bucketRef.objects.map((o) => ({ ...o, hash: o.hash ? hash(o.hash) : undefined })) } : undefined,
   }));
 
   const dataset: Dataset = {

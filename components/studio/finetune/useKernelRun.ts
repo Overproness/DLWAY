@@ -11,7 +11,8 @@ import { KernelApi, newRunId, type KernelPreflight } from "@/lib/fineTune/kernel
 import { preflightWarnings } from "@/lib/fineTune/kernel/preflight";
 import { KernelJob, type KernelJobView } from "@/lib/fineTune/kernel/job";
 import { resultOf, type KernelProgress } from "@/lib/fineTune/kernel/protocol";
-import { kernelRunAssetId, markKernelFilesRemoved, recordAdapterFetch, recordKernelRunProgress, recordKernelRunStart, type KernelRunMeta } from "@/lib/fineTune/kernel/records";
+import { keepCapsuleStart, kernelRunAssetId, markKernelFilesRemoved, recordAdapterFetch, recordKernelRunProgress, recordKernelRunStart, type KernelRunMeta } from "@/lib/fineTune/kernel/records";
+import { sealKernelCapsule, startKernelCapsule, type KernelCapsuleInput } from "@/lib/repro/capsule/kernelRun";
 import type { FineTuneOutcome } from "@/lib/fineTune/run";
 import { buildBundleZip, describeBundle } from "@/lib/ml/exportBundles";
 import { RemoteKernelSession } from "@/lib/ml/tune/remoteKernelSession";
@@ -36,6 +37,8 @@ export interface KernelStartInput {
   datasetAssetId: string | null;
   hyperparams: Record<string, unknown>;
   classNames: string[];
+  /** The rows the script reads, for the run's capsule. */
+  data?: KernelCapsuleInput["data"];
 }
 
 export type Preflight = { state: "idle" } | { state: "checking" } | { state: "ready"; info: KernelPreflight; warnings: string[] } | { state: "failed"; message: string };
@@ -68,6 +71,9 @@ export function kernelViewOf(meta: KernelRunMeta, view: KernelJobView, extra: { 
     filesOnKernel: true,
     files: progress.files,
     detached: false,
+    recoveries: progress.recoveries,
+    finalSettings: progress.finalSettings,
+    memoryFailure: progress.failure,
   };
 }
 
@@ -124,6 +130,11 @@ export function useKernelRun({ slot }: { slot: RunSlot }) {
   const [looked, setPreflight] = useState<Preflight>({ state: "idle" });
   // What was seen of a kernel that is no longer attached is not shown for the next one.
   const preflight = useMemo<Preflight>(() => (attached ? looked : { state: "idle" }), [attached, looked]);
+  // What the last look at the kernel saw: the GPU the next run records itself against, so what fitted on it can be offered again, and its Python, for the capsule.
+  const preflightSeen = useRef<KernelPreflight | null>(null);
+  useEffect(() => {
+    preflightSeen.current = preflight.state === "ready" ? preflight.info : null;
+  }, [preflight]);
   const checkedFor = useRef<string | null>(null);
   const check = useCallback(async () => {
     const current = useRemoteRuntimeStore.getState();
@@ -211,8 +222,17 @@ export function useKernelRun({ slot }: { slot: RunSlot }) {
       const job = new KernelJob({ api, runId });
       const meta: KernelRunMeta = { label: connectionLabel(connected.config), provider: connected.config.provider, runId, folder: job.folder };
       const baseModelName = input.modelId;
-      const record = recordKernelRunStart({ outputName: input.outputName, baseModelName, task: input.task, datasetAssetId: input.datasetAssetId, hyperparams: input.hyperparams, kernel: meta, startedAt: Date.now() }, projectId);
+      const record = recordKernelRunStart({ outputName: input.outputName, baseModelName, task: input.task, datasetAssetId: input.datasetAssetId, hyperparams: input.hyperparams, kernel: meta, startedAt: Date.now(), gpu: preflightSeen.current?.gpu ?? null }, projectId);
       if (!record) return void toast.error("The run could not be recorded in the project.");
+      if (input.data) {
+        try {
+          const look = preflightSeen.current;
+          const capsuleStart = await startKernelCapsule({ projectId, script: input.script, datasetAssetId: input.datasetAssetId, data: input.data, settings: { ...input.hyperparams, baseModel: baseModelName, task: input.task }, look: look ? { python: look.python, platform: look.platform, packages: look.packages, gpu: look.gpu, gpuMemoryGB: look.gpuMemoryGB } : null });
+          keepCapsuleStart(record.id, capsuleStart, projectId);
+        } catch {
+          // The run goes ahead without a capsule.
+        }
+      }
 
       const controller = new AbortController();
       const held = { job, meta, runAssetId: record.id, outputName: input.outputName, baseModelName, controller };
@@ -349,6 +369,7 @@ export function useKernelRun({ slot }: { slot: RunSlot }) {
       pauseMs: ADAPTER_PAUSE_MS[connected.config.transport],
     });
     recordAdapterFetch(runAssetId, result, projectId);
+    await sealKernelCapsule(runAssetId, projectId).catch(() => null);
     if (result.fetchError) toast.error("The adapter was not brought back.", { description: result.fetchError });
     else toast.success("The adapter is in this project.");
   }, []);

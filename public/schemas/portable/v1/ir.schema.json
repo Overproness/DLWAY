@@ -30,6 +30,7 @@
           "type": "string",
           "enum": [
             "NC",
+            "NTC",
             "NHWC",
             "NCHW"
           ]
@@ -586,6 +587,58 @@
               },
               "kind": {
                 "type": "string",
+                "const": "reshape"
+              },
+              "inputs": {
+                "minItems": 1,
+                "maxItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "params": {
+                "type": "object",
+                "properties": {
+                  "shape": {
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  }
+                },
+                "required": [
+                  "shape"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "inputs",
+              "params"
+            ],
+            "additionalProperties": {}
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+              },
+              "nodeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
                 "const": "batchnorm"
               },
               "inputs": {
@@ -1084,6 +1137,189 @@
               "params"
             ],
             "additionalProperties": {}
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+              },
+              "nodeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "const": "lstm"
+              },
+              "inputs": {
+                "minItems": 1,
+                "maxItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "params": {
+                "type": "object",
+                "properties": {
+                  "units": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "returnSequences": {
+                    "type": "boolean"
+                  },
+                  "bidirectional": {
+                    "type": "boolean"
+                  },
+                  "dropout": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  }
+                },
+                "required": [
+                  "units",
+                  "returnSequences",
+                  "bidirectional",
+                  "dropout"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "inputs",
+              "params"
+            ],
+            "additionalProperties": {}
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+              },
+              "nodeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "const": "gru"
+              },
+              "inputs": {
+                "minItems": 1,
+                "maxItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "params": {
+                "type": "object",
+                "properties": {
+                  "units": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "returnSequences": {
+                    "type": "boolean"
+                  },
+                  "bidirectional": {
+                    "type": "boolean"
+                  },
+                  "dropout": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  }
+                },
+                "required": [
+                  "units",
+                  "returnSequences",
+                  "bidirectional",
+                  "dropout"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "inputs",
+              "params"
+            ],
+            "additionalProperties": {}
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+              },
+              "nodeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "const": "simple_rnn"
+              },
+              "inputs": {
+                "minItems": 1,
+                "maxItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "params": {
+                "type": "object",
+                "properties": {
+                  "units": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "returnSequences": {
+                    "type": "boolean"
+                  },
+                  "bidirectional": {
+                    "type": "boolean"
+                  },
+                  "dropout": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  }
+                },
+                "required": [
+                  "units",
+                  "returnSequences",
+                  "bidirectional",
+                  "dropout"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "inputs",
+              "params"
+            ],
+            "additionalProperties": {}
           }
         ]
       }
@@ -1117,7 +1353,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}\\.(weight|bias|running_mean|running_var|num_batches_tracked)$"
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}\\.(weight|bias|running_mean|running_var|num_batches_tracked|(forward_|backward_)?(kernel|recurrent_kernel|bias))$"
           },
           "shape": {
             "maxItems": 5,

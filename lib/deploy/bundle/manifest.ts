@@ -28,8 +28,16 @@ export interface OnnxPortInfo {
   shape: (number | null)[];
 }
 
-/** The model of a bundle: TF.js layers files, or one ONNX file. */
+/** The model of a bundle: TF.js layers files, one ONNX file, or a classical model as JSON. */
 export type BundleModel =
+  | {
+      /** A classical model, as the Studio saves it; the runtime scores it with no library. */
+      format: "classical";
+      /** Path of the model file inside the bundle. */
+      url: string;
+      name: string;
+      algorithm: string;
+    }
   | {
       /** Standard TF.js layers format: loadable with `tf.loadLayersModel` without DLWAY. */
       format: "tfjs-layers";
@@ -55,20 +63,35 @@ export type BundleModel =
       };
     };
 
+/** A WebGPU build of the model's library: a page that was published with WebGPU loads it where the visitor's browser has WebGPU, and keeps the usual library everywhere else. */
+export interface GpuEngine {
+  url: string;
+  integrity: string;
+}
+
 /** What runs the model: which library the page loads, and the hash its script tag is held to. */
 export type BundleRuntime =
+  | {
+      version: string;
+      /** A classical model: scored by the runtime itself. */
+      backend: "classical";
+    }
   | {
       /** Which build of the DLWAY runtime the bundle carries. */
       version: string;
       backend: "tfjs";
       /** The TF.js the bundle's page loads, and the hash its script tag is held to. */
       tfjs: { version: string; url: string; integrity: string };
+      /** Present when the deployment asked for WebGPU: TF.js's WebGPU back end, loaded beside TF.js where the browser has WebGPU. */
+      webgpu?: GpuEngine;
     }
   | {
       version: string;
       backend: "onnx";
       /** The ONNX Runtime Web the bundle's page loads, and the hash its script tag is held to. (The library fetches its own engine, the WebAssembly, from the folder the script is in.) */
       onnx: { version: string; url: string; integrity: string };
+      /** Present when the deployment asked for WebGPU: ONNX Runtime's WebGPU build, loaded in place of the WebAssembly one where the browser has WebGPU. */
+      webgpu?: GpuEngine;
     };
 
 export interface BundleManifest {

@@ -1,6 +1,7 @@
 import { memo, useState, useRef, useCallback, useEffect } from "react";
 import { ArrowUp, Bug, FileCode, FileText, Loader2, Zap } from "lucide-react";
 import { toast } from "sonner";
+import { track } from "@/lib/analytics/track";
 import type { OnMount } from "@monaco-editor/react";
 import { getAISettings } from "@/lib/account-store";
 import { DEFAULT_MODEL } from "@/lib/copilot/models";
@@ -10,6 +11,7 @@ import { MicroLabel } from "../builder/ui";
 import { CopyButton } from "../research/kit";
 import { FileIcon } from "../explorer/FileIcon";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { localChatResponse, offlineCopilotTarget } from "@/lib/copilot/offlineLocal";
 
 interface Message {
   role: "user" | "assistant";
@@ -156,6 +158,7 @@ export function ChatMode({ editorRef, activeFile, fileContent }: ChatModeProps) 
       }
 
       const userMsg: Message = { role: "user", content: userContent };
+      track("copilot_message");
       setMessages((prev) => [...prev, userMsg]);
       setInput("");
       setIsLoading(true);
@@ -181,16 +184,20 @@ Help the user understand, improve, or extend their code. Format code in markdown
 
       try {
         const model = settings.model.trim() || (settings.provider === "anthropic" ? DEFAULT_MODEL : settings.provider === "openai-compatible" ? DEFAULT_OPENAI_COMPAT_MODEL : "");
-        if (!settings.apiKey.trim()) {
+        // With Offline AI on, the model on this computer answers, called from the page itself; no key is needed.
+        const local = offlineCopilotTarget();
+        if (!local && !settings.apiKey.trim()) {
           throw new Error("Copilot is not configured. Add an API key in Settings > Copilot Provider.");
         }
         recordCopilotRequest();
 
-        const response = await fetch("/api/studio/copilot", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(await copilotAuthHeaders()) },
-          body: JSON.stringify({ settings: { ...settings, model }, messages: apiMessages }),
-        });
+        const response = local
+          ? await localChatResponse(local, apiMessages, { temperature: settings.temperature, maxTokens: settings.maxTokens })
+          : await fetch("/api/studio/copilot", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...(await copilotAuthHeaders()) },
+              body: JSON.stringify({ settings: { ...settings, model }, messages: apiMessages }),
+            });
 
         if (!response.ok) {
           if (response.status === 401) throw new Error(SIGN_IN_MESSAGE);

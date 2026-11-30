@@ -26,9 +26,12 @@ const STRATUM_COLOURS = ["var(--viz-1)", "var(--viz-2)", "var(--viz-3)", "#8b5cf
 const inputClass = "h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs tabular-nums";
 const selectClass = "h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs";
 
+/** The "Group by" choice that groups copies of a row rather than reading a column. */
+const COPIES = "\u0000copies";
+
 const toNumber = (text: string): number => (text.trim() === "" ? Number.NaN : Number(text));
 
-export function RowSplitPanel({ datasetId, onSaved }: { datasetId: string; onSaved?: () => void }) {
+export function RowSplitPanel({ datasetId, onSaved, initial }: { datasetId: string; onSaved?: () => void; initial?: { mode: SplitMode; column?: string; identicalOn?: string[] } }) {
   const dataset = useDatasetStore((s) => s.datasets[datasetId]);
   const projectId = getActiveProjectId();
 
@@ -61,16 +64,21 @@ export function RowSplitPanel({ datasetId, onSaved }: { datasetId: string; onSav
   const hasSplit = columns.includes("split");
   const dateColumns = useMemo(() => source?.columns.filter((c) => /^(Date|Timestamp)/.test(c.type)).map((c) => c.name) ?? [], [source]);
 
-  const [mode, setMode] = useState<SplitMode>("random");
+  const [mode, setMode] = useState<SplitMode>(initial?.mode ?? "random");
   const [train, setTrain] = useState("70");
   const [val, setVal] = useState("15");
   const [test, setTest] = useState("15");
   const [seedText, setSeedText] = useState("42");
-  const [chosenColumn, setChosenColumn] = useState<Record<SplitMode, string>>({ random: "", stratified: "", grouped: "", time: "" });
+  const [chosenColumn, setChosenColumn] = useState<Record<SplitMode, string>>({ random: "", stratified: "", grouped: "", time: "", ...(initial?.column ? { [initial.mode]: initial.column } : initial?.identicalOn?.length ? { grouped: COPIES } : null) });
   const [lockTest, setLockTest] = useState(false);
   const [balanceChoice, setBalanceChoice] = useState<string | null>(null);
 
-  const column = chosenColumn[mode] || (mode === "stratified" ? defaults.target : mode === "grouped" ? defaults.group : mode === "time" ? (defaults.time ?? dateColumns[0]) : undefined) || "";
+  // The columns that make two rows copies: what the screen was opened with, else every column but the row's id and an earlier split.
+  const copyColumns = useMemo(() => (initial?.identicalOn?.length ? initial.identicalOn : columns.filter((c) => c !== "split" && c !== defaults.key)), [initial, columns, defaults.key]);
+  // A default from the saved roles is used only if the list offers it: an earlier "split" column is never grouped or balanced by without being chosen.
+  const offered = (name: string | undefined) => (name && name !== "split" ? name : undefined);
+  const column = chosenColumn[mode] || offered(mode === "stratified" ? defaults.target : mode === "grouped" ? defaults.group : mode === "time" ? (defaults.time ?? dateColumns[0]) : undefined) || "";
+  const copies = mode === "grouped" && column === COPIES;
   const balanceColumn = balanceChoice === null ? (mode === "stratified" ? column : defaults.target) || undefined : balanceChoice || undefined;
 
   const shares = { train: toNumber(train), val: toNumber(val), test: toNumber(test) };
@@ -87,8 +95,8 @@ export function RowSplitPanel({ datasetId, onSaved }: { datasetId: string; onSav
   const problem = sharesProblem ?? columnProblem;
 
   const config: RowSplitConfig = useMemo(
-    () => ({ mode, train: shares.train / 100, val: shares.val / 100, test: shares.test / 100, seed: Math.floor(Number(seedText) || 0), column: column || undefined, keyColumn: defaults.key, lockTest: lockTest && hasSplit }),
-    [column, defaults.key, hasSplit, lockTest, mode, seedText, shares.test, shares.train, shares.val],
+    () => ({ mode, train: shares.train / 100, val: shares.val / 100, test: shares.test / 100, seed: Math.floor(Number(seedText) || 0), column: copies ? undefined : column || undefined, identicalOn: copies ? copyColumns : undefined, keyColumn: defaults.key, lockTest: lockTest && hasSplit }),
+    [column, copies, copyColumns, defaults.key, hasSplit, lockTest, mode, seedText, shares.test, shares.train, shares.val],
   );
 
   const [preview, setPreview] = useState<RowSplitPreview | null>(null);
@@ -171,6 +179,7 @@ export function RowSplitPanel({ datasetId, onSaved }: { datasetId: string; onSav
             {needsColumn}
             <select className={selectClass} value={column} onChange={(e) => setChosenColumn((c) => ({ ...c, [mode]: e.target.value }))} aria-label={needsColumn}>
               <option value="">Choose a column…</option>
+              {mode === "grouped" && <option value={COPIES}>Copies of a row (no column needed)</option>}
               {pickColumns.map((c) => (
                 <option key={c} value={c}>
                   {c}

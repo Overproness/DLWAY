@@ -5,6 +5,8 @@ import { Waypoints } from "lucide-react";
 import { loadDashboardDocument } from "@/lib/dashboard-store";
 import { getActiveProjectId, getProjectAssets, subscribeProject, type ProjectAsset } from "@/lib/project-store";
 import { dashboardLayoutHash } from "@/lib/pipelines/report/dashboardBindings";
+import { mergeResults } from "@/lib/pipelines/report/databaseResults";
+import { computeLiveResultsWithoutPage } from "@/lib/pipelines/report/liveResults";
 import type { DashboardChartResults } from "@/lib/pipelines/report/chartResults";
 import type { StoredResultsSummary } from "@/lib/pipelines/adapters/refreshDashboardAdapter";
 import { StoredChartResults } from "./StoredChartResults";
@@ -20,6 +22,19 @@ function latestSnapshot(projectId: string): ProjectAsset | undefined {
   return getProjectAssets(projectId)
     .filter((a) => a.type === "reportSnapshot")
     .sort((a, b) => (b.metadata.generatedAt as number ?? b.updatedAt) - (a.metadata.generatedAt as number ?? a.updatedAt))[0];
+}
+
+/**
+ * What the dashboard draws now, for the comparison with a refresh's stored tables: the page's own figures for the refreshed dataset when it has loaded it (those include edits not saved
+ * yet), otherwise the data is read here; and the charts that read a database table, which the page never holds, are asked of the database. So the comparison works from any page.
+ */
+async function liveStoredResults(projectId: string, slotDatasetId: string, fromPage?: (datasetId: string) => DashboardChartResults | null): Promise<{ results: DashboardChartResults | null; notes: string[] }> {
+  const doc = loadDashboardDocument(projectId);
+  const loaded = fromPage?.(slotDatasetId) ?? null;
+  if (!doc) return { results: loaded, notes: [] };
+  const rest = await computeLiveResultsWithoutPage(projectId, doc, slotDatasetId, { includeSlot: !loaded });
+  const results = loaded && rest.results ? mergeResults(loaded, rest.results) : (loaded ?? rest.results);
+  return { results, notes: rest.notes };
 }
 
 /** One line above the dashboard when a pipeline has refreshed it: when, from which dataset version,
@@ -77,7 +92,7 @@ export function PipelineRefreshBanner({ liveResults }: { /** The tables the dash
       {layoutMoved && <span className="font-medium text-hub-warn">The layout has been edited since this refresh.</span>}
       {stored && typeof stored === "object" && (
         <div className="basis-full">
-          <StoredChartResults projectId={projectId} summary={stored} live={liveResults && slotDatasetId ? () => liveResults(slotDatasetId) : undefined} />
+          <StoredChartResults projectId={projectId} summary={stored} live={slotDatasetId ? () => liveStoredResults(projectId, slotDatasetId, liveResults) : undefined} />
         </div>
       )}
     </div>

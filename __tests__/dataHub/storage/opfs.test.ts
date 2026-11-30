@@ -69,6 +69,28 @@ describe("lib/dataHub/storage/opfs.ts", () => {
     expect(names).toEqual([a.opfsKey]);
   });
 
+  it("a File marked as a stored blob is taken as another reference to it, without being read or written again; a clone or another project's is stored normally", async () => {
+    const { opfs } = await freshOpfs();
+    const first = await opfs.putBlob("proj-1", new File(["downloaded bytes"], "d.bin"));
+    const back = (await opfs.getBlobByHash("proj-1", first.hash))!;
+    const marked = opfs.markStoredFile(new File([back], "d.bin"), "proj-1", first.hash);
+    const readSpy = vi.spyOn(marked, "stream");
+    const progress: number[] = [];
+    const again = await opfs.putBlob("proj-1", marked, { onProgress: (n) => progress.push(n) });
+    expect(again).toEqual({ hash: first.hash, opfsKey: first.opfsKey, size: first.size, deduped: true });
+    expect(readSpy).not.toHaveBeenCalled();
+    expect(progress).toEqual([first.size]);
+    const { openStudioDb } = await import("../../../lib/idb/schema");
+    const { get } = await import("../../../lib/idb/db");
+    expect((await get<{ refCount: number }>(await openStudioDb(), "blobs", ["proj-1", first.hash]))?.refCount).toBe(2);
+
+    // the mark is for one project, and for that File object only
+    const elsewhere = await opfs.putBlob("proj-2", marked);
+    expect(elsewhere.deduped).toBe(false);
+    const copy = await opfs.putBlob("proj-1", new File([marked], "copy.bin"));
+    expect(copy).toMatchObject({ hash: first.hash, deduped: true });
+  });
+
   it("different content never dedupes, even if written by the same project", async () => {
     const { opfs } = await freshOpfs();
     const a = await opfs.putBlob("proj-1", new File(["content A"], "a.txt"));

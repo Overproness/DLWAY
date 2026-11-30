@@ -14,8 +14,13 @@ import { agentTaskIntent, claimAgentTask, hasAgentTask, releaseAgentTask, stopAg
 import type { AgentRun, AgentStep, CapabilityResult, StudioCapability } from "./types";
 import type { ExecuteResult } from "@/lib/pipelines/types";
 import { captureStepCheckpoint, finishStepCheckpoint } from "./rollback";
+import { checkLocalGrant, localGrant, LOCAL_GRANT_PREFIX, offlineAgentTarget } from "./offlineAgent";
+import { assertGrantScope } from "./grant-policy";
 
 async function connectionFingerprint() {
+  // With Offline AI on the connection is the model on this computer: a different one means reviewing the plan again.
+  const local = offlineAgentTarget(getAiPolicySnapshot());
+  if (local) return agentHash({ offline: true, origin: local.origin, model: local.model });
   const settings = getAISettings();
   return agentHash({ provider: settings.provider, model: settings.model, baseUrl: settings.baseUrl ?? "" });
 }
@@ -32,8 +37,15 @@ export async function approveAgentRun(runId: string, explicitEffects = false): P
   const capabilities = [...new Set(run.plan.steps.map(step => step.capability))];
   const sensitive = capabilities.filter(id => { const capability = getStudioCapability(id)!; return capability.effects === "external" || capability.effects === "code"; });
   if (sensitive.length && !explicitEffects) throw new Error("Explicitly approve the external writes or code execution shown in this plan.");
-  const response = await authenticatedPost("/api/studio/ai/agent/approvals", { projectId: run.projectId, planHash: hash, capabilities, destinations });
-  const grant = await response.json(); if (!response.ok) throw new Error(grant.message ?? "Approval could not be saved.");
+  let grant: { id: string; expiresAt: number; message?: string };
+  if (offlineAgentTarget(policy)) {
+    // Kept in this browser, after the same checks of scope the server makes.
+    assertGrantScope(policy, run.projectId, capabilities, destinations);
+    grant = localGrant();
+  } else {
+    const response = await authenticatedPost("/api/studio/ai/agent/approvals", { projectId: run.projectId, planHash: hash, capabilities, destinations });
+    grant = await response.json(); if (!response.ok) throw new Error(grant.message ?? "Approval could not be saved.");
+  }
   run.approval = { id: grant.id, planHash: hash, policyVersion: policy.policyVersion, connectionHash: await connectionFingerprint(), approvedAt: Date.now(), expiresAt: grant.expiresAt, capabilities, destinations };
   const owner = await getRunOwnerToken(run.projectId); if (!owner.ok) throw new Error("Open this project's owning tab before approving execution.");
   run.fencingToken = owner.token;
@@ -46,6 +58,7 @@ async function assertGrant(run: AgentRun) {
   const approval = run.approval;
   if (!approval || approval.revoked || approval.planHash !== run.planHash || approval.expiresAt <= Date.now()) throw new Error("Execution approval is missing or expired. Review and approve the plan.");
   if (!approval.connectionHash || approval.connectionHash !== await connectionFingerprint()) throw new Error("The AI provider connection or model changed. Review and approve the workflow again.");
+  if (checkLocalGrant(approval.id, getAiPolicySnapshot())) return;
   const token = await useAccountStore.getState().getValidToken();
   const response = await fetch(`/api/studio/ai/agent/approvals?id=${encodeURIComponent(approval.id)}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (!response.ok || (await response.json()).planHash !== run.planHash) throw new Error("Execution approval expired or the policy changed. Review the plan again.");
@@ -176,6 +189,8 @@ export async function pauseAgentRun(runId: string, cancel = false) {
 async function revokeApproval(run: AgentRun) {
   if (!run.approval) return;
   run.approval.revoked = true;
+  // An approval kept in this browser has nothing on the server to revoke.
+  if (run.approval.id.startsWith(LOCAL_GRANT_PREFIX)) return;
   const token = await useAccountStore.getState().getValidToken();
   await fetch(`/api/studio/ai/agent/approvals?id=${encodeURIComponent(run.approval.id)}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
 }

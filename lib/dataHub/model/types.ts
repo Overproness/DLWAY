@@ -30,12 +30,53 @@ export interface BlobRef {
  *  URLs are the Hub's stable resolve/parquet URLs, never short-lived signed links: those are
  *  re-derived each session (lib/huggingface/remoteSource.ts). */
 export interface RemoteParquetRef {
-  provider: "huggingface";
-  /** Stable identity for tree hashing, e.g. "hf:stanfordnlp/imdb@<sha>/plain_text/train". */
+  /** Where the files are read from: a Hugging Face dataset, or a cloud bucket (lib/objectStore: "s3", "azure", "gcs"). */
+  provider: "huggingface" | "s3" | "azure" | "gcs";
+  /** Stable identity for tree hashing, e.g. "hf:stanfordnlp/imdb@<sha>/plain_text/train" or "s3:<connection>/<bucket>/<prefix>". */
   key: string;
-  files: { url: string; size: number; split: string }[];
-  /** Private or gated: each session needs a token to resolve the URLs. */
+  /**
+   * Each file: its plain address (never a signed link: a key is added when it is read, lib/dataHub/engine/registerRemote.ts), its size, and for Hugging Face its split. A bucket file also
+   * carries its key in the bucket, its ETag when it was linked (a different one on opening means it changed there), and its path below the linked folder (which keeps Hive folders).
+   */
+  files: { url: string; size: number; split?: string; objectKey?: string; etag?: string | null; path?: string }[];
+  /** Private or gated (Hugging Face), or a bucket read with a key: each session needs the key to read the files. */
   requiresToken: boolean;
+  /** A bucket: the connection this browser holds (lib/objectStore/connections.ts), whose key reads the files. */
+  connectionId?: string;
+}
+
+/** One object of a bucket as it was when a dataset was made from it. */
+export interface BucketObjectRef {
+  /** The key as the bucket has it. */
+  key: string;
+  size: number;
+  etag: string | null;
+  lastModified: string | null;
+  /** Where it sits in the dataset's file tree (the key without the folder the import started from). */
+  path: string;
+  /** Our content hash of the bytes, once they were downloaded. */
+  hash?: ContentHash;
+}
+
+/** Where a cloud-bucket dataset came from. See DatasetVersion.bucketRef. */
+export interface BucketRef {
+  /** How the store is spoken to (lib/objectStore/types.ts ObjectStoreProvider): "s3" (any S3-compatible store), "azure" (Azure Blob), "gcs" (Google's JSON interface). */
+  provider: "s3" | "azure" | "gcs";
+  /** The connection this browser holds (lib/objectStore/connections.ts). Another device has none: opening the dataset there asks for a key. */
+  connectionId: string;
+  /** Shown beside the dataset, so a dataset made on one device still says where it came from on another. */
+  connectionName: string;
+  endpoint?: string;
+  region: string;
+  bucket: string;
+  /** The folder the files were taken from ("" for the whole bucket); the dataset's own paths are relative to it. */
+  prefix: string;
+  /** The folders that were taken whole (ticked as folders, not file by file): a check for updates counts a new file in one of them as added. */
+  folders?: string[];
+  /** "import" copied the files into this browser; "live" reads them in place. */
+  mode: "import" | "live";
+  objects: BucketObjectRef[];
+  importedAt: number;
 }
 
 export type AssetRole =
@@ -44,7 +85,8 @@ export type AssetRole =
   | "media"     // image/audio/video referenced by a mediaRef column
   | "index"     // RowIndex blob for a non-Parquet cursor asset
   | "profile"   // cached column stats
-  | "thumbnail";
+  | "thumbnail"
+  | "partition"; // one Parquet file of a table kept as partitions; the primary asset is then their manifest (lib/dataHub/partitions/manifest.ts)
 
 /** One file inside one version's virtual tree. Stored in IDB `trees`, never inline on the
  *  version — see lib/idb/schema.ts's `trees` store and its `by_parent` index, which is what
@@ -156,6 +198,9 @@ export interface DatasetVersion {
     private?: boolean;
     importedAt: number;
   };
+  /** Provenance for a dataset made from files in a cloud bucket (origin === "cloud_storage"): where they are, and what each one was when it was read, so a later "check for changes"
+   *  can say what was added, changed or removed (lib/objectStore/diff.ts). Never holds a key or a signed link: the connection is named by id and its key stays on this device. */
+  bucketRef?: BucketRef;
   /** Relative-to-project-root path this version was also mirrored to on real disk, if any
    *  (see DATASET_DISK_PERSIST_THRESHOLD_BYTES in lib/dataHub/materialize.ts). */
   diskPath?: string;
@@ -225,7 +270,7 @@ export interface Dataset {
   versionCount: number;
   /** Dataset-browser folder label (today's flat DataSource.folderPath). NOT the file tree. */
   folderPath?: string;
-  origin: "data_hub" | "preprocessing_output" | "kaggle_import" | "transform" | "database" | "huggingface";
+  origin: "data_hub" | "preprocessing_output" | "kaggle_import" | "transform" | "database" | "huggingface" | "cloud_storage";
   tags?: string[];
   /** Soft-delete timestamp — set by datasetStore.trashDataset(), cleared by restoreDataset().
    *  Absent (the default) means active/not trashed. Nothing else in the dataset (versions,

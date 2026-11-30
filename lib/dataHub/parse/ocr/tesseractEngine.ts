@@ -10,6 +10,7 @@
 // to it: the package declares itself CommonJS, and Turbopack refuses an ES module inside one.
 
 import { currentWorkerCount, ocrAssetBase, usesBundledLanguages } from "./ocrAssets";
+import { startWithin } from "./startWithin";
 import type { OcrEngine, OcrRecognition } from "./types";
 
 export interface TesseractEngineOptions {
@@ -43,7 +44,8 @@ export async function createTesseractEngine(options: TesseractEngineOptions = {}
   options.signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
-    await Promise.all(
+    // generous, for a first download over a slow line; a worker that cannot be fetched at all never answers
+    await startWithin(Promise.all(
       Array.from({ length: count }, async () => {
         const worker = await api.createWorker(languages, api.OEM.LSTM_ONLY, {
           workerPath: `${base}/worker.min.js`,
@@ -60,7 +62,7 @@ export async function createTesseractEngine(options: TesseractEngineOptions = {}
         await worker.setParameters({ tessedit_pageseg_mode: api.PSM.AUTO, preserve_interword_spaces: "1", debug_file: "/dev/null" });
         scheduler.addWorker(worker);
       }),
-    );
+    ), 5 * 60_000, "The OCR engine did not start. Check the connection, then try again.");
     options.signal?.throwIfAborted();
   } catch (error) {
     options.signal?.removeEventListener("abort", onAbort);

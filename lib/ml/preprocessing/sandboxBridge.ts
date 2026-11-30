@@ -49,7 +49,7 @@ function ensureJsWorker(): WorkerHandle {
 
 /** Runs Python code against `records` bound to a `df` global (a list of row dicts); the code
  *  must reassign `df` to the transformed rows, which are read back after execution. */
-export async function runPythonOnRecords(code: string, records: SandboxRow[], timeoutMs = 30000): Promise<SandboxRow[]> {
+export async function runPythonOnRecords(code: string, records: SandboxRow[], timeoutMs = 30000, options: { loadPackages?: boolean } = {}): Promise<SandboxRow[]> {
   const { remoteRuntimeSummary, runRemotePython } = await import("@/lib/runtime/remoteRuntimeStore");
   if (remoteRuntimeSummary().attached) {
     const source = [
@@ -124,7 +124,8 @@ export async function runPythonOnRecords(code: string, records: SandboxRow[], ti
       }
     };
     worker.addEventListener("message", handler);
-    worker.postMessage({ type: "run", id, code, dataIn: records, dataInName: "df", captureVar: "df" });
+    // loadPackages: the packages the code imports (numpy, pandas, scipy, scikit-learn…) are fetched first, as they are on a Python kernel where they are just there.
+    worker.postMessage({ type: "run", id, code, dataIn: records, dataInName: "df", captureVar: "df", ...(options.loadPackages ? { loadPackages: true } : {}) });
   });
 }
 

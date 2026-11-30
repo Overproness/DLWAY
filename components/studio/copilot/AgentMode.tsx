@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Loader2, RotateCcw, Plug } from "lucide-react";
 import { toast } from "sonner";
+import { track } from "@/lib/analytics/track";
 import { usePythonRuntime } from "@/hooks/use-python-runtime";
 import { getWorkspace, openWorkspaceFile } from "@/lib/workspace-store";
 import { getAISettings } from "@/lib/account-store";
@@ -49,6 +50,7 @@ import { ImageBlock } from "./ImageBlock";
 import type { UITurn, UIBlock, UIToolBlock, UISubagentBlock, UIImageAttachment } from "./transcript-types";
 import { HubButton, Tag } from "../datahub/ui/hub";
 import { MicroLabel } from "../builder/ui";
+import { offlineCopilotTarget } from "@/lib/copilot/offlineLocal";
 
 /** The one notice a pending approval shows; it closes as soon as the approval is answered. */
 const APPROVAL_TOAST = "copilot-approval";
@@ -226,10 +228,18 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
   const runTurn = useCallback(
     async (displayText: string, sendText: string, attachedImages: UIImageAttachment[]) => {
       const settings = getAISettings();
-      if (settings.provider === "openai-compatible") {
+      // With Offline AI on, the model on this computer answers; the provider and key in Settings are not used.
+      let local: ReturnType<typeof offlineCopilotTarget>;
+      try {
+        local = offlineCopilotTarget();
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Offline AI is on and no model on this computer is connected.");
+        return;
+      }
+      if (!local && settings.provider === "openai-compatible") {
         toast.warning("Agent mode with an OpenAI-compatible backend is experimental, reliability varies by provider.");
       }
-      if (!settings.apiKey.trim()) {
+      if (!local && !settings.apiKey.trim()) {
         toast.error("Add an API key in Settings > Copilot Provider first.");
         return;
       }
@@ -244,12 +254,14 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
         toast.error(dailyError);
         return;
       }
-      const budget = checkBudget(settings.costTracking);
-      if (budget.blocked) {
+      // A model on this computer costs nothing, so a spending limit does not hold it back.
+      const budget = local ? null : checkBudget(settings.costTracking);
+      if (budget?.blocked) {
         toast.error(budget.message!);
         return;
       }
-      if (budget.warning) toast.warning(budget.warning);
+      if (budget?.warning) toast.warning(budget.warning);
+      track("copilot_message");
 
       const userTurnId = newId();
       const assistantTurnId = newId();
@@ -344,7 +356,8 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
           getFiles: () => getWorkspace().files,
           applyChanges: trackedApply,
           openFile: (path) => openWorkspaceFile(path),
-          pyodide: pyodide.status === "ready" ? pyodide : null,
+          // A runtime that is still starting is handed over: run_python waits for it. Only one that failed is left out.
+          pyodide: pyodide.status === "error" ? null : pyodide,
           requestPermission: permissionEngine.requestPermission,
           turnReadPaths: new Set<string>(),
           abortSignal: signal,
@@ -357,7 +370,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
       }
 
       const workspace = getWorkspace();
-      const model = modelOverride ?? settings.model.trim() ?? settings.agentMode.defaultModel;
+      const model = local?.model ?? modelOverride ?? settings.model.trim() ?? settings.agentMode.defaultModel;
 
       const subagentRunner = createSubagentRunner({
         model,
@@ -382,7 +395,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
         getFiles: () => getWorkspace().files,
         applyChanges: trackedApply,
         openFile: (path) => openWorkspaceFile(path),
-        pyodide: pyodide.status === "ready" ? pyodide : null,
+        pyodide: pyodide.status === "error" ? null : pyodide,
         requestPermission: permissionEngine.requestPermission,
         turnReadPaths: new Set<string>(),
         abortSignal: abortController.signal,
@@ -503,7 +516,7 @@ export function AgentMode({ activeFile }: { activeFile?: string }) {
           ...providerRoute(settings),
         });
 
-        recordTurnUsage(model, result.usage);
+        recordTurnUsage(model, result.usage, result.cost.totalCost);
         setPlanMode(result.finalInteractionMode === "plan");
 
         if (result.lastInputTokens > COMPACTION_INPUT_TOKEN_THRESHOLD) {

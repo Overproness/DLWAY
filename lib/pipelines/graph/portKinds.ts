@@ -49,7 +49,7 @@ export function createKindResolver(nodes: KindNode[], edges: KindEdge[]): (nodeI
     if (visiting.has(key)) return "Any"; // a loop is reported by the cycle check; don't recurse forever
     visiting.add(key);
     let kind: PortKind = "Any";
-    for (const inputName of adapter?.control?.passThrough ?? []) {
+    for (const inputName of adapter?.control?.passThrough ?? adapter?.passThrough ?? []) {
       const incoming = edges.find((e) => e.targetNodeId === nodeId && e.targetPort === inputName);
       const upstream = incoming ? resolve(incoming.sourceNodeId, incoming.sourcePort, visiting) : undefined;
       if (upstream && upstream !== "Any") {

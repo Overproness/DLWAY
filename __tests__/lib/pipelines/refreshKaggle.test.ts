@@ -128,11 +128,22 @@ interface Remote {
 
 async function setup(env: Env, configPatch: Record<string, unknown> = {}) {
   const remote: Remote = { version: 3, lastUpdated: "2026-05-01T00:00:00Z", files: { "wine.csv": "id,name\n1,a\n2,b\n" }, signedIn: true };
-  const requests: { url: string; method: string; auth: string | null }[] = [];
+  const requests: { url: string; method: string; auth: string | null; range: string | null }[] = [];
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     const headers = new Headers(init?.headers);
-    requests.push({ url, method: init?.method ?? "GET", auth: headers.get("authorization") });
+    requests.push({ url, method: init?.method ?? "GET", auth: headers.get("authorization"), range: headers.get("range") });
+    // The archive comes in parts through the ranged route (as the app asks for it), or whole through the older one.
+    if (url.includes("/datasets/download-range")) {
+      if (remote.downloadStatus) return new Response(JSON.stringify({ error: "No Kaggle credential saved, add one first" }), { status: remote.downloadStatus, headers: { "content-type": "application/json" } });
+      const archive = remote.archive ?? zipSync(Object.fromEntries(Object.entries(remote.files).map(([name, text]) => [name, strToU8(text)])));
+      const m = /^bytes=(\d+)-(\d+)$/.exec(headers.get("range") ?? "");
+      if (!m) return new Response("send a range", { status: 400 });
+      const from = Number(m[1]);
+      const to = Math.min(Number(m[2]), archive.length - 1);
+      if (from >= archive.length) return new Response(null, { status: 416 });
+      return new Response(archive.slice(from, to + 1) as BlobPart, { status: 206, headers: { "content-range": `bytes ${from}-${to}/${archive.length}`, etag: '"v1"' } });
+    }
     if (url.endsWith("/datasets/download")) {
       if (remote.downloadStatus) return new Response(JSON.stringify({ error: "No Kaggle credential saved, add one first" }), { status: remote.downloadStatus, headers: { "content-type": "application/json" } });
       const archive = remote.archive ?? zipSync(Object.fromEntries(Object.entries(remote.files).map(([name, text]) => [name, strToU8(text)])));
@@ -173,7 +184,8 @@ async function setup(env: Env, configPatch: Record<string, unknown> = {}) {
   return { remote, requests, state, behaviour, run, stop };
 }
 
-const downloads = (requests: { url: string }[]) => requests.filter((r) => r.url.endsWith("/datasets/download")).length;
+/** How many times the archive was asked for: once for each whole download, or for the first part of a download in parts (a small archive is one part). */
+const downloads = (requests: { url: string; range?: string | null }[]) => requests.filter((r) => r.url.endsWith("/datasets/download") || (r.url.includes("/datasets/download-range") && /^bytes=0-/.test(r.range ?? ""))).length;
 
 describe("data.refreshKaggle in runs", () => {
   beforeEach(() => {
@@ -205,9 +217,9 @@ describe("data.refreshKaggle in runs", () => {
       expect(first.step.watermark).toMatchObject({ upstream: { version: 3, lastUpdated: "2026-05-01T00:00:00Z" } });
       expect(first.step.watermark?.contentHash).toMatch(/^sha256-/);
       expect(first.afterRun.status).toBe("succeeded");
-      // it asked as the signed-in account: the download is a POST carrying the bearer token
-      const download = s.requests.find((r) => r.url.endsWith("/datasets/download"))!;
-      expect(download).toMatchObject({ method: "POST", auth: "Bearer tok-1" });
+      // it asked as the signed-in account: the download carries the bearer token
+      const download = s.requests.find((r) => r.url.includes("/datasets/download"))!;
+      expect(download).toMatchObject({ method: "GET", auth: "Bearer tok-1", range: expect.stringMatching(/^bytes=0-/) });
     } finally {
       s.stop();
     }

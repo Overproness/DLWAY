@@ -62,7 +62,10 @@ async function freshEnv() {
   const exportBundles = await import("../../../lib/ml/exportBundles");
   const runView = await import("../../../components/studio/finetune/runView");
   const storage = await import("../../../lib/storage");
-  const env = { projectStore, opfs, drive, records, exportBundles, runView, storage };
+  const kernelCapsule = await import("../../../lib/repro/capsule/kernelRun");
+  const capsuleRead = await import("../../../lib/repro/capsule/read");
+  const methods = await import("../../../lib/repro/methods");
+  const env = { projectStore, opfs, drive, records, exportBundles, runView, storage, kernelCapsule, capsuleRead, methods };
   lastEnv = env;
   return env;
 }
@@ -120,6 +123,14 @@ describe("a LoRA run on a kernel, kept in the project", () => {
     const env = await freshEnv();
     const { job, run } = await begin(env, RUN_OK);
     expect(env.projectStore.getAsset(run.id, "proj-1")).toMatchObject({ status: "running", type: "trainingRun", module: "fineTune", metadata: { engine: "kernel", method: "lora", kernel: { label: "Test kernel" } } });
+    // What the run is made of, kept when it is sent.
+    const records = [{ review: "fine", sentiment: "good" }, { review: "poor", sentiment: "bad" }];
+    env.records.keepCapsuleStart(run.id, await env.kernelCapsule.startKernelCapsule({
+      projectId: "proj-1", script: "print('tune')\n", datasetAssetId: null,
+      data: { name: "reviews", headers: ["review", "sentiment"], records, textColumn: "review", labelColumn: "sentiment", splitColumn: null },
+      settings: { epochs: 2, batchSize: 8, learningRate: 0.0002, loraR: 8, baseModel: "google/bert_uncased_L-2_H-128_A-2", task: "text-classification" },
+      look: { python: "3.11.0", platform: "linux", packages: { torch: "2.7.1", transformers: "4.57.0", peft: null }, gpu: "Test GPU", gpuMemoryGB: 8 },
+    }), "proj-1");
 
     const end = await env.drive.driveKernelRun(input(env, job, run));
     expect(end.outcome).toBe("done");
@@ -140,6 +151,20 @@ describe("a LoRA run on a kernel, kept in the project", () => {
     const stored = await env.exportBundles.readBundleFile("proj-1", model);
     expect(new Uint8Array(await stored!.arrayBuffer()).slice(250, 260)).toEqual(Uint8Array.from([250, 251, 252, 253, 254, 255, 0, 1, 2, 3]));
     expect(bundle.asset.inputs).toContain(run.id);
+
+    // The capsule written from the record: what ran, on what, and the adapter it made.
+    const read = (await env.capsuleRead.capsuleOfRun(record, "proj-1"))!;
+    expect(read).toMatchObject({ recorded: true, intact: true });
+    expect(read.capsule.run).toMatchObject({ kind: "finetune-kernel", status: "completed" });
+    expect(read.capsule.data).toMatchObject({ name: "reviews", rows: 2, target: "sentiment", classes: ["bad", "good"], split: { method: "held-out", seed: 42, fraction: 0.1 } });
+    expect(read.capsule.environment).toMatchObject({ runtime: "kernel", python: { version: "3.11.0", packages: { torch: "2.7.1", transformers: "4.57.0" }, device: "Test GPU" } });
+    expect(read.capsule.results.history).toHaveLength(2);
+    expect(read.capsule.artifacts.model?.weightsHash).toBe(`sha256:${model.hash.replace(/^sha256-/, "")}`);
+    expect(read.capsule.notRecorded.map((entry) => entry.field)).toContain("training.seed");
+    const methodsText = env.methods.methodsOf(read.capsule, null).markdown;
+    expect(methodsText).toContain("We fine-tuned google/bert_uncased_L-2_H-128_A-2 with LoRA (rank 8)");
+    expect(methodsText).toContain("Hugging Face Trainer");
+    expect(methodsText).not.toContain("Adam");
 
     // What the screen shows of the recorded run, read back from its record.
     const view = env.runView.viewFromAsset(record, (id) => env.projectStore.getAsset(id, "proj-1") ?? null);

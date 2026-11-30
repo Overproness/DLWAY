@@ -5,6 +5,7 @@ import { useAccountStore } from "@/lib/account-store";
 import { getAiPolicySnapshot } from "../policy-state";
 import { getAgentRun } from "./store";
 import { loadStudioCapabilities, getStudioCapability, capabilityOffReason, assertCapabilityDestination } from "./catalog";
+import { checkLocalGrant } from "./offlineAgent";
 
 /** Job admission repeats policy/ownership/grant checks; queued jobs cannot bypass a disabled panel. */
 export async function assertAgentJobAllowed(runId: string, projectId: string, operationId: string, config: unknown) {
@@ -18,6 +19,8 @@ export async function assertAgentJobAllowed(runId: string, projectId: string, op
   const reason = capabilityOffReason(capability, policy, projectId); if (reason) throw new Error(reason);
   const destinations = assertCapabilityDestination(capability, { config }, policy);
   if (destinations.some(destination => !run.approval!.destinations.includes(destination))) throw new Error("This job needs an additional destination grant.");
+  // Approved with Offline AI on: the grant is the one kept in this browser, checked above.
+  if (checkLocalGrant(run.approval.id, policy)) return;
   const token = await useAccountStore.getState().getValidToken();
   const response = await fetch(`/api/studio/ai/agent/approvals?id=${encodeURIComponent(run.approval.id)}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (!response.ok || (await response.json()).planHash !== run.planHash) throw new Error("The server revoked this execution grant.");

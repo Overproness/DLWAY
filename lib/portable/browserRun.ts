@@ -14,6 +14,7 @@ import type { ExportedFile } from "./data/exportVersion";
 import { WRITER_VERSION } from "./export";
 import { canonicalJson, sha256 } from "./hash";
 import { lowerGraph } from "./ir/fromBuilderGraph";
+import { asSeed } from "@/lib/repro/seed";
 import { PROJECT_FORMAT_VERSION, irSchema, runConfigSchema, runSchema, type Ir, type Project } from "./schema";
 import { tfjsToCanonical, type TfjsWeights } from "./weights/convert";
 import { writeSafetensors } from "./weights/safetensors";
@@ -74,6 +75,7 @@ export function designProblems(snapshot: BrowserRunInput["snapshot"], ir: Ir): s
   ) {
     problems.push(`the training settings changed since the project was exported (the export has ${spec.epochs} epochs, batch ${spec.batchSize}${spec.shuffle ? "" : ", no shuffle"}${spec.earlyStopping ? `, early stopping after ${spec.earlyStopping.patience}` : ""})`);
   }
+  if (typeof training.seed === "number" && Number.isFinite(training.seed) && Math.trunc(training.seed) !== spec.seed) problems.push(`the seed changed since the project was exported (the export has ${spec.seed})`);
   return problems;
 }
 
@@ -82,6 +84,8 @@ const finite = (n: unknown): n is number => typeof n === "number" && Number.isFi
 export async function buildBrowserRun(input: BrowserRunInput): Promise<BrowserRunResult> {
   const parsed = irSchema.safeParse(input.ir);
   if (!parsed.success) return { ok: false, reason: "the exported ir.json is not a valid portable model" };
+  const runSeed = asSeed((input.snapshot.training as { runSeed?: unknown }).runSeed) ?? 0;
+  const seeded = asSeed((input.snapshot.training as { runSeed?: unknown }).runSeed) !== undefined;
   const ir = parsed.data;
   const irHash = `sha256:${await sha256(canonicalJson(ir))}`;
 
@@ -126,10 +130,10 @@ export async function buildBrowserRun(input: BrowserRunInput): Promise<BrowserRu
     runtime: "browser-tfjs",
     status: "completed",
     config: ir.training,
-    // The browser does not seed its weights or its shuffle, so this is the seed the design was exported with, not one the run used.
-    seed: ir.training.seed,
+    // A run the canvas started is seeded (lib/repro/seed.ts): this is the seed it used. A run that was not (an older one) says so, and carries the seed the design was exported with.
+    seed: seeded ? runSeed : ir.training.seed,
     hardware: { device: "browser" },
-    environment: { runtime: "browser", tfjs: "4.22.0", seeded: "false" },
+    environment: { runtime: "browser", tfjs: "4.22.0", seeded: seeded ? "true" : "false" },
     startedAt: startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
     durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),

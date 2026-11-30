@@ -323,6 +323,57 @@ describe("ml.trainModelGraph and ml.evaluateModel", () => {
     expect(typeof trainingRun.metadata.codeHash).toBe("string");
   });
 
+  it("keeps a capsule on the run: its seed, the script and data it ran on, its epochs, its environment and its design", async () => {
+    const env = await freshEnv();
+    const { partitions } = await splitIris(env);
+    const seeded = { ...modelGraph, training: { ...modelGraph.training, seed: 7 } };
+    const graphAsset = env.projectStore.upsertAsset({ type: "modelGraph", name: "Iris net", module: "modelBuilder", status: "ready", metadata: { graph: seeded } }, "proj-1")!;
+    const { factory, workers } = fakeWorkerFactory((m) => [{ type: "run-info", info: { backend: "webgl", tfjs: "4.22.0", seed: 7 } }, ...trainingWorker(3)(m)]);
+
+    const result = await env.trainModelGraphAdapter.execute(ctxFor({ projectId: "proj-1", modelGraphAssetId: graphAsset.id }, { data: partitions }, { runtimeServices: { engine: makeFakeEngine(), tfjsWorkerFactory: factory } }));
+    expect(result.ok).toBe(true);
+    const model = env.projectStore.getAsset(result.outputs.model.assetId!, "proj-1")!;
+    const run = env.projectStore.getAsset(model.inputs[0], "proj-1")!;
+    expect(run.metadata).toMatchObject({ seed: 7, modelName: "iris-net", modelAssetId: model.id, totalEpochs: 3 });
+    expect(run.metadata.history).toHaveLength(3);
+
+    const { capsuleOfRun } = await import("../../../lib/repro/capsule/read");
+    const read = (await capsuleOfRun(run, "proj-1"))!;
+    expect(read).toMatchObject({ recorded: true, intact: true });
+    expect(read.capsule.run.kind).toBe("pipeline-step");
+    expect(read.capsule.training).toMatchObject({ seed: 7, seeded: true });
+    expect(read.capsule.data).toMatchObject({ versionId: partitions.versionId, rows: 30, target: "species" });
+    expect(read.capsule.environment.tfjs).toMatchObject({ backend: "webgl", version: "4.22.0" });
+    expect(read.capsule.results.history).toHaveLength(3);
+    const { projectBlobs } = await import("../../../lib/repro/capsule/blobs");
+    expect(await projectBlobs("proj-1").get(read.capsule.code!.blob)).toBe((workers[0].runs[0] as { code: string }).code);
+
+    const { listTrainingRuns, designOfRun } = await import("../../../lib/ml/runHistory");
+    expect(listTrainingRuns("proj-1")[0]).toMatchObject({ source: "pipeline", seed: 7, hasDesignSnapshot: true, modelName: "iris-net" });
+    expect(designOfRun("proj-1", run.id)?.graph.connections).toHaveLength(3);
+
+    // The data's hash is the one the version has, so a capsule file can carry the rows.
+    const { currentDataRows } = await import("../../../lib/repro/verify/data");
+    const now = await currentDataRows("proj-1", partitions.assetId!, partitions.versionId!, makeFakeEngine());
+    expect(now.ok ? "" : now.reason).toBe("");
+    expect(now).toMatchObject({ ok: true, contentHash: read.capsule.data!.contentHash });
+  });
+
+  it("draws a seed for a design that pins none, and records the one it drew", async () => {
+    const env = await freshEnv();
+    const { partitions, graphAsset } = await splitIris(env);
+    const { factory, workers } = fakeWorkerFactory(trainingWorker(1));
+    const result = await env.trainModelGraphAdapter.execute(ctxFor({ projectId: "proj-1", modelGraphAssetId: graphAsset.id }, { data: partitions }, { runtimeServices: { engine: makeFakeEngine(), tfjsWorkerFactory: factory } }));
+    expect(result.ok).toBe(true);
+    const run = env.projectStore.getAsset(env.projectStore.getAsset(result.outputs.model.assetId!, "proj-1")!.inputs[0], "proj-1")!;
+    expect(Number.isInteger(run.metadata.seed)).toBe(true);
+    expect((workers[0].runs[0] as { code: string }).code).toContain(String(run.metadata.seed));
+    // The worker said nothing of itself: the capsule says so rather than guessing.
+    const capsule = run.metadata.capsule as { notRecorded: { field: string }[]; training: { seeded: boolean } };
+    expect(capsule.training.seeded).toBe(false);
+    expect(capsule.notRecorded.map((entry) => entry.field)).toContain("environment.tfjs");
+  });
+
   it("fails the step when the script errors, and when it finishes without saving a model", async () => {
     const env = await freshEnv();
     const { partitions, graphAsset } = await splitIris(env);
@@ -440,6 +491,15 @@ describe("ml.trainModelGraph and ml.evaluateModel", () => {
     expect(metrics.confusion).toEqual([[1, 0, 0], [0, 1, 0], [0, 1, 0]]);
     expect(metrics.perClass.find((c) => c.label === "virginica")!.recall).toBe(0);
     expect(evaluation.metadata.rows).toEqual({ scored: 3, excludedMissingTarget: 0, excludedUnknownLabel: 0 });
+
+    // The rows' own predictions are kept with the record (by position in the data), and say the same thing as the confusion matrix.
+    const { loadRowPredictions } = await import("../../../lib/ml/errors/store");
+    const kept = await loadRowPredictions("proj-1", evaluation.metadata);
+    expect(kept).not.toBeNull();
+    expect(kept!.keyKind).toBe("position");
+    expect(kept!.keys).toHaveLength(3);
+    expect(kept!.classes).toEqual(["setosa", "versicolor", "virginica"]);
+    expect(kept!.actual.map((a, i) => (a === kept!.predicted[i] ? 0 : 1)).reduce<number>((a, b) => a + b, 0)).toBe(1);
   });
 
   it("also records the metrics that need scores (ROC-AUC, PR-AUC, log loss, curves), and can score the train rows", async () => {

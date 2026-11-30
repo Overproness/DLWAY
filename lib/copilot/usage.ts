@@ -63,8 +63,8 @@ export function recordApiRequest(): void {
   writeStore(store);
 }
 
-/** Call once per completed agent turn with the turn's aggregate usage. */
-export function recordTurnUsage(model: string, usage: UsageTotals): void {
+/** Call once per completed agent turn with the turn's aggregate usage, and its cost where the turn knows better than the model's list price. */
+export function recordTurnUsage(model: string, usage: UsageTotals, costUsd?: number): void {
   const store = readStore();
   const date = todayKey();
   const day = store.days[date] ?? emptyDay(date);
@@ -73,7 +73,7 @@ export function recordTurnUsage(model: string, usage: UsageTotals): void {
   day.outputTokens += usage.outputTokens;
   day.cacheReadTokens += usage.cacheReadTokens;
   day.cacheWriteTokens += usage.cacheWriteTokens;
-  day.estimatedCostUsd += estimateCostUsd(usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, model);
+  day.estimatedCostUsd += costUsd ?? estimateCostUsd(usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, model);
   store.days[date] = day;
   writeStore(store);
 }

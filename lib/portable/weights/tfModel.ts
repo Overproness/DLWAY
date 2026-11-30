@@ -12,12 +12,12 @@
 // the text is the browser's. A test builds every oracle graph both ways, and from the real generated script, and requires the same topology.
 
 import type * as TfNamespace from "@tensorflow/tfjs";
-import { tfLayer, topoSort } from "@/components/studio/builder/tfCodeGenerator";
+import { tfLayers, topoSort } from "@/components/studio/builder/tfCodeGenerator";
 import type { BuilderNodeData, Connection } from "@/components/studio/builder/types";
 import type { ModelArtifactFile, ModelArtifactModality } from "@/lib/ml/modelArtifact";
 import { inferModality } from "@/lib/ml/modalityHeuristics";
 import type { Ir } from "../schema";
-import { canonicalToTfjs, tfjsToCanonical, weightsOfArtifact, type TfjsTensor } from "./convert";
+import { canonicalToTfjs, stableWeightName, tfjsToCanonical, weightsOfArtifact, type TfjsTensor } from "./convert";
 import { toFloat32, type TensorMap } from "./safetensors";
 
 type Tf = typeof TfNamespace;
@@ -112,6 +112,14 @@ class Reader {
       return items;
     }
     if (next === "{") return this.object();
+    // A wrapper (Bidirectional) holds a layer of its own.
+    const inner = this.match(/tf\s*\.\s*layers\s*\.\s*[A-Za-z][A-Za-z0-9]*\s*\(/);
+    if (inner) {
+      const factory = /layers\s*\.\s*([A-Za-z][A-Za-z0-9]*)/.exec(inner)![1];
+      const config = this.peek() === "{" ? this.object() : null;
+      this.expect(")");
+      return { __layer: factory, config } as { [key: string]: Value };
+    }
     const number = this.match(/-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/);
     if (number !== null) return Number(number);
     const word = this.match(/[A-Za-z_$][\w$]*/);
@@ -151,11 +159,22 @@ export function readLayerCall(text: string): LayerCall {
   return { factory, config };
 }
 
-function makeLayer(tf: Tf, node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): TfNamespace.layers.Layer {
-  const call = readLayerCall(tfLayer(node, isFirst, inputShape));
-  const factory = (tf.layers as unknown as Record<string, unknown>)[call.factory];
-  if (typeof factory !== "function") throw new TfModelError(`TensorFlow.js has no layer called ${call.factory}`);
-  return (factory as (config?: unknown) => TfNamespace.layers.Layer)(call.config);
+function construct(tf: Tf, name: string, config: Record<string, unknown> | undefined): TfNamespace.layers.Layer {
+  const factory = (tf.layers as unknown as Record<string, unknown>)[name];
+  if (typeof factory !== "function") throw new TfModelError(`TensorFlow.js has no layer called ${name}`);
+  const built = config && Object.fromEntries(Object.entries(config).map(([key, value]) => {
+    const nested = value as { __layer?: string; config?: Record<string, unknown> | null } | null;
+    return [key, nested && typeof nested === "object" && typeof nested.__layer === "string" ? construct(tf, nested.__layer, nested.config ?? undefined) : value];
+  }));
+  return (factory as (config?: unknown) => TfNamespace.layers.Layer)(built);
+}
+
+/** The layers a node builds: one for nearly every node, a stack for a recurrent node with Num Layers above 1. */
+function makeLayers(tf: Tf, node: BuilderNodeData, isFirst: boolean, inputShape?: number[]): TfNamespace.layers.Layer[] {
+  return tfLayers(node, isFirst, inputShape).map((text) => {
+    const call = readLayerCall(text);
+    return construct(tf, call.factory, call.config);
+  });
 }
 
 // ── Building the model ──────────────────────────────────────────────────────
@@ -167,6 +186,8 @@ const MERGES = new Set(["add", "multiply", "average", "concatenate"]);
 export interface DesignLayers {
   nodes: BuilderNodeData[];
   connections: Connection[];
+  /** How many columns a table feeds, when one does: an Input of more than one axis with that many numbers has each row reshaped, as the generated code does. */
+  columns?: number;
 }
 
 export function inputShapeOf(nodes: readonly BuilderNodeData[]): number[] {
@@ -187,8 +208,10 @@ export function buildTfjsModel(tf: Tf, design: DesignLayers): { model: TfNamespa
   if (sorted.length !== nodes.length) throw new TfModelError("the design has a cycle or a connection to a layer that is not there");
   const inputNodes = sorted.filter((n) => n.type === "input");
   const moduleNodes = sorted.filter((n) => !NOT_LAYERS.has(n.type));
-  const inputShape = inputShapeOf(nodes);
+  let inputShape = inputShapeOf(nodes);
   if (inputShape.length === 0) throw new TfModelError("the design's Input layer has no shape");
+  const reshapeRows = design.columns !== undefined && inputShape.length > 1 && inputShape.reduce((a, b) => a * b, 1) === design.columns ? inputShape : null;
+  if (reshapeRows) inputShape = [design.columns!];
   if (moduleNodes.length === 0) throw new TfModelError("the design has no layers");
 
   const branched =
@@ -196,13 +219,15 @@ export function buildTfjsModel(tf: Tf, design: DesignLayers): { model: TfNamespa
     [...inputNodes, ...moduleNodes].some((node) => connections.filter((edge) => edge.fromNode === node.id).length > 1);
 
   if (!branched) {
-    const model = tf.sequential({ layers: moduleNodes.map((node, i) => makeLayer(tf, node, i === 0, inputShape)) });
+    const first = reshapeRows ? [tf.layers.reshape({ targetShape: reshapeRows, inputShape })] : [];
+    const model = tf.sequential({ layers: [...first, ...moduleNodes.flatMap((node, i) => makeLayers(tf, node, i === 0 && !reshapeRows, inputShape))] });
     return { model, inputShape };
   }
 
   if (inputNodes.length !== 1) throw new TfModelError("a branched design needs exactly one Input layer");
   const input = tf.input({ shape: inputShape });
-  const tensors = new Map<string, TfNamespace.SymbolicTensor>([[inputNodes[0].id, input]]);
+  const rows = reshapeRows ? (tf.layers.reshape({ targetShape: reshapeRows }).apply(input) as TfNamespace.SymbolicTensor) : input;
+  const tensors = new Map<string, TfNamespace.SymbolicTensor>([[inputNodes[0].id, rows]]);
   for (const node of moduleNodes) {
     const sources = connections
       .filter((edge) => edge.toNode === node.id)
@@ -211,8 +236,9 @@ export function buildTfjsModel(tf: Tf, design: DesignLayers): { model: TfNamespa
     if (sources.length === 0 || sources.some((source) => !source)) throw new TfModelError(`layer ${node.id} has an input that is missing`);
     const merge = MERGES.has(node.type);
     if (!merge && sources.length !== 1) throw new TfModelError(`layer ${node.id} needs exactly one input`);
-    const layer = makeLayer(tf, node, false);
-    tensors.set(node.id, layer.apply(merge ? (sources as TfNamespace.SymbolicTensor[]) : sources[0]!) as TfNamespace.SymbolicTensor);
+    let value: TfNamespace.SymbolicTensor | TfNamespace.SymbolicTensor[] = merge ? (sources as TfNamespace.SymbolicTensor[]) : sources[0]!;
+    for (const layer of makeLayers(tf, node, false)) value = layer.apply(value) as TfNamespace.SymbolicTensor;
+    tensors.set(node.id, value as TfNamespace.SymbolicTensor);
   }
   const outputNode = sorted.find((n) => n.type === "output");
   const outputEdge = outputNode && connections.find((edge) => edge.toNode === outputNode.id);
@@ -237,7 +263,8 @@ export function writeWeights(tf: Tf, model: TfNamespace.LayersModel, weights: re
     } catch {
       layer = null;
     }
-    const variable = layer?.weights.find((w) => leaf(w.name) === variableName);
+    // `forward/kernel` of a bidirectional layer, else the variable's own name.
+    const variable = layer?.weights.find((w) => (variableName.includes("/") ? stableWeightName(w.name).endsWith(`/${variableName}`) : leaf(w.name) === variableName));
     if (!layer || !variable) {
       problems.push(`the model has no weight ${weight.name}`);
       continue;
@@ -283,7 +310,7 @@ export async function artifactFromWeights(input: ArtifactFromWeightsInput): Prom
   if (!converted.ok) return { ok: false, problems: converted.problems };
   let built: ReturnType<typeof buildTfjsModel>;
   try {
-    built = buildTfjsModel(tf, input.design);
+    built = buildTfjsModel(tf, { ...input.design, ...(Array.isArray(ir.data.features) ? { columns: ir.data.features.length } : {}) });
   } catch (error) {
     return { ok: false, problems: [error instanceof Error ? error.message : String(error)] };
   }
@@ -295,7 +322,7 @@ export async function artifactFromWeights(input: ArtifactFromWeightsInput): Prom
     const artifact = await input.serialize(model, {
       modelName: input.modelName,
       kind: "model",
-      modality: inferModality(input.design.nodes, input.design.connections),
+      modality: !image && ir.input.shape.length > 1 ? { ...inferModality(input.design.nodes, input.design.connections), input: "tabular" } : inferModality(input.design.nodes, input.design.connections),
       inputShape,
       ...(ir.data.task !== "regression" ? { classNames: [...ir.data.classes] } : {}),
       ...(!image ? { featureNames: [...(ir.data.features as string[])] } : {}),

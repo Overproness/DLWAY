@@ -30,7 +30,7 @@ export const scanSchema = z.object({
   chars: z.number().int().nonnegative(), imageCoverage: z.number().min(0).max(1), textQuality: z.number().min(0).max(1),
   /** Effective resolution of the page's main image, when it has one. */
   dpi: z.number().positive().optional(),
-  reason: z.enum(["no-text", "scan", "garbled"]).nullable(),
+  reason: z.enum(["no-text", "scan", "garbled", "hidden-text"]).nullable(),
 }).strict();
 export const ocrInfoSchema = z.object({
   engine: z.string().max(80), engineVersion: z.string().max(80), languages: z.array(z.string().max(16)).max(8),
@@ -79,10 +79,12 @@ export const sessionSchema = z.object({
 }).strict();
 // Operation kinds remain strings so unknown mathematics is retained and diagnosed by the compiler.
 export const operationSchema = z.object({ id, kind: z.string().min(1).max(80), inputs: z.array(id).max(16), params: z.record(z.string(), scalarSchema), evidence: z.array(evidenceSchema) }).strict();
+// A paper does not always write its whole network down: an input size, layers or output that were not read are left empty, and nothing can be generated until they are known.
 export const architectureSchema = z.object({
-  inputShape: z.array(z.number().int().positive()).min(1).max(3), layout: z.enum(["NC", "NCHW", "NHWC"]),
-  operations: z.array(operationSchema).min(1).max(200), outputId: id, output: z.enum(["logits", "probabilities", "values"]),
+  inputShape: z.array(z.number().int().positive()).max(3), layout: z.enum(["NC", "NCHW", "NHWC"]),
+  operations: z.array(operationSchema).max(200), outputId: z.string().max(160), output: z.enum(["logits", "probabilities", "values"]),
 }).strict();
+export const completeArchitecture = (architecture: { inputShape: readonly number[]; operations: readonly unknown[]; outputId: string }) => architecture.inputShape.length > 0 && architecture.operations.length > 0 && architecture.outputId !== "";
 export const metricSchema = z.object({ name: z.string().min(1).max(80), definition: z.string().max(500), unit: z.enum(["fraction", "percent", "count", "value"]), split: z.enum(["train", "validation", "test"]), averaging: z.enum(["none", "macro", "micro", "weighted"]), direction: z.enum(["higher", "lower"])}).strict();
 export const figureSchema = z.object({
   id, label: z.string().max(100), panel: z.string().max(20), title: z.string().max(300), caption: z.string().max(2000),
@@ -98,6 +100,8 @@ export const experimentSchema = z.object({
   parameters: z.record(z.string(), resolvedValueSchema),
   dataset: z.object({ name: z.string().max(300), version: z.string().max(200), protocol: z.string().max(2000), preprocessing: z.string().max(2000) }).strict(),
   metrics: z.array(metricSchema),
+  /** A variant made in DLWAY of this experiment (M9, §4.6): the same data and protocol, another network. */
+  variantOf: id.optional(),
 }).strict();
 export const conflictSchema = z.object({ id, experimentId: id, path: z.string(), candidates: z.array(candidateSchema).min(2), severity: z.enum(["blocking", "warning"]), selectedCandidateId: id.nullable(), userValue: scalarSchema, reason: z.string(), resolvedAt: z.number().nullable() }).strict();
 export const specSchema = z.object({
@@ -120,7 +124,53 @@ export const extractionSchema = z.object({
   facts: z.array(z.object({ experimentId: id, path: z.string().max(256), valueJson: z.string().max(4096), unit: z.string().max(80), evidence: z.array(evidenceSchema).min(1).max(20) })).max(500),
   figures: z.array(figureSchema).max(100), diagnostics: z.array(z.string().max(500)).max(100),
 }).strict();
-export const extractionRecordSchema = z.object({ id, projectId: id, sessionId: id, documentId: id, stage: z.string(), fingerprint: hash, data: extractionSchema, provider: z.string(), model: z.string(), createdAt: z.number() }).strict();
+// What the paper says it measured (M9, §4.2). A stage of its own with a schema of its own, so the other stages, and the records cached for them, are unchanged.
+export const reportedExtractionSchema = z.object({
+  results: z.array(z.object({
+    experimentId: id, metric: z.string().max(80), split: z.enum(["train", "validation", "test"]), unit: z.enum(["fraction", "percent", "count", "value"]),
+    averaging: z.enum(["none", "macro", "micro", "weighted"]), value: z.number().finite(),
+    aggregate: z.enum(["single", "mean", "median", "best", "unknown"]), runs: z.number().int().positive().max(1000).nullable(),
+    spreadKind: z.enum(["none", "std", "sem", "ci95", "range"]), spreadValue: z.number().finite(),
+    variant: z.string().max(200), conditions: z.string().max(500),
+    evidence: z.array(evidenceSchema).min(1).max(5),
+  })).max(100),
+  diagnostics: z.array(z.string().max(500)).max(50),
+}).strict();
+export const reportedResultSchema = z.object({
+  id, experimentId: id, metric: z.string().min(1).max(80), split: z.enum(["train", "validation", "test"]), unit: z.enum(["fraction", "percent", "count", "value"]),
+  averaging: z.enum(["none", "macro", "micro", "weighted"]), value: z.number().finite(),
+  aggregate: z.enum(["single", "mean", "median", "best", "unknown"]), runs: z.number().int().positive().max(1000).nullable(),
+  spread: z.object({ kind: z.enum(["std", "sem", "ci95", "range"]), value: z.number().finite().nonnegative() }).strict().nullable(),
+  variant: z.string().max(200).nullable(), conditions: z.string().max(500).nullable(),
+  evidence: z.array(evidenceSchema).max(20),
+  /** Nothing is compared until a person has confirmed it (or typed it in themselves). */
+  status: z.enum(["needs-review", "confirmed", "rejected"]), origin: z.enum(["paper", "user"]),
+}).strict();
+/** What a person has said about how the paper measured, and about their own data, per experiment. Null means not said. */
+export const paperProtocolSchema = z.object({
+  experimentId: id,
+  split: z.enum(["official", "random", "kfold", "other"]).nullable(),
+  augmentation: z.array(z.string().max(80)).max(20).nullable(),
+  evaluation: z.string().max(80).nullable(),
+  parameters: z.number().int().positive().nullable(),
+  variant: z.string().max(200).nullable(),
+  boundDataset: z.string().max(300).nullable(),
+  boundSplitOfficial: z.boolean(),
+}).strict();
+/** A simple baseline trained on the experiment's own split (M9, §4.7). Never part of the paper comparison. */
+export const paperBaselineSchema = z.object({
+  experimentId: id,
+  specHash: hash,
+  model: z.enum(["majority", "mean", "logistic", "linear", "random_forest", "mlp", "logistic_pixels", "cnn"]),
+  split: z.enum(["validation", "test"]),
+  metrics: z.array(z.object({ name: z.string().max(40), value: z.number().finite() }).strict()).max(4),
+  rows: z.number().int().nonnegative(),
+  trainRows: z.number().int().nonnegative(),
+  note: z.string().max(600).nullable(),
+  at: z.number(),
+}).strict();
+export const paperFactsSchema = z.object({ schemaVersion: z.literal(1), reported: z.array(reportedResultSchema).max(200), protocols: z.array(paperProtocolSchema).max(20), baselines: z.array(paperBaselineSchema).max(100).optional() }).strict();
+export const extractionRecordSchema = z.object({ id, projectId: id, sessionId: id, documentId: id, stage: z.string(), fingerprint: hash, data: extractionSchema, reported: reportedExtractionSchema.shape.results.optional(), provider: z.string(), model: z.string(), createdAt: z.number() }).strict();
 export const generationSchema = z.object({
   schemaVersion: z.literal(1), id, projectId: id, sessionId: id, specId: id, specHash: hash, configHash: hash,
   revision: z.number().int().positive(), compilerVersion: z.string(), templateVersion: z.string(), target: z.enum(["pytorch", "tfjs", "sklearn"]),
@@ -139,6 +189,12 @@ export const runSchema = z.object({
   artifacts: z.array(z.object({ path: z.string().max(256), hash, size: z.number().int().nonnegative(), kind: z.string().max(80), location: z.enum(["browser", "remote", "export"]), blobHash: blobHash.nullable() })),
   checks: z.array(z.object({ name: z.string(), passed: z.boolean(), detail: z.string() })),
   diagnostic: z.string().nullable(), startedAt: z.number(), finishedAt: z.number().nullable(),
+  // What the out-of-memory guard did (lib/training/oom): each error and what was done about it, and the split the run finished with. Both are written only by a run that
+  // ran out of memory, so every earlier run still reads.
+  recoveries: z.array(z.record(z.string(), z.unknown())).max(400).optional(),
+  finalTraining: z.object({ microBatch: z.number().int().positive(), accumulation: z.number().int().positive(), checkpointing: z.boolean(), precision: z.string().max(20) }).optional(),
+  // What the integrity scan of the bound data found (M8), for a full run of a table. Optional: earlier runs have none.
+  integrity: z.object({ score: z.number().int().min(0).max(100), blocking: z.array(z.string().max(400)).max(20), warnings: z.array(z.string().max(400)).max(20), rows: z.number().int().nonnegative(), split: z.enum(["column", "none"]) }).optional(),
 }).strict().superRefine((run, ctx) => {
   const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
   if (run.finishedAt !== null && run.finishedAt < run.startedAt) fail('Run completion precedes its start.');

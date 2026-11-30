@@ -12,7 +12,7 @@ import type { ModelSignature } from "../signature/types";
 import { resolveAppSpec, APP_PATH, type AppSpec } from "../app/spec";
 import { defaultAppSpec } from "../app/defaults";
 import { ICON_PATH, SERVICE_WORKER_PATH, WEB_MANIFEST_PATH, iconSvg, serviceWorker, webManifest } from "../targets/offline";
-import { libraryOf, ONNX_RUNTIME, TFJS_RUNTIME } from "../targets/library";
+import { libraryOf, ONNX_RUNTIME, TFJS_RUNTIME, withWebgpu } from "../targets/library";
 import { indexHtml, readme } from "../targets/webApp";
 import { safeFileName } from "../targets/html";
 import { asMemoryFiles, jsonFile, sha256, textFile, type BundleFile } from "./files";
@@ -57,6 +57,8 @@ export interface BuildBundleInput {
   runtime: RuntimeFiles;
   /** Which library runs the model. "tfjs" (the default) writes the model's TF.js files; "onnx" writes the exported file instead and a page that loads ONNX Runtime. */
   backend?: BundleBackend;
+  /** The page runs the model on that library's WebGPU build where the visitor's browser has WebGPU (lib/deploy/runtime/gpu.ts). Off by default. */
+  webgpu?: boolean;
 }
 
 export interface BuiltBundle {
@@ -76,8 +78,11 @@ export interface BuiltBundle {
 
 /** The number a test generator is seeded with: the model's own bytes, so the same model always gets the same samples. */
 export async function seedOf(files: BundleFile[]): Promise<number> {
-  const model = files.find((f) => f.path === MODEL_JSON_PATH);
-  const hash = await sha256(model?.bytes ?? new Uint8Array());
+  return seedOfBytes(files.find((f) => f.path === MODEL_JSON_PATH)?.bytes ?? new Uint8Array());
+}
+
+export async function seedOfBytes(bytes: Uint8Array): Promise<number> {
+  const hash = await sha256(bytes);
   return parseInt(hash.slice("sha256-".length, "sha256-".length + 8), 16);
 }
 
@@ -127,7 +132,7 @@ export async function buildBundle(input: BuildBundleInput, tf: Tf): Promise<Buil
     runtimeEntry = { version: runtime.version, backend: "onnx", onnx: ONNX_RUNTIME };
   }
 
-  return assembleBundle({ name, signature, app: input.app, runtime, model, modelEntry, runtimeEntry, testFile });
+  return assembleBundle({ name, signature, app: input.app, runtime, model, modelEntry, runtimeEntry: withWebgpu(runtimeEntry, !!input.webgpu), testFile });
 }
 
 export interface AssembleInput {
@@ -159,7 +164,8 @@ export async function assembleBundle({ name, signature, app: appInput, runtime, 
     // The worker is named after what it keeps, so a new release opens a new cache and the old one is dropped.
     body.push(textFile(ICON_PATH, iconSvg(app), "image/svg+xml"), textFile(WEB_MANIFEST_PATH, webManifest(app), "application/manifest+json"));
     const key = (await sha256(new TextEncoder().encode([...(await Promise.all(body.map((f) => sha256(f.bytes)))), runtime.version].join("|")))).slice("sha256-".length, "sha256-".length + 12);
-    body.push(textFile(SERVICE_WORKER_PATH, serviceWorker(key, [...body.map((f) => f.path), MANIFEST_PATH], [libraryOf(runtimeEntry).url, ...libraryOf(runtimeEntry).engineFiles]), "text/javascript"));
+    const library = libraryOf(runtimeEntry);
+    body.push(textFile(SERVICE_WORKER_PATH, serviceWorker(key, [...body.map((f) => f.path), MANIFEST_PATH], [library.url, ...library.engineFiles].filter(Boolean), library.webgpu?.files ?? []), "text/javascript"));
   }
   // The README describes the manifest, so it is written from a manifest of everything but itself.
   const draft = manifestOf(name, modelEntry, signature, runtimeEntry, body, await Promise.all(body.map((f) => sha256(f.bytes))), tests);

@@ -10,6 +10,7 @@ import { del, get, put } from "@/lib/idb/db";
 import { openStudioDb } from "@/lib/idb/schema";
 import { getBlobByHash, releaseBlob } from "@/lib/dataHub/storage/opfs";
 import type { ContentHash } from "@/lib/dataHub/model/types";
+import { findTurn, ORIENTATION_DPI } from "@/lib/dataHub/parse/ocr/orientation";
 import { buildOcrBlocks } from "@/lib/dataHub/parse/ocr/ocrBlocks";
 import type { QuarterTurn } from "@/lib/dataHub/parse/ocr/rotation";
 import { MAX_OCR_DPI, MIN_OCR_DPI, ocrDpi } from "@/lib/dataHub/parse/ocr/scanMetrics";
@@ -132,9 +133,23 @@ async function readClaimedDocument(projectId: string, documentId: string, option
         for (let page = queue.shift(); page; page = queue.shift()) {
           signal.throwIfAborted();
           try {
-            const rendered = await pageRenderer.renderPage(page.page, dpiChoice ?? ocrDpi(page.scan), signal, turn ? { turn } : undefined);
-            const recognition = await reader.recognize(rendered.image);
-            const built = buildOcrBlocks(recognition.blocks, { page: page.page, scale: rendered.pixelsPerUnit, ...(turn ? { turned: { by: turn, page: { width: page.width, height: page.height } } } : {}) });
+            let rendered = await pageRenderer.renderPage(page.page, dpiChoice ?? ocrDpi(page.scan), signal, turn ? { turn } : undefined);
+            let recognition = await reader.recognize(rendered.image);
+            let turned = turn;
+            // a page that read badly may have gone through the scanner the wrong way round; a turn the person chose is left as it is
+            if (!options.turn) {
+              const found = await findTurn(recognition, async (by) => {
+                const small = await pageRenderer.renderPage(page.page, ORIENTATION_DPI, signal, { turn: by });
+                const tried = await reader.recognize(small.image);
+                return { confidence: tried.confidence, words: buildOcrBlocks(tried.blocks, { page: page.page, scale: small.pixelsPerUnit }).words };
+              });
+              if (found) {
+                rendered = await pageRenderer.renderPage(page.page, dpiChoice ?? ocrDpi(page.scan), signal, { turn: found });
+                recognition = await reader.recognize(rendered.image);
+                turned = found;
+              }
+            }
+            const built = buildOcrBlocks(recognition.blocks, { page: page.page, scale: rendered.pixelsPerUnit, ...(turned ? { turned: { by: turned, page: { width: page.width, height: page.height } } } : {}) });
             const reading: PageReading = { blocks: built.blocks, meanConfidence: built.meanConfidence, dpi: Math.round(rendered.pixelsPerUnit * 72), version: recognition.version };
             await put(db, "kv", { key: keyOf(page.page), projectId, value: reading });
             readings.set(page.page, reading);

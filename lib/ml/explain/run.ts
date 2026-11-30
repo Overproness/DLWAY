@@ -7,7 +7,7 @@
 // has no rows to hold out is explained on its train rows, and the result says so.
 
 import { getAsset, getAssetsByType, type ProjectAsset } from "@/lib/project-store";
-import { partitionDatasetRows, type PartitionedRows } from "../runEvaluation";
+import { partitionDatasetRows, trainingSeedOf, type PartitionedRows } from "../runEvaluation";
 import { loadPartitions } from "../runPartitions";
 import { isClassicalModelAsset, loadClassicalModelOfAsset } from "../classical/register";
 import { SCORABLE_ALGORITHMS } from "../classical/score";
@@ -19,6 +19,8 @@ import { encodeRecord } from "../classical/score";
 import { explainClassical, defaultPositive, permutationForClassical, limeForClassical, counterfactualsForClassical, type ClassicalCounterfactuals, type ClassicalLimeExplanation } from "./classical";
 import { estimateClassical, estimateNeural, measurePredictionRate, methodOfClassical, presetBlock, type ExplainEstimate } from "./estimate";
 import { explainNeural, permutationForNeural } from "./neural";
+import { pictureEncoderOf } from "./pictureHead";
+import { textEncoderOf } from "./textHead";
 import { detectOneHotGroups, groupExplanation, groupsForPermutation, type FeatureGroup } from "./grouping";
 import { SHAP_PRESETS, type PermutationResult, type ShapExplanation, type ShapPreset } from "./types";
 import type { TfjsWorkerLike } from "@/lib/runtime/tfjsClient";
@@ -30,8 +32,10 @@ export type ExplainPart = "test" | "val" | "train";
 export interface ExplainableModel {
   id: string;
   name: string;
-  kind: "classical" | "neural";
-  /** "Random forest", "Neural network". */
+  /** "text-head": a head tuned on a text encoder, explained word by word (./textHead.ts); "picture-head": a head on a picture encoder, explained by region
+   *  (./pictureHead.ts). Neither is explained on the rows of a table. */
+  kind: "classical" | "neural" | "images" | "text-head" | "picture-head";
+  /** "Random forest", "Neural network", "Image model", "Head on a text encoder". */
   algorithm: string;
   targetColumn: string;
   classNames: string[];
@@ -40,20 +44,34 @@ export interface ExplainableModel {
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
 
-/** The models of a project that can be explained: scorable classical models and tabular networks kept in the browser. Newest first. */
+/** The models of a project that can be explained: scorable classical models, tabular networks, image models and heads on a text or a picture encoder kept in the browser. Newest first. */
 export function listExplainableModels(projectId: string): ExplainableModel[] {
   const out: ExplainableModel[] = [];
   for (const asset of getAssetsByType("modelArtifact", projectId)) {
     const meta = asset.metadata ?? {};
+    const classNames = Array.isArray(meta.classNames) ? (meta.classNames as unknown[]).map(String) : [];
+    // A head on a text encoder reads one text, not the columns of a table, so it needs no target column and is explained on its own screen.
+    if (isBrowserModelAsset(asset) && textEncoderOf(asset)) {
+      out.push({ id: asset.id, name: asset.name, kind: "text-head", algorithm: "Head on a text encoder", targetColumn: text(meta.targetColumn) ?? "", classNames, taskType: String(meta.taskType ?? "") });
+      continue;
+    }
+    // A head on a picture encoder reads one picture, and is explained on its own screen, by region.
+    if (isBrowserModelAsset(asset) && pictureEncoderOf(asset)) {
+      out.push({ id: asset.id, name: asset.name, kind: "picture-head", algorithm: "Head on a picture encoder", targetColumn: text(meta.targetColumn) ?? "", classNames, taskType: String(meta.taskType ?? "") });
+      continue;
+    }
     const targetColumn = text(meta.targetColumn);
     if (!targetColumn) continue;
-    const classNames = Array.isArray(meta.classNames) ? (meta.classNames as unknown[]).map(String) : [];
     if (isClassicalModelAsset(asset)) {
       if (!SCORABLE_ALGORITHMS.has(meta.algorithm as ClassicalAlgorithm)) continue;
       out.push({ id: asset.id, name: asset.name, kind: "classical", algorithm: String(meta.algorithm).replace(/_/g, " "), targetColumn, classNames, taskType: String(meta.taskType ?? "") });
     } else if (isBrowserModelAsset(asset)) {
       const modality = meta.modality as { input?: string } | undefined;
-      if (modality?.input === "image") continue;
+      // A model that reads pictures is explained by where it looks (./image), not by SHAP over feature columns.
+      if (modality?.input === "image") {
+        out.push({ id: asset.id, name: asset.name, kind: "images", algorithm: "Image model", targetColumn, classNames, taskType: String(meta.taskType ?? "") });
+        continue;
+      }
       out.push({ id: asset.id, name: asset.name, kind: "neural", algorithm: "Neural network", targetColumn, classNames, taskType: String(meta.taskType ?? "") });
     }
   }
@@ -80,7 +98,7 @@ export interface ChosenRows {
 /** Which rows are which, and the rows to explain and to use as background. `wanted` is a part to use; the first part that has rows is used when it has none. */
 export async function chooseRows(projectId: string, model: ProjectAsset, data: ExplainData, targetColumn: string, regression: boolean, wanted?: ExplainPart): Promise<ChosenRows> {
   const saved = await loadPartitions(projectId, model, data.records.length);
-  const partitions = saved ? { ...saved, basis: "saved with the model" as const } : partitionDatasetRows(data.records, data.headers, regression ? null : targetColumn);
+  const partitions = saved ? { ...saved, basis: "saved with the model" as const } : partitionDatasetRows(data.records, data.headers, regression ? null : targetColumn, trainingSeedOf(projectId, model));
   const pick = (indices: number[]): Row[] => indices.map((i) => data.records[i]).filter(Boolean) as Row[];
   const order: ExplainPart[] = wanted ? [wanted, ...(["test", "val", "train"] as const).filter((p) => p !== wanted)] : ["test", "val", "train"];
   const part = order.find((p) => partitions[p].length > 0) ?? "train";
@@ -106,6 +124,8 @@ export interface ExplainJob {
   positiveClass?: string;
   /** Explain these rows (positions among the rows being explained) instead of a sample: a row asked for after the sample was explained. The background is the sample's. */
   rowsAt?: number[];
+  /** Explain exactly these rows (a failing row, or the rows of a slice) instead of rows of a part of the data. The background is the same train rows. */
+  records?: Row[];
   /** Show the columns of a one-hot encoding as one feature. */
   groupOneHot: boolean;
   /** A neural network's SHAP values: expected gradients (the default, fast) or Kernel SHAP (slower, works for any network). */
@@ -140,6 +160,8 @@ async function loadModel(job: Pick<ExplainJob, "projectId" | "modelAssetId">): P
     const artifact = await readBrowserModelArtifact(job.projectId, browserModelPath(asset.id));
     if (!artifact) throw new Error("The model's stored copy is gone, so it cannot be explained. Train it again.");
     if (modelReadsImages(artifact) || artifact.encoder) throw new Error("A model that reads images or an encoder's vectors is not explained here.");
+    // Token ids say nothing a person can read, and without the tokeniser that made them they cannot be turned back into words.
+    if (artifact.modality?.input === "text") throw new Error("This model reads token ids rather than columns, and records no tokeniser, so an explanation of its inputs would be about positions in a sequence, not words. It is not explained here; a head on a text encoder (Fine-Tune) is explained word by word.");
     const resolved = resolveModelHead({ artifact, metadata: asset.metadata ?? {}, modelName: asset.name });
     if (!resolved.ok) throw new Error(resolved.message);
     const head = resolved.head;
@@ -220,7 +242,8 @@ async function prepare(job: ExplainJob) {
   const loaded = await loadModel(job);
   const missing = [...loaded.features, loaded.targetColumn].filter((c) => !job.data.headers.includes(c));
   if (missing.length > 0) throw new Error(`The open dataset has no ${missing.map((m) => `"${m}"`).join(", ")} column${missing.length > 1 ? "s" : ""}, which this model reads. Choose the dataset it was trained on.`);
-  const chosen = await chooseRows(job.projectId, loaded.asset, job.data, loaded.targetColumn, loaded.regression, job.part);
+  const split = await chooseRows(job.projectId, loaded.asset, job.data, loaded.targetColumn, loaded.regression, job.part);
+  const chosen = job.records ? { ...split, explain: job.records } : split;
   if (chosen.explain.length === 0) throw new Error("The dataset has no rows to explain.");
   const blocked = presetBlock(loaded.classical?.algorithm, chosen.counts.train, job.preset);
   if (blocked) throw new Error(blocked);

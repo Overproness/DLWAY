@@ -1,0 +1,62 @@
+{
+  "tfjs": "4.22.0",
+  "chunkMb": 256,
+  "limitGb": 14,
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.0.0 Safari/537.36",
+  "environment": {
+    "hasWebGpu": true,
+    "secureContext": true,
+    "adapter": {
+      "vendor": "intel",
+      "architecture": "gen-12lp",
+      "description": "",
+      "device": "",
+      "maxBufferSize": 2147483648,
+      "maxStorageBufferBindingSize": 2147483644
+    }
+  },
+  "trials": [
+    {
+      "backend": "webgpu",
+      "backendSet": true,
+      "active": "webgpu",
+      "allocatedMb": 6144,
+      "seconds": 41.07579999995232,
+      "thrown": {
+        "name": "AbortError",
+        "message": "Failed to execute 'mapAsync' on 'GPUBuffer': A valid external Instance reference no longer exists."
+      },
+      "uncapturedErrors": [],
+      "lost": [
+        {
+          "reason": "unknown",
+          "message": "A valid external Instance reference no longer exists."
+        }
+      ],
+      "stoppedBecause": "an exception reached the page",
+      "tensorsAfterDispose": 24,
+      "afterwards": {
+        "works": true,
+        "backend": "webgpu"
+      }
+    },
+    {
+      "backend": "webgl",
+      "crashed": "Error: page.evaluate: Target crashed "
+    }
+  ],
+  "consoleTail": [
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: INVALID_OPERATION: clientWaitSync: object does not belong to this context",
+    "warning: WebGL: too many errors, no more errors will be reported to the console for this context."
+  ]
+}

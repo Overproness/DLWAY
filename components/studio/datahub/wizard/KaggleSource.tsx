@@ -6,13 +6,14 @@
 // Kaggle's API returns no sample images, so the detail card shows what it does return: licence,
 // usability, last update, downloads, votes, description and the real file list.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
 import { downloadKaggleDataset } from "@/lib/kaggle/downloadDataset";
 import { cn } from "@/lib/utils";
 import { Callout, CenterMessage, FieldLabel, HubButton, LoadingMessage, Pill, SectionLabel, Spacer, Tag, hubInputClass } from "../ui/hub";
 import { formatBytes, formatCompact } from "../ui/format";
+import { ImportPaceControls, ImportProgressLine } from "../ui/ImportProgress";
 
 interface KaggleCredentialPublic {
   username: string | null;
@@ -43,6 +44,8 @@ interface KaggleDetail extends KaggleSummary {
 
 export interface KaggleAttachResult {
   file: File;
+  /** Clears the download's partial files from browser storage. Call it when the file has been imported; until then they are what a retry carries on from. */
+  release?: () => Promise<void>;
   ref: { ownerSlug: string; datasetSlug: string; versionNumber?: number | null; upstreamLastUpdated?: string | null; licenseName?: string | null };
 }
 
@@ -86,6 +89,9 @@ export function KaggleSource({
   const [detail, setDetail] = useState<{ ref: string; data?: KaggleDetail; error?: string } | null>(null);
   const [attaching, setAttaching] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
+  // The download can be stopped: Cancel aborts the request and clears the parts kept so far.
+  const abortRef = useRef<AbortController | null>(null);
+  const [downloaded, setDownloaded] = useState<{ done: number; total?: number } | null>(null);
 
   const api = useCallback(
     async <T,>(url: string, init?: RequestInit): Promise<T> => {
@@ -187,10 +193,22 @@ export function KaggleSource({
     if (!data) return;
     setAttaching(true);
     setAttachError(null);
+    setDownloaded({ done: 0 });
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let lastShown = 0;
     try {
-      const { file, versionNumber, upstreamLastUpdated, licenseName } = await downloadKaggleDataset(data.ownerSlug, data.datasetSlug, getValidToken);
+      // The wizard keeps `file` until the person has chosen what to do with it, so the download's partial files are not released here: the wizard releases them once the file is imported.
+      const { file, release, versionNumber, upstreamLastUpdated, licenseName } = await downloadKaggleDataset(data.ownerSlug, data.datasetSlug, getValidToken, controller.signal, (done, total) => {
+        // A redraw every fifth of a second is plenty, and keeps a fast connection from redrawing on every network read.
+        const now = Date.now();
+        if (now - lastShown < 200 && !(total && done >= total)) return;
+        lastShown = now;
+        setDownloaded({ done, total });
+      });
       await onAttach({
         file,
+        release,
         ref: {
           ownerSlug: data.ownerSlug,
           datasetSlug: data.datasetSlug,
@@ -200,8 +218,10 @@ export function KaggleSource({
         },
       });
     } catch (err) {
-      setAttachError(err instanceof Error ? err.message : String(err));
+      setAttachError(controller.signal.aborted ? "Cancelled. Nothing was imported." : err instanceof Error ? err.message : String(err));
     } finally {
+      abortRef.current = null;
+      setDownloaded(null);
       setAttaching(false);
     }
   };
@@ -371,6 +391,15 @@ export function KaggleSource({
                 <HubButton variant="gradient" size="lg" className="w-full shadow-[0_8px_24px_hsl(var(--primary)/0.35)]" busy={attaching} disabled={attaching} onClick={() => void attach()}>
                   {attaching ? "Downloading from Kaggle…" : "Attach dataset →"}
                 </HubButton>
+                {attaching && downloaded && (
+                  <div className="flex items-start gap-3">
+                    <ImportProgressLine className="min-w-0 flex-1" bytes={{ done: downloaded.done, total: downloaded.total ?? (data.totalBytes || undefined) }} />
+                    <HubButton variant="outline" size="sm" onClick={() => abortRef.current?.abort()}>
+                      Cancel
+                    </HubButton>
+                  </div>
+                )}
+                <ImportPaceControls compact />
                 <span className="text-center text-[11px] text-muted-foreground">downloads through the Kaggle API into this project · the library can check it for newer Kaggle versions later</span>
               </div>
             </>

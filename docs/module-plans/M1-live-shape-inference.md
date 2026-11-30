@@ -1,6 +1,6 @@
 # M1 — Live shape inference on the canvas
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Built (24 November 2026), not yet looked at in a browser. See [§15](#15-implementation-status-24-november-2026). The rest of this document is the plan as written.
 
 **Written:** 31 October 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository.
 
@@ -495,3 +495,21 @@ components/studio/builder/Dock.tsx               Problems "Shapes" group, "Check
 components/studio/builder/dialogs.tsx            tier-2 check in the pre-train dialog
 public/tfjs-worker.js (or its client)            silent build-only request
 ```
+
+---
+
+## 15. Implementation status (24 November 2026)
+
+**Built, not committed.** The engine, the canvas, the checks against TensorFlow.js and the Docs page are in the working tree.
+
+- **Engine:** `components/studio/builder/shapes/` (rules for every layer the browser builds, graph inference, issues E1 to E9, fixes tried on a copy and kept only if the issue goes, the `resolve-reshape` fix, the list of layers the browser does not build). The memory estimate (`resourceEstimator.ts`) is now an adapter over the engine; the old estimate is kept as `estimateByApproximation`.
+- **Canvas:** shape labels and red or amber connections with one-click fixes (`BuilderEdge.tsx`, `FlowCanvas.tsx`), a shape and weight count on each card (`BuilderNode.tsx`), the **Shapes** group in the Problems tab (`Dock.tsx`, `validation.ts`), a Fix action in the editor state (`editorState.ts`, `useBuilderGraph.ts`), the **Check with TensorFlow.js** bar (`useShapeCheck.ts`).
+- **Builder settings the engine needed:** Stride on pooling layers (0 is the window's size), Axis on Concatenate, Return sequences, BatchNorm momentum in PyTorch's meaning. The TF.js and PyTorch code generators and the portable IR (`lib/portable/ir/fromBuilderGraph.ts`) read the same settings (`layerSettings.ts`).
+- **Tests:** `__tests__/builder/shapes/` holds an oracle suite that builds each layer in real TensorFlow.js and requires the same shape, weight count and refusal (`rules.oracle.test.ts`, `graph.oracle.test.ts`), plus issue, coverage and verify tests. TF.js quirks the oracle found and the rules copy are written in the rules' comments (Flatten needs rank 2 or more, Reshape's -1 stays open, merges broadcast right-aligned, Concatenate counts its axis with the batch at 0, DepthwiseConv2D accepts four axes).
+- **Docs:** the page "How the Canvas Checks Shapes" (`lib/content/docPages.ts`).
+
+**Not done:** the canvas has not been looked at in a browser in this pass (the Studio's sign-in gate stops an automated session, and it is not bypassed); the result is checked by tests and the TF.js oracle only. The Transformer and GPT templates may carry E8 errors by design (their attention blocks are placeholders in the browser).
+
+## Seen in a browser (26 November 2026)
+
+With a real sign-in (headless Chromium): the shapes and parameter counts drawn on the nodes of a table model and of a small CNN, the "Shapes checked by TF.js" badge after a check, the problems list ("Adam has no input, connect a layer into it") and the pre-train dialog that asks before training a graph with problems. The Model Builder header was crowded at 1500 px (the model's name shrank to "m…" and the dataset pill overlapped the version): the shape and Scale to GPU labels now show only when the header is at least 100 rem wide.

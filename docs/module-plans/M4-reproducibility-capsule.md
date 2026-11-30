@@ -1,6 +1,6 @@
 # M4 — Reproducibility capsule and "Verify"
 
-**Status:** Proposed plan. No application code is changed by this document.
+**Status:** Phases 0 to 4 and 6 built (24 November 2026); Phase 5 (calibration) measured on one laptop on 26 November (tolerances set from it); capsules for pipeline training steps and Fine-Tune kernel runs added on 29 November (§18). See [§15](#15-implementation-status-24-november-2026). The rest of this document is the plan as written.
 
 **Written:** 31 October 2026, from the code on branch `claude/jolly-goldberg-qz7b6w`. Every "today" claim in §2 was read from this repository.
 
@@ -488,3 +488,80 @@ lib/research/schemas.ts                              optional verification field
 components/studio/research/ResultsStage.tsx, shell.tsx   Verify, "Verified" rung
 components/studio/Projects.tsx                       Import capsule
 ```
+
+---
+
+## 15. Implementation status (24 November 2026)
+
+Built in the working tree, not committed, and not looked at in a browser (the Studio's sign-in gate stops an automated session; it was not bypassed). Everything below is covered by tests that train for real with TensorFlow.js on the CPU (`__tests__/repro/`, `__tests__/builder/determinism.test.ts`).
+
+**Phase 0, repeatable training.** `lib/repro/seed.ts` (mulberry32, `slotSeed`, `freshSeed`). The generated script, when given a seed, calls `dlway.seedRandom(seed)` first and gives every weighted layer an initializer seeded from (run seed, layer id, weight name), so adding a layer elsewhere does not change a layer's starting weights. A recurrent layer's bidirectional pair is left to the run's generator, since TF.js builds the backward layer from the forward layer's settings and the same seed would start both directions equal. **Deviation from §5.2:** dropout and the shuffle are not seeded one by one. TF.js builds a new generator from a layer's seed at every step, so a seeded dropout layer would drop the same units at every step; instead `public/tfjs-worker.js` replaces `Math.random` with the same seeded generator for the length of the run (`dlway.seedRandom`, put back when the run ends), and TF.js draws dropout masks and the shuffle from it. The worker also reports the backend, TF.js version, flags and WebGPU adapter at the start of each run (`run-info`). Classical models take the run seed. The Train dialog has **Use the same seed every run** (default off: a fresh seed per run, recorded: D2). The `browserRun` record for a portable project now carries the seed the browser run used and `seeded: "true"`.
+
+**Phase 1, the capsule.** `lib/repro/capsule/`: `schema.ts` (zod; `capsuleVersion` 1, or 0 for a run built afterwards), `hash.ts` (the hash excludes ids, times, `verifyOf` and asset ids, and is taken after the schema has parsed the capsule), `capture.ts` (`captureStart` when a run is asked for, `finishCapsule` when it ends), `builder.ts`, `environment.ts`, `blobs.ts` (the script's text in the project's blob store by hash), `legacy.ts` (version 0), `read.ts`, `fromResearchRun.ts`. It is kept on the run's record as `metadata.capsule` (D1). `RunContext.capsule` carries the start; `keepTrainedModel` finishes it. Runs tab: a **Capsule** strip and dialog (`components/studio/builder/CapsulePanel.tsx`).
+
+**Phase 2, Verify.** `lib/repro/verify/`: `preconditions.ts`, `tolerance.ts` (§5.4's table as placeholders, `selectTolerance` from the two environments), `compare.ts`, `verdict.ts` (Identical, Reproduced, Not reproduced with causes from the recorded environment difference, Could not run; on the same CPU other weights are a failure however near the metrics), `run.ts` (a queue entry built from the capsule: the script it kept, `isolated` so nothing is written to the project folder), `record.ts` (the verdict is written on the original run's record: **deviation:** `metadata.verifications` on the run, not an asset of its own). The model a verification makes has `role: "verification"` and the model lists leave it out (`listBrowserModels`).
+
+**Phase 3, capsule file.** `lib/repro/archive/`: `capsuleArchive.ts` (pack, zip, read with limits, unpack with every check: manifest hashes, the capsule against its own hash, the script, the rows, the design, the weights), `project.ts` (export from a run; import into a project, creating a model design, a dataset in the Data Hub from the rows, the model and the run with its capsule). Runs tab: **Import capsule**; capsule dialog: **Export capsule**. The rows travel as JSON and come back through the Data Hub as CSV, so a value can come back typed differently; the import compares the hash and says so.
+
+**Phase 4, Methods and the card.** `lib/repro/methods.ts` (template; Markdown and LaTeX; a test traces every number back to the capsule), `lib/repro/card.ts` (intended use and limitations stay "Not stated"). Copy buttons in the capsule dialog; both files are in the capsule archive.
+
+**Phase 6, docs.** The page "Capsules and Verify".
+
+**Not done, and why:**
+- **Phase 5, calibration on real devices** (the plan's measured tolerances across WebGL, WebGPU, WASM and CPU on the reference laptop and one other machine): needs the hardware. Until it is done the tolerances are the plan's placeholders and the docs page says so.
+- **Held-out predictions in the capsule (D5)**: the comparison takes the agreement of predictions when it is given them, but nothing computes the fingerprint yet, so Verify compares weights, metrics and curves only.
+- ~~Research Verify and the "Verified" rung~~: built on 27 November, see §17.
+- ~~Capsules for pipeline steps and Fine-Tune kernel runs~~ (D7: capture): captured since 29 November, see §18.
+- **Git state** (`project.git`) is not recorded; the capsule lists it as not recorded.
+- **A model written to the project folder** is not read back, so such a run has no weights hash.
+- The storage manager does not yet count a run's capsule blobs under the run, and deleting a run does not delete them.
+- Nothing has been run in a browser, including the dialogs and the file pick.
+
+## 16. Phase 5, calibration (26 November 2026)
+
+Measured on one laptop (RTX 3050 6 GB and Intel UHD graphics, Chromium 153, TensorFlow.js 4.22) with `scripts/backend-spread.mjs`; raw runs in `docs/measurements/m4-backend-spread-*.json`, the comparison in `m4-backend-spread-report.md` (`scripts/backend-spread-report.mjs`). Five families (dense, CNN, residual block with batch-norm, LSTM, autoencoder), six epochs, seed 42, each on CPU, WebAssembly, WebGL and WebGPU, twice. Not the plan's "nine templates": those need datasets this script does not carry; the five families cover the layer types the templates are built from, except attention.
+
+| Comparison | Worst difference seen | Share of comparisons |
+|---|---|---|
+| Same backend, same device, twice | 0 in loss, accuracy and every epoch, 100% of held-out answers the same | 20 of 20 identical |
+| Same backend, RTX 3050 against Intel UHD | accuracy 8.3e-4, loss 5.3e-3 (LSTM, WebGL; a loss of 5e-3 is 99% off as a share), held-out answers all the same | the rest within 6e-8 |
+| Another backend, same device | WebGPU and WebAssembly within 1.1e-5 of the CPU; **WebGL**: loss 9.3e-3, accuracy 1.7e-3, **97.5% agreement** on the dense network | WebGL is the outlier in every pair it is in |
+
+**Set from it** (`lib/repro/verify/tolerance.ts`): same GPU unchanged (accuracy and loss 1e-4, agreement 99.9%: measured exact); another GPU accuracy 0.01, loss 0.01 absolute or 2%, agreement 98% (was loss 2% only, which a loss near zero fails however close); another backend accuracy 0.02, loss 0.02 absolute or 4%, agreement 96%. About twice the worst difference seen.
+
+**What this does not show:** WebAssembly could not train a CNN or the residual block at all (`Conv2DBackpropFilter` is not registered for it), so no WASM comparison exists for convolutions; one laptop and one other GPU (no AMD, no Apple, no phone); six epochs of small models, where drift has little room to grow; a 10-point-wide agreement set of 400 rows. A second machine is still the plan's request, and the docs page says the figures are from one laptop.
+
+## 17. Research Verify (27 November 2026)
+
+`lib/repro/verify/research.ts`: `prepareResearchVerification` (the checks: run completed, generation and specification kept, data in the frozen generation or read from the project and compared by hash, code hash, seed and determinism), `verifyResearchRun` (the same runners with the frozen generation and the recorded configuration; a segmented PyTorch run is resumed until it ends) and `recordResearchVerification` (verdict kept beside the original in `research:verifications:<project>:<run>`, since a completed Research run is immutable). UI: a **Capsule and Verify** card in Results (`components/studio/research/RunVerification.tsx`; the capsule views are now shared with the Runs tab in `components/studio/builder/capsuleViews.tsx`), verdict tags in the run list, and the **Verified** rung (`components/studio/research/progress.ts`; repeats count as no run of their own and publish no figures).
+
+Found while building it, and fixed:
+- `fromResearchRun` read the browser runner (`TensorFlow.js 4.22 CPU worker`) as a Python run, because it looked for the letters `tfjs`.
+- A torch or joblib checkpoint is not the same bytes twice, so its file hash cannot stand for the weights. Native runs are judged on their numbers: Identical when every epoch's figure and every held-out answer is the same.
+- The tolerance for Python runs was read from the (absent) TensorFlow.js backend, so it was always "different backend". It now compares the device, the libraries and the GPU.
+- The native template now records `deterministic`, the GPU's name and the CUDA version (it was asked for in Phase 1 and not done).
+
+Tests: `__tests__/research/verify.test.ts` (9): the browser runner's repeat is Identical after the project's files were edited; the Python path runs the real transfer script with a local interpreter (CUDA venv) and is Identical; the checks and the verdicts. Clicked in a browser on 27 November: a full browser run of the tutorial specification, done again with Verify, said Identical (same weights, same answer on 60 of 60 held-out rows).
+
+## 18. Capsules for pipeline steps and Fine-Tune kernel runs (29 November 2026)
+
+D7: captured, not yet verifiable.
+
+**A pipeline's Train model step** (`ml.trainModelGraph`): the run is seeded (the design's pinned seed, else a fresh one, recorded), and its capsule (kind `pipeline-step`) holds the script, the data hashed the same way a Builder run's is (so a capsule file can carry the rows), the settings, the epochs, the worker's backend report and the weights' hash. The run's record also keeps what the Runs tab and Experiments read (model, seed, epoch history, design), so a pipeline's run now has curves and "Restore the design it used". A table too big to hold as rows is recorded with no data hash, and says why. The capsule shows in the Runs tab and under the step in the pipeline's run details.
+
+**A Fine-Tune run on a kernel**: the script, the rows (hash, columns, classes, the 10% held out with seed 42), the settings and the kernel's Python, libraries and GPU are kept when the run is sent; the capsule (kind `finetune-kernel`) is written when it ends, with the epochs and, once the adapter is back, its weights' hash. The new layers are made before the script sets a seed, so the capsule says the run was not seeded. Methods text for it names the base model, LoRA settings and the Hugging Face Trainer.
+
+**Verify** is offered for neither: the dialog says so. Not captured: classical pipeline steps (the Builder's classical runs have no capsule either), and the in-browser Fine-Tune runs (continue and head), including a pipeline's.
+
+Tests: `__tests__/lib/pipelines/mlAdapters.test.ts`, `__tests__/lib/fineTune/kernelDrive.test.ts` (a real Python process). Not clicked in a browser.
+
+## 19. The rest (30 November 2026)
+
+- **Pipeline networks can be verified** (the Builder's queue runs the stored script on the version the step read, without the rows that had no target). Pipeline classical steps now keep capsules but cannot be verified (their script reads `dlway.payload`).
+- **Capsules for classical** Builder and pipeline runs (fitted model's hash and figures) and for **in-browser fine-tunes** (continue and head; not seeded, no Verify).
+- **Held-out answers** (D5): the generated tabular script reports its answers on the validation rows; they are kept as a file by hash and Verify compares them row by row (agreement against the tolerance). Picture and paged runs do not report them.
+- **Git state** (commit, branch, dirty) of the project's repository, read when the run ends.
+- **Folder models** are read back so their weights have a hash.
+- **Storage:** capsule files count as the run's own in the storage manager; before, its clean-up of unused files could have deleted them.
+- A queued classical run was marked failed (nothing noted it as kept); fixed.
+- **Left:** running a kernel fine-tune again to verify it (it needs a live kernel, and an unseeded repeat could only say "similar").

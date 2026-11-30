@@ -13,6 +13,7 @@ const aliases: Partial<Record<SearchModule, string[]>> = {
   data: ["datasets", "import data", "data sources"],
   prepflow: ["ml preprocessing", "machine learning preprocessing", "prepare model inputs", "imputation", "fill missing values", "image preprocessing", "audio preprocessing", "rapidminer"],
   model: ["layers", "neural network", "training", "model architecture"],
+  experiments: ["runs", "experiment tracker", "compare runs", "seeds", "leaderboard"],
   dashboard: ["charts", "visualization", "visualisation", "reports"],
   finetune: ["fine tuning", "lora", "adapters"],
 };

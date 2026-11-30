@@ -131,6 +131,9 @@ export function runIr(ir: Ir, weights: ReadonlyMap<string, ArrayLike<number>>, s
       case "flatten":
         out = { shape: [x.data.length], data: x.data };
         break;
+      case "reshape":
+        out = { shape: [...op.params.shape], data: x.data };
+        break;
       case "batchnorm": {
         const gamma = get(`${op.id}.weight`);
         const beta = get(`${op.id}.bias`);
@@ -143,12 +146,12 @@ export function runIr(ir: Ir, weights: ReadonlyMap<string, ArrayLike<number>>, s
       case "layernorm": {
         const gamma = get(`${op.id}.weight`);
         const beta = get(`${op.id}.bias`);
-        // Over the last axis of the IR's layout: the features of a vector, or the channels at each position of a feature map.
-        const channels = x.shape[0];
+        // Over the last axis of the IR's layout: the features of a vector or of each step of a sequence, or the channels at each position of a feature map.
+        const channels = x.shape.length === 2 ? x.shape[1] : x.shape[0];
         const positions = x.data.length / channels;
         const y = new Float64Array(x.data.length);
         for (let p = 0; p < positions; p++) {
-          const at = (k: number) => (x.shape.length === 3 ? k * positions + p : k);
+          const at = (k: number) => (x.shape.length === 3 ? k * positions + p : x.shape.length === 2 ? p * channels + k : k);
           let mean = 0;
           for (let k = 0; k < channels; k++) mean += x.data[at(k)];
           mean /= channels;
@@ -182,12 +185,12 @@ export function runIr(ir: Ir, weights: ReadonlyMap<string, ArrayLike<number>>, s
         out = map(x, Math.tanh);
         break;
       case "softmax": {
-        // Over the last axis of the IR's layout: the classes of a vector, or the channels at each position of a feature map.
-        const channels = x.shape[0];
+        // Over the last axis of the IR's layout: the classes of a vector or step, or the channels at each position of a feature map.
+        const channels = x.shape.length === 2 ? x.shape[1] : x.shape[0];
         const positions = x.data.length / channels;
         const y = new Float64Array(x.data.length);
         for (let p = 0; p < positions; p++) {
-          const at = (k: number) => (x.shape.length === 3 ? k * positions + p : k);
+          const at = (k: number) => (x.shape.length === 3 ? k * positions + p : x.shape.length === 2 ? p * channels + k : k);
           let max = -Infinity;
           for (let k = 0; k < channels; k++) max = Math.max(max, x.data[at(k)]);
           let total = 0;
@@ -195,6 +198,52 @@ export function runIr(ir: Ir, weights: ReadonlyMap<string, ArrayLike<number>>, s
           for (let k = 0; k < channels; k++) y[at(k)] = Math.exp(x.data[at(k)] - max) / total;
         }
         out = { shape: x.shape, data: y };
+        break;
+      }
+      case "lstm":
+      case "gru":
+      case "simple_rnn": {
+        // TensorFlow.js's arithmetic from its documentation: weights [features, gates*units] and [units, gates*units], gates in the order i, f, c, o (LSTM) or z, r, h (GRU).
+        const [steps, features] = x.shape;
+        const units = op.params.units;
+        const gates = op.kind === "lstm" ? 4 : op.kind === "gru" ? 3 : 1;
+        const hard = (v: number) => Math.min(1, Math.max(0, 0.2 * v + 0.5));
+        const read = (side: string, backwards: boolean) => {
+          const K = get(`${op.id}.${side}kernel`);
+          const R = get(`${op.id}.${side}recurrent_kernel`);
+          const b = get(`${op.id}.${side}bias`);
+          let h = new Array<number>(units).fill(0);
+          let cell = new Array<number>(units).fill(0);
+          const states: number[][] = [];
+          for (let s = 0; s < steps; s++) {
+            const t = backwards ? steps - 1 - s : s;
+            const input = (g: number, u: number) => {
+              let sum = b[g * units + u];
+              for (let f = 0; f < features; f++) sum += x.data[t * features + f] * K[f * gates * units + g * units + u];
+              return sum;
+            };
+            const recurrent = (state: number[], g: number, u: number) => state.reduce((sum, v, i) => sum + v * R[i * gates * units + g * units + u], 0);
+            let next: number[];
+            if (op.kind === "lstm") {
+              const z = (g: number, u: number) => input(g, u) + recurrent(h, g, u);
+              cell = cell.map((c, u) => hard(z(1, u)) * c + hard(z(0, u)) * Math.tanh(z(2, u)));
+              next = cell.map((c, u) => hard(z(3, u)) * Math.tanh(c));
+            } else if (op.kind === "gru") {
+              const update = h.map((_, u) => hard(input(0, u) + recurrent(h, 0, u)));
+              const reset = h.map((_, u) => hard(input(1, u) + recurrent(h, 1, u)));
+              const gated = h.map((v, u) => v * reset[u]);
+              next = h.map((v, u) => update[u] * v + (1 - update[u]) * Math.tanh(input(2, u) + recurrent(gated, 2, u)));
+            } else next = h.map((_, u) => Math.tanh(input(0, u) + recurrent(h, 0, u)));
+            h = next;
+            states.push(h);
+          }
+          return backwards ? { states: [...states].reverse(), last: h } : { states, last: h };
+        };
+        const sides = op.params.bidirectional ? [read("forward_", false), read("backward_", true)] : [read("", false)];
+        const width = units * sides.length;
+        out = op.params.returnSequences
+          ? { shape: [steps, width], data: Float64Array.from(Array.from({ length: steps }, (_, t) => sides.flatMap((side) => side.states[t])).flat()) }
+          : { shape: [width], data: Float64Array.from(sides.flatMap((side) => side.last)) };
         break;
       }
       case "add":

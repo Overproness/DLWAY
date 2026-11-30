@@ -5,6 +5,7 @@ import { AI_SWITCH_KEY, readAiRestrictions } from "./switches";
 import { AIError } from "./errors";
 import { industryConnectSources } from "./network-policy";
 import { getActiveProjectId } from "@/lib/project-store";
+import { guardOffline } from "./offline";
 
 const CONTROLS_KEY = "studio:ai:controls:v1";
 let gatewayToken: string | null = null;
@@ -161,8 +162,11 @@ export function installAiNetworkGuard(): () => void {
     if (own && (policy.mode === "industry-self-hosted" || metadata || !url.pathname.startsWith("/api/"))) return;
     if (!approvedOrigin(url.href, [...policy.networkOrigins, ...policy.providerOrigins, ...(policy.gatewayOrigin ? [policy.gatewayOrigin] : [])])) throw new AIError("DESTINATION_BLOCKED", "Industry policy blocked this network destination.", false, 403);
   };
+  /** Offline AI: logs the request and refuses it when it is AI traffic (see lib/ai/offline.ts). Does nothing while the switch is off. */
+  const offline = (raw: string, method?: string, body?: unknown) => guardOffline({ url: new URL(raw.replace(/^wss:/, "https:").replace(/^ws:/, "http:"), window.location.href), method, body, ownOrigin: window.location.origin });
   const guarded: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    offline(url.href, init?.method ?? (input instanceof Request ? input.method : "GET"), init?.body ?? undefined);
     const policy = getAiPolicySnapshot();
     const feature = pathFeature(url.pathname);
     const projectId = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("x-studio-project") ?? getActiveProjectId();
@@ -211,14 +215,15 @@ export function installAiNetworkGuard(): () => void {
   window.fetch = guarded;
   const nativeOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(this: XMLHttpRequest, method: string, url: string | URL, ...args: unknown[]) {
+    offline(String(url), method);
     checkDestination(String(url));
     return Reflect.apply(nativeOpen, this, [method, url, ...args]);
   } as typeof nativeOpen;
   const NativeSocket = window.WebSocket;
-  class GuardedSocket extends NativeSocket { constructor(url: string | URL, protocols?: string | string[]) { checkDestination(String(url)); super(url, protocols); } }
+  class GuardedSocket extends NativeSocket { constructor(url: string | URL, protocols?: string | string[]) { offline(String(url), "GET"); checkDestination(String(url)); super(url, protocols); } }
   window.WebSocket = GuardedSocket;
   const nativeBeacon = navigator.sendBeacon?.bind(navigator);
-  if (nativeBeacon) navigator.sendBeacon = (url, data) => { try { checkDestination(String(url)); return nativeBeacon(url, data); } catch { return false; } };
+  if (nativeBeacon) navigator.sendBeacon = (url, data) => { try { offline(String(url), "POST", data); checkDestination(String(url)); return nativeBeacon(url, data); } catch { return false; } };
   const changed = () => {
     const policy = getAiPolicySnapshot();
     if (policy) {

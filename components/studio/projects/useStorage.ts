@@ -19,6 +19,9 @@ import {
   type StorageReport,
 } from "@/lib/storage";
 import { deleteEncoderCache, listEncoderCache, type CachedEncoder } from "@/lib/storage/cacheStorage";
+import { scanBrowserBreakdown, type BrowserBreakdown } from "@/lib/storage/browserBreakdown";
+import { sweepStaleDownloads } from "@/lib/net/downloads/fetchFile";
+import { deleteKeptDownload, listKeptDownloads, type KeptDownload } from "@/lib/net/downloads/kept";
 import { formatBytes, plural } from "../datahub/ui/format";
 
 /** Items under this size are folded away until asked for: a project has many small records and few that matter. */
@@ -41,6 +44,7 @@ export function useStorage() {
   const [pending, setPending] = useState<PendingDelete | null>(null);
   const [working, setWorking] = useState(false);
   const [encoders, setEncoders] = useState<CachedEncoder[] | null>(null);
+  const [breakdown, setBreakdown] = useState<BrowserBreakdown | null>(null);
   const scanId = useRef(0);
   const abort = useRef<AbortController | null>(null);
 
@@ -81,6 +85,20 @@ export function useStorage() {
 
   const scanEncoders = useCallback(async () => setEncoders(await listEncoderCache()), []);
 
+  /** What lives in the browser outside this project: kept downloads, checkpoints, other projects' files. Downloads that were left long enough are cleared first, as they are when a download starts. */
+  const scanBreakdown = useCallback(async () => {
+    if (!projectId) return;
+    // Said when it happens: something that was in the browser's total a moment ago is gone, and the person should be told what and how much.
+    const before = (await listKeptDownloads().catch(() => [])).reduce((sum, d) => sum + d.bytes, 0);
+    const cleared = await sweepStaleDownloads().catch(() => 0);
+    if (cleared > 0) {
+      const after = (await listKeptDownloads().catch(() => [])).reduce((sum, d) => sum + d.bytes, 0);
+      toast.info(`Cleared ${plural(cleared, "old download")}`, { id: "storage-cleared-downloads", description: `Gave back about ${formatBytes(Math.max(0, before - after))}. A download that finished more than a day ago, or stopped more than a week ago, is cleared when Storage opens or another download starts.` });
+      void scan(projectId);
+    }
+    setBreakdown(await scanBrowserBreakdown(projectId));
+  }, [projectId, scan]);
+
   useEffect(() => {
     if (!projectId) return;
     /* eslint-disable react-hooks/set-state-in-effect -- reading the project's storage is the external system this view mirrors: choosing a project clears what was shown and reads the new one */
@@ -94,6 +112,10 @@ export function useStorage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Cache Storage is read once the view is open
     void scanEncoders();
   }, [scanEncoders]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the browser's file storage is read once the view is open
+    void scanBreakdown();
+  }, [scanBreakdown]);
 
   const items = useMemo(() => (report?.items ?? []).filter((item) => module === "all" || item.module === module), [report, module]);
   const shown = useMemo(() => items.filter((item) => item.bytes >= SMALL_ITEM_BYTES), [items]);
@@ -163,6 +185,27 @@ export function useStorage() {
     [projectId, scan, scanEncoders],
   );
 
+  /** Deletes kept downloads (the pieces of a file that was fetched), then reads the numbers again. */
+  const removeDownloads = useCallback(
+    async (list: KeptDownload[]) => {
+      const doomed = list.filter((download) => !download.active);
+      if (doomed.length === 0) return;
+      setWorking(true);
+      try {
+        let freed = 0;
+        for (const download of doomed) freed += await deleteKeptDownload(download);
+        toast.success(doomed.length === 1 ? `Deleted ${doomed[0].label}` : `Deleted ${plural(doomed.length, "download")}`, { description: `Gave back about ${formatBytes(freed)}.` });
+        await scanBreakdown();
+        void scan(projectId);
+      } catch (cause) {
+        toast.error(cause instanceof Error ? cause.message : "Could not delete that.");
+      } finally {
+        setWorking(false);
+      }
+    },
+    [projectId, scan, scanBreakdown],
+  );
+
   /** Removes the files nothing uses any more (the old Data Hub storage dialog's "Clean up orphaned files"), then reads the project again. */
   const cleanUp = useCallback(async () => {
     if (!projectId) return;
@@ -193,7 +236,7 @@ export function useStorage() {
   return {
     projects, projectId, setProjectId, isOpenProject, report, scanning, error, rescan: () => scan(projectId),
     module, setModule, shown, small, selected, toggle, clearSelection: () => setSelected(new Set()),
-    pending, ask, cancel, confirm, working, encoders, removeEncoder, keepStorage, cleanUp,
+    pending, ask, cancel, confirm, working, encoders, removeEncoder, keepStorage, cleanUp, breakdown, removeDownloads,
   };
 }
 

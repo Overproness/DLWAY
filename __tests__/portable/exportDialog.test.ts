@@ -11,6 +11,15 @@ import type { ExportDesign } from "@/lib/portable/export";
 import { setProjectFolderAccessForTests } from "@/lib/pipelines/portability/projectFolder";
 import { chain, classificationHead, tabular, withNode } from "./graphs";
 
+const launched: string[] = [];
+let launchResult: "answered" | "no-answer" = "answered";
+vi.mock("@/lib/portable/desktop", async (original) => ({
+  ...(await original<object>()),
+  launchDesktop: async (url: string) => {
+    launched.push(url);
+    return launchResult;
+  },
+}));
 vi.mock("@/lib/project-store", async (original) => ({ ...(await original<object>()), getActiveProject: () => ({ id: "proj_1", name: "Demo project" }) }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // jsdom's `Uint8Array` is not Node's, so a TextEncoder's output would fail the `instanceof Uint8Array` the folder service checks (a browser has one realm).
@@ -40,6 +49,8 @@ beforeEach(() => {
   (window as unknown as { showDirectoryPicker: () => void }).showDirectoryPicker = () => {};
 });
 afterEach(async () => {
+  launched.length = 0;
+  launchResult = "answered";
   await act(async () => root.unmount());
   host.remove();
   setProjectFolderAccessForTests(null);
@@ -54,6 +65,33 @@ describe("the export dialog", () => {
     expect(button(/Download a zip/)).toBeDefined();
   });
 
+  it("offers every format in one list, and adds a script to the project as text files with its data as CSV", async () => {
+    const added: Record<string, string>[] = [];
+    const onChanges = (event: Event) => added.push((event as CustomEvent<{ files: Record<string, string> }>).detail.files);
+    window.addEventListener("studio:applyFileChanges", onChanges);
+    await mount({ intent: "code" });
+    for (const label of ["PyTorch script", "Notebook", "Keras / scikit-learn", "Portable project"]) expect(body()).toContain(label);
+    // No run of this design was trained, so there is no model to export and no weights to include.
+    expect(body()).not.toContain("Trained model");
+    expect(body()).not.toContain("Trained weights");
+    expect(button(/Write to the project folder/)).toBeUndefined();
+    expect(button(/^\s*Download$/)).toBeDefined();
+    await act(async () => button(/Add to the project/)!.click());
+    for (let i = 0; i < 20 && added.length === 0; i++) await settle();
+    window.removeEventListener("studio:applyFileChanges", onChanges);
+    expect(Object.keys(added[0] ?? {}).sort()).toEqual(["export/demo-model/README.md", "export/demo-model/data.csv", "export/demo-model/demo_model_train.py", "export/demo-model/requirements.txt"]);
+    expect(added[0]["export/demo-model/demo_model_train.py"]).toContain('"data.csv"');
+    expect(added[0]["export/demo-model/data.csv"].split(/\r?\n/)[0]).toContain("__split");
+  });
+
+  it("still offers the Keras script for a design the portable format does not carry", async () => {
+    const lstm = withNode(graph, { id: "lstm1", type: "conv1d", config: {} }, ["n1"]);
+    await mount({ intent: "code", design: { ...design, graph: lstm } });
+    expect(body()).toContain("Keras / scikit-learn");
+    expect(body()).not.toContain("PyTorch script");
+    expect(button(/^\s*Download$/)).toBeDefined();
+  });
+
   it("explains what stops it: no model, no dataset, a model that is browser-only, a dataset that does not fit", async () => {
     await mount({ design: null, designNote: "Draw a model first." });
     expect(body()).toContain("Draw a model first.");
@@ -63,14 +101,14 @@ describe("the export dialog", () => {
     expect(body()).toContain("No dataset to train on");
     expect(body()).toContain("Pick a dataset.");
 
-    const lstm = withNode(graph, { id: "lstm1", type: "lstm", config: {} }, ["n1"]);
+    const lstm = withNode(graph, { id: "lstm1", type: "conv1d", config: {} }, ["n1"]);
     await mount({ design: { ...design, graph: lstm } });
     expect(body()).toContain("This model cannot be exported yet");
-    expect(body()).toContain("Recurrent layers are not in the portable subset");
+    expect(body()).toContain("This kind of convolution is not in the portable subset");
 
     await mount({ dataset: tabular(5, ["a", "b", "a", "b"]) });
     expect(body()).toContain("do not fit together");
-    expect(body()).toContain("Input is [3], but table feeds 5 feature columns");
+    expect(body()).toContain("Input is [3] (3 numbers), but table feeds 5 feature columns");
   });
 
   it("writes into the project folder and shows the commands that start a run", async () => {
@@ -126,5 +164,45 @@ describe("the export dialog", () => {
     await settle();
     expect(body()).toContain("The export did not finish");
     expect(body()).toContain("Permission to write to the project folder was not given.");
+  });
+});
+
+describe("the dialog as Open in Desktop (Scale to GPU)", () => {
+  it("writes the project with a run waiting, opens the link with the ids, and offers the GPU commands", async () => {
+    const folder = new FakeDirectory();
+    setProjectFolderAccessForTests(async () => ({ ok: true, root: folder as unknown as FileSystemDirectoryHandle }));
+    await mount({ intent: "desktop" });
+    expect(body()).toContain("Open in DLWAY Desktop");
+    expect(body()).not.toContain("Also prepare a run");
+    await act(async () => button(/Write and open Desktop/)!.click());
+    await settle();
+    expect(body()).toMatch(/Wrote \d+ files?/);
+    expect(launched).toHaveLength(1);
+    expect(launched[0]).toMatch(/^dlway:\/\/open\?project=proj_1&run=run_/);
+    expect(body()).toContain("DLWAY Desktop was asked to open");
+    expect(body()).toMatch(/train\.py --run dlway\/runs\/run_\w+ --device cuda/);
+    const index = JSON.parse(await (await folder.getFileHandle("dlway.json")).getFile().then((f) => f.text()));
+    expect(launched[0]).toContain(`project=${index.id}`);
+  });
+
+  it("says nothing answered, keeps the commands, and tries again on request", async () => {
+    launchResult = "no-answer";
+    setProjectFolderAccessForTests(async () => ({ ok: true, root: new FakeDirectory() as unknown as FileSystemDirectoryHandle }));
+    await mount({ intent: "desktop" });
+    await act(async () => button(/Write and open Desktop/)!.click());
+    await settle();
+    expect(body()).toContain("DLWAY Desktop didn't open");
+    expect(body()).toContain("--device cuda");
+    await act(async () => button(/Try again/)!.click());
+    await settle();
+    expect(launched).toHaveLength(2);
+  });
+
+  it("stops before writing anything for a design that is browser only", async () => {
+    const lstm = withNode(graph, { id: "lstm1", type: "conv1d", config: {} }, ["n1"]);
+    await mount({ intent: "desktop", design: { ...design, graph: lstm } });
+    expect(body()).toContain("This model cannot be exported yet");
+    expect(button(/Write and open Desktop/)).toBeUndefined();
+    expect(launched).toHaveLength(0);
   });
 });

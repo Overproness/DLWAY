@@ -2,6 +2,7 @@
 // the whole project), decide how it ended, and bring its adapter back into the project. The Fine-Tune screen calls this and shows what it
 // reports; nothing here knows about React, so it can be tested with a kernel stand-in and a project in memory.
 
+import { sealKernelCapsule } from "@/lib/repro/capsule/kernelRun";
 import { AdapterTooLarge, type KernelJob, type KernelJobView, type WatchEnd } from "./job";
 import type { KernelProgress } from "./protocol";
 import { recordAdapterBundle, recordKernelRunProgress, type KernelOutcome, type KernelRunPatch } from "./records";
@@ -120,5 +121,7 @@ export async function driveKernelRun(input: DriveInput): Promise<DriveEnd> {
   }
   input.onView?.(job.view, { fetching: null });
   write(outcome, { adapterBundleAssetId, fetchError, filesOnKernel: true });
+  // The record of the run is complete: write its capsule. A run without one is still a run.
+  await sealKernelCapsule(runAssetId, projectId).catch(() => null);
   return { outcome, adapterBundleAssetId, fetchError, progress };
 }

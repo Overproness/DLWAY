@@ -1,5 +1,5 @@
-// Shape inference over the portable IR. Shapes exclude the batch axis and are written in the IR's own layout (`NC`: [features]; `NHWC`: [h, w, c];
-// `NCHW`: [c, h, w]).
+// Shape inference over the portable IR. Shapes exclude the batch axis and are written in the IR's own layout (`NC`: [features]; `NTC`: [steps, features];
+// `NHWC`: [h, w, c]; `NCHW`: [c, h, w]).
 //
 // The messages of an `IrShapeError` read as what follows the layer's name ("reads [7, 7, 64]; …", "cannot fit a 3×3 window in …").
 //
@@ -77,6 +77,18 @@ export function opOutputShape(op: IrOp, inputs: readonly (readonly number[])[], 
     }
     case "flatten":
       return [product(first)];
+    case "reshape": {
+      if (first.length > 2) fail(`reads ${show(first)}; the portable format reshapes a vector or a sequence only (an image is ordered differently by the two libraries).`);
+      if (product(op.params.shape) !== product(first)) fail(`cannot make ${show(op.params.shape)} (${product(op.params.shape)} values) from ${show(first)} (${product(first)}).`);
+      return [...op.params.shape];
+    }
+    case "lstm":
+    case "gru":
+    case "simple_rnn": {
+      if (first.length !== 2) fail(`reads ${show(first)}, but needs a sequence ([steps, features]).`);
+      const units = op.params.units * (op.params.bidirectional ? 2 : 1);
+      return op.params.returnSequences ? [first[0], units] : [units];
+    }
     case "batchnorm":
     case "layernorm":
     case "dropout":
@@ -109,7 +121,7 @@ export function opOutputShape(op: IrOp, inputs: readonly (readonly number[])[], 
 
 /** The shape of the model input, checked against its layout. */
 export function checkInputShape(input: Ir["input"]): void {
-  const want = isImageLayout(input.layout) ? 3 : 1;
+  const want = isImageLayout(input.layout) ? 3 : input.layout === "NTC" ? 2 : 1;
   if (input.shape.length !== want) {
     throw new IrShapeError("input", `a ${input.layout} input has ${want} axes (without the batch), but the shape is ${show(input.shape)}.`);
   }

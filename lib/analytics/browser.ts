@@ -6,15 +6,19 @@
 
 import { toast } from "sonner";
 import { getAiPolicySnapshot, subscribeAiPolicy } from "@/lib/ai/policy-state";
+import { isOfflineAi } from "@/lib/ai/offline";
 import { useAccountStore } from "@/lib/account-store";
 import { createAnalyticsClient, type AnalyticsClient } from "./client";
 import { describeClick, createRageDetector } from "./clicks";
-import { analyticsModuleFor } from "./moduleOf";
+import { analyticsModuleFor, analyticsPageFor } from "./moduleOf";
 import { createModuleTimer, type ModuleTimer } from "./moduleTimer";
+import { ANALYTICS_EVENT, type AnalyticsEventDetail } from "./track";
 import { analyticsAllowedHere, browserAsksNotToTrack, getAnalyticsChoice, setAnalyticsChoice, subscribeAnalyticsChoice } from "./preference";
 
 const ENDPOINT = "/api/analytics";
 function policyAllowsAnalytics(): boolean {
+  // Offline AI pauses analytics entirely, whatever the policy says (the guard refuses the endpoint as well).
+  if (isOfflineAi()) return false;
   const policy = getAiPolicySnapshot();
   if (policy) return policy.mode === "normal";
   return !window.location.pathname.startsWith("/studio");
@@ -52,9 +56,73 @@ function applyUrlChoice(): void {
   }
 }
 
+const SEARCH_ENGINES: [RegExp, string][] = [
+  [/(^|\.)google\./, "google"], [/(^|\.)bing\.com$/, "bing"], [/(^|\.)duckduckgo\.com$/, "duckduckgo"], [/(^|\.)yahoo\./, "yahoo"],
+  [/(^|\.)baidu\.com$/, "baidu"], [/(^|\.)yandex\./, "yandex"], [/(^|\.)ecosia\.org$/, "ecosia"], [/(^|\.)brave\.com$/, "brave"],
+  [/^(t\.co|twitter\.com|x\.com)$/, "x"], [/(^|\.)facebook\.com$/, "facebook"], [/^(lnkd\.in|(.*\.)?linkedin\.com)$/, "linkedin"],
+  [/(^|\.)reddit\.com$/, "reddit"], [/(^|\.)github\.com$/, "github"], [/(^|\.)youtube\.com$/, "youtube"],
+];
+
+/** The referring site's host, grouped for the big ones (every Google domain is "google"); null for a visit from DLWAY itself or with no referrer. */
+export function referrerGroup(referrer: string, ownHost: string): string | null {
+  try {
+    const host = new URL(referrer).host.toLowerCase();
+    if (!host || host === ownHost.toLowerCase()) return null;
+    for (const [pattern, name] of SEARCH_ENGINES) if (pattern.test(host)) return name;
+    return host.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+export interface VisitSource {
+  ref?: string;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+}
+
+let visitSource: VisitSource | null = null;
+
+/** Where this visit came from: the referring site and the campaign tags of the first address, worked out once. The address itself is never kept. */
+function readVisitSource(): VisitSource {
+  if (visitSource) return visitSource;
+  const out: VisitSource = {};
+  try {
+    const ref = referrerGroup(document.referrer, window.location.host);
+    if (ref) out.ref = ref;
+    const params = new URL(window.location.href).searchParams;
+    for (const key of ["utm_source", "utm_medium", "utm_campaign"] as const) {
+      const value = params.get(key);
+      if (value) out[key] = value;
+    }
+  } catch {
+    /* an address that cannot be read has no source */
+  }
+  visitSource = out;
+  return out;
+}
+
+let sourceRemembered = false;
+
+/** Leaves the visit's source in a short-lived cookie so the server can say where a sign-up came from. Only when collection is on for this
+ *  visitor; it holds a host and a campaign word, nothing else. */
+function rememberSource(): void {
+  if (sourceRemembered) return;
+  sourceRemembered = true;
+  const source = readVisitSource();
+  if (!source.ref && !source.utm_source) return;
+  try {
+    document.cookie = `dlway_src=${source.ref ?? ""}|${source.utm_source ?? ""}; path=/; max-age=3600; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
+  } catch {
+    /* cookies blocked */
+  }
+}
+
 let client: AnalyticsClient | null = null;
 let timer: ModuleTimer | null = null;
 let currentModule = "website";
+let currentPage: string | undefined;
 let announced = false;
 let stop: (() => void) | null = null;
 
@@ -73,7 +141,9 @@ export async function checkAnalytics(): Promise<void> {
     const token = accessToken();
     const res = await fetch(ENDPOINT, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
     const body = (await res.json()) as { enabled?: boolean };
-    client?.setEnabled(policyAllowsAnalytics() && res.ok && body.enabled === true);
+    const on = policyAllowsAnalytics() && res.ok && body.enabled === true;
+    client?.setEnabled(on);
+    if (on) rememberSource();
   } catch {
     client?.setEnabled(false);
   }
@@ -83,13 +153,18 @@ export async function checkAnalytics(): Promise<void> {
 export function enterAnalyticsModule(pathname: string | null): void {
   if (!client || !timer) return;
   const next = analyticsModuleFor(pathname);
+  const page = analyticsPageFor(pathname);
   if (!announced) {
-    client.track("module_view", { module: next });
+    client.track("module_view", { module: next, page, ...readVisitSource() });
   } else if (next !== currentModule) {
-    client.track("module_view", { module: next, from: currentModule });
+    client.track("module_view", { module: next, from: currentModule, page });
+  } else if (page !== undefined && page !== currentPage) {
+    // Moving between website pages is a page view too.
+    client.track("module_view", { module: next, page });
   }
   announced = true;
   currentModule = next;
+  currentPage = page;
   timer.enter(next);
 }
 
@@ -178,6 +253,13 @@ export function startAnalytics(): () => void {
     instance.flush(true);
   };
 
+  // Other parts of the app say what was done (a project made, a model trained) without importing this file.
+  const onTrack = (e: Event) => {
+    const detail = (e as CustomEvent<AnalyticsEventDetail>).detail;
+    if (detail?.name) instance.track(detail.name, { module: currentModule, ...detail.props });
+  };
+  window.addEventListener(ANALYTICS_EVENT, onTrack);
+
   document.addEventListener("click", onClick, true);
   document.addEventListener("keydown", onActivity, true);
   document.addEventListener("scroll", onActivity, { capture: true, passive: true });
@@ -196,6 +278,7 @@ export function startAnalytics(): () => void {
     document.removeEventListener("pointermove", onActivity, true);
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener(ANALYTICS_EVENT, onTrack);
     window.removeEventListener("error", onError);
     window.removeEventListener("unhandledrejection", onRejection);
     unsubscribeChoice();

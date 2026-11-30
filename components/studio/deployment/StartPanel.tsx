@@ -62,7 +62,7 @@ export function StartPanel({ controller }: { controller: DeploymentController })
         <ImportStart controller={controller} />
       ) : (
         <>
-          <ClassicalModelsNote projectId={projectId} />
+          <ClassicalModelsNote projectId={projectId} onDeploy={controller.deployClassical} />
           {models.length === 0 ? (
             <EmptyState
               icon={<Boxes className="h-5 w-5" />}

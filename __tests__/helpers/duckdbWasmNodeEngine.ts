@@ -75,7 +75,7 @@ export async function wasmEngine(): Promise<EngineHandle> {
       registered.add(name);
     },
     registerFileURL: async () => {},
-    readFile: async (name: string) => db.copyFileToBuffer(name),
+    readFile: async (name: string) => db.copyFileToBuffer(name).slice(), // a copy: the runtime hands back a view of module memory that a later dropFile frees (in a tab the bytes come over a message, already a copy)
     dropFile: async (name: string) => {
       try {
         db.dropFile(name);

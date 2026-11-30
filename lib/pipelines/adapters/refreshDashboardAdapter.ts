@@ -23,6 +23,7 @@ import { frameToRecords, loadVersionFrame, ML_MAX_ROWS } from "../assets/loadVer
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
 import { publishDataFrameAsVersion } from "../assets/publishDataFrameAsVersion";
 import { computeResultsForDataset, MAX_RESULT_ROWS, storeChartResults, summarizeResults } from "../report/chartResults";
+import { computeDatabaseResults, databaseAggregateFor, liveDatabaseSources, mergeResults, type DatabaseAggregate } from "../report/databaseResults";
 import { checkDashboardFields, collectDashboardFieldRefs, dashboardLayoutHash, describeFieldProblems } from "../report/dashboardBindings";
 import { refreshDashboardAdapterConfigSchema } from "../schemas";
 import type { ArtifactReference, ExecuteContext, ExecuteResult, OperationAdapter, ValidateResult } from "../types";
@@ -32,6 +33,8 @@ export interface RefreshDashboardAdapterConfig {
   datasetId: string;
   /** Also pin the dashboard to the version this refresh fed, so newer versions don't change what it shows. */
   pinDashboard?: boolean;
+  /** Also keep the table behind each chart that reads a table kept in a database. On unless false. */
+  includeDatabaseCharts?: boolean;
 }
 
 export const SNAPSHOT_NOTE = "Records which dataset version fed the dashboard, that its fields were checked, and the table behind each chart as computed from that version. The dashboard draws the dataset's newest version.";
@@ -40,7 +43,12 @@ export const PINNED_SNAPSHOT_NOTE = "Records which dataset version fed the dashb
 export const HELD_BACK_SNAPSHOT_NOTE = "Records which dataset version fed the dashboard, that its fields were checked, and the table behind each chart as computed from that version. The dashboard is still pinned to an earlier version, so it keeps drawing that one until it follows the newest.";
 
 /** What the snapshot says about the stored chart tables: where they are, or why there are none. */
-export type StoredResultsSummary = { hash: string; widgets: number; skipped: number; rows: number; truncated: number; computedAt: number } | { error: string };
+export type StoredResultsSummary = { hash: string; widgets: number; skipped: number; rows: number; truncated: number; computedAt: number; fromDatabase?: number; databaseNotes?: string[] } | { error: string };
+
+async function defaultToken(): Promise<string | null> {
+  const { useAccountStore } = await import("@/lib/account-store");
+  return useAccountStore.getState().getValidToken();
+}
 
 export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterConfig> = {
   operationId: "report.refreshDashboard",
@@ -141,9 +149,24 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
     let storedResults: StoredResultsSummary;
     try {
       const shared = { name: slot.name, headers: df.columns.map((c) => c.name), rows: [], records: frameToRecords(df) };
-      const results = computeResultsForDataset(doc, config.datasetId, shared);
+      let results = computeResultsForDataset(doc, config.datasetId, shared);
+      // Charts that read a table kept in a database: the database is asked the dashboard's own questions, as the person whose run this is. Nothing here can undo the refresh.
+      const databaseNotes: string[] = [];
+      let fromDatabase = 0;
+      if (config.includeDatabaseCharts !== false) {
+        const getToken = (ctx.runtimeServices?.getAccountToken as (() => Promise<string | null>) | undefined) ?? defaultToken;
+        const aggregate = (ctx.runtimeServices?.databaseAggregate as DatabaseAggregate | undefined) ?? databaseAggregateFor(getToken);
+        const live = await liveDatabaseSources(config.projectId, doc, getToken);
+        for (const problem of live.problems) databaseNotes.push(`"${problem.name}": ${problem.reason}`);
+        for (const source of live.sources) {
+          if (source.id === config.datasetId) continue;
+          const more = await computeDatabaseResults(doc, source, aggregate, { signal: ctx.cancellationSignal });
+          fromDatabase += more.widgets.length;
+          results = mergeResults(results, more);
+        }
+      }
       const hash = await storeChartResults(config.projectId, DASHBOARD_ASSET_ID, results);
-      storedResults = { hash, ...summarizeResults(results), computedAt: Date.now() };
+      storedResults = { hash, ...summarizeResults(results), computedAt: Date.now(), ...(fromDatabase > 0 ? { fromDatabase } : {}), ...(databaseNotes.length > 0 ? { databaseNotes } : {}) };
     } catch (err) {
       storedResults = { error: err instanceof Error ? err.message : String(err) };
     }
@@ -222,6 +245,8 @@ export const refreshDashboardAdapter: OperationAdapter<RefreshDashboardAdapterCo
         "error" in storedResults
           ? `The data was published, but the charts' results could not be kept: ${storedResults.error}`
           : `Kept the table behind ${storedResults.widgets} chart${storedResults.widgets === 1 ? "" : "s"} (${storedResults.rows.toLocaleString()} rows)${storedResults.skipped > 0 ? `; ${storedResults.skipped} chart${storedResults.skipped === 1 ? " has" : "s have"} nothing to keep` : ""}${storedResults.truncated > 0 ? `; ${storedResults.truncated} cut to the first ${MAX_RESULT_ROWS.toLocaleString()} rows` : ""}.`,
+        ...(!("error" in storedResults) && storedResults.fromDatabase ? [`${storedResults.fromDatabase} of those chart${storedResults.fromDatabase === 1 ? " was" : "s were"} asked of the database, as it answers now.`] : []),
+        ...(!("error" in storedResults) && storedResults.databaseNotes ? storedResults.databaseNotes : []),
         ...(releasedPin ? [`The dashboard had been pinned to ${releasedPin.versionNumber ? `v${releasedPin.versionNumber}` : "an earlier version"} of ${slot.name} by this step; pinning is switched off, so it now follows the newest version.`] : []),
         ...(stillPinnedTo ? [`The dashboard is still pinned to ${stillPinnedTo.versionNumber ? `v${stillPinnedTo.versionNumber}` : "an earlier version"} of ${slot.name}${stillPinnedTo.heldBy === "person" ? " (set by hand on the dashboard)" : " (set by another pipeline step)"}, so it isn't drawing this refresh until it follows the newest version.`] : []),
         ...(layoutChanged ? ["The dashboard's layout was edited while this ran; the snapshot records the layout it started with."] : []),

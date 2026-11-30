@@ -14,7 +14,7 @@ const PROTECTED = ["/studio"];
 // document's CSP since srcdoc has no response of its own to carry a header)
 // loads d3 from the same CDN.
 const JSDELIVR = "https://cdn.jsdelivr.net";
-const SANDBOX_WORKER_PATHS = ["/pyodide-worker.js", "/js-sandbox-worker.js", "/tfjs-worker.js"];
+const SANDBOX_WORKER_PATHS = ["/pyodide-worker.js", "/js-sandbox-worker.js", "/tfjs-worker.js", "/webllm-worker.js", "/glm-ocr-worker.js"];
 
 // Baseline CSP for the app itself. Deliberately omits 'unsafe-eval': the
 // only code paths that need full eval()/new Function() are the JS/Python

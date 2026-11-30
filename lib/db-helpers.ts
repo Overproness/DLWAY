@@ -90,7 +90,7 @@ interface OAuthUserInput {
 
 export async function findOrCreateOAuthUser(
   input: OAuthUserInput
-): Promise<{ id: string; name: string; email: string }> {
+): Promise<{ id: string; name: string; email: string; /** True when this call made the account. */ created?: boolean }> {
   await connectDB();
 
   // Existing user with this email?
@@ -116,6 +116,7 @@ export async function findOrCreateOAuthUser(
     id:    created.userId as string,
     name:  created.name   as string,
     email: created.email  as string,
+    created: true,
   };
 }
 
