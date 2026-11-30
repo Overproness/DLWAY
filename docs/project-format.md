@@ -2,8 +2,6 @@
 
 A DLWAY project in a folder that **another program can use**: the Web Studio writes it, a Python runner trains from it, the Desktop IDE launches that runner, and the Web Studio reads the result back. This document is the specification. The definition is the zod schemas in [`lib/portable/schema.ts`](../lib/portable/schema.ts); the JSON Schemas generated from them are in [`public/schemas/portable/v1/`](../public/schemas/portable/v1/), and are what Python and Rust validate against.
 
-The design and the reasons for it are in [module-plans/M3-dual-runtime-handoff.md](module-plans/M3-dual-runtime-handoff.md).
-
 ## Status
 
 This document describes **version 1 of the format**. What exists today (Phases 0 to 4 of the plan):
@@ -288,7 +286,7 @@ Draft202012Validator(schema).validate(json.load(open("dlway/designs/my-design/ir
 
 ## Differences from the plan
 
-The plan ([M3 §5](module-plans/M3-dual-runtime-handoff.md)) is the intent; where this document and the plan disagree, this document is what was built. So far:
+This document is what was built. Where it differs from the original design:
 
 - `run.json`, `config.json` and `manifest.json` carry `formatVersion` (the plan's examples did not), so a run folder or a dataset folder copied out of its project still says what it is.
 - An op carries an optional `nodeId`, the canvas node it came from, for diagnostics and for mapping findings back to the canvas.
