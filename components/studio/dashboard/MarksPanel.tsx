@@ -491,6 +491,28 @@ export function MarksPanel({
               </Section>
             )}
 
+            {chartType === "azure-maps" && (
+              <Section title="Background">
+                <Select
+                  value={marks.mapTiles ?? "outline"}
+                  onValueChange={(value) => onMarksChange({ ...marks, mapTiles: value as MarksConfig["mapTiles"] })}
+                >
+                  <SelectTrigger className="h-7 w-full text-xs" aria-label="Map background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="outline">Outline map (works offline)</SelectItem>
+                    <SelectItem value="street">Street map (loads tiles from CARTO)</SelectItem>
+                  </SelectContent>
+                </Select>
+                {marks.mapTiles === "street" && (
+                  <p className="mt-1.5 text-[10px] leading-snug text-muted-foreground">
+                    Each tile is fetched from CARTO&apos;s servers, so CARTO sees which part of the map is on screen. Your data stays here.
+                  </p>
+                )}
+              </Section>
+            )}
+
             {(chartType === "choropleth" || chartType === "symbol-map") && (
               <Section title="Basemap">
                 <Select

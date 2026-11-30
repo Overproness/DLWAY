@@ -12,6 +12,7 @@ import { isLocalEndpoint } from '@/lib/research/extraction/local';
 const slots = new BoundedSlots(RESEARCH_LIMITS.aiCalls);
 import { authenticatedPost } from "./http-client";
 import { IMAGE_TOKEN_RESERVE } from "./image-limits";
+import { aiTimer, trackAiCall } from "@/lib/analytics/aiUsage";
 export { authenticatedPost } from "./http-client";
 
 interface Reservation { id: string; reservedTokens: number; requests: number; usage: AIUsage | null; provider: string; model: string; stage: string; at: number; }
@@ -69,8 +70,11 @@ async function performPageReading(sessionId: string, page: number, image: { mime
   const reservation: Reservation = { id: crypto.randomUUID(), reservedTokens: estimate.tokens, requests: estimate.requests, usage: null, provider: settings.provider, model: settings.model, stage: "page-image", at: Date.now() };
   await usageReservation(sessionId, reservation, undefined, 2, !isLocalEndpoint(settings.provider, settings.baseUrl));
   recordApiRequest();
+  const startedAt = aiTimer();
+  const measured = { surface: "page-reading" as const, provider: isLocalEndpoint(settings.provider, settings.baseUrl) ? "local" : settings.provider, model: settings.model };
   const response = await authenticatedPost("/api/studio/research/ocr", { requestId: reservation.id, schemaVersion: 1, page, connection, image, hint }, signal);
   const result = await response.json();
+  trackAiCall({ ...measured, inputTokens: result?.usage?.inputTokens, outputTokens: result?.usage?.outputTokens, startedAt, ok: response.ok });
   if (!response.ok) throw new AIError(result.code ?? "REQUEST_FAILED", result.message ?? "Reading the page failed.", result.retryable ?? false, response.status, result.retryAfterMs);
   await usageReservation(sessionId, reservation, result.usage, 1);
   return { text: result.text, provider: result.provider, model: result.model, usage: result.usage };
@@ -89,8 +93,10 @@ async function performResearchTask(sessionId: string, stage: string, chunks: unk
   const reservation: Reservation = { id: crypto.randomUUID(), reservedTokens: 2 * (Math.ceil(sourceChars / 3) + settings.maxTokens + 6000), requests: 2, usage: null, provider: settings.provider, model: settings.model, stage, at: Date.now() };
   await usageReservation(sessionId, reservation, undefined, 2, !isLocalEndpoint(settings.provider, settings.baseUrl));
   recordApiRequest();
+  const startedAt = aiTimer();
   const response = await authenticatedPost("/api/studio/research/task", { requestId: reservation.id, schemaVersion: 1, stage, connection, chunks, experiments }, signal);
   const result = await response.json();
+  trackAiCall({ surface: "research", provider: isLocalEndpoint(settings.provider, settings.baseUrl) ? "local" : settings.provider, model: settings.model, inputTokens: result?.usage?.inputTokens, outputTokens: result?.usage?.outputTokens, startedAt, ok: response.ok });
   if (!response.ok) throw new AIError(result.code ?? "REQUEST_FAILED", result.message ?? "Research request failed.", result.retryable ?? false, response.status, result.retryAfterMs);
   if (result.providerRequests > 1) recordApiRequest();
   await usageReservation(sessionId, reservation, result.usage, result.providerRequests ?? 1); return result;

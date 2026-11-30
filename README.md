@@ -325,16 +325,18 @@ Committed work is tracked in [`docs/backlog.md`](docs/backlog.md).
 
 ## Contributing
 
-1. Fork the repo and create a branch (`git checkout -b feat/your-feature`)
-2. Make your changes and add tests for new behaviour
-3. Run `npm run lint` and `npm test`
-4. Open a pull request
+See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions are accepted under the [Contributor License Agreement](CLA.md).
 
 ---
 
 ## License
 
-No license file is currently included in this repository; all rights are reserved until one is added.
+DLWAY is source-available under a fair-code model (see [docs/licensing.md](docs/licensing.md)):
+
+- **Non-commercial use is free** under the [DLWAY Community License](LICENSE.md): use, copy, change and share it. Forks you share must keep their source public under the same licence.
+- **Commercial use needs a commercial licence** from DLWAY: write to info@dlway.org.
+- **Enterprise features** in `ee/` folders and `*.ee.*` files are under the [DLWAY Enterprise License](ee/LICENSE.md).
+- Third-party code keeps its own licence ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ---
 

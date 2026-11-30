@@ -1,9 +1,9 @@
 // The tables of the admin panel as CSV: which report each download comes from, and its columns.
 
-import { errorsReport, signupsReport, trafficReport, usageReport, type ReportContext } from "@/lib/analytics/reports/build";
+import { aiReport, errorsReport, signupsReport, trafficReport, usageReport, type ReportContext } from "@/lib/analytics/reports/build";
 import { toCsv, type Cell } from "@/lib/analytics/reports/csv";
 
-export const EXPORTS = ["daily", "referrers", "pages", "countries", "modules", "signups", "errors", "active"] as const;
+export const EXPORTS = ["daily", "referrers", "pages", "countries", "modules", "signups", "errors", "active", "ai"] as const;
 export type ExportName = (typeof EXPORTS)[number];
 
 export const isExportName = (value: string | null): value is ExportName => !!value && (EXPORTS as readonly string[]).includes(value);
@@ -39,6 +39,10 @@ export async function exportTable(name: ExportName, ctx: ReportContext): Promise
     case "errors": {
       const errors = await errorsReport(ctx);
       return { filename: `dlway-errors-${range}.csv`, headers: ["kind", "module", "detail", "message", "times", "browsers", "first_seen", "last_seen"], rows: errors.errors.map((e) => [e.kind, e.module, e.detail, e.message, e.count, e.visitors, e.firstDay, e.lastDay]) };
+    }
+    case "ai": {
+      const ai = await aiReport(ctx);
+      return { filename: `dlway-ai-use-${range}.csv`, headers: ["feature", "provider", "model", "requests", "failed", "input_tokens", "output_tokens", "mean_seconds"], rows: ai.models.map((m) => [m.surface, m.provider, m.model, m.calls, m.failed, m.inputTokens, m.outputTokens, Math.round(m.meanSeconds * 10) / 10]) };
     }
     case "active": {
       const usage = await usageReport(ctx);

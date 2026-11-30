@@ -1,14 +1,14 @@
-// The five admin reports: each reads what it needs through an AnalyticsReader and returns plain data the pages draw. Counting is in
+// The admin reports: each reads what it needs through an AnalyticsReader and returns plain data the pages draw. Counting is in
 // compute.ts; this file decides which rows to ask for and puts the answers together.
 
-import { ACTIVATION_EVENTS } from "../events";
+import { ACTIVATION_EVENTS, AI_EVENTS } from "../events";
 import { addDays, dayOf } from "../day";
 import { isExcludedAccount } from "../exclusion";
 import { analyticsKey } from "../keys";
 import type { SessionDoc } from "../models";
 import {
-  activationRows, activeIn, activeSeries, clickRows, errorRows, groupVisits, moduleUsage, newVersusReturning, seriesByDay, signupSeries, signupSources, summarizeSessions, topPages, weeklyRetention,
-  type ActivationRow, type ClickRow, type CountRow, type DayPoint, type ErrorRow, type ModuleRow, type NewReturning, type PageRow, type RetentionRow, type SignupPoint, type TrafficSummary,
+  activationRows, activeIn, activeSeries, aiModelRows, aiSeries, aiToolRows, clickRows, errorRows, groupVisits, moduleUsage, newVersusReturning, seriesByDay, signupSeries, signupSources, summarizeSessions, topPages, weeklyRetention,
+  type ActivationRow, type AiDayPoint, type AiModelRow, type AiToolRow, type ClickRow, type CountRow, type DayPoint, type ErrorRow, type ModuleRow, type NewReturning, type PageRow, type RetentionRow, type SignupPoint, type TrafficSummary,
 } from "./compute";
 import { change, daysOf, type Ranges } from "./range";
 import type { AnalyticsReader, UserRow } from "./reader";
@@ -249,6 +249,42 @@ export async function errorsReport(ctx: ReportContext): Promise<ErrorsReport> {
   const { reader, ranges } = ctx;
   const tallies = await reader.tallies(ranges.current.from, ranges.current.to, ["client_error", "user_error", "rage_click", "ui_click"]);
   return { errors: errorRows(tallies).slice(0, 60), rageClicks: clickRows(tallies, "rage_click").slice(0, 30), clicks: clickRows(tallies, "ui_click").slice(0, 30), notes: reader.notes };
+}
+
+// ── AI use ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface AiReport {
+  calls: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Mean seconds per request, over every request in the range. */
+  meanSeconds: number;
+  toolCalls: number;
+  series: AiDayPoint[];
+  models: AiModelRow[];
+  tools: AiToolRow[];
+  notes: string[];
+}
+
+export async function aiReport(ctx: ReportContext): Promise<AiReport> {
+  const { reader, ranges } = ctx;
+  const tallies = await reader.tallies(ranges.current.from, ranges.current.to, AI_EVENTS);
+  const models = aiModelRows(tallies);
+  const tools = aiToolRows(tallies);
+  const calls = models.reduce((n, r) => n + r.calls, 0);
+  return {
+    calls,
+    failed: models.reduce((n, r) => n + r.failed, 0),
+    inputTokens: models.reduce((n, r) => n + r.inputTokens, 0),
+    outputTokens: models.reduce((n, r) => n + r.outputTokens, 0),
+    meanSeconds: calls ? models.reduce((n, r) => n + r.meanSeconds * r.calls, 0) / calls : 0,
+    toolCalls: tools.reduce((n, r) => n + r.calls, 0),
+    series: aiSeries(tallies, daysOf(ranges.current)),
+    models,
+    tools,
+    notes: reader.notes,
+  };
 }
 
 // ── A small cache, so reloading a page does not read the database again ──────────────────────────────────────────────────────────────

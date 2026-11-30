@@ -1,4 +1,5 @@
 import type * as Monaco from "monaco-editor";
+import { aiTimer, trackAiCall } from "@/lib/analytics/aiUsage";
 import { getAISettings } from "@/lib/account-store";
 import { getActiveProjectId } from "@/lib/project-store";
 import { isAiEnabled } from "./switches";
@@ -16,9 +17,12 @@ export function registerAiInlineCompletions(monaco: typeof Monaco): Monaco.IDisp
       try {
         const prefix = model.getValueInRange({ startLineNumber: Math.max(1, position.lineNumber - 35), startColumn: 1, endLineNumber: position.lineNumber, endColumn: position.column }).slice(-6000);
         const suffix = model.getValueInRange({ startLineNumber: position.lineNumber, startColumn: position.column, endLineNumber: Math.min(model.getLineCount(), position.lineNumber + 8), endColumn: model.getLineMaxColumn(Math.min(model.getLineCount(), position.lineNumber + 8)) }).slice(0, 2000);
+        const startedAt = aiTimer();
         const response = await authenticatedPost("/api/studio/ai/completion", { connection: { provider: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey || "gateway-managed", maxTokens: 512 }, projectId, language: model.getLanguageId(), prefix, suffix }, controller.signal);
+        if (!response.ok) trackAiCall({ surface: "completion", provider: settings.provider, model: settings.model, startedAt, ok: false });
         if (!response.ok || cancellation.isCancellationRequested) return { items: [] };
         const result = await response.json(), text = result.data?.completion;
+        trackAiCall({ surface: "completion", provider: settings.provider, model: settings.model, inputTokens: result.usage?.inputTokens, outputTokens: result.usage?.outputTokens, startedAt, ok: true });
         return { items: typeof text === "string" && text ? [{ insertText: text, range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column) }] : [] };
       } catch { return { items: [] }; } finally { dispose.dispose(); }
     },

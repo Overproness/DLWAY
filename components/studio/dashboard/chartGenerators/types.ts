@@ -178,6 +178,8 @@ export interface VisualChartConfig {
   geoScope?: GeoScope;
   /** Azure Map: "bubble" (sized/colored markers) or "heatmap" (weighted density) layer. */
   azureMapLayer?: "bubble" | "heatmap";
+  /** Azure Map: an outline map from this site (the default) or street tiles from CARTO. */
+  mapTiles?: "outline" | "street";
   /** Treemap/matrix: Columns holds 2+ dimension fields (a hierarchy) and there's a level below
    *  the one currently shown — a click should drill down (emit "drilldown") instead of
    *  cross-filtering. Computed in CanvasWidget.tsx, which has the widget's shelves + drillPath. */

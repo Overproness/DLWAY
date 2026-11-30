@@ -12,6 +12,7 @@ const NAV = [
   { href: "/admin/signups", label: "Signups" },
   { href: "/admin/usage", label: "Usage" },
   { href: "/admin/errors", label: "Errors" },
+  { href: "/admin/ai", label: "AI" },
 ] as const;
 
 export interface Params {

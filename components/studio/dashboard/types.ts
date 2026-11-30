@@ -230,6 +230,9 @@ export interface MarksConfig {
   geoScope?: GeoScope;
   /** Azure Map: which layer to render on the interactive tile basemap — default "bubble". */
   azureMapLayer?: "bubble" | "heatmap";
+  /** Azure Map: what is drawn under the points. "outline" (the default) is a country outline map served by this site; "street" loads
+   *  street map tiles from CARTO, which tells CARTO which area is being looked at. */
+  mapTiles?: "outline" | "street";
   /** Overrides the auto-computed value-axis domain (Power BI's fixed axis min/max). */
   yAxisMin?: number;
   yAxisMax?: number;

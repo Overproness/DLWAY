@@ -546,3 +546,99 @@ export function SetPasswordDialog({
     </Dialog>
   );
 }
+
+/* ─── Delete Account Dialog ─────────────────────────────────────────────────── */
+
+/** Deletes the account and what the server keeps under it (app/api/user/delete). Projects in this browser are not touched. */
+export function DeleteAccountDialog({
+  open,
+  onOpenChange,
+  email,
+  hasPassword,
+  onDeleted,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  email: string;
+  hasPassword: boolean;
+  onDeleted: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const matches = typed.trim().toLowerCase() === email.trim().toLowerCase();
+
+  const reset = () => {
+    setTyped("");
+    setPassword("");
+    setError(null);
+  };
+
+  const handleDelete = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await authFetch("/api/user/delete", { method: "POST", body: JSON.stringify({ confirm: typed, password: hasPassword ? password : undefined }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Your account could not be deleted.");
+      reset();
+      onOpenChange(false);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Your account could not be deleted.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) reset();
+        onOpenChange(o);
+      }}
+    >
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Delete your account?</DialogTitle>
+          <DialogDescription asChild>
+            <div className="space-y-2">
+              <p>
+                This removes your account and everything DLWAY&apos;s server keeps under it: your profile and sign-in details, saved database
+                connections and keys, AI settings and usage counts, and the analytics records tied to your account. It cannot be undone.
+              </p>
+              <p>
+                Projects, datasets and models are in this browser or your project folder, not on our server, so they stay where they are. Export
+                anything you want to keep before you clear this browser&apos;s storage.
+              </p>
+            </div>
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="delete-confirm-email">Type your email address ({email})</Label>
+            <Input id="delete-confirm-email" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </div>
+          {hasPassword && (
+            <div className="space-y-1.5">
+              <Label htmlFor="delete-confirm-password">Password</Label>
+              <Input id="delete-confirm-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </div>
+          )}
+          {error && <div className="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</div>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={handleDelete} disabled={loading || !matches || (hasPassword && password.length === 0)}>
+            {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            Delete account
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

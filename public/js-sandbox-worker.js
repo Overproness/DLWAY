@@ -1,7 +1,23 @@
-// Runtime mirrors are configured by the worker URL, never by generated code.
+// Runtime mirrors are configured by the worker URL, never by generated code. Without a mirror, `own=1` says this site serves its own
+// pinned copies of some libraries (lib/net/ownCopies.ts); their CDN bases are read once from /runtime-assets/own-copies.js.
+let studioOwnCopyBases = null;
 function studioRuntimeAsset(url) {
-  const base = typeof URL !== "undefined" && self.location?.href ? new URL(self.location.href).searchParams.get("assetBase") : null;
-  if (!base) return url;
+  const params = typeof URL !== "undefined" && self.location?.href ? new URL(self.location.href).searchParams : null;
+  const base = params ? params.get("assetBase") : null;
+  if (!base) {
+    if (!params || params.get("own") !== "1") return url;
+    if (studioOwnCopyBases === null) {
+      try {
+        importScripts("/runtime-assets/own-copies.js");
+        studioOwnCopyBases = Array.isArray(self.DLWAY_OWN_COPY_BASES) ? self.DLWAY_OWN_COPY_BASES : [];
+      } catch {
+        studioOwnCopyBases = [];
+      }
+    }
+    if (!studioOwnCopyBases.some((b) => url.startsWith(b) || url + "/" === b)) return url;
+    const own = new URL(url);
+    return "/runtime-assets/" + own.hostname + own.pathname + own.search;
+  }
   if (!base.startsWith("/") && !base.startsWith("https://")) throw new Error("Invalid runtime asset mirror.");
   const source = new URL(url);
   return base.replace(/\/$/, "") + "/" + source.hostname + source.pathname + source.search;

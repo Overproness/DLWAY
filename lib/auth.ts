@@ -113,9 +113,12 @@ async function post<T>(path: string, body: object): Promise<T> {
     credentials: "include",   // send/receive httpOnly cookies for refresh token
   });
 
-  const data = await res.json();
-  if (!res.ok) throw new AuthRequestError(data.error ?? "Request failed", res.status);
-  return data as T;
+  // An error page that is not JSON (a proxy's 502, say) is still the server answering: it must not read as having no connection.
+  if (!res.ok) {
+    const failed = await res.json().catch(() => ({}));
+    throw new AuthRequestError(failed.error ?? "Request failed", res.status);
+  }
+  return (await res.json()) as T;
 }
 
 /** Register a new user. Returns tokens on success. */

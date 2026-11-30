@@ -10,6 +10,7 @@ import { agentHash, parseStepInput, projectInputRevisions, validateAgentPlan } f
 import { boundAgentContext } from "./context";
 import { claimAgentTask, releaseAgentTask } from "./tasks";
 import { readAgentTurn } from "./stream";
+import { aiTimer, trackAiCall } from "@/lib/analytics/aiUsage";
 import { offlineAgentTarget, offlineAgentTurn, OFFLINE_CONTEXT_BYTES, OFFLINE_MAX_TOKENS } from "./offlineAgent";
 
 export async function planAgentRun(run: AgentRun): Promise<AgentRun> {
@@ -51,11 +52,19 @@ export async function planAgentRun(run: AgentRun): Promise<AgentRun> {
       run.usage.requests++; run.usage.tokens += reserved; await saveAgentRun(run);
       await appendAgentEvent(run.id, run.projectId, "planning", "Inspecting context and preparing a workflow.");
       let answer;
+      const turnStartedAt = aiTimer();
       if (local) {
-        answer = await offlineAgentTurn(local, context, controller.signal);
+        try {
+          answer = await offlineAgentTurn(local, context, controller.signal);
+          trackAiCall({ surface: "agent", provider: "local", model: local.model, startedAt: turnStartedAt, ok: true });
+        } catch (error) {
+          if (!controller.signal.aborted) trackAiCall({ surface: "agent", provider: "local", model: local.model, startedAt: turnStartedAt, ok: false });
+          throw error;
+        }
       } else {
         const response = await authenticatedPost("/api/studio/ai/agent/turn", { connection, projectId: run.projectId, context }, controller.signal);
         const result = await readAgentTurn(response, message => { void appendAgentEvent(run.id, run.projectId, "planning", message); }) as { message?: string; data?: unknown; usage?: { inputTokens?: number; outputTokens?: number } };
+        trackAiCall({ surface: "agent", provider: settings.provider, model: settings.model, inputTokens: result.usage?.inputTokens, outputTokens: result.usage?.outputTokens, startedAt: turnStartedAt, ok: response.ok });
         if (!response.ok) throw new Error(result.message ?? "Studio Agent could not generate a plan.");
         if (typeof result.usage?.inputTokens === "number" && typeof result.usage?.outputTokens === "number") run.usage.tokens += result.usage.inputTokens + result.usage.outputTokens - reserved;
         answer = agentTurnSchema.parse(result.data);

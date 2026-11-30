@@ -5,6 +5,7 @@ import { applyCachedAiPolicy, initializeAiPolicy, installAiNetworkGuard, refresh
 import { abortAiFeature, getAiPolicySnapshot, publishAiPolicy } from "@/lib/ai/policy-state";
 import { isAiEnabled } from "@/lib/ai/switches";
 import { installDataMeter } from "@/lib/net/dataUsage";
+import { startConnectionLog } from "@/lib/privacy/networkActivity";
 import { subscribeProject, getActiveProjectId } from "@/lib/project-store";
 export function AiRuntime() {
   const userId = useAccountStore(state => state.user?.id);
@@ -18,6 +19,8 @@ export function AiRuntime() {
   useEffect(() => {
     const stopGuard = installAiNetworkGuard();
     const stopMeter = installDataMeter();
+    // Settings > Privacy lists the sites this page contacts; it starts watching when the Studio opens.
+    startConnectionLog();
     return () => { stopMeter(); stopGuard(); };
   }, []);
   useEffect(() => {

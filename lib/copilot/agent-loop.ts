@@ -10,6 +10,7 @@ import { resolveExitPlan } from "./tools/plan";
 import { aiOffReason } from "@/lib/ai/switches";
 import { isOfflineAi } from "@/lib/ai/offline";
 import { localAgentEvents, offlineCopilotTarget } from "./offlineLocal";
+import { aiTimer, trackAiCall, trackAiTool } from "@/lib/analytics/aiUsage";
 
 export const DEFAULT_MAX_ITERATIONS = 25;
 
@@ -93,8 +94,21 @@ export async function streamRequest(
 ): Promise<StreamResult> {
   // With Offline AI on, the model on this computer answers, called from the page itself; the provider set up in Settings is not used.
   const local = offlineCopilotTarget();
-  const events = local ? await localAgentEvents(local, req, signal) : await routeEvents(req, signal);
+  const startedAt = aiTimer();
+  const measured = { provider: local ? "local" : req.provider ?? "anthropic", model: local ? local.model : req.model };
+  try {
+    const result = await readAgentStream(local ? await localAgentEvents(local, req, signal) : await routeEvents(req, signal), callbacks);
+    trackAiCall({ surface: "copilot", ...measured, inputTokens: result.usage.inputTokens + result.usage.cacheReadTokens + result.usage.cacheWriteTokens, outputTokens: result.usage.outputTokens, startedAt, ok: true });
+    return result;
+  } catch (error) {
+    // A request the person stopped is not a failure of the model.
+    if (!signal.aborted) trackAiCall({ surface: "copilot", ...measured, startedAt, ok: false });
+    throw error;
+  }
+}
 
+/** Reads one model response's events into its content blocks, stop reason and usage. */
+async function readAgentStream(events: Awaited<ReturnType<typeof routeEvents>> | Awaited<ReturnType<typeof localAgentEvents>>, callbacks: AgentLoopCallbacks): Promise<StreamResult> {
   const blocks: ContentBlock[] = [];
   let stopReason: string | null = null;
   const usage: UsageTotals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
@@ -206,6 +220,7 @@ async function runSingleTool(
   };
 
   let execResult;
+  const toolStartedAt = aiTimer();
   try {
     const preHook = await ctx.hooks.runPreTool(toolUse.name, toolUse.input);
     if (preHook.blocked) {
@@ -223,6 +238,7 @@ async function runSingleTool(
   } catch (err) {
     execResult = { content: `Tool crashed: ${err instanceof Error ? err.message : String(err)}`, isError: true };
   }
+  trackAiTool({ surface: "copilot", tool: toolUse.name, startedAt: toolStartedAt, ok: !execResult.isError });
   callbacks.onToolCallResult(toolUse.id, execResult);
   return {
     type: "tool_result",

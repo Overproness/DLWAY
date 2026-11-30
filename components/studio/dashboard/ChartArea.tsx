@@ -74,6 +74,21 @@ function getCspNonce(): string {
   return document.querySelector('meta[name="csp-nonce"]')?.getAttribute("content") ?? "";
 }
 
+// The chart frame's libraries, pinned to exact versions. This site serves its own copies of them (lib/net/ownCopies.ts) when it has them;
+// otherwise these are the jsDelivr addresses. The frame is an opaque origin, so its addresses are absolute.
+export const CHART_LIBRARIES = {
+  d3: "https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js",
+  topojson: "https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js",
+  leafletJs: "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js",
+  leafletCss: "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css",
+  leafletHeat: "https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js",
+} as const;
+
+export function chartLibraryUrl(url: string): string {
+  const address = runtimeAssetUrl(url);
+  return address.startsWith("/") && typeof window !== "undefined" ? `${window.location.origin}${address}` : address;
+}
+
 function buildD3Iframe(code: string, isDark = true, needsLeaflet = false): string {
   const nonce = getCspNonce();
   const nonceAttr = nonce ? ` nonce="${nonce}"` : "";
@@ -98,7 +113,7 @@ function buildD3Iframe(code: string, isDark = true, needsLeaflet = false): strin
   // pay for an unused stylesheet fetch. jsdelivr is already an allowed style-src host (proxy.ts),
   // so this needs no nonce (nonces gate script-src, not style-src here).
   const leafletCss = needsLeaflet
-    ? `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+    ? `<link rel="stylesheet" href="${chartLibraryUrl(CHART_LIBRARIES.leafletCss)}">
   <style>#dlway-map .leaflet-tooltip{background:${isDark ? "#1e293b" : "#f8fafc"};color:${textColor};border:1px solid ${isDark ? "#334155" : "#e2e8f0"};font-size:11px;} #dlway-map .leaflet-tooltip-top:before{border-top-color:${isDark ? "#334155" : "#e2e8f0"};}</style>`
     : "";
 
@@ -136,10 +151,10 @@ ${leafletCss}
     <svg id="chart"></svg>
   </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"${nonceAttr}></script>
-<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"${nonceAttr}></script>
-${needsLeaflet ? `<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"${nonceAttr}></script>
-<script src="https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js"${nonceAttr}></script>` : ""}
+<script src="${chartLibraryUrl(CHART_LIBRARIES.d3)}"${nonceAttr}></script>
+<script src="${chartLibraryUrl(CHART_LIBRARIES.topojson)}"${nonceAttr}></script>
+${needsLeaflet ? `<script src="${chartLibraryUrl(CHART_LIBRARIES.leafletJs)}"${nonceAttr}></script>
+<script src="${chartLibraryUrl(CHART_LIBRARIES.leafletHeat)}"${nonceAttr}></script>` : ""}
 <script${nonceAttr}>
 (function() {
   function render() {
@@ -393,6 +408,7 @@ export function ChartArea({
       kdeBandwidth: marks.kdeBandwidth,
       geoScope: marks.geoScope,
       azureMapLayer: marks.azureMapLayer,
+      mapTiles: marks.mapTiles,
     };
 
     try {

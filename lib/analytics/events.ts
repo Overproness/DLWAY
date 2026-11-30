@@ -7,7 +7,7 @@ import { z } from "zod";
 import { FEEDBACK_MODULES } from "@/lib/feedback";
 import { scrubText } from "./sanitize";
 
-type PropKind = "module" | "label" | "message" | "seconds" | "kind" | "flag" | "host" | "token";
+type PropKind = "module" | "label" | "message" | "seconds" | "kind" | "flag" | "host" | "token" | "count" | "model";
 
 /** Event name -> the details it may carry. */
 export const EVENT_PROPS = {
@@ -43,12 +43,21 @@ export const EVENT_PROPS = {
   copilot_message: { module: "module" },
   /** A board, camera or feed was connected. */
   device_connected: { module: "module", transport: "kind" },
+  // How AI is used: numbers only. Never a prompt, an answer, a tool's input or result, a key or an address.
+  /** One request to an AI model: which feature asked (`surface`), the provider and model, the tokens the provider reported, how long it
+   *  took, and whether it worked. */
+  ai_call: { module: "module", surface: "kind", provider: "kind", model: "model", input_tokens: "count", output_tokens: "count", seconds: "seconds", ok: "flag" },
+  /** One tool an AI agent ran: its name, how long it took, and whether it worked. */
+  ai_tool: { module: "module", surface: "kind", tool: "token", seconds: "seconds", ok: "flag" },
 } as const satisfies Record<string, Record<string, PropKind>>;
 
 export type AnalyticsEventName = keyof typeof EVENT_PROPS;
 
 /** The events that count something people got done, as opposed to where they were and how long. */
 export const ACTIVATION_EVENTS = ["project_created", "dataset_added", "flow_saved", "model_trained", "pipeline_run", "deployment_published", "copilot_message", "device_connected"] as const satisfies readonly AnalyticsEventName[];
+
+/** The events that measure AI use (numbers only), kept as long as the activation counts. */
+export const AI_EVENTS = ["ai_call", "ai_tool"] as const satisfies readonly AnalyticsEventName[];
 
 const MODULE_IDS: readonly string[] = FEEDBACK_MODULES.map((m) => m.id);
 
@@ -74,6 +83,14 @@ function normalizeProp(kind: PropKind, value: unknown): string | number | boolea
       const n = Number(value);
       return Number.isFinite(n) ? Math.round(Math.min(Math.max(n, 0), 86_400) * 10) / 10 : undefined;
     }
+    case "count": {
+      // A whole number such as a token count. Anything else is left out rather than guessed.
+      const n = Number(value);
+      return typeof value === "number" && Number.isFinite(n) && n >= 0 ? Math.min(Math.round(n), 50_000_000) : undefined;
+    }
+    case "model":
+      // A model's name as providers write it ("claude-sonnet-4-5", "qwen2.5:7b", "models/gemini-2.5-pro"): plain characters only.
+      return typeof value === "string" ? value.toLowerCase().replace(/[^a-z0-9._:/-]/g, "").slice(0, 60) || undefined : undefined;
     case "flag":
       return typeof value === "boolean" ? value : undefined;
   }

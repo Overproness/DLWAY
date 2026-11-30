@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import type { GitHubCredentials } from "@/lib/account-store";
+import { relayAddressProblem } from "@/lib/git-relay";
 
 interface SourceControlSettingsCardProps {
   gitSettings: GitHubCredentials;
@@ -70,13 +71,22 @@ export const SourceControlSettingsCard = memo(function SourceControlSettingsCard
           </div>
         </div>
         <div>
-          <label className="text-[10px] text-muted-foreground uppercase tracking-wider">Git CORS Proxy</label>
+          <label htmlFor="git-relay" className="text-[10px] text-muted-foreground uppercase tracking-wider">Git relay (CORS proxy)</label>
           <input
+            id="git-relay"
             value={gitSettings.corsProxy}
             onChange={(e) => onUpdate("corsProxy", e.target.value)}
-            placeholder="https://cors.isomorphic-git.org"
+            placeholder="None set: you will be asked at the first clone, pull or push"
             className="mt-1 w-full h-8 rounded border border-studio-border bg-muted px-2 text-xs outline-none focus:border-primary"
           />
+          {relayAddressProblem(gitSettings.corsProxy) && <p className="mt-1 text-[11px] text-destructive">{relayAddressProblem(gitSettings.corsProxy)}</p>}
+          <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
+            Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the
+            repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy
+            the open-source <span className="font-mono">@isomorphic-git/cors-proxy</span> to your own free Cloudflare or Vercel account and enter
+            its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits,
+            branches and history never need a relay.
+          </p>
         </div>
         <Button size="sm" className="h-8 text-xs justify-self-start" onClick={onSave}>
           Save Source Control Settings

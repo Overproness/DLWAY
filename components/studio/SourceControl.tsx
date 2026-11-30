@@ -28,7 +28,9 @@ import {
 } from "@/lib/git-service";
 import { ensureGitStoreStarted, getGitState, refreshGitState, subscribeGitState } from "@/lib/git-store";
 import { applyFileChanges, getWorkspace } from "@/lib/workspace-store";
-import { bumpCounter, getGitHubCredentials, logActivity } from "@/lib/account-store";
+import { bumpCounter, getGitHubCredentials, logActivity, saveGitHubCredentials } from "@/lib/account-store";
+import { acknowledgeRelay, GitRelayNeedsChoice, PUBLIC_TEST_RELAY } from "@/lib/git-relay";
+import { GitRelayDialog, type RelayQuestion } from "./sourceControl/GitRelayDialog";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { HubButton, hubInputClass } from "./datahub/ui/hub";
 import { MicroLabel } from "./builder/ui";
@@ -52,6 +54,8 @@ export function SourceControlView({ onOpenDiff, onHidePanel, openDiffPath = null
   const [cloneUrl, setCloneUrl] = useState("");
   const [gitSettingsVersion, setGitSettingsVersion] = useState(0);
   const [discarding, setDiscarding] = useState<GitFileStatus | null>(null);
+  // A clone, pull or push waiting for the person to agree to a git relay (lib/git-relay.ts), to run again once they do.
+  const [relayQuestion, setRelayQuestion] = useState<{ question: RelayQuestion; label: string; operation: () => Promise<void> } | null>(null);
 
   const staged = useMemo(() => statuses.filter((s) => s.staged), [statuses]);
   const unstaged = useMemo(() => statuses.filter((s) => !s.staged || s.partiallyStaged), [statuses]);
@@ -94,7 +98,8 @@ export function SourceControlView({ onOpenDiff, onHidePanel, openDiffPath = null
         await operation();
         await refresh();
       } catch (error) {
-        toast.error(`${label} failed: ${error instanceof Error ? error.message : String(error)}`);
+        if (error instanceof GitRelayNeedsChoice) setRelayQuestion({ question: error.check, label, operation });
+        else toast.error(`${label} failed: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
         setBusy(null);
       }
@@ -395,6 +400,28 @@ export function SourceControlView({ onOpenDiff, onHidePanel, openDiffPath = null
         <CommitHistoryList commits={commits} expanded={expanded.history} onToggleExpanded={() => toggle("history")} />
         <BranchesListSection branchInfo={branchInfo} expanded={expanded.branches} onToggleExpanded={() => toggle("branches")} onSwitchBranch={handleSwitchBranch} />
       </div>
+
+      <GitRelayDialog
+        question={relayQuestion?.question ?? null}
+        onClose={() => setRelayQuestion(null)}
+        onOpenSettings={() => {
+          setRelayQuestion(null);
+          openGitSettings();
+        }}
+        onUseRelay={(relay) => {
+          const pending = relayQuestion;
+          setRelayQuestion(null);
+          acknowledgeRelay(relay);
+          if (pending) void runOp(pending.label, pending.operation);
+        }}
+        onUsePublicTestRelay={() => {
+          const pending = relayQuestion;
+          setRelayQuestion(null);
+          saveGitHubCredentials({ ...getGitHubCredentials(), corsProxy: PUBLIC_TEST_RELAY });
+          acknowledgeRelay(PUBLIC_TEST_RELAY);
+          if (pending) void runOp(pending.label, pending.operation);
+        }}
+      />
 
       <AlertDialog open={!!discarding} onOpenChange={(open) => !open && setDiscarding(null)}>
         <AlertDialogContent>

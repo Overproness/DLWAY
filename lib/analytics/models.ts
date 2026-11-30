@@ -2,8 +2,8 @@
 // so a busy day of events can never crowd the accounts. Records are small and expire on their own (TTL indexes).
 //
 //   sessions       one document per visit: counters and times, no events. Kept 13 months.
-//   tallies        one per day, event, module and two short details: clicks, errors, what people got done. Kept 90 days (400 for the
-//                  "what people got done" counts).
+//   tallies        one per day, event, module and two short details: clicks, errors, what people got done, AI requests and tools (with
+//                  their tokens, seconds and failures added up). Kept 90 days (400 for what people got done and AI use).
 //   account_days   one per account per day it was active, under a keyed hash of the account id. Kept 25 months.
 //   signups        where a signup came from (the account itself is the User record). Kept.
 //
@@ -73,6 +73,11 @@ export interface TallyDoc {
   count: number;
   /** Browser keys that had this happen (errors only). */
   visitors?: string[];
+  /** AI events only: the day's totals. */
+  inputTokens?: number;
+  outputTokens?: number;
+  seconds?: number;
+  failed?: number;
   expireAt: Date;
 }
 
@@ -132,6 +137,10 @@ const tallySchema = new Schema<TallyDoc>(
     b: { type: String, default: "" },
     count: { type: Number, default: 0 },
     visitors: [String],
+    inputTokens: Number,
+    outputTokens: Number,
+    seconds: Number,
+    failed: Number,
     expireAt: { type: Date, required: true },
   },
   { versionKey: false },

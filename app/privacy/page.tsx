@@ -1,127 +1,253 @@
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { PrivacyToc } from "@/components/marketing/PrivacyToc";
+import { CONTACT_EMAIL, SUPPORT_EMAIL } from "@/lib/site";
+import { HOST_ENTRIES, ROUTE_ENTRIES, VIA_LABELS, WHEN_LABELS } from "@/lib/privacy/networkInventory";
 
-const sections = [
+// Every statement here is meant to be checkable against the code. The table of online features is drawn from
+// lib/privacy/networkInventory.json, which the build refuses to go without whenever the code names a new host or adds a server route
+// (scripts/check-network-hosts.mjs). What usage analytics may record is lib/analytics/events.ts. What the account record holds is
+// lib/models.ts. Deleting an account is lib/account/deleteAccount.ts.
+
+const LAST_UPDATED = "November 30, 2026";
+
+const summary = [
+  "Your projects, datasets, files, code, notebooks, models and training results are processed and stored on your device: in your browser's storage or a folder you choose. DLWAY's server has no feature that stores them.",
+  "You need an account to open the Studio. The server keeps that account (name, email, sign-in details) and a few settings you save there, listed below.",
+  "Some features go online when you use them, such as AI providers, Kaggle, Hugging Face or a database. Each one is listed below with what it sends and where.",
+  "Usage analytics is ours, stored in our own database, never contains your content, and is off when you switch it off or your browser sends Do Not Track or Global Privacy Control.",
+  "We do not sell your data, do not show ads, and do not use your data to train AI models.",
+];
+
+type Section = { id: string; title: string; content?: string; table?: "online" | "server" };
+
+const sections: Section[] = [
   {
-    id: "information-we-collect",
-    title: "Information We Collect",
-    content: `We collect information you provide directly to us, such as when you create an account, use our services, or contact us for support.
+    id: "who-we-are",
+    title: "Who We Are",
+    content: `DLWAY is an independent project based in Pakistan. It is responsible for the information described in this policy.
 
-**Account Information:** When you create an account, we collect your name, email address, and password.
-
-**Usage Data:** To find out where people get stuck, DLWAY records a short list of usage events: which page or Studio module you opened and how long you actively used it, which site sent you here (its name only, plus any campaign tag in the link, never the full address), the country you are in, the kind of device, browser and operating system you use, which buttons and links you click (their type and short label, never the contents of your data), errors you run into, when you send us a bug report or suggestion, and that you did something worth counting, such as making a project, adding a dataset, training a model, running a pipeline or sending a Copilot message (only that it happened, never what was in it). We never record your files, datasets, code, prompts, API keys or anything you type into a field. File names, web addresses, email addresses and text in quotation marks are removed from error messages before they leave your browser.
-
-**Device Information:** We collect information about the device you use to access DLWAY, including the hardware model, operating system and version, and browser type.
-
-**Code and Project Data:** Files, code, and project data you create or upload in DLWAY are processed locally in your browser. We do not store your code on our servers unless you explicitly use our cloud save feature.
-
-**Communications:** If you contact us for support or other inquiries, we collect the content of those communications.`,
+**Contact:** ${CONTACT_EMAIL}. For privacy questions, write to the DLWAY Privacy Team at the same address.`,
   },
   {
-    id: "how-we-use",
-    title: "How We Use Your Information",
-    content: `We use the information we collect to provide, maintain, and improve DLWAY, as well as to communicate with you.
+    id: "on-your-device",
+    title: "What Stays on Your Device",
+    content: `DLWAY is built so that your work runs in your browser.
 
-**Service Delivery:** To operate, maintain, and provide the features and functionality of DLWAY.
+**Your work:** Projects, datasets, files, code, notebooks, dashboards, models, training runs and their results are kept in your browser's storage (IndexedDB and similar) or in a project folder on your computer that you choose. Training, data preparation, Python (through Pyodide) and JavaScript run in your browser. DLWAY's server has no feature that receives your project files for storage.
 
-**Product Improvement:** To understand how users interact with DLWAY, identify bugs, and improve performance and usability.
+**Keys you enter in the browser:** AI provider keys you choose to remember, your GitHub token and cloud-bucket keys are kept in your browser's local storage. A cloud bucket's key is used in your browser to sign each request and is sent only to that storage provider. An AI provider key is sent with each AI request through our server to that provider, and is not stored on our server.
 
-**Communications:** To send you technical notices, updates, security alerts, and support messages. With your consent, we may also send promotional communications.
+**Preferences:** Your theme, layout and similar settings are kept in your browser's local storage, not in cookies and not on our server.
 
-**Analytics:** To see which parts of DLWAY are used, where errors happen and which steps trip people up, so we know what to fix first. Usage events are tied to a random identifier kept in your browser, not to your name or email address, and we do not build profiles of individual people. Separately, when you sign in or open the Studio our server notes that your account was used that day, and when you sign up it notes the day and, if you came from another site, which one. These are kept under a pseudonymous code made from the account with a secret key that only our server holds: the code does not show by itself whose it is, though our server could work out the code for a given account. They are never joined to the usage events, so no click or page visit is linked to anyone. Usage records are deleted automatically after 90 days to 13 months depending on their kind, and the daily account counts after about two years. The record of when you signed up and where you came from has no set deletion date. Your IP address is used to work out your country and to limit how many requests one address can send (held only in the server's memory for that); it is not written to our database.
-
-**Security:** To detect, investigate, and prevent fraudulent transactions and other illegal activities and protect the rights and property of DLWAY and others.
-
-**Legal Compliance:** To comply with applicable laws and regulations.`,
+**What you remove:** Clearing this site's data in your browser removes all of the above from that browser. Export anything you want to keep first.`,
   },
   {
-    id: "data-sharing",
-    title: "Data Sharing",
-    content: `We do not sell, rent, or trade your personal information to third parties for their marketing purposes.
+    id: "account",
+    title: "Your Account",
+    content: `An account is required to open the Studio. Our server keeps this account record:
 
-**Service Providers:** We may share your information with third-party vendors and service providers that perform services on our behalf, such as hosting, customer support and analytics. Usage events are stored in our own database and are not sent to any analytics company. These providers are authorized to use your personal information only as necessary to provide these services.
+**Identity:** Your name and email address, when the account was created, and whether you sign in with email and password, Google or GitHub (with the Google or GitHub account's identifier, and the GitHub user name or Google email of any account you link).
 
-**Business Transfers:** If DLWAY is involved in a merger, acquisition, or sale of all or a portion of its assets, your information may be transferred as part of that transaction.
+**Sign-in security:** A one-way hash of your password (never the password itself), whether two-factor sign-in is on, its method, and the secret your authenticator app uses. Sign-in sessions are kept as hashed tokens that expire after 7 days. Password-reset links expire after one hour.
 
-**Legal Requirements:** We may disclose your information if required to do so by law or in response to valid requests by public authorities (e.g., a court or government agency).
+**Plan fields:** Your plan, fields for usage counts and recent activity (which the server does not currently fill in), and, if you ever paid through Stripe, the Stripe customer and subscription identifiers. Payments are switched off while DLWAY is free.
 
-**Protection of Rights:** We may disclose information where we believe it's necessary to investigate, prevent, or take action regarding illegal activities, fraud, or threats to the safety of any person.
+**Settings you save on our server:** Database connections you add (their settings, with passwords and keys encrypted), a cached outline of each database's tables, and a log of writes made through them (which table, how many rows, a fingerprint, and whether it worked; not the rows themselves). Kaggle and Hugging Face keys you save, encrypted. AI restrictions and limits you set, daily counts of AI requests and tokens (these expire on their own), and approvals you gave the Copilot agent (a fingerprint of the plan, the project's identifier, what it may do, and when the approval expires).
 
-**Aggregated Data:** We may share aggregated, non-personally identifiable information publicly and with our partners. For example, we may share information publicly to show trends about the general use of DLWAY.`,
+**Organisations:** If an organisation adds you, your membership and role. Changes you make to an organisation's AI policy are recorded for that organisation.
+
+Your account record is kept until you delete your account.`,
   },
   {
-    id: "security",
-    title: "Security",
-    content: `We take reasonable measures to help protect information about you from loss, theft, misuse, and unauthorized access, disclosure, alteration, and destruction.
+    id: "online-features",
+    title: "Online Features",
+    content: `Everything below is something a feature does when you use it or switch it on. Nothing on this list happens just because a page is open. The list is generated from the same inventory the build checks the code against, so a new destination cannot be added to DLWAY without appearing here.`,
+    table: "online",
+  },
+  {
+    id: "our-server",
+    title: "What Passes Through Our Server",
+    content: `Some features go through DLWAY's server, because a browser cannot reach that service directly or because a key must be kept off your device. Our server forwards what the feature needs and keeps only what the right-hand column says.`,
+    table: "server",
+  },
+  {
+    id: "analytics",
+    title: "Usage Analytics",
+    content: `To find out where people get stuck, DLWAY records a short list of usage events. The browser sends them to our own server, which keeps only the events and details on a fixed list, scrubs any text again, and stores counts in our own database. Nothing is sent to an analytics company.
 
-**Encryption:** All data transmitted between your browser and our servers is encrypted using TLS (Transport Layer Security).
+**What is recorded:** Which page or Studio module you opened and how long you actively used it; which site sent you here (its name and any campaign tag in the link, never the full address); the country you are in, and the kind of device, browser and operating system (their names only); which buttons and links you click (their kind and short label, and never a label from inside your data, files or code); errors you run into; when you send a bug report; and that you did something worth counting, such as making a project, adding a dataset, training a model, running a pipeline or sending a Copilot message (only that it happened, never what was in it); and, for AI features, which provider and model answered, how many tokens the provider counted, how long it took and whether it worked, and the names of the tools an AI agent ran, with their time and outcome (never a prompt, an answer, or a tool's input or result).
 
-**Access Controls:** We restrict access to personal information to employees, contractors, and agents who need that information in order to process it on our behalf.
+**What is never recorded:** Your files, datasets, file names, code, prompts, AI answers, keys, or anything you type into a field. File names, web addresses, email addresses, long numbers and quoted text are removed from error messages before they leave your browser, and again on our server.
 
-**Execution choices:** DLWAY runs Python locally in your browser via Pyodide (WebAssembly) by default. If you explicitly attach remote Jupyter compute, the code you run and any project files you choose to sync are transmitted to that Jupyter provider. Public-server relay mode also transmits the connection credential and execution data through DLWAY's backend while the request is processed. JavaScript and TensorFlow.js execution remain local unless a feature clearly says otherwise.
+**How it is identified:** Usage events are tied to a random identifier kept in your browser, which our server stores only as a keyed hash. They are not tied to your name, email or account. Separately, when you sign in or open the Studio our server notes that your account was used that day, and when you sign up it notes the day, how you signed up and, if you came from another site, which one. These are kept under a code made from your account with a secret key only our server holds: the code does not show whose it is, though our server could work it out for a given account. They are never joined to the usage events.
 
-**Cloud storage:** When you connect a cloud bucket (Amazon S3 or a compatible store, Google Cloud Storage, Azure Blob Storage), your browser talks to the endpoint you entered directly. The access key, SAS or token you give is kept in your browser only, is used there to sign or authorise each request, and is sent to that storage provider and nowhere else. Nothing you read from or write to a bucket passes through DLWAY's servers.
+**Your IP address:** It is used to work out your country (our host does this for each request) and, in the server's memory only, to limit how many requests one address can send. It is not stored with analytics.
 
-**Incident Response:** We have procedures in place to respond to security incidents, including notifying affected users when required by applicable law.
+**How long:** Clicks and errors are deleted after 90 days, visits after 13 months, counts of what people got done after about 13 months, and the daily account counts after about two years. The record of when you signed up and where you came from is deleted when you delete your account.
 
-Despite our safeguards, no method of transmission over the Internet or electronic storage is 100% secure. We cannot guarantee absolute security of your information.`,
+**Turning it off:** Settings → Privacy has a switch. When it is off, no usage events are sent from that browser. A browser that sends Do Not Track or Global Privacy Control is treated as switched off unless you switch it on yourself, and is also left out of the daily account count. Usage analytics is also off for any installation or organisation set to an industry or offline AI policy, and for the accounts our own team uses for testing.`,
+  },
+  {
+    id: "email-and-logs",
+    title: "Email and Server Logs",
+    content: `**Email we send:** Only messages you ask for or need for your account: two-factor sign-in codes and password-reset links. We do not send marketing email.
+
+**Messages you send us:** The contact form, bug reports and waitlist sign-ups are emailed to our inbox and are not stored in our database. A bug report can include technical details, which the form lets you leave out: the page you were on, your browser's user-agent text, screen size, language, app version and theme.
+
+**Server logs:** Our server writes operational logs: which route was called, how long it took, error messages, account identifiers, and the recipient address and subject line of each email we send (for a message, bug report or waitlist sign-up you send us, the subject line can include the subject or summary you wrote and your name or email address). The content of your requests (your files, queries, prompts or the body of a message) is not written to the logs. The logs are kept by our hosting provider for a limited period.`,
   },
   {
     id: "cookies",
     title: "Cookies",
-    content: `We use cookies and similar tracking technologies to track activity on DLWAY and hold certain information.
+    content: `DLWAY uses no advertising or tracking cookies. These are all the cookies it sets:
 
-**Essential Cookies:** These cookies are necessary for DLWAY to function and cannot be switched off. They are usually only set in response to actions made by you such as logging in or setting your preferences.
+**dlway_refresh:** Keeps you signed in. Lasts 7 days, renewed as you use DLWAY.
 
-**Analytics:** We do not use analytics cookies that follow you from site to site. Usage analytics keeps a random identifier in your browser's local storage, and no usage events are sent when you turn analytics off. When you arrive from another site, a small cookie named dlway_src holds that site's name (and any campaign tag) for one hour so that, if you sign up in that hour, the sign-up can be credited to it; it is set only while analytics is on. The daily count of accounts used is made by our server and is not changed by the switch in Settings, but accounts whose browser sends Do Not Track or Global Privacy Control are not counted. You can turn it off at any time in Settings, under Privacy. We also treat the Do Not Track and Global Privacy Control signals from your browser as a request to turn usage events off, and we do not collect usage events from the accounts our own team uses for testing.
+**dlway_access:** Set for 15 minutes after you sign in with GitHub, to finish signing in.
 
-**Preference Cookies:** These cookies allow DLWAY to remember choices you make (such as your preferred theme, light or dark mode) and provide enhanced, personalized features.
+**dlway_gh_oauth_state:** Set for a few minutes while you sign in with GitHub, to check the sign-in really started here.
 
-**How to Control Cookies:** Most web browsers allow some control of most cookies through the browser settings. To find out more about cookies and how to manage them, visit www.aboutcookies.org.`,
+**studio_ai_network:** Set only when an industry or offline AI policy applies to you, so the server can enforce it. Lasts one day.
+
+**dlway_src:** When you arrive from another site with analytics on, holds that site's name (and any campaign tag) for one hour, so that a sign-up in that hour can be credited to it.
+
+Signing in with Google uses Google's own sign-in window, which may set Google's cookies under Google's policy.`,
+  },
+  {
+    id: "sharing",
+    title: "Sharing and Service Providers",
+    content: `We do not sell, rent or trade your personal information, and we do not use your data to train AI models.
+
+**Service providers:** We use a hosting provider (Vercel) to run the site and server, a database provider to store the account records and analytics counts described above, an email provider to send sign-in codes and reset links and to deliver messages you send us, Google (Firebase) for signing in with Google, GitHub for signing in with GitHub, and Stripe for payments when they are switched on. They process information only to provide those services. Their servers may be outside Pakistan.
+
+**Services you connect:** When you use an online feature (an AI provider, Kaggle, Hugging Face, a database, a cloud bucket, GitHub), what that feature sends goes to that service under your own agreement with it. The table above lists what each one receives.
+
+**Legal requirements:** We may disclose information if the law requires it. If we receive such a request about your account, we will tell you unless the law forbids it.
+
+**If DLWAY changes hands:** If the project is transferred, this policy continues to apply to information collected under it, and we will tell you before any change.`,
+  },
+  {
+    id: "security",
+    title: "Security",
+    content: `**In transit:** Everything between your browser and our server is encrypted with TLS.
+
+**At rest:** Passwords are stored as one-way hashes. Saved database passwords and Kaggle and Hugging Face keys are encrypted on our server.
+
+**Access:** Only the people who run DLWAY can reach the server's data, and only to operate the service.
+
+**Code that runs in your browser:** The Studio runs your code in isolated workers, and pages from other sites cannot frame it. The libraries it needs are served from DLWAY's own site, each pinned by a hash of its contents. A few features fetch code from elsewhere when you use them: Python packages (each checked against a hash in the Python lock file DLWAY serves), packages you add to a code step, and in-browser AI models. The table above lists them.
+
+**Incidents:** If a security incident affects your information, we will tell you as the law requires. To report a vulnerability, write to ${SUPPORT_EMAIL}.
+
+No method of transmission or storage is completely secure, and we cannot guarantee absolute security.`,
   },
   {
     id: "your-rights",
     title: "Your Rights",
-    content: `Depending on your location, you may have certain rights regarding your personal information.
+    content: `You can ask to see, correct, export or delete the information we hold about you, object to how we use it, or withdraw consent you gave.
 
-**Access:** You have the right to request access to the personal information we hold about you.
+**Delete your account:** Settings → Profile → Delete account removes your account record and everything our server keeps under it: sessions, saved database connections and their write log, saved Kaggle and Hugging Face keys, AI settings, usage counts and approvals, organisation membership, the analytics records kept under your account's code, and, for Google sign-in, DLWAY's record of it at Google. You confirm with your email address and, if your account has one, your password. If you cannot sign in, write to ${CONTACT_EMAIL} from the account's email address and we will do it for you. Projects in your browser or folders are not on our server; clearing your browser's storage for this site removes them from that browser.
 
-**Correction:** You have the right to request that we correct inaccurate or incomplete information about you.
-
-**Deletion:** You have the right to request that we delete your personal information in certain circumstances.
-
-**Data Portability:** You have the right to receive a copy of your personal information in a structured, machine-readable format.
-
-**Objection:** You have the right to object to our processing of your personal information in certain circumstances.
-
-**Withdrawal of Consent:** Where we process your personal information based on your consent, you have the right to withdraw that consent at any time.
-
-To exercise any of these rights, please contact us at info@dlway.org. We will respond to your request within 30 days.`,
+**Anything else:** Write to ${CONTACT_EMAIL}. We answer within 30 days.`,
   },
   {
-    id: "contact-us",
-    title: "Contact Us",
-    content: `If you have any questions about this Privacy Policy or our privacy practices, please contact us at:
+    id: "commitments",
+    title: "Our Commitments",
+    content: `**Your work stays yours:** Your datasets, files, code, notebooks, models and training results are processed and stored on your device. DLWAY's server has no feature that stores them.
 
-**DLWAY Privacy Team**
-Email: info@dlway.org
-Address: DLWAY, Inc., Remote-first Company
+**Analytics stays small:** Usage analytics is limited to the published list of events, never contains your content, is stored by us and not by an analytics company, and is off when you switch it off or your browser asks not to be tracked.
 
-For general support, reach out at info@dlway.org.
+**No hidden trackers:** There is no advertising or session-recording code in DLWAY.
 
-For GDPR-related inquiries (EU residents), please indicate this in your subject line and we will assign a dedicated privacy contact.`,
+**Every online feature is listed:** Each place DLWAY's code can send data is listed above with what it sends, where, and what is kept. The build checks the code against that list.
+
+**New kinds of data:** If DLWAY starts sending a new kind of data anywhere, it is added to this policy first. A change that sends more from a feature you already use takes effect 30 days after we publish it, and is off until you switch it on.`,
+  },
+  {
+    id: "check-yourself",
+    title: "How to Check This Yourself",
+    content: `**Your browser's developer tools:** Open them (F12), choose the Network tab, and use the Studio. Every request your browser makes is listed, with where it went and what it carried.
+
+**Settings → Privacy → Connections this session:** Lists the sites this page contacted while you used it, matched to the features above. A page could misreport its own activity, so the developer tools are the stronger check; this list is a convenience.`,
   },
   {
     id: "changes",
     title: "Changes to This Policy",
-    content: `We may update this Privacy Policy from time to time. We will notify you of any changes by posting the new Privacy Policy on this page and updating the "Last Updated" date.
-
-For significant changes, we will provide more prominent notice, such as an email notification to the address associated with your account.
-
-Your continued use of DLWAY after the posting of changes constitutes your acceptance of such changes. We encourage you to review this Privacy Policy periodically to stay informed about how we are protecting your information.`,
+    content: `When this policy changes we update the date at the top. Every earlier version is kept, and we will send you a copy on request. For a significant change we will also tell you by email or in the Studio before it takes effect, and a change that sends more data from a feature you already use takes effect only after 30 days.`,
   },
 ];
+
+function Paragraphs({ content }: { content: string }) {
+  return (
+    <div className="space-y-3">
+      {content.split("\n\n").map((para, j) => {
+        if (para.startsWith("**") && para.includes(":**")) {
+          const [head, ...rest] = para.split(":**");
+          return (
+            <div key={j}>
+              <span className="text-sm font-semibold">{head.replace("**", "")}:</span>
+              <span className="text-sm text-muted-foreground"> {rest.join(":**")}</span>
+            </div>
+          );
+        }
+        return (
+          <p key={j} className="text-sm leading-relaxed text-muted-foreground">
+            {para}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+function OnlineFeatures() {
+  return (
+    <div className="mt-5 space-y-3">
+      {HOST_ENTRIES.map((entry) => (
+        <div key={entry.feature} className="rounded-lg border border-border p-4">
+          <div className="text-sm font-semibold">{entry.feature}</div>
+          <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{entry.hosts.join(", ")}</div>
+          <dl className="mt-3 grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[8rem_1fr]">
+            <dt className="text-muted-foreground">What is sent</dt>
+            <dd>{entry.sends}</dd>
+            <dt className="text-muted-foreground">How</dt>
+            <dd>{VIA_LABELS[entry.via]}</dd>
+            <dt className="text-muted-foreground">When</dt>
+            <dd>{WHEN_LABELS[entry.when]}</dd>
+            <dt className="text-muted-foreground">What is kept</dt>
+            <dd>{entry.stored}</dd>
+          </dl>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ServerRoutes() {
+  return (
+    <div className="mt-5 overflow-x-auto rounded-lg border border-border">
+      <table className="w-full text-left text-xs">
+        <thead className="bg-muted/40 text-muted-foreground">
+          <tr>
+            <th className="px-3 py-2 font-medium">Feature</th>
+            <th className="px-3 py-2 font-medium">What passes through</th>
+            <th className="px-3 py-2 font-medium">What our server keeps</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {ROUTE_ENTRIES.filter((r) => !r.route.startsWith("/api/admin")).map((route) => (
+            <tr key={route.route} className="align-top">
+              <td className="px-3 py-2 font-medium">{route.feature}</td>
+              <td className="px-3 py-2 text-muted-foreground">{route.sends}</td>
+              <td className="px-3 py-2 text-muted-foreground">{route.stored}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export default function Privacy() {
   return (
@@ -141,11 +267,16 @@ export default function Privacy() {
           <div className="max-w-2xl mx-auto px-8 py-12">
             <div className="mb-10">
               <h1 className="text-3xl font-bold mb-2">Privacy Policy</h1>
-              <p className="text-xs text-muted-foreground">Last updated: November 30, 2026</p>
+              <p className="text-xs text-muted-foreground">Last updated: {LAST_UPDATED}</p>
             </div>
-            <p className="text-sm text-muted-foreground leading-relaxed mb-10">
-              At DLWAY, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our browser-based AI development environment.
-            </p>
+            <div className="mb-12 rounded-lg border border-border bg-muted/30 p-5">
+              <p className="mb-3 text-sm font-semibold">In short</p>
+              <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
+                {summary.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
 
             <div className="space-y-12">
               {sections.map((section, i) => (
@@ -154,20 +285,9 @@ export default function Privacy() {
                     <span className="text-xs font-mono text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
                     <h2 className="text-lg font-bold">{section.title}</h2>
                   </div>
-                  <div className="space-y-3">
-                    {section.content.split("\n\n").map((para, j) => {
-                      if (para.startsWith("**") && para.includes(":**")) {
-                        const [head, ...rest] = para.split(":**");
-                        return (
-                          <div key={j}>
-                            <span className="text-sm font-semibold">{head.replace("**", "")}:</span>
-                            <span className="text-sm text-muted-foreground"> {rest.join(":**")}</span>
-                          </div>
-                        );
-                      }
-                      return <p key={j} className="text-sm text-muted-foreground leading-relaxed">{para}</p>;
-                    })}
-                  </div>
+                  {section.content && <Paragraphs content={section.content} />}
+                  {section.table === "online" && <OnlineFeatures />}
+                  {section.table === "server" && <ServerRoutes />}
                   {i < sections.length - 1 && <div className="mt-12 border-b border-border" />}
                 </section>
               ))}

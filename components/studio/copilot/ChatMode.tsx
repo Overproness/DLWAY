@@ -12,6 +12,7 @@ import { CopyButton } from "../research/kit";
 import { FileIcon } from "../explorer/FileIcon";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { localChatResponse, offlineCopilotTarget } from "@/lib/copilot/offlineLocal";
+import { aiTimer, trackAiCall } from "@/lib/analytics/aiUsage";
 
 interface Message {
   role: "user" | "assistant";
@@ -182,6 +183,9 @@ Help the user understand, improve, or extend their code. Format code in markdown
         userMsg,
       ];
 
+      // Measured for the admin panel's AI numbers (lib/analytics/aiUsage.ts): provider, model, tokens, time, outcome. Never the text.
+      let measured: { provider: string; model: string; startedAt: number } | null = null;
+      const chatUsage: { input?: number; output?: number } = {};
       try {
         const model = settings.model.trim() || (settings.provider === "anthropic" ? DEFAULT_MODEL : settings.provider === "openai-compatible" ? DEFAULT_OPENAI_COMPAT_MODEL : "");
         // With Offline AI on, the model on this computer answers, called from the page itself; no key is needed.
@@ -190,6 +194,7 @@ Help the user understand, improve, or extend their code. Format code in markdown
           throw new Error("Copilot is not configured. Add an API key in Settings > Copilot Provider.");
         }
         recordCopilotRequest();
+        measured = { provider: local ? "local" : settings.provider, model: local ? local.model : model, startedAt: aiTimer() };
 
         const response = local
           ? await localChatResponse(local, apiMessages, { temperature: settings.temperature, maxTokens: settings.maxTokens })
@@ -243,6 +248,10 @@ Help the user understand, improve, or extend their code. Format code in markdown
             if (jsonStr === "[DONE]") break;
             try {
               const parsed = JSON.parse(jsonStr);
+              if (parsed.usage) {
+                chatUsage.input = parsed.usage.prompt_tokens ?? parsed.usage.input_tokens;
+                chatUsage.output = parsed.usage.completion_tokens ?? parsed.usage.output_tokens;
+              }
               const chunk = parsed.choices?.[0]?.delta?.content;
               if (chunk) {
                 assistantContent += chunk;
@@ -261,7 +270,9 @@ Help the user understand, improve, or extend their code. Format code in markdown
           streamFlushRafRef.current = null;
         }
         flushAssistantContent();
+        if (measured) trackAiCall({ surface: "chat", ...measured, inputTokens: chatUsage.input, outputTokens: chatUsage.output, ok: true });
       } catch (err) {
+        if (measured) trackAiCall({ surface: "chat", ...measured, ok: false });
         const errMsg = err instanceof Error ? err.message : "Unknown error";
         setMessages((prev) => [
           ...prev,

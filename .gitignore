@@ -51,6 +51,10 @@ yarn-error.log*
 !.env.example
 
 *.txt
+# Licence and notice files, and the security contact, are committed whatever their extension.
+!LICENSE*.txt
+!**/LICENSE*.txt
+!/public/.well-known/security.txt
 # These two folders are routes, named after the files they answer with (see app/llms.txt/route.ts).
 !/app/llms.txt/
 !/app/llms-full.txt/
@@ -90,3 +94,6 @@ plan.md
 .env.local
 # Python bytecode, from running the Python runtime in lib/deploy/python
 __pycache__/
+
+
+CLA.md

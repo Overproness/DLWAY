@@ -337,3 +337,84 @@ export function activationRows(tallies: readonly TallyDoc[]): ActivationRow[] {
   }
   return [...rows.values()];
 }
+
+// ── AI use ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface AiModelRow {
+  surface: string;
+  provider: string;
+  model: string;
+  calls: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Mean seconds per request. */
+  meanSeconds: number;
+}
+
+export interface AiToolRow {
+  surface: string;
+  tool: string;
+  calls: number;
+  failed: number;
+  meanSeconds: number;
+}
+
+export interface AiDayPoint {
+  day: string;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** AI requests by feature, provider and model, busiest first. The provider and model are kept together in the tally's second slot. */
+export function aiModelRows(tallies: readonly TallyDoc[]): AiModelRow[] {
+  const rows = new Map<string, AiModelRow & { seconds: number }>();
+  for (const t of tallies) {
+    if (t.name !== "ai_call") continue;
+    const [provider = "unknown", ...rest] = t.b.split(" ");
+    const model = rest.join(" ") || "unknown";
+    const key = `${t.a}|${t.b}`;
+    const row = rows.get(key) ?? { surface: t.a || "unknown", provider, model, calls: 0, failed: 0, inputTokens: 0, outputTokens: 0, meanSeconds: 0, seconds: 0 };
+    row.calls += t.count;
+    row.failed += t.failed ?? 0;
+    row.inputTokens += t.inputTokens ?? 0;
+    row.outputTokens += t.outputTokens ?? 0;
+    row.seconds += t.seconds ?? 0;
+    rows.set(key, row);
+  }
+  return [...rows.values()]
+    .map(({ seconds, ...row }) => ({ ...row, meanSeconds: row.calls ? seconds / row.calls : 0 }))
+    .sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model));
+}
+
+/** Tools the AI agents ran, by feature and tool name, busiest first. */
+export function aiToolRows(tallies: readonly TallyDoc[]): AiToolRow[] {
+  const rows = new Map<string, AiToolRow & { seconds: number }>();
+  for (const t of tallies) {
+    if (t.name !== "ai_tool") continue;
+    const key = `${t.a}|${t.b}`;
+    const row = rows.get(key) ?? { surface: t.a || "unknown", tool: t.b || "unknown", calls: 0, failed: 0, meanSeconds: 0, seconds: 0 };
+    row.calls += t.count;
+    row.failed += t.failed ?? 0;
+    row.seconds += t.seconds ?? 0;
+    rows.set(key, row);
+  }
+  return [...rows.values()]
+    .map(({ seconds, ...row }) => ({ ...row, meanSeconds: row.calls ? seconds / row.calls : 0 }))
+    .sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool));
+}
+
+/** AI requests and tokens per day of the range, with empty days as zeros. */
+export function aiSeries(tallies: readonly TallyDoc[], days: readonly string[]): AiDayPoint[] {
+  const by = new Map(days.map((day) => [day, { day, calls: 0, inputTokens: 0, outputTokens: 0 }]));
+  for (const t of tallies) {
+    if (t.name !== "ai_call") continue;
+    const point = by.get(t.day);
+    if (!point) continue;
+    point.calls += t.count;
+    point.inputTokens += t.inputTokens ?? 0;
+    point.outputTokens += t.outputTokens ?? 0;
+  }
+  return [...by.values()];
+}

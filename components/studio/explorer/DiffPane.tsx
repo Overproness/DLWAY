@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DiffEditor, type BeforeMount, type DiffOnMount } from "@monaco-editor/react";
+import "@/lib/net/monacoLoader";
 import { ExternalLink, Loader2, X } from "lucide-react";
 import type { GitStatusCode } from "@/lib/git-service";
 import { Segmented, HubButton } from "../datahub/ui/hub";

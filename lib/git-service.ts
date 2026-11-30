@@ -16,6 +16,7 @@ import http from "isomorphic-git/http/web";
 import LightningFS from "@isomorphic-git/lightning-fs";
 import { getWorkspace } from "@/lib/workspace-store";
 import { getGitHubCredentials, getProfile } from "@/lib/account-store";
+import { relayForRemote } from "@/lib/git-relay";
 
 // Lazily construct the IndexedDB-backed filesystem. LightningFS calls
 // indexedDB.open(...) in its constructor, so it must never be instantiated
@@ -169,13 +170,15 @@ export async function cloneRepo(url: string, onProgress?: (phase: string) => voi
   const lfs = getLfs();
   const pfs = getPfs();
   const creds = getGitHubCredentials();
+  // Asked before anything is touched: a relay the person has not agreed to stops the clone here (lib/git-relay.ts).
+  const relay = relayForRemote(creds.corsProxy);
   const dir = repoDir();
   // Clone into a clean directory
   try { await pfs.stat(dir); await wipeRepo(); } catch { /* didn't exist */ }
   await mkdirp(dir);
   await git.clone({
     fs: lfs, http, dir, url,
-    corsProxy: creds.corsProxy || undefined,
+    corsProxy: relay,
     singleBranch: false,
     depth: 50,
     onAuth,
@@ -338,6 +341,7 @@ export async function pushToRemote(): Promise<string> {
   const lfs = getLfs();
   const creds = getGitHubCredentials();
   if (!creds.token) throw new Error("No GitHub token configured, add one in the Account view.");
+  const relay = relayForRemote(creds.corsProxy);
   await ensureRemote();
   const dir = repoDir();
   const branch = (await git.currentBranch({ fs: lfs, dir, fullname: false })) || "main";
@@ -345,7 +349,7 @@ export async function pushToRemote(): Promise<string> {
     fs: lfs, http, dir,
     remote: "origin",
     ref: branch,
-    corsProxy: creds.corsProxy || undefined,
+    corsProxy: relay,
     onAuth,
   });
   if (res.error) throw new Error(String(res.error));
@@ -355,6 +359,7 @@ export async function pushToRemote(): Promise<string> {
 export async function pullFromRemote(): Promise<Record<string, string>> {
   const lfs = getLfs();
   const creds = getGitHubCredentials();
+  const relay = relayForRemote(creds.corsProxy);
   await ensureRemote();
   const dir = repoDir();
   const branch = (await git.currentBranch({ fs: lfs, dir, fullname: false })) || "main";
@@ -362,7 +367,7 @@ export async function pullFromRemote(): Promise<Record<string, string>> {
     fs: lfs, http, dir,
     ref: branch,
     singleBranch: true,
-    corsProxy: creds.corsProxy || undefined,
+    corsProxy: relay,
     author: gitAuthor(),
     onAuth,
   });

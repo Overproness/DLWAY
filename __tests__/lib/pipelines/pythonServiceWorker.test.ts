@@ -18,7 +18,7 @@ const INDEX = "https://pypi.org/simple/tabulate/";
 type Handler = (event: Record<string, unknown>) => void;
 
 /** Loads the worker. `network` answers what it asks the network for; `storage` outlives a restart of the worker. */
-function startWorker(storage = new Map<string, Map<string, string>>(), network: Record<string, string> = {}) {
+function startWorker(storage = new Map<string, Map<string, string>>([["dlway-python-v1", new Map()]]), network: Record<string, string> = {}) {
   const fetched: string[] = [];
   const handlers: Record<string, Handler> = {};
   const caches = {
@@ -217,5 +217,15 @@ describe("while a locked run is going", () => {
     await w.message({ type: "strict", id: "x", keys: "no", until: 1 });
     await w.message({ type: "something-else" });
     expect((await w.request(NUMPY))!.status).toBe(200); // nothing became strict
+  });
+});
+
+describe("the keeping worker when Python is not kept", () => {
+  it("passes Python's files on without keeping them (it is also the site's worker, registered for everyone)", async () => {
+    const storage = new Map<string, Map<string, string>>();
+    const worker = startWorker(storage, { [RUNTIME]: "wasm" });
+    const answer = await worker.request(RUNTIME);
+    expect(await answer!.text()).toBe("wasm");
+    expect(storage.has("dlway-python-v1")).toBe(false);
   });
 });

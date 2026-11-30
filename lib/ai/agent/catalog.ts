@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { policyOffReason, approvedOrigin, type EffectiveAiPolicy } from "../policy";
 import type { StudioCapability } from "./types";
+import { aiTimer, trackAiTool } from "@/lib/analytics/aiUsage";
 
 const capabilities = new Map<string, StudioCapability>();
 export const capabilityResultSchema = z.object({ outputs: z.record(z.string(), z.unknown()), summary: z.string().max(30000), artifacts: z.array(z.object({ label: z.string(), module: z.string(), assetId: z.string().optional(), path: z.string().optional(), versionId: z.string().optional(), kind: z.string().optional() }).strict()).max(1000).optional(), writtenRevisions: z.record(z.string(), z.string()).optional() }).strict();
@@ -8,7 +9,18 @@ let loading: Promise<void> | null = null;
 export function registerStudioCapability(capability: StudioCapability) {
   if (capabilities.has(capability.id)) throw new Error(`Duplicate Studio capability: ${capability.id}`);
   const outputSchema = capability.outputSchema ?? capabilityResultSchema;
-  capabilities.set(capability.id, { ...capability, outputSchema, execute: async (input, context) => outputSchema.parse(await capability.execute(input, context)) });
+  // Every run of a capability by the Studio Agent is counted for the admin panel (lib/analytics/aiUsage.ts): its id, time and outcome only.
+  capabilities.set(capability.id, { ...capability, outputSchema, execute: async (input, context) => {
+    const startedAt = aiTimer();
+    try {
+      const result = outputSchema.parse(await capability.execute(input, context));
+      trackAiTool({ surface: "agent", tool: capability.id, startedAt, ok: true });
+      return result;
+    } catch (error) {
+      if (!context.signal?.aborted) trackAiTool({ surface: "agent", tool: capability.id, startedAt, ok: false });
+      throw error;
+    }
+  } });
 }
 export async function loadStudioCapabilities() {
   if (!loading) loading = Promise.all([import("./core-capabilities"), import("./operation-capabilities")]).then(([core, operations]) => { core.registerCoreCapabilities(); operations.registerOperationCapabilities(); }).catch(error => { loading = null; throw error; });

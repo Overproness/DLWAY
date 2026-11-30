@@ -255,49 +255,55 @@
     "section": "git",
     "title": "Source Control",
     "anchor": "search-source-control",
-    "description": ""
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
   },
   {
     "section": "git",
     "title": "Saved",
     "anchor": "search-saved",
-    "description": ""
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
   },
   {
     "section": "git",
     "title": "Remote URL",
     "anchor": "search-remote-url",
-    "description": ""
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
   },
   {
     "section": "git",
     "title": "GitHub Username",
     "anchor": "search-github-username",
-    "description": ""
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
   },
   {
     "section": "git",
     "title": "Personal Access Token",
     "anchor": "search-personal-access-token",
-    "description": ""
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
   },
   {
     "section": "git",
     "title": "Commit Author",
     "anchor": "search-commit-author",
-    "description": ""
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
   },
   {
     "section": "git",
     "title": "Author Email",
     "anchor": "search-author-email",
-    "description": ""
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
   },
   {
     "section": "git",
-    "title": "Git CORS Proxy",
-    "anchor": "search-git-cors-proxy",
-    "description": ""
+    "title": "Git relay (CORS proxy)",
+    "anchor": "search-git-relay-cors-proxy",
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
+  },
+  {
+    "section": "git",
+    "title": "@isomorphic-git/cors-proxy",
+    "anchor": "search-isomorphic-git-cors-proxy",
+    "description": " Clone, pull and push go through this relay, because browsers cannot reach GitHub&apos;s git service directly. The relay sees the repository address, your token and the files sent and received; DLWAY&apos;s server does not. For private code, run your own: deploy the open-source to your own free Cloudflare or Vercel account and enter its address here. A fine-grained token limited to one repository and &ldquo;Contents: read and write&rdquo; keeps the risk small. Commits, branches and history never need a relay."
   },
   {
     "section": "privacy",
@@ -309,13 +315,19 @@
     "section": "privacy",
     "title": "Usage analytics",
     "anchor": "search-usage-analytics",
-    "description": "DLWAY records which parts of the app are opened, how long each is used, which site sent you here, which buttons are clicked, which errors appear and the main things people get done (such as making a project or training a model), so we can fix what trips people up and see what is used. It never records your files, datasets, code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. It does not change the daily count of how many accounts were used, which our server makes and which has no names and no details of what anyone did. The full list of what is recorded is in the ."
+    "description": "DLWAY records which parts of the app are opened, how long each is used, which site sent you here, which buttons are clicked, which errors appear, the main things people get done (such as making a project or training a model), and for AI features the model used, its token counts and response times, so we can fix what trips people up and see what is used. It never records your files, datasets, code, prompts, AI answers or keys, and it is not tied to your name or email. This setting applies to this browser only. It does not change the daily count of how many accounts were used, which our server makes and which has no names and no details of what anyone did. The full list of what is recorded is in the . Other sites this page has contacted since it opened, matched to the online features in the privacy policy. Requests made inside workers (Python, training) are not listed here, and a page could misreport itself: your browser&apos;s developer tools (F12, Network tab) are the real check. None."
   },
   {
     "section": "privacy",
-    "title": "Share anonymous usage information",
-    "anchor": "search-share-anonymous-usage-information",
-    "description": "DLWAY records which parts of the app are opened, how long each is used, which site sent you here, which buttons are clicked, which errors appear and the main things people get done (such as making a project or training a model), so we can fix what trips people up and see what is used. It never records your files, datasets, code, prompts or keys, and it is not tied to your name or email. This setting applies to this browser only. It does not change the daily count of how many accounts were used, which our server makes and which has no names and no details of what anyone did. The full list of what is recorded is in the ."
+    "title": "Share usage information",
+    "anchor": "search-share-usage-information",
+    "description": "DLWAY records which parts of the app are opened, how long each is used, which site sent you here, which buttons are clicked, which errors appear, the main things people get done (such as making a project or training a model), and for AI features the model used, its token counts and response times, so we can fix what trips people up and see what is used. It never records your files, datasets, code, prompts, AI answers or keys, and it is not tied to your name or email. This setting applies to this browser only. It does not change the daily count of how many accounts were used, which our server makes and which has no names and no details of what anyone did. The full list of what is recorded is in the . Other sites this page has contacted since it opened, matched to the online features in the privacy policy. Requests made inside workers (Python, training) are not listed here, and a page could misreport itself: your browser&apos;s developer tools (F12, Network tab) are the real check. None."
+  },
+  {
+    "section": "privacy",
+    "title": "Connections this session",
+    "anchor": "search-connections-this-session",
+    "description": "DLWAY records which parts of the app are opened, how long each is used, which site sent you here, which buttons are clicked, which errors appear, the main things people get done (such as making a project or training a model), and for AI features the model used, its token counts and response times, so we can fix what trips people up and see what is used. It never records your files, datasets, code, prompts, AI answers or keys, and it is not tied to your name or email. This setting applies to this browser only. It does not change the daily count of how many accounts were used, which our server makes and which has no names and no details of what anyone did. The full list of what is recorded is in the . Other sites this page has contacted since it opened, matched to the online features in the privacy policy. Requests made inside workers (Python, training) are not listed here, and a page could misreport itself: your browser&apos;s developer tools (F12, Network tab) are the real check. None."
   },
   {
     "section": "copilot",

@@ -25,7 +25,7 @@ import { Card } from "@/components/ui/card";
 import { useAccountStore } from "@/lib/account-store";
 import { signInWithGoogle } from "@/lib/firebase";
 import { PLANS } from "@/lib/plans";
-import { SetPasswordDialog, TwoFactorDisableDialog, TwoFactorSetupDialog, authFetch } from "./AccountDialogs";
+import { DeleteAccountDialog, SetPasswordDialog, TwoFactorDisableDialog, TwoFactorSetupDialog, authFetch } from "./AccountDialogs";
 
 const PROVIDER_NAMES: Record<string, string> = { email: "Email and password", github: "GitHub", google: "Google" };
 
@@ -142,6 +142,7 @@ export function ProfileSection({ account, onOpenSection }: { account: Account; o
   const router = useRouter();
   const signOut = useAccountStore((s) => s.signOut);
   const [signingOut, setSigningOut] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const facts: { label: string; value: ReactNode; section?: string }[] = [
     // { label: "Cost", value: "Everything is free", section: "plan" }, // Pricing is switched off for now.
@@ -212,6 +213,35 @@ export function ProfileSection({ account, onOpenSection }: { account: Account; o
           {signingOut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogOut className="h-3.5 w-3.5" />} Sign out
         </Button>
       </Card>
+
+      <Card className="flex items-center justify-between gap-4 px-5 py-4">
+        <div>
+          <div className="text-sm font-medium">Delete account</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            Removes your account and what DLWAY&apos;s server keeps under it. Projects in this browser or your folders are not touched.
+          </div>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="shrink-0 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          onClick={() => setDeleteOpen(true)}
+        >
+          Delete account
+        </Button>
+      </Card>
+
+      <DeleteAccountDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        email={account.email}
+        hasPassword={account.hasPassword}
+        onDeleted={() => {
+          toast.success("Your account has been deleted.");
+          // The server has already ended the session; this clears what the browser still holds.
+          void signOut().catch(() => {}).finally(() => router.push("/"));
+        }}
+      />
     </>
   );
 }

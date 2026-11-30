@@ -5,25 +5,7 @@ import { logger } from "@/lib/logger";
 import { later } from "@/lib/analytics/later";
 import { parseSourceCookie, recordSignup } from "@/lib/analytics/accounts";
 
-import { initializeApp, getApps, cert } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-
-function firebaseAdminAuth() {
-  if (!getApps().length) {
-    const privateKey = process.env.FIREBASE_PRIVATE_KEY
-      ?.replace(/^"|"$/g, "")
-      ?.replace(/\\n/g, "\n");
-    if (!process.env.FIREBASE_PROJECT_ID || !process.env.FIREBASE_CLIENT_EMAIL || !privateKey) {
-      throw new Error("Firebase Admin credentials are not configured.");
-    }
-    initializeApp({ credential: cert({
-      projectId: process.env.FIREBASE_PROJECT_ID,
-      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-      privateKey,
-    }) });
-  }
-  return getAuth();
-}
+import { firebaseAdminAuth } from "@/lib/firebase-admin";
 
 export async function POST(req: NextRequest) {
   const start = Date.now();

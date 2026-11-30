@@ -3,10 +3,11 @@
 //
 // What is kept of a visit: counters and times on one session document (page views per module and per website page, active seconds per
 // module), the first page and where it came from, and coarse facts the server learned (country, device, browser and operating system
-// families, signed in or not). Clicks, errors and "what people got done" are counted per day. No event is stored by itself, and no IP
+// families, signed in or not). Clicks, errors and "what people got done" are counted per day. AI requests and agent tools are counted
+// per day too, with their tokens, seconds and failures added up: numbers only. No event is stored by itself, and no IP
 // address, user-agent text, raw browser id, file name, prompt or value is stored anywhere.
 
-import { ACTIVATION_EVENTS, normalizeEvent, type AnalyticsBatch, type AnalyticsEventName, type NormalizedEvent } from "./events";
+import { ACTIVATION_EVENTS, AI_EVENTS, normalizeEvent, type AnalyticsBatch, type AnalyticsEventName, type NormalizedEvent } from "./events";
 import { dayOf } from "./day";
 import { analyticsKey } from "./keys";
 
@@ -28,7 +29,8 @@ export interface IngestContext {
 
 export interface TallyWrite {
   filter: { day: string; name: string; module: string; a: string; b: string };
-  update: { $inc: { count: number }; $setOnInsert: { expireAt: Date }; $addToSet?: { visitors: string } };
+  /** `count` always; AI events also add up `inputTokens`, `outputTokens`, `seconds` and `failed`. */
+  update: { $inc: { count: number } & Record<string, number>; $setOnInsert: { expireAt: Date }; $addToSet?: { visitors: string } };
 }
 
 export interface IngestPlan {
@@ -74,12 +76,28 @@ function slotsOf(event: NormalizedEvent): { a: string; b: string } {
       return { a: text(p.target), b: "" };
     case "device_connected":
       return { a: text(p.transport), b: "" };
+    case "ai_call":
+      return { a: text(p.surface), b: `${text(p.provider) || "unknown"} ${text(p.model) || "unknown"}` };
+    case "ai_tool":
+      return { a: text(p.surface), b: text(p.tool) };
     default:
       return { a: "", b: "" };
   }
 }
 
-const COUNTED: ReadonlySet<AnalyticsEventName> = new Set<AnalyticsEventName>(["ui_click", "rage_click", "client_error", "user_error", "feedback_sent", ...ACTIVATION_EVENTS]);
+const COUNTED: ReadonlySet<AnalyticsEventName> = new Set<AnalyticsEventName>(["ui_click", "rage_click", "client_error", "user_error", "feedback_sent", ...ACTIVATION_EVENTS, ...AI_EVENTS]);
+const LONG_KEPT: ReadonlySet<string> = new Set<string>([...ACTIVATION_EVENTS, ...AI_EVENTS]);
+
+/** What an AI event adds to its day's tally besides one more to the count. */
+function aiSums(event: NormalizedEvent): Record<string, number> {
+  const p = event.properties;
+  const sums: Record<string, number> = {};
+  if (typeof p.input_tokens === "number") sums.inputTokens = p.input_tokens;
+  if (typeof p.output_tokens === "number") sums.outputTokens = p.output_tokens;
+  if (typeof p.seconds === "number") sums.seconds = p.seconds;
+  if (p.ok === false) sums.failed = 1;
+  return sums;
+}
 const WITH_VISITORS: ReadonlySet<AnalyticsEventName> = new Set<AnalyticsEventName>(["client_error", "user_error"]);
 
 export function buildIngestPlan(batch: AnalyticsBatch, ctx: IngestContext): IngestPlan | null {
@@ -126,15 +144,17 @@ export function buildIngestPlan(batch: AnalyticsBatch, ctx: IngestContext): Inge
       const key = `${event.name}|${moduleId}|${a}|${b}`;
       let tally = tallies.get(key);
       if (!tally) {
-        const activation = (ACTIVATION_EVENTS as readonly string[]).includes(event.name);
         tally = {
           filter: { day, name: event.name, module: moduleId, a, b },
-          update: { $inc: { count: 0 }, $setOnInsert: { expireAt: retention(activation ? RETENTION_DAYS.activation : RETENTION_DAYS.short) } },
+          update: { $inc: { count: 0 }, $setOnInsert: { expireAt: retention(LONG_KEPT.has(event.name) ? RETENTION_DAYS.activation : RETENTION_DAYS.short) } },
         };
         if (WITH_VISITORS.has(event.name)) tally.update.$addToSet = { visitors: visitorKey };
         tallies.set(key, tally);
       }
       tally.update.$inc.count += 1;
+      if ((AI_EVENTS as readonly string[]).includes(event.name)) {
+        for (const [field, value] of Object.entries(aiSums(event))) tally.update.$inc[field] = Math.round(((tally.update.$inc[field] ?? 0) + value) * 10) / 10;
+      }
     }
   }
 

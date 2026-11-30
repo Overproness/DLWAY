@@ -2,13 +2,14 @@
   "name": "dlway",
   "version": "0.1.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE.md",
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "next dev",
-    "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs && node scripts/postinstall-tesseract.mjs && node scripts/postinstall-tfjs.mjs",
-    "prebuild": "npm run check:search-catalog && npm run check:bundle-discipline && npm run check:deploy-runtime && npm run check:oom-guard && npm run check:image-explain",
+    "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs && node scripts/postinstall-tesseract.mjs && node scripts/postinstall-tfjs.mjs && node scripts/runtime-assets.mjs",
+    "prebuild": "npm run check:search-catalog && npm run check:bundle-discipline && npm run check:network-hosts && node scripts/third-party-notices.mjs --public && npm run check:deploy-runtime && npm run check:oom-guard && npm run check:image-explain",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -16,6 +17,10 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "check:bundle-discipline": "node scripts/check-bundle-discipline.mjs",
+    "check:network-hosts": "node scripts/check-network-hosts.mjs",
+    "notices": "node scripts/third-party-notices.mjs",
+    "release:manifest": "node scripts/release-manifest.mjs",
+    "verify:deployment": "node scripts/verify-deployment.mjs",
     "build:search-catalog": "node scripts/build-search-catalog.mjs",
     "check:search-catalog": "node scripts/build-search-catalog.mjs --check",
     "build:deploy-runtime": "node scripts/build-deploy-runtime.mjs",

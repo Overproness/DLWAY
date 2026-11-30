@@ -17,13 +17,16 @@ export const PACK_MANIFEST = "pack.json";
 export const PACK_KINDS = ["python", "models", "runtime"] as const;
 export type PackKind = (typeof PACK_KINDS)[number];
 
+/** The same files when a DLWAY site serves its own pinned copies of them (lib/net/ownCopies.ts): under /runtime-assets on that site. */
+const OWN_COPY = (cdnPath: string): RegExp => new RegExp(`^https?:\\/\\/[^/]+\\/runtime-assets\\/cdn\\.jsdelivr\\.net\\/${cdnPath}\\/`);
+
 /** What each kind of pack is allowed to hold, and where it is put on this device. */
 export const PACK_KIND_INFO: Record<PackKind, { label: string; cacheName: string; keys: RegExp[]; describe: string }> = {
   python: {
     label: "Python",
     cacheName: "dlway-python-v1",
     // the same three places the keeping worker answers for (public/dlway-python-cache-sw.js)
-    keys: [/^https:\/\/cdn\.jsdelivr\.net\/pyodide\/v0\.26\.4\/full\//, /^https:\/\/pypi\.org\/simple\//, /^https:\/\/files\.pythonhosted\.org\/packages\//],
+    keys: [/^https:\/\/cdn\.jsdelivr\.net\/pyodide\/v0\.26\.4\/full\//, /^https:\/\/pypi\.org\/simple\//, /^https:\/\/files\.pythonhosted\.org\/packages\//, OWN_COPY("pyodide\\/v0\\.26\\.4\\/full")],
     describe: "The Pyodide runtime, the packages that come with it, and the PyPI pages and wheels a Python step has used.",
   },
   models: {
@@ -36,7 +39,7 @@ export const PACK_KIND_INFO: Record<PackKind, { label: string; cacheName: string
     label: "Studio libraries",
     cacheName: "dlway-runtime-v1",
     // the pinned libraries the keeping worker answers for (public/dlway-python-cache-sw.js)
-    keys: [/^https:\/\/cdn\.jsdelivr\.net\/npm\/@tensorflow\/tfjs(-backend-webgpu|-backend-wasm)?@4\.22\.0\/dist\//, /^https:\/\/cdn\.jsdelivr\.net\/npm\/typescript@5\.4\.5\/lib\//, /^https:\/\/cdn\.jsdelivr\.net\/npm\/monaco-editor@0\.55\.1\/min\/vs\//],
+    keys: [/^https:\/\/cdn\.jsdelivr\.net\/npm\/@tensorflow\/tfjs(-backend-webgpu|-backend-wasm)?@4\.22\.0\/dist\//, /^https:\/\/cdn\.jsdelivr\.net\/npm\/typescript@5\.4\.5\/lib\//, /^https:\/\/cdn\.jsdelivr\.net\/npm\/monaco-editor@0\.55\.1\/min\/vs\//, OWN_COPY("npm\\/(@tensorflow\\/tfjs(-backend-webgpu|-backend-wasm)?@4\\.22\\.0\\/dist|typescript@5\\.4\\.5\\/lib|monaco-editor@0\\.55\\.1\\/min\\/vs)")],
     describe: "TensorFlow.js with its WebGPU and WebAssembly parts, the TypeScript compiler, and the code editor's files that have been used. Keeping them does not make the Studio itself open without a connection.",
   },
 };

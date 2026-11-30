@@ -4,9 +4,8 @@
 // With the editor split there are two panes; both list the same open files and each shows its own.
 
 import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
-import Editor, { loader, type BeforeMount, type EditorProps, type OnMount } from "@monaco-editor/react";
-import { runtimeAssetUrl } from "@/lib/ai/runtime-assets";
-if (process.env.NEXT_PUBLIC_STUDIO_RUNTIME_ASSET_BASE) loader.config({ paths: { vs: runtimeAssetUrl("https://cdn.jsdelivr.net/npm/monaco-editor@0.55.1/min/vs") } });
+import Editor, { type BeforeMount, type EditorProps, type OnMount } from "@monaco-editor/react";
+import "@/lib/net/monacoLoader";
 import { Check, Columns2, Database, Loader2, Save, X } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";

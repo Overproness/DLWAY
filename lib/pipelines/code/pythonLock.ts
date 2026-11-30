@@ -7,7 +7,8 @@
 // the libraries, not what the script does with them (the script is trusted separately and has the same powers as ever), and Python
 // run on an attached remote kernel never uses these files at all.
 
-import { PYTHON_CACHE, PYTHON_SW_URL } from "./pythonOffline";
+import { PYTHON_CACHE } from "./pythonOffline";
+import { isSiteWorker } from "@/lib/net/serviceWorker";
 
 /** Cache key (the file's address, as the keeping worker stores it) -> "sha256-<hex>". */
 export type PythonLock = Record<string, string>;
@@ -74,7 +75,7 @@ export function pythonLockProblems(lock: PythonLock | undefined): string[] {
 /** The worker that is keeping the copy, when it is also the one answering for this page. */
 function controllingWorker(): ServiceWorker | null {
   const controller = typeof navigator !== "undefined" ? navigator.serviceWorker?.controller : null;
-  return controller && controller.scriptURL.endsWith(PYTHON_SW_URL) ? controller : null;
+  return controller && isSiteWorker(controller.scriptURL) ? controller : null;
 }
 
 function ask(worker: ServiceWorker, message: Record<string, unknown>, timeoutMs = 4000): Promise<boolean> {

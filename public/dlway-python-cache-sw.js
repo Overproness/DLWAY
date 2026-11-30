@@ -1,9 +1,10 @@
-/* DLWAY offline copies: Python (registered when someone asks to keep it, Code step > Libraries) and the Studio's libraries (Settings > Packs).
+/* DLWAY offline copies: Python (kept when someone asks to keep it, Code step > Libraries) and the Studio's libraries (Settings > Packs).
+ * Imported by the site's service worker, public/sw.js; each kind of copy is kept only while its cache exists.
  *
  * It answers requests for exactly three things — Pyodide's own files (the runtime, its standard library and the packages that ship
  * with it), the PyPI index page of a package, and the wheel files PyPI hosts — from a copy kept on this device, fetching and keeping
- * the copy the first time each is needed. Every other request is left alone: this worker never touches the app's own files, the
- * network calls of anything else, or any other host.
+ * the copy the first time each is needed. Every other request is left alone: this worker never touches the app's own files (other than
+ * the pinned library copies under /runtime-assets, when keeping is on), the network calls of anything else, or any other host.
  *
  * LOCKED RUNS. A step can lock the copy: the page records a SHA-256 of every kept file and checks them before the run. While such a
  * run is going the page tells this worker which kept files the lock covers ("strict"), and the worker then refuses — with a 403 —
@@ -22,11 +23,15 @@ const RUNTIME = [
   /^https:\/\/cdn\.jsdelivr\.net\/npm\/@tensorflow\/tfjs(-backend-webgpu|-backend-wasm)?@4\.22\.0\/dist\//,
   /^https:\/\/cdn\.jsdelivr\.net\/npm\/typescript@5\.4\.5\/lib\//,
   /^https:\/\/cdn\.jsdelivr\.net\/npm\/monaco-editor@0\.55\.1\/min\/vs\//,
+  // The same libraries when this site serves its own pinned copies of them (lib/net/ownCopies.ts).
+  new RegExp("^" + ((self.location && self.location.origin) || "https://dlway.invalid").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/runtime-assets/cdn\\.jsdelivr\\.net/npm/(@tensorflow/tfjs(-backend-webgpu|-backend-wasm)?@4\\.22\\.0/dist|typescript@5\\.4\\.5/lib|monaco-editor@0\\.55\\.1/min/vs)/"),
 ];
 const STATE_CACHE = "dlway-python-state-v1";
 const STATE_KEY = "https://dlway.invalid/strict";
 const KEPT = [
   /^https:\/\/cdn\.jsdelivr\.net\/pyodide\/v0\.26\.4\/full\//,
+  // Pyodide's runtime when this site serves its own pinned copy (lib/net/ownCopies.ts); its packages still come from the CDN above.
+  new RegExp("^" + ((self.location && self.location.origin) || "https://dlway.invalid").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/runtime-assets/cdn\\.jsdelivr\\.net/pyodide/v0\\.26\\.4/full/"),
   /^https:\/\/pypi\.org\/simple\//,
   /^https:\/\/files\.pythonhosted\.org\/packages\//,
 ];
@@ -102,6 +107,9 @@ async function answer(request) {
   if (locked.length > 0 && !locked.some((id) => strict[id].keys.includes(key))) {
     return new Response("Not in the lock: this Python step is locked to the files it was locked with, and " + request.url + " is not one of them.", { status: 403, statusText: "Not in the lock" });
   }
+  // Keeping is on while the copy exists (made by "Keep for offline use", or by a pack). This worker is also the site's own worker
+  // (public/sw.js imports it), so it is registered for people who never asked to keep Python: for them it only passes requests on.
+  if (locked.length === 0 && !(await caches.has(CACHE))) return fetch(request);
   const cache = await caches.open(CACHE);
   const kept = await cache.match(key);
   if (kept) return kept;

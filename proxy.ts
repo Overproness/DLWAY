@@ -47,6 +47,11 @@ function firebaseAuthOrigin(): string {
   return `https://${domain}`;
 }
 
+// When this site serves its own copies of the editor and chart libraries (lib/net/ownCopies.ts), their stylesheets and fonts come from
+// here, so no other host may style the page. The fonts of the site itself are files in app/fonts (no font CDN at all).
+const OWN_COPIES = !!process.env.NEXT_PUBLIC_OWN_COPY_BASES;
+const STYLE_HOSTS = OWN_COPIES ? "" : ` ${JSDELIVR}`;
+
 function buildAppCsp(nonce: string) {
   return [
     "default-src 'self'",
@@ -54,9 +59,9 @@ function buildAppCsp(nonce: string) {
     // Monaco's default loader (@monaco-editor/react) pulls editor.main.css
     // and its codicon webfont from the same jsdelivr CDN as its JS runtime —
     // needs the same allowance here, not just in script-src/worker-src.
-    `style-src 'self' 'unsafe-inline' ${JSDELIVR} https://fonts.googleapis.com`,
+    `style-src 'self' 'unsafe-inline'${STYLE_HOSTS}`,
     "img-src 'self' data: blob: https:",
-    `font-src 'self' data: ${JSDELIVR} https://fonts.gstatic.com`,
+    `font-src 'self' data:${STYLE_HOSTS}`,
     // Broad on purpose: DataHub/database connectors are a "load data from any
     // API/DB the user points us at" feature, so connect-src can't be scoped to
     // a fixed allowlist without breaking that. The narrower directives above

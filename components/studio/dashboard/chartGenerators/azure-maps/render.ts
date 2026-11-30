@@ -2,6 +2,15 @@ import { paletteSnippet, fmtSnippet, rowLabelSnippet, crossFilterEmitSnippet, TE
 import { htmlRootSnippet } from "../shared/html";
 import type { ChartDataRow } from "../types";
 import type { AzureMapsChartConfig } from "./types";
+import { runtimeAssetUrl } from "@/lib/ai/runtime-assets";
+
+/** The country outline drawn under the points by default: world-atlas's 1:110m countries, which this site serves itself when it has its
+ *  own copies (lib/net/ownCopies.ts). The chart frame is an opaque origin, so the address is absolute. */
+export const WORLD_OUTLINE_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json";
+function worldOutlineAddress(): string {
+  const address = runtimeAssetUrl(WORLD_OUTLINE_URL);
+  return address.startsWith("/") && typeof window !== "undefined" ? `${window.location.origin}${address}` : address;
+}
 
 // Power BI's Azure Map visual, reimplemented on Leaflet + OSM/CARTO tiles instead of an Azure
 // Maps subscription (no key wiring possible from a client-only app) — a REAL pannable/zoomable
@@ -25,9 +34,13 @@ export function buildAzureMapsCode(data: ChartDataRow[], cfg: AzureMapsChartConf
   // CARTO's free, no-API-key "Positron"/"Dark Matter" basemaps — chosen over raw OpenStreetMap
   // tiles specifically so light/dark theme has a real matching basemap instead of a CSS filter
   // hack over OSM's fixed-light tiles.
+  // Street tiles only when the person chose them (Marks > Background): every tile request tells CARTO which area is on screen. The
+  // default is an outline of the world's countries from this site, which works offline and tells nobody anything.
+  const streetTiles = cfg.mapTiles === "street";
   const tileUrl = cfg.isDark
     ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
     : "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
+  const outlineUrl = worldOutlineAddress();
 
   return `
 ${paletteSnippet(cfg.palette)}
@@ -73,7 +86,8 @@ const mapEl = document.createElement("div");
 mapEl.id = "dlway-map";
 mapEl.style.width = "100%";
 mapEl.style.height = "100%";
-mapEl.setAttribute("role", "img");
+${streetTiles ? "" : `mapEl.style.background = ${JSON.stringify(cfg.isDark ? "#0b1220" : "#e8eef5")};
+`}mapEl.setAttribute("role", "img");
 mapEl.setAttribute("aria-label", \`Azure Map (\${${JSON.stringify(layer)}} layer) with \${points.length} points\`);
 root.appendChild(mapEl);
 
@@ -88,18 +102,38 @@ const map = L.map(mapEl, {
   // hit-testing for hover/click, but there's no per-marker DOM node or layout cost, which is what
   // was actually expensive here.
   preferCanvas: true,
-}).setView([20, 0], 2);
+}).setView([20, 0], 2, { animate: false });
 window.__dlwayLeafletMap = map;
+// Leaflet finishes a zoom animation on a 250 ms timer that map.remove() does not cancel. render() removes the map and builds a new one
+// whenever the frame is resized (the ResizeObserver below fires once straight away), so a redraw during a zoom left that timer to run
+// against the removed map: "Cannot read properties of undefined (reading '_leaflet_pos')". Once the map is gone, the timer does nothing.
+const finishZoom = map._onZoomTransitionEnd;
+map._onZoomTransitionEnd = function () {
+  if (!this._mapPane) return;
+  return finishZoom.apply(this, arguments);
+};
 
-L.tileLayer(${JSON.stringify(tileUrl)}, {
+${streetTiles ? `L.tileLayer(${JSON.stringify(tileUrl)}, {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
   subdomains: "abcd",
   maxZoom: 19,
-}).addTo(map);
+}).addTo(map);` : `map.attributionControl.addAttribution("Outline: Natural Earth");
+fetch(${JSON.stringify(outlineUrl)})
+  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+  .then((world) => {
+    if (window.__dlwayLeafletMap !== map || typeof topojson === "undefined") return;
+    const outline = L.geoJSON(topojson.feature(world, world.objects.countries), {
+      interactive: false,
+      style: { color: ${JSON.stringify(cfg.isDark ? "#475569" : "#94a3b8")}, weight: 0.6, fillColor: ${JSON.stringify(cfg.isDark ? "#1e293b" : "#f1f5f9")}, fillOpacity: 1 },
+    }).addTo(map);
+    outline.bringToBack();
+  })
+  .catch(() => { /* the points still show without the outline */ });`}
 
 if (points.length > 0) {
   const bounds = L.latLngBounds(points.map(p => [p.lat, p.lon]));
-  if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 11 });
+  // Not animated: the first view is set before anything is on screen, and an animation here would still be running at the first redraw.
+  if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24], maxZoom: 11, animate: false });
 }
 
 let colorLegendValues = [];

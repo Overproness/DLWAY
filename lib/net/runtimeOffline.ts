@@ -3,6 +3,7 @@
 // exported as a pack for other computers (lib/net/packs). Keeping them does not make the Studio itself work offline: its pages still come from its server.
 
 import { RUNTIME_CACHE, serveKeptPython, pythonOfflineSupported } from "@/lib/pipelines/code/pythonOffline";
+import { ownCopyPath } from "@/lib/net/ownCopies";
 
 export { RUNTIME_CACHE };
 
@@ -28,10 +29,13 @@ export async function keepRuntime(onProgress?: (done: number, total: number) => 
   const cache = await caches.open(RUNTIME_CACHE);
   await serveKeptPython();
   let added = 0;
-  for (const [index, url] of RUNTIME_FILES.entries()) {
+  for (const [index, cdnUrl] of RUNTIME_FILES.entries()) {
+    // When this site serves its own copy, that copy is the one the Studio asks for, so it is the one to keep.
+    const own = ownCopyPath(cdnUrl);
+    const url = own ? new URL(own, window.location.origin).href : cdnUrl;
     if (!(await cache.match(url))) {
       const response = await fetch(url, { mode: "cors", credentials: "omit" });
-      if (!response.ok) throw new Error(`Could not download ${url.slice(NPM.length)} (${response.status}).`);
+      if (!response.ok) throw new Error(`Could not download ${cdnUrl.slice(NPM.length)} (${response.status}).`);
       await cache.put(url, response);
       added++;
     }

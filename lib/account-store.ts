@@ -10,6 +10,7 @@
  *   const signIn = useAccountStore(s => s.signIn)
  */
 
+import { forgetVerifiedSession, offlineSessionUser, rememberVerifiedSession } from "./offlineSession";
 import { create } from "zustand";
 import { resolveProviderSettings, saveProviderFacade } from "./ai/settings";
 import { getAiPolicySnapshot } from "./ai/policy-state";
@@ -145,7 +146,8 @@ export function getGitHubCredentials(): GitHubCredentials {
     authorName: "",
     authorEmail: "",
     remoteUrl: "",
-    corsProxy: "https://cors.isomorphic-git.org",
+    // No relay until the person chooses one: a relay sees the token and the code (lib/git-relay.ts).
+    corsProxy: "",
   });
 }
 
@@ -250,7 +252,9 @@ interface AuthState {
   expiresAt: number | null; // unix ms when access token expires
   loading: boolean;
   rehydrated: boolean;
-  sessionStatus: "checking" | "authenticated" | "unauthenticated" | "unavailable";
+  /** "offline": the session could not be checked because there is no connection, but this browser was signed in to this account
+   *  within the last week (lib/offlineSession.ts). The Studio opens on this device's projects; what needs the server waits. */
+  sessionStatus: "checking" | "authenticated" | "unauthenticated" | "unavailable" | "offline";
   error: string | null;
   profileError: string | null;
   profile: {
@@ -351,6 +355,7 @@ function applyTokens(
   tokens: AuthTokens,
 ): void {
   const user = userFromToken(tokens.accessToken);
+  if (user) rememberVerifiedSession(user);
   set({
     user,
     sessionStatus: "authenticated",
@@ -462,6 +467,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
       // Keep the gate mounted until the cookie-clearing response arrives; navigating early
       // can abort logout and silently restore the session on the login page.
       await authSignOut();
+      forgetVerifiedSession();
       set({ user: null, profile: null, profileError: null, accessToken: null, expiresAt: null, loading: false,
         rehydrated: true, sessionStatus: "unauthenticated", error: null });
       logActivity("Signed out");
@@ -488,8 +494,15 @@ export const useAccountStore = create<AuthState>((set, get) => ({
         if (generation !== authGeneration) return;
         if (err instanceof AuthRequestError && err.status === 401) {
           if (_refreshTimer) clearTimeout(_refreshTimer);
+          forgetVerifiedSession();
           set({ user: null, profile: null, profileError: null, accessToken: null, expiresAt: null, loading: false,
             rehydrated: true, sessionStatus: "unauthenticated", error: null });
+        } else if (!(err instanceof AuthRequestError) && offlineSessionUser(get().user)) {
+          // No connection at all (the request never got an answer), in a browser that was signed in to this account recently: open on
+          // this device's work, and check again every 10 seconds and when the browser says it is back online.
+          set({ user: offlineSessionUser(get().user), loading: false, rehydrated: true, sessionStatus: "offline", accessToken: null, expiresAt: null, error: null });
+          if (_refreshTimer) clearTimeout(_refreshTimer);
+          _refreshTimer = setTimeout(() => { void get().rehydrate(); }, 10_000);
         } else {
           // Network/5xx failures cannot prove sign-out. Keep identity, block access if expired,
           // and retry automatically (also retried when the browser comes back online).

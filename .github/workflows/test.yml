@@ -36,6 +36,8 @@ jobs:
           npm run check:image-explain
           npm run check:search-catalog
           npm run check:bundle-discipline
+          npm run check:network-hosts
+          node scripts/runtime-assets.mjs --check
       - name: Tests
         env:
           DLWAY_PYTHON: ${{ github.workspace }}/.venv/bin/python
