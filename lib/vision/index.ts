@@ -10,3 +10,4 @@ export * from "./features";
 export * from "./pipeline";
 export * from "./texture";
 export * from "./hough";
+export * from "./contours";

@@ -1,11 +1,15 @@
-// Talking to a board. One connection type for the three ways a student's data arrives:
+// Talking to a board. One connection type for the ways a student's data arrives:
 //   serial     USB (Web Serial), read and write, with the port options a sketch might need
+//   bluetooth  Bluetooth Low Energy (ble.ts)
+//   mqtt       a topic on an MQTT broker, over WebSocket (mqtt.ts)
 //   websocket  a wss:// feed, or a bridge on ws://localhost
 //   simulator  a board that needs no hardware (simulator.ts)
 // Opening a port needs the person's click (the browser asks which port); remembered ports can be reopened without a prompt,
 // which is what lets a pipeline record unattended. Plain-language errors are made here, because the same few things go wrong
 // for everyone: the port is busy, the board was unplugged, nothing was chosen.
 
+import { connectBle, type BleSettings } from "./ble";
+import { connectMqtt, type MqttOptions } from "./mqtt";
 import { websocketProblem } from "./records";
 import { createSimulator, SCENARIO_BY_ID, type Simulator, type SimulatorConfig } from "./simulator";
 
@@ -95,6 +99,8 @@ export const hex4 = (n: number): string => n.toString(16).toUpperCase().padStart
 export interface KnownPort {
   /** "1A86:7523", the key a saved recording setup or a pipeline uses to find the port again. */
   key: string;
+  /** Which one of several allowed boards with the same key this is (0 for the first). */
+  index: number;
   vendorId?: number;
   productId?: number;
   name: string;
@@ -109,9 +115,13 @@ export async function listKnownPorts(): Promise<KnownPort[]> {
   const api = serialApi();
   if (!api) return [];
   const ports = await api.getPorts().catch(() => []);
+  const seen = new Map<string, number>();
   return ports.map((port) => {
     const info = port.getInfo();
-    return { key: keyOf(info), vendorId: info.usbVendorId, productId: info.usbProductId, name: boardName(info.usbVendorId, info.usbProductId) };
+    const key = keyOf(info);
+    const index = seen.get(key) ?? 0;
+    seen.set(key, index + 1);
+    return { key, index, vendorId: info.usbVendorId, productId: info.usbProductId, name: boardName(info.usbVendorId, info.usbProductId) };
   });
 }
 
@@ -122,7 +132,9 @@ export async function chooseSerialPort(boardsOnly = false): Promise<KnownPort | 
   try {
     const port = await serialApi()!.requestPort(boardsOnly ? { filters: COMMON_VENDORS.map((usbVendorId) => ({ usbVendorId })) } : undefined);
     const info = port.getInfo();
-    return { key: keyOf(info), vendorId: info.usbVendorId, productId: info.usbProductId, name: boardName(info.usbVendorId, info.usbProductId) };
+    const key = keyOf(info);
+    const same = (await serialApi()!.getPorts()).filter((p) => keyOf(p.getInfo()) === key);
+    return { key, index: Math.max(0, same.indexOf(port)), vendorId: info.usbVendorId, productId: info.usbProductId, name: boardName(info.usbVendorId, info.usbProductId) };
   } catch (error) {
     const message = describeDeviceError(error);
     if (message === "No port was chosen.") return null;
@@ -160,8 +172,10 @@ export function describeDeviceError(error: unknown): string {
 }
 
 export type DeviceConfig =
-  | { kind: "serial"; /** Read the port in a worker when the browser can (the default); false reads it on the page. */ worker?: boolean; settings: SerialSettings; pick: { mode: "prompt"; boardsOnly?: boolean } | { mode: "known"; key: string }; /** Seconds to wait after opening for a board that resets, before any line is trusted. */ settleSeconds?: number }
+  | { kind: "serial"; /** Read the port in a worker when the browser can (the default); false reads it on the page. */ worker?: boolean; settings: SerialSettings; pick: { mode: "prompt"; boardsOnly?: boolean } | { mode: "known"; key: string; /** Which of several boards with the same key. */ index?: number }; /** Seconds to wait after opening for a board that resets, before any line is trusted. */ settleSeconds?: number }
   | { kind: "websocket"; url: string }
+  | { kind: "bluetooth"; settings: BleSettings; /** A device already chosen on this page; without it the browser's list is shown. */ deviceId?: string }
+  | { kind: "mqtt"; options: MqttOptions; /** Each message holds binary frames rather than a line of text. */ binary?: boolean }
   | { kind: "simulator"; config: SimulatorConfig; /** Cut the stream at arbitrary bytes, as a real port does. */ fragment?: boolean };
 
 export interface DeviceInfo {
@@ -178,8 +192,10 @@ export type DeviceEnd = { reason: "closed" } | { reason: "disconnected"; message
 
 export interface DeviceCallbacks {
   onBytes(bytes: Uint8Array, arrivalMs: number): void;
-  /** A whole message (WebSocket): one line of text. */
+  /** A whole message (WebSocket, MQTT): one line of text. */
   onMessage(text: string, arrivalMs: number): void;
+  /** A whole message of bytes (binary frames over MQTT or WebSocket). Without it, such messages are given to `onBytes`. */
+  onPacket?(bytes: Uint8Array, arrivalMs: number): void;
 }
 
 export interface DeviceConnection {
@@ -328,7 +344,7 @@ async function connectSerial(config: Extract<DeviceConfig, { kind: "serial" }>):
   let port: SerialPortLike;
   if (config.pick.mode === "known") {
     const key = config.pick.key;
-    const match = (await api.getPorts()).find((p) => keyOf(p.getInfo()) === key);
+    const match = (await api.getPorts()).filter((p) => keyOf(p.getInfo()) === key)[config.pick.index ?? 0];
     if (!match) throw new Error(`The board (USB ${key}) is not plugged in or was never allowed here. Plug it in, or choose the port again.`);
     port = match;
   } else {
@@ -448,7 +464,7 @@ async function connectWebSocket(config: Extract<DeviceConfig, { kind: "websocket
         socket.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
           const at = Date.now();
           if (typeof event.data === "string") callbacks.onMessage(event.data, at);
-          else callbacks.onBytes(new Uint8Array(event.data), at);
+          else (callbacks.onPacket ?? callbacks.onBytes)(new Uint8Array(event.data), at);
         };
         socket.onerror = () => resolve({ reason: "error", message: "The WebSocket connection failed." });
         socket.onclose = (event) => resolve(closing ? { reason: "closed" } : { reason: "disconnected", message: `The WebSocket closed (code ${event.code}). The samples recorded so far are kept.` });
@@ -533,8 +549,54 @@ export function connectSimulator(config: Extract<DeviceConfig, { kind: "simulato
   };
 }
 
+async function connectBluetooth(config: Extract<DeviceConfig, { kind: "bluetooth" }>): Promise<DeviceConnection> {
+  const link = await connectBle(config.settings, config.deviceId);
+  return {
+    info: { kind: "bluetooth", label: `Bluetooth · ${link.name}`, key: link.deviceId },
+    canWrite: link.canWrite,
+    hint: () => null,
+    read: (callbacks) => link.listen(callbacks.onBytes),
+    write: (data) => link.write(typeof data === "string" ? new TextEncoder().encode(data) : data),
+    async setSignals() {
+      throw new Error("A Bluetooth device has no DTR or RTS lines.");
+    },
+    close: () => link.close(),
+  };
+}
+
+async function connectBroker(config: Extract<DeviceConfig, { kind: "mqtt" }>): Promise<DeviceConnection> {
+  const client = await connectMqtt(config.options);
+  const text = new TextDecoder();
+  const topic = config.options.publishTopic?.trim();
+  return {
+    info: { kind: "mqtt", label: `MQTT ${new URL(config.options.url).host} · ${config.options.topic.trim()}` },
+    canWrite: !!topic,
+    hint: () => null,
+    // One message is one reading (or one run of binary frames).
+    read: (callbacks) =>
+      client.listen((payload, _topic, at) => {
+        if (config.binary) (callbacks.onPacket ?? callbacks.onBytes)(payload, at);
+        else callbacks.onMessage(text.decode(payload), at);
+      }),
+    async write(data) {
+      if (!topic) throw new Error("No topic was given to send answers to.");
+      // A message needs no line ending.
+      client.publish(topic, typeof data === "string" ? data.replace(/\r?\n$/, "") : data);
+    },
+    async setSignals() {
+      throw new Error("A broker has no DTR or RTS lines.");
+    },
+    async close() {
+      client.close();
+    },
+  };
+}
+
 /** Opens a device. Rejects, with a plain message, when it cannot be opened. */
 export async function connectDevice(config: DeviceConfig, clock?: SimulatorClock): Promise<DeviceConnection> {
+  // These two already say what went wrong in plain words; the translation below is for USB and WebSocket errors.
+  if (config.kind === "bluetooth") return connectBluetooth(config);
+  if (config.kind === "mqtt") return connectBroker(config);
   try {
     if (config.kind === "serial") return await connectSerial(config);
     if (config.kind === "websocket") return await connectWebSocket(config);

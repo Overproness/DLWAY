@@ -55,6 +55,8 @@ export function labelOf(name: string): string {
 }
 
 const isWhole = (n: number) => Number.isInteger(n);
+/** A median of an even count is the mean of the two middle values, which floating point leaves as 0.5135000000000001: the form starts with 0.5135. */
+const tidy = (n: number) => (Number.isFinite(n) ? Number(n.toPrecision(12)) : n);
 
 // ── Input ────────────────────────────────────────────────────────────────────
 
@@ -67,7 +69,7 @@ export function fieldsFor(names: string[], profile: ColumnProfile[] | undefined,
       field.type = [min, max, median].every(isWhole) ? "integer" : "number";
       field.min = min;
       field.max = max;
-      field.default = median;
+      field.default = tidy(median);
     } else if (column?.kind === "boolean") {
       field.type = "boolean";
       field.default = false;
@@ -89,7 +91,7 @@ export function rawField(input: PrepInput, profile: ColumnProfile[] | undefined,
       field.min = stats.min;
       field.max = stats.max;
       // Where the preprocessing fills a blank, a blank is left to it: that is what the model was trained with.
-      if (!input.optional) field.default = stats.median;
+      if (!input.optional) field.default = tidy(stats.median);
     }
   } else if (kind === "boolean") {
     field.type = "boolean";

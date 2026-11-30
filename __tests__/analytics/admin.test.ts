@@ -12,10 +12,14 @@ describe("the admin list", () => {
   it("matches an email, a whole domain and an account id, ignoring case, and nobody else", () => {
     expect(isAdminAccount({ email: "ada@example.com" }, "ada@example.com")).toBe(true);
     expect(isAdminAccount({ email: "ADA@example.com" }, "ada@example.com")).toBe(true);
-    expect(isAdminAccount({ email: "x@dlway.org" }, "*@dlway.org, other@example.com")).toBe(true);
     expect(isAdminAccount({ userId: "abc" }, "uid:abc")).toBe(true);
     expect(isAdminAccount({ email: "eve@example.com" }, "ada@example.com")).toBe(false);
-    expect(isAdminAccount({ email: "x@sub.dlway.org" }, "*@dlway.org")).toBe(false);
+  });
+
+  // Signing up does not check who owns an address, so a whole domain would let anyone in who typed one.
+  it("never lets a whole domain in, however it is written", () => {
+    for (const list of ["*@dlway.org", "@dlway.org", ["*@dlway.org"], ["@dlway.org"]]) expect(isAdminAccount({ email: "anyone@dlway.org" }, list)).toBe(false);
+    expect(isAdminAccount({ email: "boss@dlway.org" }, "*@dlway.org, boss@dlway.org")).toBe(true);
   });
 
   it("is closed to everyone when the list is empty", () => {
@@ -26,19 +30,14 @@ describe("the admin list", () => {
 });
 
 describe("the decision", () => {
-  it("lets in an admin with two-factor sign-in on", () => {
-    expect(decideAdmin({ user: ada, twoFactorEnabled: true, adminList: "ada@example.com" })).toEqual({ ok: true, id: "u1", email: "Ada@Example.com", name: "Ada" });
+  it("lets in a signed-in account on the list, with or without two-factor sign-in", () => {
+    expect(decideAdmin({ user: ada, adminList: "ada@example.com" })).toEqual({ ok: true, id: "u1", email: "Ada@Example.com", name: "Ada" });
+    expect(decideAdmin({ user: ada, adminList: "uid:u1" })).toMatchObject({ ok: true });
   });
 
-  it("asks an admin without two-factor to turn it on, and tells a stranger nothing of the kind", () => {
-    expect(decideAdmin({ user: ada, twoFactorEnabled: false, adminList: "ada@example.com" })).toEqual({ ok: false, reason: "needs-two-factor" });
-    // Someone not on the list is "not an admin" whether or not they have two-factor on: the answer must not say the panel exists.
-    expect(decideAdmin({ user: ada, twoFactorEnabled: false, adminList: "someone-else@example.com" })).toEqual({ ok: false, reason: "not-admin" });
-    expect(decideAdmin({ user: ada, twoFactorEnabled: true, adminList: "someone-else@example.com" })).toEqual({ ok: false, reason: "not-admin" });
-  });
-
-  it("is closed to someone who is not signed in", () => {
-    expect(decideAdmin({ user: null, twoFactorEnabled: true, adminList: "ada@example.com" })).toEqual({ ok: false, reason: "not-admin" });
+  it("tells a stranger, and someone not signed in, nothing", () => {
+    expect(decideAdmin({ user: ada, adminList: "someone-else@example.com" })).toEqual({ ok: false });
+    expect(decideAdmin({ user: null, adminList: "ada@example.com" })).toEqual({ ok: false });
   });
 });
 

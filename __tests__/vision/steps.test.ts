@@ -134,6 +134,22 @@ describe("other steps", () => {
   });
 });
 
+describe("tracing outlines", () => {
+  it("draws the outlines of the white shapes and counts the shapes from the picture going in, not from the drawing", async () => {
+    store.pictures.set("img-3", gray(ref.contours.width, ref.contours.height, ref.contours.picture));
+    const result = await run("image-shapes", frame("img-3"), { column: ["photo"], method: "contours", features: ["outline_count", "hole_count", "white_fraction"], minObjectArea: 10 });
+    expect(names(result.df)).toEqual(["id", "photo", "shapes", "shapes_outline_count", "shapes_hole_count", "shapes_white_fraction"]);
+    const drawing = written(result.df.columns[2].values[0]);
+    expect(Array.from(drawing.data)).toEqual(ref.contours.drawn);
+    // The square with a hole, the square inside that hole, the disc, the triangle and the bar at the edge enclose at least 10 pixels; the line and the speck do not.
+    expect(result.df.columns[3].values[0]).toBe(5);
+    expect(result.df.columns[4].values[0]).toBe(1);
+    // Other numbers are still read from the picture the step makes.
+    expect(result.df.columns[5].values[0]).toBeCloseTo(ref.contours.drawn.filter((v) => v === 255).length / ref.contours.drawn.length, 12);
+    expect(result.diagnostics[0]).toMatch(/Outlines \(contour tracing\)/);
+  });
+});
+
 describe("settings", () => {
   it("say what is wrong in plain words", () => {
     const check = (id: string, params: Record<string, unknown>) => getTransform(id)!.validateParams?.(params as never) ?? null;

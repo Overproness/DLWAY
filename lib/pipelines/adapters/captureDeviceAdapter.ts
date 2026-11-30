@@ -1,5 +1,5 @@
 // Records from a device for a set time and publishes what arrived as a dataset version: a USB board the browser was already allowed
-// to open (no prompt, so a scheduled pipeline can do it), a simulated board, or a WebSocket. It is the pipeline form of the recorder
+// to open (no prompt, so a scheduled pipeline can do it), a simulated board, a WebSocket or a topic on an MQTT broker. (Bluetooth is not offered: the browser opens a Bluetooth device only for a click.) It is the pipeline form of the recorder
 // (lib/dataHub/streaming): the same line reading, time axis and table, so a recording made by hand and one made by a pipeline are
 // the same kind of dataset and the same signal steps work on both. The step runs in this browser while Studio is open.
 
@@ -8,6 +8,8 @@ import { connectDevice, type DeviceConfig, type DeviceConnection, type DeviceEnd
 import { Recording } from "@/lib/dataHub/streaming/recording";
 import { appendFrames, defaultSessionName, recordingToDataFrame, uniqueSessionName } from "@/lib/dataHub/streaming/recordingFrame";
 import { buildStartOptions, defaultSetup, type SetupState } from "@/lib/dataHub/streaming/setupModel";
+import type { ChecksumKind } from "@/lib/dataHub/streaming/binary";
+import { readSecret } from "../data/secrets";
 import type { DataFrame } from "@/lib/ml/preprocessing/types";
 import { deliverFrame } from "../data/deliverFile";
 import { getDatasetRow, resolveOutputDataset } from "../assets/outputDataset";
@@ -17,9 +19,21 @@ import type { DatasetOutputPolicy, ExecuteContext, ExecuteResult, OperationAdapt
 
 export interface CaptureDeviceAdapterConfig {
   projectId: string;
-  transport: "serial" | "simulator" | "websocket";
+  transport: "serial" | "simulator" | "websocket" | "mqtt";
   /** serial: the USB id (vendor:product, as "2341:0043") of a board the browser already allows. */
   portKey?: string;
+  /** serial: which of several allowed boards with that id (0 for the first). */
+  portIndex?: number;
+  /** mqtt: the topic to listen to, the user name, and the NAME of a secret kept in this browser that holds the password. */
+  topic?: string;
+  username?: string;
+  passwordSecret?: string;
+  /** format "binary": how a frame is laid out (see lib/dataHub/streaming/binary.ts). */
+  frameHeader?: string;
+  frameFields?: string;
+  frameLittleEndian?: boolean;
+  frameChecksum?: ChecksumKind;
+  frameChecksumCovers?: "fields" | "frame";
   baudRate?: number;
   dataBits?: 7 | 8;
   stopBits?: 1 | 2;
@@ -31,7 +45,7 @@ export interface CaptureDeviceAdapterConfig {
   simulatorRateHz?: number;
   simulatorClock?: boolean;
   url?: string;
-  format: "auto" | "plotter" | "csv" | "jsonl";
+  format: "auto" | "plotter" | "csv" | "jsonl" | "binary";
   delimiter?: "," | "\t" | ";" | " ";
   columns?: string;
   hasHeader?: boolean;
@@ -74,6 +88,15 @@ function setupFor(config: CaptureDeviceAdapterConfig): SetupState {
     parity: config.parity ?? base.parity,
     flowControl: config.flowControl ?? base.flowControl,
     knownPort: config.portKey ?? "",
+    knownPortIndex: config.portIndex ?? 0,
+    mqttUrl: config.transport === "mqtt" ? config.url ?? "" : "",
+    mqttTopic: config.topic ?? "",
+    mqttUsername: config.username ?? "",
+    frameHeader: config.frameHeader ?? base.frameHeader,
+    frameFields: config.frameFields ?? "",
+    frameLittleEndian: config.frameLittleEndian ?? true,
+    frameChecksum: config.frameChecksum ?? "none",
+    frameChecksumCovers: config.frameChecksumCovers ?? "fields",
     settleSeconds: config.settleSeconds ?? base.settleSeconds,
     sendOnConnect: config.sendOnConnect ?? "",
     scenario: config.scenario ?? base.scenario,
@@ -96,6 +119,7 @@ function setupFor(config: CaptureDeviceAdapterConfig): SetupState {
 /** Why the settings cannot work, in a sentence, or null. */
 export function captureDeviceProblem(config: CaptureDeviceAdapterConfig): string | null {
   if (config.transport === "serial" && !config.portKey) return "Choose the board: open the step's settings and use Choose board…, or the run has no port it may open without asking.";
+  if (config.transport === "mqtt" && config.passwordSecret && !config.username?.trim()) return "A password needs a user name.";
   const built = buildStartOptions(setupFor(config));
   return built.ok ? null : built.problem;
 }
@@ -128,12 +152,19 @@ export const captureDeviceAdapter: OperationAdapter<CaptureDeviceAdapterConfig> 
     const built = buildStartOptions(setupFor(config));
     if (!built.ok) return fail(built.problem);
     const session = (config.session?.trim() || "pipeline run {date}").replace(/\{date\}/g, defaultSessionName());
-    const device: DeviceConfig = built.options.device;
+    let device: DeviceConfig = built.options.device;
+    if (device.kind === "mqtt" && config.passwordSecret) {
+      const password = await readSecret(config.projectId, config.passwordSecret);
+      if (password === undefined) return fail(`The secret “${config.passwordSecret}” is not kept in this browser. Add it in this step's settings, then run again.`);
+      device = { ...device, options: { ...device.options, password } };
+    }
     const recording = new Recording({
       session,
       format: built.options.format,
       time: built.options.time,
       skipSeconds: device.kind === "serial" ? config.settleSeconds ?? 1 : 0,
+      // An MQTT message is always whole; a stream may be joined part-way through a line.
+      ...(device.kind === "mqtt" ? { skipLines: 0 } : {}),
       maxRows: config.maxRecords,
     });
     if (config.label?.trim()) recording.setLabel(config.label.trim());
@@ -160,7 +191,7 @@ export const captureDeviceAdapter: OperationAdapter<CaptureDeviceAdapterConfig> 
         ctx.onProgress?.(Math.min(1, (Date.now() - started) / (config.durationSeconds * 1000)), `${rows.toLocaleString()} samples recorded`);
         if (recording.full) void connection.close();
       }, 500);
-      ended = await connection.read({ onBytes: (bytes, at) => recording.push(bytes, at), onMessage: (text, at) => recording.pushMessage(text, at) });
+      ended = await connection.read({ onBytes: (bytes, at) => recording.push(bytes, at), onMessage: (text, at) => recording.pushMessage(text, at), onPacket: (bytes, at) => recording.pushPacket(bytes, at) });
     } finally {
       clearTimeout(stopTimer);
       clearInterval(progressTimer);
@@ -197,7 +228,7 @@ export const captureDeviceAdapter: OperationAdapter<CaptureDeviceAdapterConfig> 
     }
 
     const stats = recording.stats();
-    const host = device.kind === "websocket" ? new URL(device.url).host : device.kind === "simulator" ? "the simulated board" : connection.info.label;
+    const host = device.kind === "websocket" ? new URL(device.url).host : device.kind === "mqtt" ? new URL(device.options.url).host : device.kind === "simulator" ? "the simulated board" : connection.info.label;
     return deliverFrame(ctx, {
       operationId: "data.captureDevice",
       source: host,
@@ -205,7 +236,7 @@ export const captureDeviceAdapter: OperationAdapter<CaptureDeviceAdapterConfig> 
       df,
       defaultName: "Sensor capture",
       why: interrupted ? "Recording interrupted; saved what arrived" : "Recorded a window",
-      watermark: { signature: JSON.stringify({ transport: config.transport, portKey: config.portKey, url: config.url, format: config.format, time: config.time, session: config.session }) },
+      watermark: { signature: JSON.stringify({ transport: config.transport, portKey: config.portKey, url: config.url, topic: config.topic, format: config.format, time: config.time, session: config.session }) },
       // A time window is never proof that the whole of what the sensor measures was captured.
       completeness: "unknown",
       diagnostics: [

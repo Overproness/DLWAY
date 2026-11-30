@@ -5,6 +5,7 @@ import { describe, it, expect } from "vitest";
 import ref from "../fixtures/vision/reference.json";
 import {
   fromRgb, gray, toGray, rgbToHsv, colorMask, boxBlur, gaussianBlur, medianBlur, gaussianKernel, sobel, scharr, laplacian,
+  findContours, contourArea, arcLength, boundingRect, convexHull, approxPolyDP, drawContours, shapeMeasures, traceShapes,
   canny, autoCannyThresholds, threshold, otsuThreshold, adaptiveThreshold, structuringElement, morphology, histogram,
   equalizeHistogram, bilateralFilter, clahe, localBinaryPattern, hog, houghLines, houghCircles, drawHoughCircles, drawHoughLines, connectedComponents, objects, imageFeatures, applyStack, applyStep, stepProblem, toOpenCvPython, defaultStep, OPERATIONS,
   type Raster, type MorphOp, type KernelShape, type ThresholdMode,
@@ -395,6 +396,73 @@ describe("circles (Hough) against cv2.HoughCircles", () => {
     expect(circles.data.some((v) => v === 255)).toBe(true);
     const lines = drawHoughLines(W, H, houghLines(gray(W, H, ref.edges), 1, Math.PI / 180, 40));
     expect(lines.data.filter((v) => v === 255).length).toBeGreaterThan(30);
+  });
+});
+
+describe("contour tracing", () => {
+  const { picture, results, measures, drawn, width, height } = ref.contours;
+  const shapes = gray(width, height, picture);
+
+  it("gives cv2.findContours' outlines, order and hierarchy in every mode", () => {
+    for (const mode of ["external", "list", "ccomp", "tree"] as const) {
+      for (const approx of ["none", "simple"] as const) {
+        const expected = (results as unknown as Record<string, { contours: number[][][]; hierarchy: number[][] }>)[`${mode}_${approx}`];
+        const found = findContours(shapes, mode, approx);
+        expect(found.contours.map((c) => c.points), `${mode} ${approx}`).toEqual(expected.contours);
+        expect(found.hierarchy, `${mode} ${approx}`).toEqual(expected.hierarchy);
+      }
+    }
+  });
+
+  it("measures an outline as cv2 does, and draws the outlines the same", () => {
+    for (const m of measures) {
+      const points = m.points as [number, number][];
+      expect(contourArea(points)).toBeCloseTo(m.area, 6);
+      expect(arcLength(points)).toBeCloseTo(m.length, 3);
+      const box = boundingRect(points);
+      expect([box.x, box.y, box.width, box.height]).toEqual(m.box);
+      expect(contourArea(convexHull(points))).toBeCloseTo(m.hull, 6);
+      expect(shapeMeasures(points).corners).toBe(m.corners);
+      expect(approxPolyDP(points, 3, true)).toEqual(m.poly3);
+    }
+    expect(Array.from(drawContours(width, height, findContours(shapes, "external", "simple").contours.map((c) => c.points)).data)).toEqual(drawn);
+  });
+
+  it("tells shapes apart by their measures, counts holes, and leaves out what is too small", () => {
+    const img = gray(60, 40);
+    const fill = (x0: number, y0: number, x1: number, y1: number, value = 255) => {
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) img.data[y * 60 + x] = value;
+    };
+    fill(2, 2, 21, 21);
+    fill(8, 8, 15, 15, 0); // a hole in the square
+    for (let y = 0; y < 20; y++) fill(40 - Math.floor(y / 2), 5 + y, 40 + Math.floor(y / 2), 5 + y); // a triangle
+    fill(55, 35, 55, 35); // a speck
+    const all = traceShapes(img, 0);
+    expect(all.shapes).toHaveLength(3);
+    expect(all.holes).toBe(1);
+    const big = traceShapes(img, 10);
+    expect(big.shapes).toHaveLength(2);
+    expect(big.shapes[0].measures).toMatchObject({ area: 361, corners: 4, solidity: 1 });
+    expect(big.shapes[0].holes).toBe(1);
+    expect(big.shapes[1].measures.corners).toBe(3);
+    const f = imageFeatures(img, ["outline_count", "hole_count", "outline_corners", "outline_aspect"], { minObjectArea: 10 });
+    expect(f).toEqual({ outline_count: 2, hole_count: 1, outline_corners: 4, outline_aspect: 1 });
+    // With nothing traced the measures are numbers, not missing.
+    expect(imageFeatures(gray(8, 8), ["outline_count", "outline_circularity"])).toEqual({ outline_count: 0, outline_circularity: 0 });
+  });
+
+  it("runs as an operation of the stack and writes its OpenCV code", () => {
+    const step = { op: "contours" as const, mode: "external" as const, minArea: 0, simplify: 0 };
+    expect(Array.from(applyStep(shapes, step).data)).toEqual(drawn);
+    // Only outlines enclosing at least the smallest area are drawn: the speck and the line go.
+    expect(applyStep(shapes, { ...step, minArea: 20 }).data.filter((v) => v === 255).length).toBeLessThan(drawn.filter((v) => v === 255).length);
+    const code = toOpenCvPython([{ op: "grayscale" }, { op: "contours", mode: "all", minArea: 5, simplify: 2 }]).join("\n");
+    expect(code).toContain("cv2.findContours(img, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)");
+    expect(code).toContain("cv2.contourArea(c) >= 5");
+    expect(code).toContain("cv2.approxPolyDP(c, 0.02 * cv2.arcLength(c, True), True)");
+    expect(code).toContain("cv2.drawContours(canvas, found, -1, 255, 1)");
+    expect(stepProblem({ ...step, simplify: 30 })).toMatch(/0 to 20/);
+    expect(defaultStep("contours")).toEqual(step);
   });
 });
 

@@ -2335,10 +2335,10 @@ See [Comparing Runs Honestly](/docs/comparing-runs-honestly) to test whether a f
     page: {
       slug: "sensors-and-recording",
       title: "Sensors and Live Recording",
-      description: "Record a sensor over USB (Arduino, ESP32, Pico, micro:bit) or a simulated board, label what is happening as it happens, and save each recording as a session in a dataset.",
+      description: "Record sensors over USB, Bluetooth, MQTT or WebSocket (or a simulated board), several at once if needed, label what is happening as it happens, and save each recording as a session in a dataset.",
       readTime: "7 min read",
       content: `## What it is for
-A project with a sensor (movement, temperature, light, heartbeat) needs the readings in a table before anything can be learned from them. **Data Hub → Add data → Live stream / device → Set up a recording** (or **Ctrl K → Record from a sensor**) reads them straight from a board plugged into your computer, shows them live, and saves them as a dataset in this browser. Nothing is sent to DLWAY.
+A project with a sensor (movement, temperature, light, heartbeat) needs the readings in a table before anything can be learned from them. **Data Hub → Add data → Live stream / device → Set up a recording** (or **Ctrl K → Record from a sensor**) reads them straight from your board (over USB, Bluetooth, an MQTT broker or a WebSocket), shows them live, and saves them as a dataset in this browser. Nothing is sent to DLWAY.
 
 ## Connecting a board
 1. Plug the board in. Upload a sketch that prints one line per reading (the examples are listed at the bottom).
@@ -2357,8 +2357,39 @@ Most sketches print one of these, and DLWAY works out which from the first lines
 | Arduino Serial Plotter | temp:23.4,hum:51.2 (or ax:0.01 ay:-0.98 az:0.12; = also works; bare numbers are named value1, value2…) |
 | Columns | t,ax,ay,az on the first line, then 1203,0.01,-0.98,0.12 (commas, tabs, semicolons or spaces) |
 | JSON lines | {"t":1203,"temp":23.4} |
+| Binary frames | Fixed-size frames of bytes, described by you (below); never guessed |
 
 A line that does not fit is counted and shown, never silently dropped, and is left out of the recording. If nothing can be read, DLWAY says so and suggests checking the baud rate. Open **How the readings are read** to choose a format by hand.
+
+## Bluetooth
+Choose **Bluetooth** for a Bluetooth Low Energy board. It needs Chrome or Edge on a computer or an Android phone (not Firefox, Safari or iPhones). Pick how the board sends:
+- **Serial over BLE (Nordic UART)**: ESP32 BLE UART sketches, Adafruit boards, micro:bit.
+- **HM-10 style module (FFE0)**: HM-10, HM-19, AT-09 and similar.
+- **Another service**: give the service UUID (four hex digits or in full) and, if the service has several characteristics, which one to read and which to write.
+
+Press **Choose the device and start** and pick the board in the browser's list; **Name starts with** shortens the list. What arrives is read exactly as USB data is. A classic serial module (HC-05, HC-06) is not Bluetooth Low Energy: pair it in the computer's own Bluetooth settings and read it as a **USB board**, because it appears as a serial port.
+
+## MQTT
+Choose **MQTT broker** and give the broker's WebSocket address, the topic and, if the broker asks, a user name and password. Each message is one reading in one of the formats above (or one or more binary frames). + and # in the topic listen to several topics, which then all go into the same table; to keep boards apart, add each as its own board (see Several boards at once). Your browser talks to the broker directly, and the password is not saved.
+
+The broker must offer **MQTT over WebSocket**, because a browser cannot open the usual port 1883. With Mosquitto, add to its configuration: listener 9001, then protocol websockets. The address must be wss://, or ws://localhost for a broker on this computer (a secure page may not reach a plain ws:// address on another machine).
+
+## Binary frames
+Printed text is easy but slow: for fast sampling a board can send bytes. Under **How the readings are read** choose **Binary** and describe one frame:
+- **Fields**, in order, as name:type with u8, i8, u16, i16, u32, i32, f32 or f64. Add *0.001 to scale a raw number and +5 or -40 to shift it; a field called _ is skipped. Example: ms:u32, ax:i16*0.001, ay:i16*0.001, az:i16*0.001.
+- **Header bytes** that every frame starts with (AA 55). Required over USB and Bluetooth; may be left empty for MQTT and WebSocket, where each message then has to hold whole frames.
+- **Byte order** (Arduino, ESP32 and Pico are little-endian) and an optional **checksum**: sum, XOR, CRC-8, CRC-16 CCITT-FALSE or CRC-16 Modbus, over the fields or over the header and fields.
+
+The setup shows the size of a frame and writes the **Arduino code** that sends it. A frame with a bad checksum is dropped and counted, and DLWAY finds the next header; if nothing at all matches, it says so.
+
+## Several boards at once
+**Read another board at the same time** adds up to three more (four in all), of any kind: two Arduinos, a Bluetooth sensor and an MQTT topic. Name them (left wrist, right wrist). Each further USB board or Bluetooth device is chosen there beforehand, because the browser shows its list only for a click. All are read with the same format and time settings.
+- A label or a marker goes on every board at the same moment.
+- Each board is saved as its own session ("2026-11-30 14:00 · left wrist") in one dataset, so signal steps treat them one at a time.
+- The live view shows one board at a time; the tabs above the plot switch, and show each board's samples and rate.
+- A board that drops out stops on its own while the others go on.
+- In a long recording each further board is written into its own dataset.
+- Each board's time starts at its own first sample. The received_at column is the computer's clock, to line boards up.
 
 ## Where the time comes from
 Filters and spectra need to know when each sample was taken. A recording uses, in this order of preference:
@@ -2374,7 +2405,7 @@ Type the labels you will need (idle, wave, shake) before you start, or add them 
 ## The recording goes on
 The recording is not a screen. Close the window and a red button at the bottom left shows it is still running; open PrepFlow or the Model Builder and carry on. Every couple of seconds the new samples are also kept safe in this browser, so a closed tab or a crash loses only the last moments: the next time the project opens, **Recover** offers to save what was kept. An unplugged board ends the recording and saves what arrived. The browser asks before the tab is closed during a recording.
 
-An ordinary recording holds up to 1,000,000 samples (about 2 hours 45 minutes at 100 Hz) in memory while it runs; for anything longer, see Long recordings below. Sleeping the computer suspends the USB connection. The port is read in a worker, off the page's thread, so a busy page does not delay the bytes the board sends; where the browser cannot do that, the page reads the port itself.
+An ordinary recording holds up to 1,000,000 samples (about 2 hours 45 minutes at 100 Hz) in memory while it runs; for anything longer, see Long recordings below. Sleeping the computer suspends USB and Bluetooth connections. The port is read in a worker, off the page's thread, so a busy page does not delay the bytes the board sends; where the browser cannot do that, the page reads the port itself.
 
 ## Long recordings
 Tick **A long recording** in the setup and the recording is written out as it goes, in pieces of 50,000 samples, and only the latest samples stay in memory. It is then not limited by memory (up to 20,000,000 samples), and the dataset can be read while it is still recording:
@@ -2387,7 +2418,7 @@ Tick **A long recording** in the setup and the recording is written out as it go
 ## Run a model on the live signal
 Open **Run a model on the live signal** on the recording screen, choose a model you trained, and it answers every half second while the board prints. It reads what the model was trained on from the model itself: a model of single readings (inputs named ax, ay, az) is given the latest reading; a model of windows (inputs named ax_mean, ax_std, ax_power_0.5_3, the table the Window features step makes) is given the latest window of the signal, put through that very step, so the numbers are made the same way. Say how long the window is: it must be the one the model was trained with.
 
-Tick **Send the answer back to the board** and each answer is written to the port as a line of text: the label (shake), the label with its confidence (shake,0.93) or the class number. Send only when the answer changes, or only when the model is sure enough, so the board is not flooded. The sketch reads it with Serial.readStringUntil with a newline. Only a USB board can be written to.
+Tick **Send the answer back to the board** and each answer is written to the port as a line of text: the label (shake), the label with its confidence (shake,0.93) or the class number. Send only when the answer changes, or only when the model is sure enough, so the board is not flooded. Over USB the sketch reads it with Serial.readStringUntil with a newline. Answers can also go back over Bluetooth, to a WebSocket, or to an MQTT topic you name for them.
 
 ## What is saved
 Each recording is a **session** in a dataset. The table has the **session**, the sample number **seq**, the time **t** in seconds, **received_at**, a column for each thing the board printed, and **label** and **marker** columns when you used them. Choose **Save into → Add to an existing dataset** and the next recording is added as another session under the earlier ones (a dataset holds up to 2,000,000 samples this way). Signal steps work on one session at a time, so a filter never runs across two recordings.
@@ -2396,10 +2427,10 @@ Each recording is a **session** in a dataset. The table has the **session**, the
 - Look at it, try a filter and see the frequencies: **Signal Lab** (opened from the saved screen, or **Ctrl K → Open in Signal Lab**).
 - Process it in PrepFlow with the [signal and image steps](/docs/signal-and-vision-steps), then train a classifier from the window features.
 - A pipeline for the whole thing: the **Record from a device, make features, then train and evaluate** template records into the table your PrepFlow flow reads, runs the flow on the version the recording just made, and trains and scores a model. **Process signals (big recordings)** runs a flow of signal steps over a table too big to hold, one session at a time.
-- Record on a schedule or when a pipeline runs: the **Record from a device** pipeline step records a USB board (one the browser already allows), the simulated board or a WebSocket for a set time and adds the run as a session. The tab must be open and the board plugged in.
+- Record on a schedule or when a pipeline runs: the **Record from a device** pipeline step records a USB board (one the browser already allows), a topic on an MQTT broker, a WebSocket or the simulated board for a set time and adds the run as a session. A broker password is kept as a secret in this browser; the pipeline holds only its name. Bluetooth is not offered, because the browser opens a Bluetooth device only for a click. The tab must be open.
 
 ## WebSocket, and boards the browser cannot open
-**WebSocket** reads a wss:// address (or ws://localhost) where each message is one line in the formats above. A device that speaks only Wi-Fi or Bluetooth serial, or a camera on the local network (which a secure page cannot reach directly), can be passed through a short Python script on your computer that serves its lines on ws://localhost:8765: see the bridge below. Web Bluetooth and MQTT are not built into DLWAY.
+**WebSocket** reads a wss:// address (or ws://localhost) where each message is one line in the formats above, or binary frames. A device the browser cannot reach directly, such as a camera or a board with a plain TCP server on the local network, can be passed through a short Python script on your computer that serves its lines on ws://localhost:8765: see the bridge below.
 
 ## Example sketches
 Open these files, copy them into your board's tools and adjust the pins:
@@ -2408,6 +2439,8 @@ Open these files, copy them into your board's tools and adjust the pins:
 - [ESP32: ADC reading with a microsecond clock](/examples/sketches/esp32_adc_serial.ino)
 - [Raspberry Pi Pico (MicroPython)](/examples/sketches/pico_micropython_adc.py)
 - [micro:bit (MakeCode)](/examples/sketches/microbit_makecode.txt)
+- [ESP32 over Bluetooth Low Energy (Nordic UART)](/examples/sketches/esp32_ble_uart.ino)
+- [Arduino: binary frames, 500 readings a second](/examples/sketches/arduino_binary_frames.ino)
 - [Optional bridge: a serial port as a local WebSocket](/examples/bridge/serial_to_websocket.py)`,
     },
   },
@@ -2458,11 +2491,13 @@ They work on a column of pictures (a folder of pictures dropped into Data Hub ma
 | Grow, shrink and clean shapes | Erode, dilate, open, close, outline, top-hat, black-hat |
 | Grey, contrast and brightness | Grey, histogram equalisation, local contrast (CLAHE), brightness and contrast, gamma, invert |
 | Describe texture | Local binary patterns, as a picture or as a ten-bin histogram |
-| Find lines and circles | Hough lines (from an edge picture) and Hough circles, drawn white on black |
+| Find outlines, lines and circles | Contour tracing (the outline of every white shape, with or without holes, optionally simplified), Hough lines (from an edge picture) and Hough circles, drawn white on black |
 | Pick out a colour | A hue, saturation and brightness range as a mask |
-| Measure pictures | Numbers only: brightness, share of white, number of objects, sharpness, an 8-bin histogram, a ten-bin texture histogram and a 36-number shape descriptor (HOG) |
+| Measure pictures | Numbers only: brightness, share of white, number of objects, sharpness, an 8-bin histogram, a ten-bin texture histogram, a 36-number shape descriptor (HOG), and from the traced outlines the number of shapes and holes and the largest shape's length, roundness, solidity, width over height and corners |
 
-Each step can add a new picture column, replace the pictures, or only add the measured numbers. The numbers make a table a classical model can learn from without a neural network: the share of edge pixels in a Canny map, the number of objects after a threshold, how sharp a photo is.
+Each step can add a new picture column, replace the pictures, or only add the measured numbers. The numbers make a table a classical model can learn from without a neural network: the share of edge pixels in a Canny map, the number of objects after a threshold, how sharp a photo is, whether the largest shape has three corners or four.
+
+The outline numbers describe the white shapes of a black-and-white picture, so measure them after a threshold or a colour mask. In **Find outlines, lines and circles** they are read from the picture going into the step, not from the drawn outlines.
 
 ## Image Lab
 **Ctrl K → Open Image Lab**, or Add data → Live stream / device → Open the camera. Stack steps on a picture, a sample scene or the **live camera** (Canny edges follow your hand), move the sliders and see the result at once. Tabs show the **OpenCV code** and the **PrepFlow steps** for the stack. With the camera running, **Take a photo** adds it to a set; give a label first and each label becomes a folder, so **Save as an image dataset** makes the folder layout Data Hub reads as classes.
@@ -2470,6 +2505,7 @@ Each step can add a new picture column, replace the pictures, or only add the me
 ## Limits
 - Image steps run in the browser, on the pictures stored in the project. A remote Python kernel cannot read them, so the exported script marks them as browser-only.
 - The lab previews at up to 640 pixels; the steps run on the full picture.
+- Contour tracing equals cv2.findContours point for point, with the same order and hierarchy, and the outline measurements and simplification equal cv2's. Areas are measured through the centres of the edge pixels, so a filled 5 by 5 square has area 16 and a thin line 0.
 - Texture (local binary patterns) and the HOG shape descriptor equal scikit-image's, Hough lines equal cv2.HoughLines line for line, and CLAHE equals cv2's pixel for pixel. Hough circles use OpenCV's method and find the same circles to within a pixel or two, but read each radius a little differently. The 36-number shape descriptor scales the picture to 32 by 32 first.
 - Canny matches OpenCV's cv2.Canny pixel for pixel on the test pictures; blurs on 8-bit pictures can differ by one grey level, because OpenCV uses fixed-point arithmetic there.`,
     },

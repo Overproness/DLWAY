@@ -16,8 +16,9 @@ interface SummarizableConfig {
   durationSeconds?: number;
   maxRecords?: number;
   // data.captureDevice
-  transport?: "serial" | "simulator" | "websocket";
+  transport?: "serial" | "simulator" | "websocket" | "mqtt";
   portKey?: string;
+  topic?: string;
   maxSessionRows?: number;
   append?: boolean;
   projectId?: string;
@@ -250,7 +251,7 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
     }
     case "data.captureDevice": {
       const where = config.transport === "serial" ? (config.portKey ? `USB ${config.portKey}` : "no board chosen yet") : config.transport === "simulator" ? "the simulated board" : (() => { try { return new URL(config.url ?? "").host; } catch { return "no address yet"; } })();
-      return [where, `${config.durationSeconds ?? 60}s · up to ${(config.maxRecords ?? 100000).toLocaleString()} samples`, config.append ? "added as a session" : "replaces the output", outputLine()];
+      return [config.transport === "mqtt" && config.topic ? `${where} · ${config.topic}` : where, `${config.durationSeconds ?? 60}s · up to ${(config.maxRecords ?? 100000).toLocaleString()} samples`, config.append ? "added as a session" : "replaces the output", outputLine()];
     }
     case "data.processSignals":
       return [nameOf(config.prepFlowAssetId) ?? "choose a flow", `one session at a time · up to ${(config.maxSessionRows ?? 3_000_000).toLocaleString()} samples each`, outputLine()];

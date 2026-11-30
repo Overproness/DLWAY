@@ -17,15 +17,7 @@ const PALETTE = `
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const decision = await adminFromRefreshCookie((await cookies()).get("dlway_refresh")?.value);
-  if (!decision.ok && decision.reason === "not-admin") notFound();
-  if (!decision.ok) {
-    return (
-      <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-3 px-4">
-        <h1 className="text-lg font-semibold">Turn on two-factor sign-in first</h1>
-        <p className="text-sm text-muted-foreground">The admin panel is only open to accounts that sign in with two-factor authentication. Switch it on in Studio → Settings → Account, then come back.</p>
-      </main>
-    );
-  }
+  if (!decision.ok) notFound();
   logger.info({ route: "/admin", admin: decision.id }, "admin panel opened");
   return (
     <main className="viz-root min-h-screen bg-background text-foreground">

@@ -21,7 +21,7 @@ export function LiveDevicePanel({ registerBeforeLeave, onSaved }: { registerBefo
       <div className="grid gap-2 sm:grid-cols-2">
         <Panel className="flex flex-col gap-2 p-4">
           <div className="flex items-center gap-2 text-[13.5px] font-semibold"><Cable className="h-4 w-4 text-primary" />Record from a sensor</div>
-          <p className="text-[12px] leading-relaxed text-muted-foreground">Plug in an Arduino, ESP32, Pico or micro:bit, or use the simulated board. Watch the readings live, label what is happening, and save each recording as a session in a dataset you can filter and learn from. It keeps going while you use the rest of Studio.</p>
+          <p className="text-[12px] leading-relaxed text-muted-foreground">Connect an Arduino, ESP32, Pico or micro:bit over USB or Bluetooth, listen to an MQTT broker, or use the simulated board. Watch the readings live, label what is happening, and save each recording as a session in a dataset you can filter and learn from. It keeps going while you use the rest of Studio.</p>
           <div><HubButton variant="gradient" onClick={() => useRecorder.getState().openSetup()}>{recording ? "Show the recording" : "Set up a recording"}</HubButton></div>
         </Panel>
         <Panel className="flex flex-col gap-2 p-4">

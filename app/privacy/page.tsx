@@ -29,7 +29,7 @@ const sections = [
 
 **Communications:** To send you technical notices, updates, security alerts, and support messages. With your consent, we may also send promotional communications.
 
-**Analytics:** To see which parts of DLWAY are used, where errors happen and which steps trip people up, so we know what to fix first. Usage events are tied to a random identifier kept in your browser, not to your name or email address, and we do not build profiles of individual people. Separately, when you sign in or open the Studio our server notes that your account was used that day, and when you sign up it notes the day and, if you came from another site, which one. These are kept under a scrambled code made from the account that cannot be turned back into the account, and they are never joined to the usage events, so no click or page visit is linked to anyone. Usage records are deleted automatically after 90 days to 13 months depending on their kind, and the daily account counts after about two years. Your IP address is used only to work out your country and is not stored.
+**Analytics:** To see which parts of DLWAY are used, where errors happen and which steps trip people up, so we know what to fix first. Usage events are tied to a random identifier kept in your browser, not to your name or email address, and we do not build profiles of individual people. Separately, when you sign in or open the Studio our server notes that your account was used that day, and when you sign up it notes the day and, if you came from another site, which one. These are kept under a pseudonymous code made from the account with a secret key that only our server holds: the code does not show by itself whose it is, though our server could work out the code for a given account. They are never joined to the usage events, so no click or page visit is linked to anyone. Usage records are deleted automatically after 90 days to 13 months depending on their kind, and the daily account counts after about two years. The record of when you signed up and where you came from has no set deletion date. Your IP address is used to work out your country and to limit how many requests one address can send (held only in the server's memory for that); it is not written to our database.
 
 **Security:** To detect, investigate, and prevent fraudulent transactions and other illegal activities and protect the rights and property of DLWAY and others.
 
@@ -141,7 +141,7 @@ export default function Privacy() {
           <div className="max-w-2xl mx-auto px-8 py-12">
             <div className="mb-10">
               <h1 className="text-3xl font-bold mb-2">Privacy Policy</h1>
-              <p className="text-xs text-muted-foreground">Last updated: October 10, 2026</p>
+              <p className="text-xs text-muted-foreground">Last updated: November 30, 2026</p>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed mb-10">
               At DLWAY, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our browser-based AI development environment.

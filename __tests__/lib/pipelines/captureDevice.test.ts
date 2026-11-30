@@ -137,3 +137,65 @@ it("will not overwrite earlier sessions it cannot read", async () => {
   expect(await run).toMatchObject({ ok: false, reason: expect.stringContaining("data engine") });
   expect(mocks.deliver).not.toHaveBeenCalled();
 });
+
+it("listens to an MQTT topic, with the password read from the secret kept in this browser", async () => {
+  const secrets = await import("@/lib/pipelines/data/secrets");
+  const read = vi.spyOn(secrets, "readSecret").mockImplementation(async (_project, name) => (name === "broker" ? "lovelace" : undefined));
+  const mqtt = { transport: "mqtt" as const, url: "wss://broker.example.com/mqtt", topic: "lab/1", username: "ada", passwordSecret: "broker", durationSeconds: 2 };
+  expect((await captureDeviceAdapter.validate(config(mqtt))).ok).toBe(true);
+  expect(captureDeviceProblem(config({ ...mqtt, username: undefined }))).toMatch(/user name/);
+  expect(captureDeviceProblem(config({ ...mqtt, topic: "" }))).toMatch(/topic/);
+
+  let stop: () => void = () => {};
+  mocks.connect.mockResolvedValueOnce({
+    info: { kind: "mqtt", label: "MQTT broker.example.com · lab/1" },
+    canWrite: false,
+    hint: () => null,
+    read: (cb: { onMessage: (t: string, at: number) => void }) => new Promise((resolve) => {
+      let n = 0;
+      const timer = setInterval(() => cb.onMessage(`{"ms": ${n * 100}, "temp": ${20 + n++}}`, Date.now()), 100);
+      stop = () => { clearInterval(timer); resolve({ reason: "closed" }); };
+    }),
+    write: async () => {},
+    setSignals: async () => {},
+    close: async () => stop(),
+  });
+  const run = captureDeviceAdapter.execute(context(mqtt));
+  await vi.advanceTimersByTimeAsync(2200);
+  expect((await run).ok).toBe(true);
+  expect(mocks.connect).toHaveBeenCalledWith({ kind: "mqtt", options: { url: mqtt.url, topic: "lab/1", username: "ada", password: "lovelace", publishTopic: undefined } });
+  const published = mocks.deliver.mock.calls[0][1];
+  expect(published.source).toBe("broker.example.com");
+  expect(published.df.rowCount).toBeGreaterThan(10);
+  // Neither the password nor the secret's value is part of what is kept with the output.
+  expect(JSON.stringify([published.watermark, published.versionLabel, published.diagnostics])).not.toContain("lovelace");
+
+  const missing = await captureDeviceAdapter.execute(context({ ...mqtt, passwordSecret: "gone" }));
+  expect(missing).toMatchObject({ ok: false, reason: expect.stringContaining("is not kept in this browser") });
+  read.mockRestore();
+});
+
+it("records binary frames described in the step", async () => {
+  const frame = { format: "binary" as const, frameHeader: "AA", frameFields: "ms:u16, v:u8", transport: "websocket" as const, url: "wss://x.example.com/s", durationSeconds: 1 };
+  expect((await captureDeviceAdapter.validate(config(frame))).ok).toBe(true);
+  expect(captureDeviceProblem(config({ ...frame, frameFields: "v:u99" }))).toMatch(/not a field/);
+  let stop: () => void = () => {};
+  mocks.connect.mockResolvedValueOnce({
+    info: { kind: "websocket", label: "WebSocket x" },
+    canWrite: false,
+    hint: () => null,
+    read: (cb: { onPacket?: (b: Uint8Array, at: number) => void }) => new Promise((resolve) => {
+      cb.onPacket!(new Uint8Array([0xaa, 10, 0, 7, 0xaa, 20, 0, 8]), Date.now());
+      stop = () => resolve({ reason: "closed" });
+    }),
+    write: async () => {},
+    setSignals: async () => {},
+    close: async () => stop(),
+  });
+  const run = captureDeviceAdapter.execute(context(frame));
+  await vi.advanceTimersByTimeAsync(1200);
+  expect((await run).ok).toBe(true);
+  const df = mocks.deliver.mock.calls[0][1].df;
+  expect(df.columns.find((c: { name: string }) => c.name === "v").values).toEqual([7, 8]);
+  expect(df.columns.find((c: { name: string }) => c.name === "t").values).toEqual([0, 0.01]);
+});

@@ -41,6 +41,14 @@ import type {
   ValidateIssue,
 } from "../types";
 
+/** The steps whose "model" output is a newly trained model, and what kind of training each is (as lib/analytics/events.ts names them). */
+const TRAINING_STEPS: Record<string, "neural" | "classical" | "head" | "fine-tune"> = {
+  "ml.trainModelGraph": "neural",
+  "ml.trainClassical": "classical",
+  "ml.trainHead": "head",
+  "ml.fineTuneModel": "fine-tune",
+};
+
 function newId(prefix: string): string {
   const rand = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID().slice(0, 8) : Math.random().toString(36).slice(2, 10);
   return `${prefix}_${rand}`;
@@ -715,6 +723,9 @@ async function driveRun(revision: PipelineRevision, run: PipelineRun, topoOrder:
         if (executeResult?.stopRun) stopRequest ??= { nodeId, ...executeResult.stopRun };
         if (executeResult?.watermark) watermarkedNodes.add(nodeId);
         await settleNode(nodeId, "succeeded", undefined, { outputCommitRefs: Object.values(outputs), outputsByPort: outputs, ...(warnings?.length ? { warnings } : {}), ...(executeResult?.note ? { note: executeResult.note } : {}), ...(executeResult?.watermark ? { watermark: executeResult.watermark } : {}), ...(executeResult?.variables ? { variables: executeResult.variables } : {}) });
+        // Counted only for a model this run really made: a reused or cached result never gets here, and a step that kept no model has no "model" output.
+        const trained = TRAINING_STEPS[node.operationId];
+        if (trained && outputs.model) track("model_trained", { kind: trained, module: "pipelines" });
         if (cacheKey && executeResult?.ok && Object.keys(outputs).length > 0) void storeCachedResult(run.projectId, run.definitionId, nodeId, cacheKey, outputs, run.id).catch(() => {});
         if (lostOwnership) { stopScheduling = true; return; }
       } catch (err) {

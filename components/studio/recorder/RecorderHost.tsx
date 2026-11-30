@@ -27,7 +27,8 @@ function Saved() {
   return (
     <div className="flex flex-col gap-3">
       <Callout tone="success" icon="✓">
-        Saved <b>{saved.rows.toLocaleString()}</b> samples as session <b>{saved.session}</b> {saved.appended ? <>in <b>{saved.datasetName}</b> (now {saved.totalRows.toLocaleString()} samples in all)</> : <>in the new dataset <b>{saved.datasetName}</b></>}.
+        Saved <b>{saved.rows.toLocaleString()}</b> samples as {saved.sessionCount ? `${saved.sessionCount} sessions` : "session"} <b>{saved.session}</b> {saved.appended ? <>in <b>{saved.datasetName}</b> (now {saved.totalRows.toLocaleString()} samples in all)</> : <>in the new dataset <b>{saved.datasetName}</b></>}.
+        {saved.otherDatasets && saved.otherDatasets.length > 0 && <> The other board{saved.otherDatasets.length === 1 ? " is" : "s are"} in <b>{saved.otherDatasets.join(", ")}</b>.</>}
       </Callout>
       {message && <Callout tone="warn">{message}</Callout>}
       <p className="text-[12px] leading-relaxed text-muted-foreground">
@@ -44,7 +45,7 @@ function Saved() {
 }
 
 export function RecorderHost({ projectId }: { projectId: string }) {
-  const { phase, screenOpen, setupOpen, stats, message } = useRecorder();
+  const { phase, screenOpen, setupOpen, stats, message, boards } = useRecorder();
 
   // Offer to rescue a recording a closed tab left behind, once per project.
   useEffect(() => {
@@ -86,7 +87,7 @@ export function RecorderHost({ projectId }: { projectId: string }) {
         <div className="fixed bottom-4 left-4 z-[60] flex items-center gap-1 rounded-full border border-hub-danger/50 bg-background/95 py-1 pl-3 pr-1 shadow-lg backdrop-blur">
           <button type="button" className="flex items-center gap-2 text-[12px] font-semibold" onClick={() => useRecorder.getState().openScreen()} aria-label="Show the recording">
             <span className="h-2 w-2 animate-pulse rounded-full bg-hub-danger" />
-            Recording · {stats ? `${stats.rows.toLocaleString()} samples · ${Math.floor(stats.elapsedSeconds / 60)}:${String(Math.floor(stats.elapsedSeconds % 60)).padStart(2, "0")}` : "starting"}
+            Recording · {stats ? `${boards.length > 0 ? `${boards.length} boards · ${boards.reduce((sum, b) => sum + b.rows, 0).toLocaleString()}` : stats.rows.toLocaleString()} samples · ${Math.floor(stats.elapsedSeconds / 60)}:${String(Math.floor(stats.elapsedSeconds % 60)).padStart(2, "0")}` : "starting"}
           </button>
           <button type="button" className="ml-1 grid h-6 w-6 place-items-center rounded-full bg-hub-danger text-white" onClick={() => void useRecorder.getState().stop()} aria-label="Stop and save the recording" title="Stop and save">
             <Square className="h-3 w-3" />
@@ -99,7 +100,7 @@ export function RecorderHost({ projectId }: { projectId: string }) {
           <DialogHeader>
             <DialogTitle>{view === "live" ? "Recording from a sensor" : view === "saved" ? "Recording saved" : view === "saving" ? "Saving the recording" : "Record from a sensor"}</DialogTitle>
             <DialogDescription>
-              {view === "live" ? "Label what is happening as it happens. Close this window any time; the recording keeps going." : view === "saving" ? "Writing the samples into your project…" : view === "saved" ? "The samples are a dataset in this project now." : "Plug in a board, or use the simulated one, and watch the readings arrive. Each recording becomes a session in a dataset you can filter, analyse and train from."}
+              {view === "live" ? "Label what is happening as it happens. Close this window any time; the recording keeps going." : view === "saving" ? "Writing the samples into your project…" : view === "saved" ? "The samples are a dataset in this project now." : "Connect a board (or several), or use the simulated one, and watch the readings arrive. Each recording becomes a session in a dataset you can filter, analyse and train from."}
             </DialogDescription>
           </DialogHeader>
           {view === "live" && <RecorderScreen />}

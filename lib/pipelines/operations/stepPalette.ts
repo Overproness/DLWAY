@@ -61,7 +61,7 @@ export const STEP_PALETTE: PaletteStep[] = [
   {
     operationId: "data.captureDevice",
     label: "Record from a device",
-    detail: "Record a USB board, a simulated board or a feed for a set time and save it as a session",
+    detail: "Record a USB board, an MQTT topic, a feed or a simulated board for a set time and save it as a session",
     icon: "download",
     defaultConfig: (projectId): CaptureDeviceAdapterConfig => ({ projectId, ...DEFAULT_CAPTURE_DEVICE_CONFIG }),
   },

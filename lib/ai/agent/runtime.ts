@@ -57,8 +57,10 @@ export async function approveAgentRun(runId: string, explicitEffects = false): P
 async function assertGrant(run: AgentRun) {
   const approval = run.approval;
   if (!approval || approval.revoked || approval.planHash !== run.planHash || approval.expiresAt <= Date.now()) throw new Error("Execution approval is missing or expired. Review and approve the plan.");
+  // An approval made with Offline AI on says why it no longer holds once the switch is off, before the connection (which then differs too) is compared.
+  const local = checkLocalGrant(approval.id, getAiPolicySnapshot());
   if (!approval.connectionHash || approval.connectionHash !== await connectionFingerprint()) throw new Error("The AI provider connection or model changed. Review and approve the workflow again.");
-  if (checkLocalGrant(approval.id, getAiPolicySnapshot())) return;
+  if (local) return;
   const token = await useAccountStore.getState().getValidToken();
   const response = await fetch(`/api/studio/ai/agent/approvals?id=${encodeURIComponent(approval.id)}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (!response.ok || (await response.json()).planHash !== run.planHash) throw new Error("Execution approval expired or the policy changed. Review the plan again.");

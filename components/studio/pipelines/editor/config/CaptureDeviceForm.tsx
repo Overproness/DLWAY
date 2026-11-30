@@ -5,6 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BAUD_RATES, chooseSerialPort, listKnownPorts, serialSupport, type KnownPort } from "@/lib/dataHub/streaming/device";
 import { SCENARIO_BY_ID, SIMULATOR_SCENARIOS } from "@/lib/dataHub/streaming/simulator";
+import { CHECKSUM_LABELS, type ChecksumKind } from "@/lib/dataHub/streaming/binary";
+import { secretNames, writeSecret } from "@/lib/pipelines/data/secrets";
 import { captureDeviceProblem, type CaptureDeviceAdapterConfig } from "@/lib/pipelines/adapters/captureDeviceAdapter";
 import { OutputDatasetSection } from "./OutputDatasetSection";
 
@@ -14,7 +16,27 @@ export function CaptureDeviceForm({ config, update }: { config: CaptureDeviceAda
   const id = useId();
   const [ports, setPorts] = useState<KnownPort[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  const [secrets, setSecrets] = useState<string[]>([]);
+  const [newSecret, setNewSecret] = useState({ name: "", value: "" });
+  const [secretProblem, setSecretProblem] = useState<string | null>(null);
   const problem = captureDeviceProblem(config);
+  useEffect(() => {
+    let alive = true;
+    void secretNames(config.projectId).then((names) => alive && setSecrets(names)).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [config.projectId]);
+  const keepSecret = () => {
+    setSecretProblem(null);
+    void writeSecret(config.projectId, newSecret.name, newSecret.value)
+      .then(async () => {
+        update({ ...config, passwordSecret: newSecret.name });
+        setNewSecret({ name: "", value: "" });
+        setSecrets(await secretNames(config.projectId));
+      })
+      .catch((error: Error) => setSecretProblem(error.message));
+  };
   const unsupported = config.transport === "serial" ? serialSupport() : null;
 
   useEffect(() => {
@@ -30,7 +52,7 @@ export function CaptureDeviceForm({ config, update }: { config: CaptureDeviceAda
     void chooseSerialPort()
       .then(async (port) => {
         if (!port) return;
-        update({ ...config, portKey: port.key });
+        update({ ...config, portKey: port.key, portIndex: port.index || undefined });
         setPorts(await listKnownPorts());
         setNote(`${port.name} chosen. The run opens it without asking, as long as this browser still allows it.`);
       })
@@ -48,6 +70,7 @@ export function CaptureDeviceForm({ config, update }: { config: CaptureDeviceAda
           <option value="serial">A USB board</option>
           <option value="simulator">The simulated board</option>
           <option value="websocket">A WebSocket</option>
+          <option value="mqtt">An MQTT topic</option>
         </select>
       </div>
 
@@ -59,9 +82,17 @@ export function CaptureDeviceForm({ config, update }: { config: CaptureDeviceAda
             <span className="text-xs text-muted-foreground">{config.portKey ? `${name ?? "Board"} (USB ${config.portKey})` : "No board chosen yet"}</span>
           </div>
           {ports.length > 0 && (
-            <select aria-label="A board this browser already allows" className={select} value={config.portKey ?? ""} onChange={(e) => update({ ...config, portKey: e.target.value || undefined })}>
+            <select
+              aria-label="A board this browser already allows"
+              className={select}
+              value={config.portKey ? `${config.portKey}#${config.portIndex ?? 0}` : ""}
+              onChange={(e) => {
+                const [key, index] = e.target.value.split("#");
+                update({ ...config, portKey: key || undefined, portIndex: Number(index ?? 0) || undefined });
+              }}
+            >
               <option value="">Pick one this browser already allows…</option>
-              {ports.map((p) => <option key={p.key} value={p.key}>{p.name} (USB {p.key})</option>)}
+              {ports.map((p) => <option key={`${p.key}#${p.index}`} value={`${p.key}#${p.index}`}>{p.name} (USB {p.key}){ports.filter((q) => q.key === p.key).length > 1 ? ` · number ${p.index + 1}` : ""}</option>)}
             </select>
           )}
           {note && <p className="text-xs text-muted-foreground">{note}</p>}
@@ -84,10 +115,39 @@ export function CaptureDeviceForm({ config, update }: { config: CaptureDeviceAda
         <div className="space-y-1.5"><Label htmlFor={`${id}-url`}>WebSocket address</Label><Input id={`${id}-url`} value={config.url ?? ""} onChange={(e) => update({ ...config, url: e.target.value })} placeholder="wss://example.com/readings" className="text-xs" /><p className="text-xs text-muted-foreground">Use wss://, or ws://localhost for a bridge on this computer. The address is saved in pipeline exports; avoid secret tokens.</p></div>
       )}
 
+      {config.transport === "mqtt" && (
+        <div className="space-y-2">
+          <div className="space-y-1.5"><Label htmlFor={`${id}-broker`}>Broker address (WebSocket)</Label><Input id={`${id}-broker`} value={config.url ?? ""} onChange={(e) => update({ ...config, url: e.target.value })} placeholder="wss://broker.example.com:8884/mqtt" className="text-xs" /></div>
+          <div className="space-y-1.5"><Label htmlFor={`${id}-topic`}>Topic</Label><Input id={`${id}-topic`} value={config.topic ?? ""} onChange={(e) => update({ ...config, topic: e.target.value })} placeholder="sensors/board1" className="text-xs" /></div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5"><Label htmlFor={`${id}-user`}>User name (optional)</Label><Input id={`${id}-user`} value={config.username ?? ""} onChange={(e) => update({ ...config, username: e.target.value || undefined })} autoComplete="off" className="text-xs" /></div>
+            <div className="space-y-1.5"><Label htmlFor={`${id}-secret`}>Password (a kept secret)</Label><select id={`${id}-secret`} className={select} value={config.passwordSecret ?? ""} onChange={(e) => update({ ...config, passwordSecret: e.target.value || undefined })}><option value="">No password</option>{[...new Set([...secrets, ...(config.passwordSecret ? [config.passwordSecret] : [])])].map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input aria-label="New secret name" value={newSecret.name} onChange={(e) => setNewSecret({ ...newSecret, name: e.target.value })} placeholder="secret name" className="h-8 w-32 text-xs" />
+            <Input aria-label="New secret value" type="password" value={newSecret.value} onChange={(e) => setNewSecret({ ...newSecret, value: e.target.value })} placeholder="password" className="h-8 w-32 text-xs" autoComplete="new-password" />
+            <button type="button" className="rounded-md border border-input px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50" disabled={!newSecret.name || !newSecret.value} onClick={keepSecret}>Keep in this browser</button>
+          </div>
+          {secretProblem && <p className="text-xs text-destructive">{secretProblem}</p>}
+          <p className="text-xs text-muted-foreground">The pipeline and its exports hold the secret&apos;s name, never the password. The address and topic are saved in them.</p>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1.5"><Label htmlFor={`${id}-format`}>Format of each line</Label><select id={`${id}-format`} className={select} value={config.format} onChange={(e) => update({ ...config, format: e.target.value as CaptureDeviceAdapterConfig["format"] })}><option value="auto">Work it out</option><option value="plotter">label:value (Arduino Serial Plotter)</option><option value="csv">Columns</option><option value="jsonl">JSON lines</option></select></div>
+        <div className="space-y-1.5"><Label htmlFor={`${id}-format`}>What the board sends</Label><select id={`${id}-format`} className={select} value={config.format} onChange={(e) => update({ ...config, format: e.target.value as CaptureDeviceAdapterConfig["format"] })}><option value="auto">Work it out</option><option value="plotter">label:value (Arduino Serial Plotter)</option><option value="csv">Columns</option><option value="jsonl">JSON lines</option><option value="binary">Binary frames</option></select></div>
         <div className="space-y-1.5"><Label htmlFor={`${id}-time`}>Time axis</Label><select id={`${id}-time`} className={select} value={config.time} onChange={(e) => update({ ...config, time: e.target.value as CaptureDeviceAdapterConfig["time"] })}><option value="auto">Work it out</option><option value="device">The board&apos;s clock</option><option value="rate">A fixed rate</option><option value="computer">The computer&apos;s clock</option></select></div>
       </div>
+      {config.format === "binary" && (
+        <div className="space-y-2">
+          <div className="space-y-1.5"><Label htmlFor={`${id}-fields`}>Fields of one frame, in order</Label><Input id={`${id}-fields`} value={config.frameFields ?? ""} onChange={(e) => update({ ...config, frameFields: e.target.value })} placeholder="ms:u32, ax:i16*0.001, ay:i16*0.001" className="font-mono text-xs" /></div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5"><Label htmlFor={`${id}-header`}>Header bytes (hex)</Label><Input id={`${id}-header`} value={config.frameHeader ?? "AA 55"} onChange={(e) => update({ ...config, frameHeader: e.target.value })} className="font-mono text-xs" /></div>
+            <div className="space-y-1.5"><Label htmlFor={`${id}-endian`}>Byte order</Label><select id={`${id}-endian`} className={select} value={config.frameLittleEndian === false ? "big" : "little"} onChange={(e) => update({ ...config, frameLittleEndian: e.target.value === "little" })}><option value="little">Little-endian</option><option value="big">Big-endian</option></select></div>
+            <div className="space-y-1.5"><Label htmlFor={`${id}-checksum`}>Checksum</Label><select id={`${id}-checksum`} className={select} value={config.frameChecksum ?? "none"} onChange={(e) => update({ ...config, frameChecksum: e.target.value as ChecksumKind })}>{(Object.keys(CHECKSUM_LABELS) as ChecksumKind[]).map((k) => <option key={k} value={k}>{CHECKSUM_LABELS[k]}</option>)}</select></div>
+            {config.frameChecksum && config.frameChecksum !== "none" && <div className="space-y-1.5"><Label htmlFor={`${id}-covers`}>Worked out over</Label><select id={`${id}-covers`} className={select} value={config.frameChecksumCovers ?? "fields"} onChange={(e) => update({ ...config, frameChecksumCovers: e.target.value as "fields" | "frame" })}><option value="fields">The fields</option><option value="frame">The header and the fields</option></select></div>}
+          </div>
+        </div>
+      )}
       {config.format === "csv" && <div className="space-y-1.5"><Label htmlFor={`${id}-cols`}>Channel names, in order</Label><Input id={`${id}-cols`} value={config.columns ?? ""} onChange={(e) => update({ ...config, columns: e.target.value })} placeholder="t, ax, ay, az" className="text-xs" /></div>}
       {config.time === "device" && <div className="grid grid-cols-2 gap-3"><div className="space-y-1.5"><Label htmlFor={`${id}-clock`}>Clock channel</Label><Input id={`${id}-clock`} value={config.deviceColumn ?? "ms"} onChange={(e) => update({ ...config, deviceColumn: e.target.value })} /></div><div className="space-y-1.5"><Label htmlFor={`${id}-unit`}>Unit</Label><select id={`${id}-unit`} className={select} value={config.deviceUnit ?? "ms"} onChange={(e) => update({ ...config, deviceUnit: e.target.value as "s" | "ms" | "us" })}><option value="ms">Milliseconds</option><option value="us">Microseconds</option><option value="s">Seconds</option></select></div></div>}
       {config.time === "rate" && <div className="space-y-1.5"><Label htmlFor={`${id}-rate`}>Samples per second</Label><Input id={`${id}-rate`} type="number" min={0.001} value={config.declaredRateHz ?? 100} onChange={(e) => update({ ...config, declaredRateHz: Number(e.target.value) })} /></div>}

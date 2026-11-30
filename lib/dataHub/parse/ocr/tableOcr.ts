@@ -7,6 +7,7 @@ import { buildOcrBlocks } from "./ocrBlocks";
 import { ocrDpi } from "./scanMetrics";
 import { findTurn, ORIENTATION_DPI } from "./orientation";
 import type { OcrEngine, PageRenderer } from "./types";
+import type { QuarterTurn } from "./rotation";
 
 export const CONFIDENCE_COLUMN = "ocr_confidence";
 
@@ -15,7 +16,12 @@ export interface OcrTableDeps {
   openRenderer: (pdf: ArrayBuffer) => Promise<PageRenderer>;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
+  /** A picture turned clockwise, drawn at most `maxSide` pixels on its long side. The browser's canvas unless a test hands one in. */
+  turnPicture?: (image: Blob, turn: QuarterTurn, maxSide?: number) => Promise<Blob>;
 }
+
+/** The long side a picture is tried turned at: about a letter page at ORIENTATION_DPI, as a PDF page is tried. */
+const ORIENTATION_SIDE = Math.round(11 * ORIENTATION_DPI);
 
 export interface OcrTableResult {
   table: ParsedTable;
@@ -111,7 +117,17 @@ export async function readScannedRows(pdf: ArrayBuffer, table: ParsedTable, deps
 export async function readPictures(pictures: { name: string; location?: string; load: () => Promise<Blob> }[], deps: OcrTableDeps): Promise<OcrTableResult> {
   const engine = await deps.createEngine(pictures.length);
   try {
-    const { results, failed, meanConfidence } = await readAll(pictures, engine, deps, (picture) => (picture.location ? `${picture.name} ${picture.location}` : picture.name), async (picture) => readPicture(engine, await picture.load()));
+    const turnPicture = deps.turnPicture ?? (async (image: Blob, turn: QuarterTurn, maxSide?: number) => (await import("./pictureImages")).turnedImage(image, turn, maxSide));
+    const { results, failed, meanConfidence } = await readAll(pictures, engine, deps, (picture) => (picture.location ? `${picture.name} ${picture.location}` : picture.name), async (picture) => {
+      const image = await picture.load();
+      const first = await readPicture(engine, image);
+      // A page photographed or scanned upside down or sideways reads as nonsense: it is tried turned, as a scanned PDF page is.
+      const turn = await findTurn(first, async (by) => {
+        const tried = await readPicture(engine, await turnPicture(image, by, ORIENTATION_SIDE));
+        return { confidence: tried.confidence, words: tried.text.split(/\s+/).filter(Boolean).length };
+      });
+      return turn ? readPicture(engine, await turnPicture(image, turn)) : first;
+    });
     const rows = pictures
       .filter((picture) => results.has(picture))
       .map((picture) => ({ doc_id: picture.name, source_file: picture.name, location: picture.location ?? "picture", text: results.get(picture)!.text, [CONFIDENCE_COLUMN]: results.get(picture)!.confidence }));

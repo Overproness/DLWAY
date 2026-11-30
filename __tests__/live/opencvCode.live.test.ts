@@ -40,6 +40,8 @@ describe.skipIf(!ENABLED)("the OpenCV code the Image Lab writes, run for real", 
     ["CLAHE", [{ op: "grayscale" }, { op: "clahe", clipLimit: 2, tiles: 8 }], 0],
     ["edge-keeping blur on colour", [{ op: "bilateral", diameter: 9, sigmaColor: 60, sigmaSpace: 60 }], 1],
     ["local binary patterns", [{ op: "grayscale" }, { op: "lbp", points: 8, radius: 1, method: "uniform" }], 1],
+    ["threshold and outlines", [{ op: "grayscale" }, { op: "threshold", mode: "otsu", value: 0 }, { op: "contours", mode: "all", minArea: 4, simplify: 0 }], 0],
+    ["threshold and simplified outlines", [{ op: "grayscale" }, { op: "threshold", mode: "binary", value: 100 }, { op: "contours", mode: "external", minArea: 0, simplify: 2 }], 0],
   ];
   for (const [name, steps, tolerance] of cases) {
     it(`${name}: Python gives the lab's picture`, () => {

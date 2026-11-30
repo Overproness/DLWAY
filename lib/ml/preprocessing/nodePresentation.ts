@@ -204,7 +204,7 @@ image-morphology|Grow, shrink and clean shapes|Choose the image column, an opera
 image-contrast|Change grey, contrast and brightness|Choose the image column and a method such as grey, equalise, brightness or gamma to prepare the pictures.|media
 image-color-mask|Pick out a colour|Choose the image column and the range of hue, saturation and brightness that counts as the colour to keep.|media
 image-texture|Describe texture|Choose the image column, how many neighbours and the radius to turn each picture into its local binary pattern.|media
-image-shapes|Find lines and circles|Choose the image column and whether to find straight lines in an edge picture or circles, with how many votes each needs.|media
+image-shapes|Find outlines, lines and circles|Choose the image column and whether to trace the outlines of white shapes or find straight lines or circles, with the settings of each.|media
 image-measure|Measure pictures as numbers|Choose the image column and which numbers to measure, such as brightness, white share, object count and sharpness.|media
 image-quality-check|Check image quality|Choose quality measures and the thresholds used to flag images.|media
 derive-column|Calculate a new column|Write a formula using existing columns and give the result a name.|shape

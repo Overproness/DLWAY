@@ -33,14 +33,19 @@ export async function planAgentRun(run: AgentRun): Promise<AgentRun> {
       observations.push({ projectMemory: previous.map(item => ({ title: item.plan?.title, summary: item.plan?.summary, artifacts: item.artifacts })) });
     }
     const discoveryIds = new Set<string>();
+    // Looks already made, by capability and input. A small model may ask for the same one turn after turn instead of planning.
+    const looked = new Set<string>();
     // Turns in which the model asked for something wrongly. Each is told back to it; a few, then the task fails with the last reason, so no request budget is spent on a loop.
     let mistakes = 0;
     const MAX_MISTAKES = 3;
     const connection = { provider: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey || "gateway-managed", maxTokens: local ? OFFLINE_MAX_TOKENS : Math.min(16000, Math.max(4096, settings.maxTokens)) };
+    // The context each turn is built from; with a model on this computer it is far smaller than with a hosted one.
+    const buildContext = () => boundAgentContext({ projectId: run.projectId, request: run.messages.slice(-12), attachedAssetIds: run.attachments, policy: { mode: policy.mode, controls: policy.controls, off: policy.off }, domains: [...new Set(describeCapabilities(policy).map(item => item.domain))], capabilities: describeCapabilities(policy).map(({ id, domain, title, effects, unavailableReason }) => ({ id, domain, title, effects, unavailableReason })), discoveryTool: { id: "studio.discover", input: { domain: "module name", ids: ["exact capability IDs whose schemas are needed"] } }, inventoryTool: { id: "project.inventory", input: {} }, observations }, policy.controls, local ? OFFLINE_CONTEXT_BYTES : 200 * 1024);
+    const fits = () => { try { buildContext(); return true; } catch { return false; } };
     for (let turn = 0; turn < Math.min(30, policy.controls.maxRequests); turn++) {
       controller.signal.throwIfAborted();
       const disabled = aiOffReason("globalAgent", run.projectId); if (disabled) throw new Error(disabled);
-      const context = boundAgentContext({ projectId: run.projectId, request: run.messages.slice(-12), attachedAssetIds: run.attachments, policy: { mode: policy.mode, controls: policy.controls, off: policy.off }, domains: [...new Set(describeCapabilities(policy).map(item => item.domain))], capabilities: describeCapabilities(policy).map(({ id, domain, title, effects, unavailableReason }) => ({ id, domain, title, effects, unavailableReason })), discoveryTool: { id: "studio.discover", input: { domain: "module name", ids: ["exact capability IDs whose schemas are needed"] } }, inventoryTool: { id: "project.inventory", input: {} }, observations }, policy.controls, local ? OFFLINE_CONTEXT_BYTES : 200 * 1024);
+      const context = buildContext();
       const reserved = new TextEncoder().encode(context).byteLength + connection.maxTokens + 3000;
       if (run.usage.requests >= policy.controls.maxRequests || run.usage.tokens + reserved > policy.controls.maxTokens) throw new Error("The approved planning request/token limit was reached. Review the limits in AI settings.");
       run.usage.requests++; run.usage.tokens += reserved; await saveAgentRun(run);
@@ -58,16 +63,22 @@ export async function planAgentRun(run: AgentRun): Promise<AgentRun> {
       if (answer.kind === "discover") {
         if (!answer.discoveries.length) throw new Error("The provider requested discovery without any operations.");
         let wrong = "";
+        let repeated = "";
         for (const step of answer.discoveries) {
           try {
             const capability = getStudioCapability(step.capability);
             if (!capability || capability.effects !== "read" || capability.network !== "none") throw new Error("Planning may only inspect local read-only capabilities.");
             const reason = capabilityOffReason(capability, policy, run.projectId); if (reason) throw new Error(reason);
             const input = capability.inputSchema.parse(parseStepInput(step)) as Record<string, unknown>;
+            const lookKey = `${capability.id} ${JSON.stringify(input)}`;
+            if (looked.has(lookKey)) { repeated = capability.id; throw new Error(`${capability.id} with this input was already looked at; its result is in the observations above. Do not ask for it again: propose the plan (kind "plan"), ask a question (kind "clarify"), or answer (kind "message").`); }
             const context: CapabilityContext = { projectId: run.projectId, runId: run.id, stepId: step.id, idempotencyKey: `${run.id}:discover:${turn}:${step.id}`, policy, signal: controller.signal, progress: message => { void appendAgentEvent(run.id, run.projectId, "discovery", message); }, recordJob: async () => { throw new Error("Discovery cannot start jobs."); } };
             const observation = await capability.execute(input, context);
             for (const value of Object.values(input)) if (typeof value === "string" && before[value]) discoveryIds.add(value);
             observations.push({ capability: capability.id, input, result: observation.outputs });
+            // An answer too large for the model's context is not kept (it would end the task): the model is told, and asks for less.
+            if (!fits()) { observations.pop(); throw new Error("Its answer is too large for this model's context. Ask for one thing at a time, or name fewer ids."); }
+            looked.add(lookKey);
           } catch (error) {
             if (controller.signal.aborted) throw error;
             // A look the model asked for wrongly (a missing id, an unknown tool) runs nothing and is told back to it, to correct.
@@ -77,7 +88,7 @@ export async function planAgentRun(run: AgentRun): Promise<AgentRun> {
           // Keep all observations JSON-valid; reject oversize rather than silently clip schemas.
           boundAgentContext(observations, policy.controls, 160 * 1024);
         }
-        if (wrong && ++mistakes > MAX_MISTAKES) throw new Error(wrong);
+        if (wrong && ++mistakes > MAX_MISTAKES) throw new Error(repeated ? `The model kept asking for ${repeated} again instead of proposing a workflow. Try a stronger model, or ask for one specific outcome.` : wrong);
         continue;
       }
       // A plan that cannot run (an unknown tool, a missing dependency) goes back to the model with the reason.

@@ -2,6 +2,7 @@
 // decode, read here page by page.
 
 import UTIF from "utif2";
+import { turnedSize, type QuarterTurn } from "./rotation";
 
 /** What the engine reads as it is. */
 const ENGINE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/bmp"]);
@@ -47,6 +48,22 @@ export async function engineImage(name: string, blob: Blob, index = 0): Promise<
     throw new Error(isHeic(name) ? "This browser cannot decode HEIC pictures (Safari can). Convert them to JPEG or PNG first." : `This browser cannot decode ${name}.`);
   }
   const png = await toPng(bitmap.width, bitmap.height, (context) => context.drawImage(bitmap, 0, 0));
+  bitmap.close();
+  return png;
+}
+
+/** A picture the engine reads, turned clockwise by a quarter turn and drawn at most `maxSide` pixels on its long side (a smaller copy is quicker to try a turn on). */
+export async function turnedImage(image: Blob, turn: QuarterTurn, maxSide = Infinity): Promise<Blob> {
+  const bitmap = await createImageBitmap(image);
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const width = Math.round(bitmap.width * scale);
+  const height = Math.round(bitmap.height * scale);
+  const size = turnedSize({ width, height }, turn);
+  const png = await toPng(size.width, size.height, (context) => {
+    context.translate(size.width / 2, size.height / 2);
+    context.rotate((turn * Math.PI) / 180);
+    context.drawImage(bitmap, -width / 2, -height / 2, width, height);
+  });
   bitmap.close();
   return png;
 }

@@ -4,7 +4,7 @@
 // edge, how many objects, how sharp. Image Lab builds the same steps with sliders and shows the OpenCV code for them.
 
 import { applyStep, stepProblem, type VisionStep } from "@/lib/vision/pipeline";
-import { IMAGE_FEATURES, IMAGE_FEATURE_LABELS, imageFeatures, type ImageFeature } from "@/lib/vision/features";
+import { IMAGE_FEATURES, IMAGE_FEATURE_LABELS, OUTLINE_FEATURES, imageFeatures, isOutlineFeature, type ImageFeature } from "@/lib/vision/features";
 import type { Raster } from "@/lib/vision/image";
 import type { CellValue, Column, ColumnType, ParamsFieldSchema, Transform, TransformResult } from "../../types";
 import { registerTransform } from "../../registry";
@@ -22,7 +22,7 @@ const IMAGE_COLUMN: ParamsFieldSchema = { type: "columns", label: "Image column"
 
 const featureParams = (): Record<string, ParamsFieldSchema> => ({
   features: { type: "multiselect", label: "Also measure (numbers for a model)", enum: [...IMAGE_FEATURES], default: [], options: IMAGE_FEATURES.map((f) => ({ value: f, label: IMAGE_FEATURE_LABELS[f] })), description: "Add a number column for each choice, measured on the picture this step produces. For an edge map, the share of white pixels is the edge density. A classical model can learn from these without a neural network." },
-  minObjectArea: { type: "number", label: "Smallest object to count (pixels)", minimum: 1, default: 20, advanced: true, visibleWhen: { field: "features", in: ["object_count", "largest_object_fraction"] }, description: "White regions smaller than this many pixels are treated as noise and not counted as objects." },
+  minObjectArea: { type: "number", label: "Smallest object to count (pixels)", minimum: 1, default: 20, advanced: true, visibleWhen: { field: "features", in: ["object_count", "largest_object_fraction", ...OUTLINE_FEATURES] }, description: "White regions smaller than this many pixels are treated as noise and not counted as objects." },
 });
 
 const outputParams = (suffix: string): Record<string, ParamsFieldSchema> => ({
@@ -42,6 +42,8 @@ interface VisionDefinition {
   toStep: (p: Params) => VisionStep | null;
   validateParams?: (p: Params) => string | null;
   summary: (p: Params) => string;
+  /** Which measured numbers are read from the picture going in rather than the one the step makes. */
+  measureInput?: (feature: ImageFeature, p: Params) => boolean;
 }
 
 export function featuresOf(p: Params): ImageFeature[] {
@@ -107,7 +109,9 @@ function registerVisionStep(def: VisionDefinition): void {
         }
         const result: Raster = step ? applyStep(raster, step) : raster;
         if (features.length > 0) {
-          const numbers = imageFeatures(result, features, { minObjectArea: num(p.minObjectArea, 20), whiteAbove: num(p.whiteAbove, 127) });
+          const options = { minObjectArea: num(p.minObjectArea, 20), whiteAbove: num(p.whiteAbove, 127) };
+          const fromInput = step && def.measureInput ? features.filter((f) => def.measureInput!(f, p)) : [];
+          const numbers = { ...imageFeatures(result, features.filter((f) => !fromInput.includes(f)), options), ...(fromInput.length > 0 ? imageFeatures(raster, fromInput, options) : {}) };
           for (const n of names) measured.get(n)!.push(numbers[n.slice(base.length + 1)] ?? null);
         }
         pictures.push(step && placing !== "numbers" ? await writePicture(result, `prepflow-${def.id}`) : null);
@@ -272,11 +276,14 @@ registerVisionStep({
 
 registerVisionStep({
   id: "image-shapes",
-  name: "Find lines and circles",
-  description: "Find straight lines (in an edge picture: use Detect edges first) or circles (in a grey picture) with the Hough transform, and draw them white on black. Measure the share of white or the number of objects to turn what was found into numbers.",
+  name: "Find outlines, lines and circles",
+  description: "Trace the outlines of white shapes (use a threshold or a colour mask first), or find straight lines (in an edge picture: use Detect edges first) or circles (in a grey picture) with the Hough transform, and draw them white on black. Measure how many shapes there are, how round or square the largest is, and more, to turn what was found into numbers.",
   suffix: "shapes",
   params: {
-    method: { type: "select", label: "Find", enum: ["lines", "circles"], default: "lines", options: [{ value: "lines", label: "Straight lines (from an edge picture)" }, { value: "circles", label: "Circles" }] },
+    method: { type: "select", label: "Find", enum: ["lines", "circles", "contours"], default: "lines", options: [{ value: "contours", label: "Outlines of shapes (contour tracing)" }, { value: "lines", label: "Straight lines (from an edge picture)" }, { value: "circles", label: "Circles" }] },
+    contourMode: { type: "select", label: "Which outlines", enum: ["external", "all"], default: "external", visibleWhen: { field: "method", in: ["contours"] }, options: [{ value: "external", label: "Outer outlines only" }, { value: "all", label: "Outer outlines and holes" }] },
+    minArea: { type: "number", label: "Smallest area to draw (pixels)", minimum: 0, default: 0, visibleWhen: { field: "method", in: ["contours"] }, description: "Outlines enclosing less than this are not drawn. A thin line has area 0, so leave it at 0 to keep lines." },
+    simplify: { type: "number", label: "Simplify (% of the outline's length)", minimum: 0, maximum: 20, default: 0, visibleWhen: { field: "method", in: ["contours"] }, description: "Straightens each outline into fewer corners. 0 keeps every turn." },
     threshold: { type: "number", label: "Votes needed for a line", minimum: 1, maximum: 1000, default: 40, visibleWhen: { field: "method", in: ["lines"] }, description: "Edge pixels that must lie on a line for it to count. Lower finds more lines." },
     thetaDegrees: { type: "number", label: "Angle step (degrees)", minimum: 0.1, maximum: 10, default: 1, visibleWhen: { field: "method", in: ["lines"] }, description: "How finely the angle of a line is searched." },
     minDist: { type: "number", label: "Least distance between circle centres", minimum: 1, maximum: 500, default: 20, visibleWhen: { field: "method", in: ["circles"] } },
@@ -285,11 +292,13 @@ registerVisionStep({
     minRadius: { type: "number", label: "Smallest radius (pixels)", minimum: 0, maximum: 500, default: 5, visibleWhen: { field: "method", in: ["circles"] } },
     maxRadius: { type: "number", label: "Largest radius (pixels)", minimum: 1, maximum: 500, default: 60, visibleWhen: { field: "method", in: ["circles"] } },
   },
+  measureInput: (feature, p) => text(p.method, "lines") === "contours" && isOutlineFeature(feature),
   toStep: (p) => {
+    if (text(p.method, "lines") === "contours") return { op: "contours", mode: text(p.contourMode, "external") as "external", minArea: num(p.minArea, 0), simplify: num(p.simplify, 0) };
     if (text(p.method, "lines") === "circles") return { op: "hough_circles", minDist: num(p.minDist, 20), cannyHigh: num(p.cannyHigh, 100), accumulator: num(p.accumulator, 25), minRadius: num(p.minRadius, 5), maxRadius: num(p.maxRadius, 60) };
     return { op: "hough_lines", threshold: num(p.threshold, 40), thetaDegrees: num(p.thetaDegrees, 1) };
   },
-  summary: (p) => (text(p.method, "lines") === "circles" ? "Circles (Hough)" : "Straight lines (Hough)"),
+  summary: (p) => ({ contours: "Outlines (contour tracing)", circles: "Circles (Hough)", lines: "Straight lines (Hough)" })[text(p.method, "lines")] ?? "Shapes",
 });
 
 registerVisionStep({

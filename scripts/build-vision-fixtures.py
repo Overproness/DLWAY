@@ -191,6 +191,38 @@ for connectivity in (8, 4):
     }
 out["components"] = comps
 
+# Contours: shapes with holes, a ring inside a hole, a line, a speck and a shape touching the edge
+shapes = np.zeros((40, 48), dtype=np.uint8)
+cv2.rectangle(shapes, (3, 3), (22, 22), 255, -1)
+cv2.rectangle(shapes, (7, 7), (18, 18), 0, -1)
+cv2.rectangle(shapes, (10, 10), (15, 15), 255, -1)
+cv2.circle(shapes, (35, 12), 9, 255, -1)
+cv2.fillPoly(shapes, [np.array([[6, 38], [16, 26], [26, 38]])], 255)
+cv2.line(shapes, (30, 28), (45, 36), 255, 1)
+shapes[1, 46] = 255
+shapes[30:40, 0:3] = 255
+retrieval = {"external": cv2.RETR_EXTERNAL, "list": cv2.RETR_LIST, "ccomp": cv2.RETR_CCOMP, "tree": cv2.RETR_TREE}
+keeping = {"none": cv2.CHAIN_APPROX_NONE, "simple": cv2.CHAIN_APPROX_SIMPLE}
+contours = {"width": 48, "height": 40, "picture": flat(shapes), "results": {}, "measures": []}
+for mode, retrieve in retrieval.items():
+    for approx, keep in keeping.items():
+        found, hierarchy = cv2.findContours(shapes, retrieve, keep)
+        contours["results"][f"{mode}_{approx}"] = {"contours": [c.reshape(-1, 2).tolist() for c in found], "hierarchy": hierarchy[0].tolist()}
+found, _ = cv2.findContours(shapes, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+for c in found:
+    length = cv2.arcLength(c, True)
+    area = cv2.contourArea(c)
+    hull = cv2.contourArea(cv2.convexHull(c))
+    contours["measures"].append({
+        "points": c.reshape(-1, 2).tolist(), "area": area, "length": length, "box": list(cv2.boundingRect(c)), "hull": hull,
+        "corners": len(cv2.approxPolyDP(c, 0.02 * length, True)),
+        "poly3": cv2.approxPolyDP(c, 3, True).reshape(-1, 2).tolist(),
+    })
+canvas = np.zeros_like(shapes)
+cv2.drawContours(canvas, found, -1, 255, 1)
+contours["drawn"] = flat(canvas)
+out["contours"] = contours
+
 OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
 print(f"wrote {OUT.relative_to(ROOT)} ({OUT.stat().st_size / 1024:.0f} KB)")

@@ -15,7 +15,7 @@ import { requestOpenView } from "@/lib/studioNavigation";
 import { ingestFolderAsDataset } from "@/lib/dataHub/ingestFolderDataset";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { addStepsToFlow } from "@/lib/ml/preprocessing/addStepsToFlow";
-import { applyStack, defaultStep, imageFeatures, OPERATIONS, OPERATION_BY_ID, stepProblem, toOpenCvPython, toRgba, type ParamSpec, type Raster, type VisionOp, type VisionStep } from "@/lib/vision";
+import { applyStack, defaultStep, imageFeatures, OPERATIONS, OPERATION_BY_ID, stepProblem, toGray, toOpenCvPython, toRgba, traceShapes, type TracedShapes, type ParamSpec, type Raster, type VisionOp, type VisionStep } from "@/lib/vision";
 import { pictureColumnOf, prepFlowStepFor } from "@/lib/vision/prepflowMap";
 import { useLabs } from "@/lib/studio/labs";
 import { Callout, HubButton, Segmented, hubInputClass, hubSelectClass } from "@/components/studio/datahub/ui/hub";
@@ -190,6 +190,8 @@ export function ImageLab() {
   const resultCanvas = useRef<HTMLCanvasElement | null>(null);
   const resultRef = useRef<Raster | null>(null);
   const [measures, setMeasures] = useState<Record<string, number> | null>(null);
+  /** The shapes the last Outlines step traced, measured. Null when the stack has no such step. */
+  const [shapes, setShapes] = useState<TracedShapes | null>(null);
   const steps = useMemo(() => entries.filter((e) => e.on).map((e) => e.step), [entries]);
   const stepsRef = useRef(steps);
   const viewRef = useRef(view);
@@ -207,6 +209,10 @@ export function ImageLab() {
       drawRaster(resultCanvas.current, viewRef.current === "overlay" ? input : out, viewRef.current === "overlay" ? out : null);
       setError(null);
       setMeasures(imageFeatures(out, ["mean_intensity", "white_fraction", "object_count", "sharpness"], { minObjectArea: 20 }));
+      // The shapes are read from the picture going into the Outlines step, not from the outlines it draws.
+      const at = stepsRef.current.findLastIndex((s) => s.op === "contours");
+      const traced = stepsRef.current[at];
+      setShapes(traced?.op === "contours" ? traceShapes(toGray(applyStack(input, stepsRef.current.slice(0, at))), traced.minArea) : null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -441,6 +447,23 @@ export function ImageLab() {
                     <span title="The share of pixels brighter than 127: on an edge map, the edge density">white <b>{(measures.white_fraction * 100).toFixed(1)}%</b></span>
                     <span title="White regions of at least 20 pixels">objects <b>{measures.object_count}</b></span>
                     <span title="Variance of the Laplacian: higher is sharper">sharpness <b>{measures.sharpness.toFixed(0)}</b></span>
+                  </div>
+                )}
+                {shapes && (
+                  <div className="rounded-[10px] border border-border bg-card/40 px-3 py-2 text-[11px]">
+                    <p className="font-semibold">{shapes.shapes.length} shape{shapes.shapes.length === 1 ? "" : "s"}, {shapes.holes} hole{shapes.holes === 1 ? "" : "s"}{shapes.shapes.length > 6 ? " (the 6 largest below)" : ""}</p>
+                    {shapes.shapes.length > 0 && (
+                      <table className="mt-1 w-full font-mono tabular-nums">
+                        <thead>
+                          <tr className="text-left text-muted-foreground"><th className="font-normal">#</th><th className="font-normal">area</th><th className="font-normal">length</th><th className="font-normal">corners</th><th className="font-normal">roundness</th><th className="font-normal">solidity</th><th className="font-normal">holes</th></tr>
+                        </thead>
+                        <tbody>
+                          {shapes.shapes.slice(0, 6).map((shape, i) => (
+                            <tr key={i}><td>{i + 1}</td><td>{shape.measures.area.toFixed(0)}</td><td>{shape.measures.perimeter.toFixed(0)}</td><td>{shape.measures.corners}</td><td>{shape.measures.circularity.toFixed(2)}</td><td>{shape.measures.solidity.toFixed(2)}</td><td>{shape.holes}</td></tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
                 )}
                 {cameraOn && (

@@ -160,3 +160,39 @@ describe("pictures", () => {
     expect(await (await opfs.getBlobByHash("p", asset.blob!.hash))!.text()).toBe("doc_id,source_file,location,text,char_count,token_estimate,ocr_confidence\na.png,a.png,picture,Invoice total 42,16,4,90\nb.jpg,b.jpg,picture,Second page,11,3,90\n");
   });
 });
+
+describe("a picture of a page the wrong way round", () => {
+  // Data Hub OCR turned scanned PDF pages, but read a picture of an upside-down page as it was (gibberish at 34% in a browser): pictures are now tried turned too.
+  it("is tried turned, and read the way that reads well", async () => {
+    const blob = await opfs.putBlob("p", new Blob(["UPSIDE The learning rate is 0.1 for 90 epochs"], { type: "image/png" }));
+    const asset: DatasetAsset = { treeId: "", path: "page.png", parentPath: "", name: "page.png", nameLower: "page.png", kind: "file", role: "primary", formatId: "image", blob: { hash: blob.hash, size: blob.size, contentType: "image/png" }, addedAt: 1 };
+    const dataset = await store.getState().addDataset({ name: "page.png", kind: "tabular", origin: "data_hub", initialVersion: { createdBy: "import", assets: [asset], primaryAssetPath: "page.png", stats: { fileCount: 1, totalBytes: 10, rowCount: 1, columnCount: 1 } } });
+    const turns: [number, number | undefined][] = [];
+    const turned: OcrEngine = {
+      id: "fake",
+      languages: ["eng"],
+      workers: 1,
+      async recognize(image) {
+        const [first, ...rest] = (await image.text()).split(" ");
+        const right = first === "TURNED180";
+        const words = right ? rest.slice(1) : ["s1o)ow", "uorfrur", "'¢", "AJuo"];
+        const confidence = right ? 92 : first.startsWith("TURNED") ? 20 : 34;
+        const bbox = { x0: 0, y0: 0, x1: 100, y1: 10 };
+        return { confidence, version: "1", blocks: [{ bbox, paragraphs: [{ bbox, lines: [{ bbox, words: words.map((text) => ({ text, confidence, bbox })) }] }] }] as never };
+      },
+      async dispose() {},
+    };
+    const turnPicture = async (image: Blob, turn: 0 | 90 | 180 | 270, maxSide?: number) => {
+      turns.push([turn, maxSide]);
+      return new Blob([`TURNED${turn} ${await image.text()}`]);
+    };
+    const result = await ocr.readPicturesIntoDataset("p", dataset.id, { deps: { createEngine: async () => turned, turnPicture }, asImage: async (b) => b });
+    expect(result.table.rows.map((r) => r[3])).toEqual(["The learning rate is 0.1 for 90 epochs"]);
+    expect(turns).toEqual([[180, 1650], [180, undefined]]);
+  });
+
+  it("is left alone when it reads well as it is", async () => {
+    const result = await tableOcr.readPictures([{ name: "ok.png", load: async () => new Blob(["Batch size 128"]) }], { createEngine: async () => engine(), openRenderer: async () => renderer([]), turnPicture: async () => { throw new Error("not tried"); } });
+    expect(result.table.rows.map((r) => r[3])).toEqual(["Batch size 128"]);
+  });
+});

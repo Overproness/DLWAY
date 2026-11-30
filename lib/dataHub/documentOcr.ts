@@ -43,7 +43,7 @@ export interface DocumentOcrOptions {
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
   /** For tests. */
-  deps?: Partial<Pick<OcrTableDeps, "createEngine" | "openRenderer">>;
+  deps?: Partial<Pick<OcrTableDeps, "createEngine" | "openRenderer" | "turnPicture">>;
 }
 
 function depsFor(options: DocumentOcrOptions): OcrTableDeps {
@@ -53,6 +53,7 @@ function depsFor(options: DocumentOcrOptions): OcrTableDeps {
     openRenderer: options.deps?.openRenderer ?? (async (pdf) => (await import("./parse/ocr/renderPage")).openPageRenderer(pdf)),
     signal: options.signal,
     onProgress: options.onProgress,
+    ...(options.deps?.turnPicture ? { turnPicture: options.deps.turnPicture } : {}),
   };
 }
 

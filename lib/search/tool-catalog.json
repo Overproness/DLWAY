@@ -969,11 +969,11 @@
   },
   {
     "id": "image-shapes",
-    "title": "Find lines and circles",
-    "description": "Choose the image column and whether to find straight lines in an edge picture or circles, with how many votes each needs.",
+    "title": "Find outlines, lines and circles",
+    "description": "Choose the image column and whether to trace the outlines of white shapes or find straight lines or circles, with the settings of each.",
     "fields": [
-      "Find lines and circles",
-      "Find straight lines (in an edge picture: use Detect edges first) or circles (in a grey picture) with the Hough transform, and draw them white on black. Measure the share of white or the number of objects to turn what was found into numbers."
+      "Find outlines, lines and circles",
+      "Trace the outlines of white shapes (use a threshold or a colour mask first), or find straight lines (in an edge picture: use Detect edges first) or circles (in a grey picture) with the Hough transform, and draw them white on black. Measure how many shapes there are, how round or square the largest is, and more, to turn what was found into numbers."
     ],
     "group": "imaging",
     "module": "prepflow"
@@ -3406,7 +3406,7 @@
   {
     "id": "data.captureDevice",
     "title": "Record from a device",
-    "description": "Record a USB board, a simulated board or a feed for a set time and save it as a session",
+    "description": "Record a USB board, an MQTT topic, a feed or a simulated board for a set time and save it as a session",
     "group": "Operations",
     "module": "pipelines",
     "fields": []

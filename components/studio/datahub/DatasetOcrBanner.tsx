@@ -21,10 +21,15 @@ function resultText(result: Done): string {
     : `Read ${plural(result.read ?? 0, "picture")} ${confidence} into the new dataset “${result.newDatasetName}”.${missed}`;
 }
 
+// The job started from this screen for each dataset, kept while the page is open: "You can leave this dataset; it keeps going", so coming back
+// shows how it went instead of offering to read it again (which made a second text dataset). A run from before the page was loaded is not announced.
+const startedHere = new Map<string, string>();
+
 export function DatasetOcrBanner({ projectId, datasetId, version, className }: { projectId: string; datasetId: string; version: DatasetVersion; className?: string }) {
   const [offer, setOffer] = useState<{ versionId: string; offer: OcrOffer } | null>(null);
-  // the job of this dataset started from this screen, so an old run's result is not announced again later
-  const [startedId, setStartedId] = useState<string | null>(null);
+  // the job of this dataset started from this page, so an old run's result is not announced again later
+  const [, setStarted] = useState(0);
+  const startedId = startedHere.get(datasetId) ?? null;
   const jobs = useJobStore((s) => s.jobs);
   const job: Job | undefined = useMemo(() => {
     const mine = Object.values(jobs).filter((j) => j.projectId === projectId && j.kind === "ocr" && (j.input as { module?: string; datasetId?: string })?.module === "datahub" && (j.input as { datasetId?: string }).datasetId === datasetId);
@@ -49,7 +54,8 @@ export function DatasetOcrBanner({ projectId, datasetId, version, className }: {
     if (!current) return;
     const ocr = await import("@/lib/dataHub/documentOcr");
     const { datasets } = (await import("@/lib/dataHub/store/datasetStore")).useDatasetStore.getState();
-    setStartedId(ocr.enqueueDatasetOcr(projectId, datasetId, current.kind, datasets[datasetId]?.name ?? "dataset").id);
+    startedHere.set(datasetId, ocr.enqueueDatasetOcr(projectId, datasetId, current.kind, datasets[datasetId]?.name ?? "dataset").id);
+    setStarted((n) => n + 1);
   };
 
   if (job && (job.state === "queued" || job.state === "running")) {

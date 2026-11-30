@@ -27,7 +27,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "wa
 }
 
 export function RecorderScreen() {
-  const { stats, labels, currentLabel, hint, badLines, sampleLines, formatFailure, deviceLabel, canWrite, phase, storage, message } = useRecorder();
+  const { stats, labels, currentLabel, hint, badLines, sampleLines, formatFailure, deviceLabel, canWrite, phase, storage, message, boards, selectedBoard } = useRecorder();
   const [seconds, setSeconds] = useState(10);
   const [layout, setLayout] = useState<"overlay" | "stack">("stack");
   const [paused, setPaused] = useState(false);
@@ -73,6 +73,19 @@ export function RecorderScreen() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {boards.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Boards">
+          {boards.map((board, i) => (
+            <Pill key={board.name} active={i === selectedBoard} onClick={() => useRecorder.getState().selectBoard(i)} title={board.ended ?? board.deviceLabel}>
+              <span className={`h-2 w-2 rounded-full ${board.ended ? "bg-hub-warn" : "bg-hub-danger"}`} />
+              <b>{board.name}</b>
+              <span className="font-mono text-[10.5px] text-muted-foreground">{board.ended ? "stopped · " : ""}{board.rows.toLocaleString()}{board.sampleRateHz ? ` · ${board.sampleRateHz >= 100 ? board.sampleRateHz.toFixed(0) : board.sampleRateHz.toFixed(1)} Hz` : ""}{board.parseErrors ? ` · ${board.parseErrors} unreadable` : ""}</span>
+            </Pill>
+          ))}
+          <span className="text-[11px] text-muted-foreground">The plot and Send are about the board chosen here; a model keeps running on the board it was started on. Labels and markers go on all of them.</span>
+        </div>
+      )}
+      {boards[selectedBoard]?.ended && <Callout tone="warn">{boards[selectedBoard].ended}</Callout>}
       <div className="flex flex-wrap items-end gap-x-5 gap-y-2 rounded-[10px] border border-border bg-card/55 px-3 py-2">
         <div className="min-w-0 flex-1 basis-56">
           <div className="flex items-center gap-2 text-[12.5px] font-semibold"><span className="h-2 w-2 animate-pulse rounded-full bg-hub-danger" />Recording</div>
@@ -94,7 +107,7 @@ export function RecorderScreen() {
           <HubButton size="sm" busy={storage.busy} disabled={storage.busy || phase !== "recording"} onClick={() => void useRecorder.getState().publishNow()}>Publish now</HubButton>
         </div>
       )}
-      {storage && message && <Callout tone="neutral">{message}</Callout>}
+      {(storage || boards.length > 0) && message && <Callout tone="neutral">{message}</Callout>}
 
       {stats.phase === "detecting" && <Callout tone="neutral">Working out how the board prints its readings…{sampleLines.length > 0 && <span className="ml-2 font-mono text-[11px] text-muted-foreground">{sampleLines[sampleLines.length - 1]}</span>}</Callout>}
       {(stats.phase === "unreadable" || formatFailure) && <Callout tone="danger">{formatFailure ?? "The readings could not be read."}{sampleLines.length > 0 && <div className="mt-1 font-mono text-[11px] text-muted-foreground">{sampleLines.slice(-3).join("  |  ")}</div>}</Callout>}
@@ -153,7 +166,7 @@ export function RecorderScreen() {
 
       {badLines.length > 0 && (
         <details className="text-[11.5px] text-muted-foreground">
-          <summary className="cursor-pointer">{stats.parseErrors} line{stats.parseErrors === 1 ? "" : "s"} could not be read (left out of the recording)</summary>
+          <summary className="cursor-pointer">{stats.parseErrors} line{stats.parseErrors === 1 ? "" : "s"} or frame{stats.parseErrors === 1 ? "" : "s"} could not be read (left out of the recording)</summary>
           <ul className="mt-1 max-h-24 overflow-auto font-mono text-[10.5px]">{badLines.map((b, i) => <li key={i}>{b.line} <span className="text-hub-warn">— {b.reason}</span></li>)}</ul>
         </details>
       )}

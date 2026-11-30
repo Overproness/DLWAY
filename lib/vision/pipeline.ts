@@ -4,6 +4,7 @@
 
 import { canny, autoCannyThresholds } from "./canny";
 import { colorMask } from "./color";
+import { approxPolyDP, arcLength, contourArea, drawContours, findContours, type Point } from "./contours";
 import { bilateralFilter, boxBlur, gaussianBlur, laplacian, medianBlur, scharr, sobel, unsharpMask, gradientMagnitude } from "./filter";
 import { brightnessContrast, clahe, equalizeHistogram, gamma, invert } from "./histogram";
 import { toGray, type FloatRaster, type Raster } from "./image";
@@ -28,6 +29,7 @@ export type VisionStep =
   | { op: "morphology"; kind: MorphOp; shape: KernelShape; size: number; iterations: number }
   | { op: "equalize" }
   | { op: "lbp"; points: number; radius: number; method: LbpMethod }
+  | { op: "contours"; mode: "external" | "all"; minArea: number; simplify: number }
   | { op: "hough_lines"; threshold: number; thetaDegrees: number }
   | { op: "hough_circles"; minDist: number; cannyHigh: number; accumulator: number; minRadius: number; maxRadius: number }
   | { op: "clahe"; clipLimit: number; tiles: number }
@@ -80,6 +82,7 @@ export const OPERATIONS: readonly OperationInfo[] = [
   { op: "canny", label: "Canny edges", group: "Edges", description: "Thin, connected edges: gradients, then thinning to one pixel, then keeping weak edges only when they touch strong ones.", defaults: { op: "canny", low: 50, high: 150, l2: false, auto: false }, params: [{ key: "auto", label: "Choose thresholds automatically", type: "boolean", help: "Uses 0.66 and 1.33 times the median brightness." }, { key: "low", label: "Low threshold", type: "number", min: 0, max: 500, step: 1 }, { key: "high", label: "High threshold", type: "number", min: 0, max: 1000, step: 1 }, { key: "l2", label: "Exact gradient length (L2)", type: "boolean" }], opencv: "cv2.Canny(gray, low, high, L2gradient=l2)" },
   { op: "threshold", label: "Threshold", group: "Threshold", description: "Turns grey into black and white at one brightness. Otsu picks the value for you.", defaults: { op: "threshold", mode: "otsu", value: 128 }, params: [{ key: "mode", label: "Mode", type: "select", options: [{ value: "binary", label: "White above the value" }, { value: "binary_inv", label: "White below the value" }, { value: "otsu", label: "Otsu (automatic), white above" }, { value: "otsu_inv", label: "Otsu (automatic), white below" }] }, { key: "value", label: "Value", type: "number", min: 0, max: 255, step: 1 }], opencv: "cv2.threshold(gray, value, 255, cv2.THRESH_BINARY [+ cv2.THRESH_OTSU])" },
   { op: "adaptive_threshold", label: "Adaptive threshold", group: "Threshold", description: "Compares each pixel with its own neighbourhood, so uneven lighting does not ruin the result.", defaults: { op: "adaptive_threshold", method: "gaussian", blockSize: 11, c: 2, invert: false }, params: [{ key: "method", label: "Neighbourhood mean", type: "select", options: [{ value: "mean", label: "Plain mean" }, { value: "gaussian", label: "Gaussian-weighted" }] }, { key: "blockSize", label: "Neighbourhood size (odd)", type: "number", min: 3, max: 99, step: 2, odd: true }, { key: "c", label: "Subtract", type: "number", min: -30, max: 30, step: 1 }, { key: "invert", label: "White below", type: "boolean" }], opencv: "cv2.adaptiveThreshold(gray, 255, method, cv2.THRESH_BINARY, blockSize, C)" },
+  { op: "contours", label: "Outlines (contour tracing)", group: "Shapes", description: "Follows the border of every white shape and draws it white on black. Use it on a black-and-white picture (after a threshold, a colour mask or Canny): every pixel above 0 counts as shape.", defaults: { op: "contours", mode: "external", minArea: 0, simplify: 0 }, params: [{ key: "mode", label: "Which outlines", type: "select", options: [{ value: "external", label: "Outer outlines only" }, { value: "all", label: "Outer outlines and holes" }] }, { key: "minArea", label: "Smallest area to keep (pixels)", type: "number", min: 0, max: 100000, step: 1, help: "The area inside the outline. A thin line has area 0, so leave this at 0 to keep lines." }, { key: "simplify", label: "Simplify (% of the outline's length)", type: "number", min: 0, max: 20, step: 0.5, help: "Straightens the outline into fewer corners. 0 keeps every turn; 2 is the usual value for telling triangles, squares and circles apart." }], opencv: "cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)" },
   { op: "hough_lines", label: "Straight lines (Hough)", group: "Shapes", description: "Finds the straight lines in an edge picture (use it after Canny) and draws them white on black. A line needs more edge pixels than the threshold to count.", defaults: { op: "hough_lines", threshold: 40, thetaDegrees: 1 }, params: [{ key: "threshold", label: "Votes needed", type: "number", min: 1, max: 1000, step: 1, help: "Edge pixels that must lie on a line for it to count. Lower finds more lines." }, { key: "thetaDegrees", label: "Angle step (degrees)", type: "number", min: 0.1, max: 10, step: 0.1 }], opencv: "cv2.HoughLines(edges, 1, theta, threshold)" },
   { op: "hough_circles", label: "Circles (Hough)", group: "Shapes", description: "Finds circles in a grey picture and draws their outlines white on black. Edges vote along their gradient for where a centre could be; the best-voted points that are far enough apart are the circles.", defaults: { op: "hough_circles", minDist: 20, cannyHigh: 100, accumulator: 25, minRadius: 5, maxRadius: 60 }, params: [{ key: "minDist", label: "Least distance between centres", type: "number", min: 1, max: 500, step: 1 }, { key: "cannyHigh", label: "Edge strength (Canny high)", type: "number", min: 2, max: 500, step: 1, help: "The edge finder inside; the low threshold is half." }, { key: "accumulator", label: "Votes needed", type: "number", min: 1, max: 1000, step: 1, help: "Lower finds more circles, and partial ones." }, { key: "minRadius", label: "Smallest radius", type: "number", min: 0, max: 500, step: 1 }, { key: "maxRadius", label: "Largest radius", type: "number", min: 1, max: 500, step: 1 }], opencv: "cv2.HoughCircles(img, cv2.HOUGH_GRADIENT, 1, minDist, param1=high, param2=votes)" },
   { op: "morphology", label: "Morphology", group: "Shapes", description: "Grows, shrinks, opens or closes white regions. Opening removes specks; closing fills small holes.", defaults: { op: "morphology", kind: "open", shape: "ellipse", size: 3, iterations: 1 }, params: [{ key: "kind", label: "Operation", type: "select", options: [{ value: "erode", label: "Erode (shrink)" }, { value: "dilate", label: "Dilate (grow)" }, { value: "open", label: "Open (remove specks)" }, { value: "close", label: "Close (fill holes)" }, { value: "gradient", label: "Outline" }, { value: "tophat", label: "Top-hat (small bright things)" }, { value: "blackhat", label: "Black-hat (small dark things)" }] }, { key: "shape", label: "Shape", type: "select", options: KERNEL_SHAPES }, { key: "size", label: "Size (odd)", type: "number", min: 1, max: 31, step: 2, odd: true }, { key: "iterations", label: "Repeat", type: "number", min: 1, max: 10, step: 1 }], opencv: "cv2.morphologyEx(img, op, cv2.getStructuringElement(shape, (size, size)), iterations=n)" },
@@ -114,6 +117,8 @@ export function stepProblem(step: VisionStep): string | null {
       return step.clipLimit > 0 && Number.isInteger(step.tiles) && step.tiles >= 1 ? null : "The limit must be above 0 and the tiles a whole number, 1 or more.";
     case "lbp":
       return !Number.isInteger(step.points) || step.points < 2 || step.points > 16 ? "Use from 2 to 16 neighbours." : step.radius > 0 && step.radius <= 8 ? null : "The radius must be above 0 and at most 8.";
+    case "contours":
+      return step.minArea >= 0 && step.simplify >= 0 && step.simplify <= 20 ? null : "The smallest area cannot be negative, and the simplification runs from 0 to 20 %.";
     case "hough_lines":
       return step.threshold >= 1 && step.thetaDegrees > 0 && step.thetaDegrees <= 10 ? null : "Ask for at least 1 vote, and an angle step above 0 and at most 10 degrees.";
     case "hough_circles":
@@ -142,6 +147,12 @@ function absScaled(values: FloatRaster, gain: number): Raster {
 function gradientPicture(direction: "magnitude" | "x" | "y", compute: (d: "x" | "y") => FloatRaster, gain: number): Raster {
   if (direction === "magnitude") return absScaled(gradientMagnitude(compute("x"), compute("y")), gain);
   return absScaled(compute(direction), gain);
+}
+
+/** The outlines a contours step keeps: traced, then those enclosing less than the smallest area dropped, then each simplified when asked. */
+export function outlinesOf(image: Raster, step: Extract<VisionStep, { op: "contours" }>): Point[][] {
+  const kept = findContours(toGray(image), step.mode === "all" ? "list" : "external", "simple").contours.map((c) => c.points).filter((points) => contourArea(points) >= step.minArea);
+  return step.simplify > 0 ? kept.map((points) => approxPolyDP(points, (step.simplify / 100) * arcLength(points, true), true)) : kept;
 }
 
 /** Applies one step. Steps that need grey convert a colour picture first; the result may be grey or colour. */
@@ -177,6 +188,7 @@ export function applyStep(image: Raster, step: VisionStep): Raster {
     case "adaptive_threshold": return adaptiveThreshold(toGray(image), step.method, step.blockSize, step.c, step.invert);
     case "morphology": return morphology(toGray(image), step.kind, structuringElement(step.shape, step.size), step.iterations);
     case "lbp": return lbpPicture(toGray(image), step.points, step.radius, step.method);
+    case "contours": return drawContours(image.width, image.height, outlinesOf(image, step));
     case "hough_lines": {
       const g = toGray(image);
       return drawHoughLines(g.width, g.height, houghLines(g, 1, (step.thetaDegrees * Math.PI) / 180, step.threshold));
@@ -264,6 +276,12 @@ export function toOpenCvPython(steps: readonly VisionStep[]): string[] {
       case "lbp":
         needGray();
         lines.push("from skimage.feature import local_binary_pattern", `codes = local_binary_pattern(img, ${step.points}, ${step.radius}, "${step.method}")`, `img = (codes / ${lbpBins(step.points, step.method) - 1} * 255).astype("uint8")`);
+        break;
+      case "contours":
+        needGray();
+        lines.push(`found, _ = cv2.findContours(img, cv2.RETR_${step.mode === "all" ? "LIST" : "EXTERNAL"}, cv2.CHAIN_APPROX_SIMPLE)`, `found = [c for c in found if cv2.contourArea(c) >= ${step.minArea}]`);
+        if (step.simplify > 0) lines.push(`found = [cv2.approxPolyDP(c, ${step.simplify / 100} * cv2.arcLength(c, True), True) for c in found]`);
+        lines.push("canvas = np.zeros_like(img)", "cv2.drawContours(canvas, found, -1, 255, 1)", "img = canvas");
         break;
       case "hough_lines":
         needGray();

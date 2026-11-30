@@ -4,6 +4,7 @@
 // scripted byte streams; recorderService.ts joins it to a real port and to the project.
 
 import { estimateRate } from "@/lib/signal/resample";
+import { FrameDecoder, frameSize, hexBytes } from "./binary";
 import { createLineParser, detectFormat, isFormatGuess, type FormatSpec, type LineParser } from "./parsers";
 import { createTimebase, guessTimeColumn, guessTimeUnit, timebaseProblem, type Timebase, type TimebaseConfig } from "./timebase";
 
@@ -115,6 +116,9 @@ export class Recording {
 
   private partial = "";
   private decoder = new TextDecoder();
+  /** Set when the board sends binary frames. */
+  private frames: FrameDecoder | null = null;
+  private lastBytes: number[] = [];
   private held: { line: string; arrivalMs: number }[] = [];
   private lastChunkArrival: number | null = null;
   private firstByteAt: number | null = null;
@@ -139,6 +143,12 @@ export class Recording {
 
   private useFormat(spec: FormatSpec): void {
     this.spec = spec;
+    if (spec.format === "binary") {
+      if (!spec.frame) throw new Error("Describe the binary frame.");
+      this.frames = new FrameDecoder(spec.frame);
+      for (const name of this.frames.channels) this.column(name);
+      return;
+    }
     this.parser = createLineParser(spec);
     if (spec.format === "csv" && spec.columns) for (const name of spec.columns) this.column(name);
   }
@@ -206,18 +216,56 @@ export class Recording {
   push(bytes: Uint8Array, arrivalMs: number): void {
     this.bytes += bytes.byteLength;
     if (this.firstByteAt === null) this.firstByteAt = arrivalMs;
-    this.feedText(this.decoder.decode(bytes, { stream: true }), arrivalMs);
+    if (this.frames) this.feedFrames(bytes, arrivalMs, false);
+    else this.feedText(this.decoder.decode(bytes, { stream: true }), arrivalMs);
+  }
+
+  /**
+   * A message of bytes from a source that sends messages (WebSocket, MQTT). Frames with a header are found wherever the messages are cut (a bridge may cut them anywhere); frames without one can only
+   * be told apart by the message holding whole frames. Anything else is read as the stream of bytes it is.
+   */
+  pushPacket(bytes: Uint8Array, arrivalMs: number): void {
+    if (!this.frames) return this.push(bytes, arrivalMs);
+    this.bytes += bytes.byteLength;
+    if (this.firstByteAt === null) this.firstByteAt = arrivalMs;
+    this.feedFrames(bytes, arrivalMs, this.spec!.frame!.header.length === 0);
+  }
+
+  private feedFrames(bytes: Uint8Array, arrivalMs: number, wholeMessage: boolean): void {
+    if (this.config.skipSeconds && this.firstByteAt !== null && arrivalMs - this.firstByteAt < this.config.skipSeconds * 1000) return;
+    const decoded = this.frames!.push(bytes, wholeMessage);
+    for (const byte of bytes.subarray(Math.max(0, bytes.length - 32))) this.lastBytes.push(byte);
+    this.lastBytes = this.lastBytes.slice(-32);
+    this.sampleLines = [hexBytes(this.lastBytes)];
+    for (const bad of decoded.bad) {
+      this.parseErrors++;
+      if (this.badLines.length < MAX_BAD_LINES_KEPT) this.badLines.push({ afterRow: this.base + this.rows, line: bad.hex, reason: bad.reason });
+    }
+    const times = this.arrivalTimes(decoded.frames.length, arrivalMs);
+    if (decoded.frames.length > 0) this.useClockFor(this.frames!.channels);
+    for (let i = 0; i < decoded.frames.length && !this.full; i++) this.store(this.frames!.channels, decoded.frames[i], times[i], () => `frame ${this.base + this.rows + 1}`);
+    // Plenty of bytes and not one frame: the description does not fit what the board sends.
+    const enough = Math.max(2000, 20 * frameSize(this.spec!.frame!));
+    this.failure = this.base + this.rows === 0 && this.bytes > enough ? "No frame has matched yet. Check the header bytes, the types of the fields, the byte order and the checksum." : null;
   }
 
   /** Text from a source that already delivers whole messages (a WebSocket), one line per message. */
   pushMessage(text: string, arrivalMs: number): void {
     this.bytes += text.length;
     if (this.firstByteAt === null) this.firstByteAt = arrivalMs;
+    if (this.frames) {
+      // Frames are bytes; a text message cannot hold them.
+      this.parseErrors++;
+      if (this.badLines.length < MAX_BAD_LINES_KEPT) this.badLines.push({ afterRow: this.base + this.rows, line: text.slice(0, 120), reason: "a text message arrived where binary frames were expected" });
+      return;
+    }
     this.feedText(text.endsWith("\n") ? text : text + "\n", arrivalMs);
   }
 
   /** The last, unfinished line when the connection ends. */
   finish(arrivalMs: number): void {
+    // A frame cut off at the end is simply not there.
+    if (this.frames) return;
     const rest = this.partial + this.decoder.decode();
     this.partial = "";
     if (rest.trim()) this.handleLines([rest], arrivalMs);
@@ -235,16 +283,27 @@ export class Recording {
     if (lines.length > 0) this.handleLines(lines, arrivalMs);
   }
 
-  private handleLines(lines: string[], arrivalMs: number): void {
+  /** The arrival time of each of `count` samples delivered together. */
+  private arrivalTimes(count: number, arrivalMs: number): number[] {
+    if (count === 0) return [];
     const previous = this.lastChunkArrival;
     this.lastChunkArrival = arrivalMs;
-    // A burst of lines delivered together was produced one after another: spread them over the time since the last delivery,
-    // so the computer's clock does not stamp ten samples with one instant.
-    const spread = previous !== null && lines.length > 1 && arrivalMs - previous < BURST_SPREAD_MS && arrivalMs > previous;
-    for (let i = 0; i < lines.length; i++) {
-      const at = spread ? previous! + ((i + 1) * (arrivalMs - previous!)) / lines.length : arrivalMs;
-      this.handleLine(lines[i], at);
-    }
+    // A burst delivered together was produced one after another: spread it over the time since the last delivery, so the
+    // computer's clock does not stamp ten samples with one instant.
+    const spread = previous !== null && count > 1 && arrivalMs - previous < BURST_SPREAD_MS && arrivalMs > previous;
+    return Array.from({ length: count }, (_, i) => (spread ? previous! + ((i + 1) * (arrivalMs - previous!)) / count : arrivalMs));
+  }
+
+  private handleLines(lines: string[], arrivalMs: number): void {
+    const times = this.arrivalTimes(lines.length, arrivalMs);
+    for (let i = 0; i < lines.length; i++) this.handleLine(lines[i], times[i]);
+  }
+
+  /** With the time left to work out: a channel that looks like a clock is used, else the computer's. */
+  private useClockFor(channels: readonly string[]): void {
+    if (this.timebase || this.config.time !== "auto") return;
+    const clock = guessTimeColumn(channels);
+    this.useTime(clock ? { source: "device", deviceColumn: clock, deviceUnit: guessTimeUnit(clock) } : { source: "computer" });
   }
 
   private handleLine(line: string, arrivalMs: number): void {
@@ -278,10 +337,7 @@ export class Recording {
     }
     this.failure = null;
     this.useFormat(guess.spec);
-    if (this.config.time === "auto") {
-      const clock = guessTimeColumn(guess.channels);
-      this.useTime(clock ? { source: "device", deviceColumn: clock, deviceUnit: guessTimeUnit(clock) } : { source: "computer" });
-    }
+    this.useClockFor(guess.channels);
     this.phase = "recording";
     const held = this.held;
     this.held = [];
@@ -297,25 +353,30 @@ export class Recording {
       if (this.badLines.length < MAX_BAD_LINES_KEPT) this.badLines.push({ afterRow: this.base + this.rows, line: line.slice(0, 120), reason: result.reason });
       return;
     }
+    this.store(result.names, result.values, arrivalMs, () => line);
+  }
+
+  /** One sample: its time, its numbers, and the label and marker of the moment. */
+  private store(names: readonly string[], values: readonly number[], arrivalMs: number, source: () => string): void {
     const tb = this.timebase ?? (this.timebase = createTimebase((this.timeConfig = { source: "computer" })));
     const cfg = tb.config;
     let deviceTime: number | undefined;
     if (cfg.source === "device") {
-      const i = result.names.indexOf(cfg.deviceColumn!);
-      deviceTime = i >= 0 ? result.values[i] : undefined;
+      const i = names.indexOf(cfg.deviceColumn!);
+      deviceTime = i >= 0 ? values[i] : undefined;
     }
     let t = tb.assign({ seq: this.base + this.rows, arrivalMs, deviceTime });
     if (t === null) {
       // The line had no clock value: carry on from the last sample rather than inventing a time.
       this.parseErrors++;
-      if (this.badLines.length < MAX_BAD_LINES_KEPT) this.badLines.push({ afterRow: this.base + this.rows, line: line.slice(0, 120), reason: `no value for the clock channel "${cfg.deviceColumn}"` });
+      if (this.badLines.length < MAX_BAD_LINES_KEPT) this.badLines.push({ afterRow: this.base + this.rows, line: source().slice(0, 120), reason: `no value for the clock channel "${cfg.deviceColumn}"` });
       return;
     }
     if (Number.isNaN(t)) t = this.rows > 0 ? this.t[this.rows - 1] : 0;
 
     this.ensureCapacity(this.rows + 1);
     const r = this.rows;
-    for (let i = 0; i < result.names.length; i++) this.column(result.names[i])[r] = result.values[i];
+    for (let i = 0; i < names.length; i++) this.column(names[i])[r] = values[i];
     this.t[r] = t;
     this.received[r] = arrivalMs;
     this.labelIdx[r] = this.currentLabel;

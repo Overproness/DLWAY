@@ -829,6 +829,8 @@ export function CodeEditorView({
       // which does not exist yet, and this gives it the folder's name.
       saveProject(ensureProject(projectId, dir.name));
       saveRecentProject("folder", dir.name, projectId);
+      // A folder that already carries DLWAY's project file is an existing project being opened, not a new one.
+      if (!manifestProjectId) track("project_created");
     } catch (error) {
       if ((error as { name?: string })?.name !== "AbortError") folderInputRef.current?.click();
     }
@@ -881,6 +883,7 @@ export function CodeEditorView({
       showProject({ id: projectId, name: uploadedRootName, tree: EMPTY_BOILERPLATE_TREE, contents: EMPTY_BOILERPLATE_CONTENTS, originals: {}, activeFile: "index.js", openTabs: ["index.js"], expanded: [] });
       toast.info("No readable files found, starter files added (unsaved)");
     }
+    track("project_created");
     event.target.value = "";
   };
 
@@ -902,6 +905,7 @@ export function CodeEditorView({
     const tabs = Object.keys(contents);
     showProject({ id: projectId, name: "selected-files", tree: items, skipped, contents, originals: { ...contents }, activeFile: tabs[0], openTabs: tabs, expanded: [] });
     saveRecentProject("files", "selected-files", projectId);
+    track("project_created");
     toast.success(`Opened ${items.length} file(s)`);
     event.target.value = "";
   };

@@ -13,6 +13,7 @@
 import "@/lib/dataHub/formats";
 import { getFormat } from "@/lib/dataHub/formats/registry";
 import { getBlobByHash } from "@/lib/dataHub/storage/opfs";
+import { readableTable, resolveAssetFile } from "@/lib/dataHub/engine/readableTable";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import type { EngineHandle } from "@/lib/dataHub/engine/types";
 import type { DatasetVersion } from "@/lib/dataHub/model/types";
@@ -50,7 +51,13 @@ export async function registerDatasetVersionTable(projectId: string, version: Da
   const formatId = asset.parquet ? "parquet" : asset.formatId;
   const duckdbReader = getFormat(formatId)?.duckdbReader;
   if (!duckdbReader) {
-    throw new Error(`Format "${formatId}" has no DuckDB reader.`);
+    // A table the import parsed itself (a picture archive's manifest, one row per picture; a format the engine cannot read): its saved rows
+    // are read the way the Data Hub reads them. Without this every pipeline step refused a dataset of pictures dropped on the Data Hub.
+    const stored = await resolveAssetFile(projectId, asset);
+    const readable = stored && stored.formatId !== formatId ? await readableTable(stored.file, stored.formatId) : null;
+    if (!readable) throw new Error(`Format "${formatId}" has no DuckDB reader.`);
+    await engine.registerFile(name, readable.file);
+    return readable.reader(name);
   }
   await engine.registerFile(name, file);
   return duckdbReader(name);

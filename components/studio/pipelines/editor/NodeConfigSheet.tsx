@@ -134,7 +134,7 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "data.replacePartitions": "Replaces whole partitions of a table with the connected rows.",
   "data.fetchUrl": "Downloads a file from a public address and publishes it when it changed.",
   "data.captureWebSocket": "Captures a bounded WebSocket window and saves the received records as a dataset version.",
-  "data.captureDevice": "Records from a USB board, a simulated board or a WebSocket for a set time and saves it as a session of a sensor dataset.",
+  "data.captureDevice": "Records from a USB board, an MQTT topic, a WebSocket or a simulated board for a set time and saves it as a session of a sensor dataset.",
   "data.processSignals": "Runs a flow of signal steps over a big recording, one session at a time.",
   "data.callApi": "Reads a table from a web API (a REST service, a SharePoint list) and publishes it when its rows changed.",
   "data.refreshKaggle": "Downloads a Kaggle dataset when it has a newer version and publishes it.",

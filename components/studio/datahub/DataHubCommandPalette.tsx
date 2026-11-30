@@ -215,7 +215,7 @@ export function DataHubCommandPalette(props: DataHubCommandPaletteProps) {
       { id: "action:url", group: "actions", label: "Import from URL", icon: <Glyph>⌗</Glyph>, run: props.onImportFromUrl },
       { id: "action:kaggle", group: "actions", label: "Import from Kaggle", icon: <Glyph>K</Glyph>, run: props.onImportFromKaggle },
       { id: "action:cloud", group: "actions", label: "Import from a cloud bucket", icon: <Glyph>☁</Glyph>, keywords: "s3 gcs azure r2 minio wasabi backblaze object storage", run: props.onImportFromCloud },
-      { id: "action:record", group: "actions", label: "Record from a sensor…", icon: <Glyph accent>●</Glyph>, hint: "USB board or simulator", keywords: "arduino esp32 serial usb iot sensor stream device record live", run: () => useRecorder.getState().openSetup() },
+      { id: "action:record", group: "actions", label: "Record from a sensor…", icon: <Glyph accent>●</Glyph>, hint: "USB, Bluetooth, MQTT or simulator", keywords: "arduino esp32 serial usb iot sensor stream device record live bluetooth ble mqtt broker websocket binary", run: () => useRecorder.getState().openSetup() },
       { id: "action:imagelab", group: "actions", label: "Open Image Lab", icon: <Glyph>◩</Glyph>, hint: "edges, thresholds, camera", keywords: "opencv canny sobel edge detection camera webcam threshold blur", run: () => useLabs.getState().openImage() },
       { id: "screen:library", group: "screens", label: "Dataset library", icon: <Glyph>☰</Glyph>, hint: "home", run: props.onGoHome },
       { id: "screen:connections", group: "screens", label: "Connections", icon: <Glyph>⛁</Glyph>, keywords: "database postgres snowflake bigquery", run: props.onOpenConnections },

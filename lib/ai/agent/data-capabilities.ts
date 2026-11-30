@@ -3,8 +3,16 @@ import { getAsset, recordLineage, upsertAsset } from "@/lib/project-store";
 import { registerStudioCapability } from "./catalog";
 import { openStudioDb } from "@/lib/idb/schema";
 import { get } from "@/lib/idb/db";
-import type { Dataset } from "@/lib/dataHub/model/types";
+import type { Dataset, DatasetVersion } from "@/lib/dataHub/model/types";
 import type { PreprocessingPipeline } from "@/lib/ml/preprocessing/types";
+
+/** The dataset and pinned version a `datasetId` names. The Studio Agent's attach list offers a dataset's versions too ("qa.csv, v1"), so a model hands
+ *  their id over as the dataset: that is read as that version of its dataset, not refused as "No dataset". */
+export async function datasetAndVersionOf(datasetId: string, versionId?: string): Promise<{ datasetId: string; versionId?: string }> {
+  if (versionId) return { datasetId, versionId };
+  const version = await get<DatasetVersion>(await openStudioDb(), "versions", datasetId);
+  return version?.datasetId && version.datasetId !== datasetId ? { datasetId: version.datasetId, versionId: version.id } : { datasetId };
+}
 
 export const transformStepsSchema = z.array(z.object({ id: z.string().min(1), transformId: z.string().min(1), params: z.record(z.string(), z.unknown()), enabled: z.boolean().default(true) }).strict()).max(100);
 export async function assertTransformSteps(steps: z.infer<typeof transformStepsSchema>, surface: "dataHub" | "prepflow") {
@@ -16,7 +24,9 @@ export async function assertTransformSteps(steps: z.infer<typeof transformStepsS
 export function registerDataCapabilities() {
   registerStudioCapability({ id: "data.profile", domain: "dataHub", title: "Inspect dataset", description: "Read a pinned dataset's schema and full-data aggregate statistics. Samples are excluded unless enabled in global AI settings. Never returns full rows.",
     inputSchema: z.object({ datasetId: z.string(), versionId: z.string().optional() }).strict(), effects: "read", network: "none", cancellable: false, retryable: true,
-    async execute(input, ctx) {
+    async execute(given, ctx) {
+      const named = await datasetAndVersionOf(String(given.datasetId), given.versionId ? String(given.versionId) : undefined);
+      const input = { ...given, ...named };
       const { resolveDatasetVersion } = await import("@/lib/pipelines/assets/resolveDatasetVersion");
       const resolved = await resolveDatasetVersion(ctx.projectId, String(input.datasetId), input.versionId ? { policy: "pinned", versionId: String(input.versionId) } : { policy: "latestReady" });
       if (!resolved.ok) throw new Error(resolved.message);

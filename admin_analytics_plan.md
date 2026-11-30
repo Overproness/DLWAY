@@ -169,8 +169,8 @@ This fits a paid shared tier comfortably, but it is close to the free tier's sto
 
 ### 3.5 Who can open the admin panel
 
-- **The list:** `DLWAY_ADMIN_ACCOUNTS`, a server-only environment variable using the same syntax as the exclusion list (emails, `*@domain`, `uid:…`), read by `lib/admin/access.ts → isAdminAccount()`.
-- **Requirements:** signed in, on the list, and **two-factor authentication switched on** for that account ([D2](#8-decisions-needed)). An admin without 2FA sees "Turn on two-factor sign-in in Settings to open the admin panel".
+- **The list:** `DLWAY_ADMIN_ACCOUNTS`, a server-only environment variable holding email addresses and `uid:…` account ids, read by `lib/admin/access.ts → isAdminAccount()`. Whole domains are ignored here (sign-up does not check who owns an address).
+- **Requirements:** signed in and on the list. (Two-factor sign-in was required at first; the user had that removed on 30 November 2026, see [D2](#8-decisions-needed).)
 - **Pages:** `app/admin/**` are server components. They run the same session check as the Studio page (`verifyRefreshToken` → `isRefreshTokenValid` → `findUserById`), then `isAdminAccount`. Anyone who fails gets `notFound()`, so the panel's existence is not revealed. `/admin` is added to `PROTECTED` in [proxy.ts](proxy.ts), gets `robots: noindex`, and is left out of the sitemap.
 - **Data reads:** the pages call the report functions on the server directly, so no admin data API is needed. Two small route handlers, `/api/admin/analytics/live` (polled for "live now") and `/api/admin/analytics/export` (CSV download), run the same cookie check, answer `Cache-Control: no-store`, and return 404 to anyone else.
 - **Audit:** every admin page load and export is written to the server log (pino) with the admin's account id and the report name.
@@ -272,7 +272,7 @@ Sizes are rough, for one developer: S ≤ 2 days, M 3–5 days.
 | # | Question | Recommendation |
 | --- | --- | --- |
 | **D1** | How to count "people using the service": (a) active accounts counted on the server under a pseudonymous key, kept apart from usage events; or (b) tie usage events to accounts, so modules can be reported per account (the privacy page must change) | **(a)**, plus the signed-in flag on events |
-| **D2** | Require two-factor sign-in for admin accounts? | Yes |
+| **D2** | Require two-factor sign-in for admin accounts? | Decided: **no** (removed 30 November 2026) |
 | **D3** | Retention: raw events 14 days, visits 13 months, active-account days 25 months, daily totals and signups kept | As listed |
 | **D4** | Reporting time zone | The team's own (for example `Asia/Karachi`); one zone for the whole panel |
 | **D5** | Where to store: a separate database on the current cluster, or a separate cluster; and which Atlas tier the app is on | A separate database now, with `ANALYTICS_MONGODB_URI` ready if size becomes a problem; check the tier before A1 |
@@ -298,7 +298,7 @@ Sizes are rough, for one developer: S ≤ 2 days, M 3–5 days.
 
 ### 11.1 Written 25–26 November 2026
 
-The user answered the open decisions: **D1** count active accounts on the server, apart from the usage events ("I don't think I need per-account analytics, as long as the non-per-account one is accurate"); **D5** the free Atlas tier, "implement it, and if it is close to finishing I'll upgrade". The rest were taken as recommended (D2 two-factor required, D3 retention, D4 one reporting zone, D6 counts only, D8 signup always counted).
+The user answered the open decisions: **D1** count active accounts on the server, apart from the usage events ("I don't think I need per-account analytics, as long as the non-per-account one is accurate"); **D5** the free Atlas tier, "implement it, and if it is close to finishing I'll upgrade". The rest were taken as recommended (D2 two-factor required, later removed; D3 retention, D4 one reporting zone, D6 counts only, D8 signup always counted).
 
 **Built and tested**
 
@@ -308,11 +308,11 @@ The user answered the open decisions: **D1** count active accounts on the server
 | W2 events: page, referrer host, campaign tags, device, browser, OS and country; eight "got something done" events | [events.ts](lib/analytics/events.ts), [browser.ts](lib/analytics/browser.ts), [track.ts](lib/analytics/track.ts) | event normalisation tests; hooks listed below |
 | W3 accounts: signups (source from a one-hour `dlway_src` cookie), active accounts per day (sign-in refresh and Studio open), both from the server and never joined to the events | [accounts.ts](lib/analytics/accounts.ts), the signup, Google, GitHub and refresh routes, the Studio page | cookie parsing, exclusions, Do Not Track and GPC |
 | W4 reports in plain code over an `AnalyticsReader`: visitors, visits, pages, sources, countries, module use (10 s of active use counts), new versus returning, DAU / WAU / MAU, weekly retention, signup sources, errors, clicks, what people got done | [reports/](lib/analytics/reports) | a hand-worked scenario (three visitors, four visits, two signups against one, retention cohorts) |
-| W5 admin: Overview, Traffic, Signups, Usage, Errors; range and comparison picker, tables beside charts, CSV downloads with a formula guard, a "visiting now" count that polls every 30 s; closed to everyone but `DLWAY_ADMIN_ACCOUNTS` with two-factor on, and a plain 404 for the rest | [app/admin/](app/admin), [components/admin/](components/admin), [lib/admin/](lib/admin), [app/api/admin/analytics/](app/api/admin/analytics) | access decisions, CSV, the five pages drawn on data and on "off" and "database down" |
+| W5 admin: Overview, Traffic, Signups, Usage, Errors; range and comparison picker, tables beside charts, CSV downloads with a formula guard, a "visiting now" count that polls every 30 s; closed to everyone but `DLWAY_ADMIN_ACCOUNTS`, and a plain 404 for the rest | [app/admin/](app/admin), [components/admin/](components/admin), [lib/admin/](lib/admin), [app/api/admin/analytics/](app/api/admin/analytics) | access decisions, CSV, the five pages drawn on data and on "off" and "database down" |
 | The endpoint: same-site check, bot and crawler filter, per-address rate limit, per-browser daily cap (4,000), policy check, answer first and store after the response | [app/api/analytics/route.ts](app/api/analytics/route.ts) | [route.test.ts](__tests__/analytics/route.test.ts), [telemetry-policy.test.ts](__tests__/ai/telemetry-policy.test.ts) |
 | W6 PostHog removed from the code, the env example, the README and the privacy page (new text on what is stored, for how long, the `dlway_src` cookie, the server's account count and what the in-app switch does and does not change) | [privacy page](app/privacy/page.tsx), [PrivacyCard.tsx](components/studio/settings/PrivacyCard.tsx), [README.md](README.md), [.env.example](.env.example) | no `posthog` left in code or docs outside history files |
 
-**"What people got done" events and where they are raised:** `project_created` (new project from a template, [CodeEditor.tsx](components/studio/CodeEditor.tsx)), `dataset_added` ([datasetStore.ts](lib/dataHub/store/datasetStore.ts), with how it came), `flow_saved` ([saveFlowResult.ts](lib/ml/preprocessing/saveFlowResult.ts)), `model_trained` (neural in [modelSaving.ts](lib/ml/modelSaving.ts), classical in [runEvaluation.ts](lib/ml/runEvaluation.ts), head and fine-tune in their `records.ts`), `pipeline_run` (when the run ends, with how it started and whether it succeeded, [coordinator.ts](lib/pipelines/runtime/coordinator.ts)), `deployment_published` ([publishDeployment.ts](lib/deploy/publishDeployment.ts)), `copilot_message` (the three Copilot surfaces; the message is never sent), `device_connected` ([recorderService.ts](lib/dataHub/streaming/recorderService.ts); the simulated board does not count).
+**"What people got done" events and where they are raised:** `project_created` (a new project from a template, from a folder without DLWAY's project file, from uploaded files or folders, [CodeEditor.tsx](components/studio/CodeEditor.tsx)), `dataset_added` ([datasetStore.ts](lib/dataHub/store/datasetStore.ts), with how it came), `flow_saved` ([saveFlowResult.ts](lib/ml/preprocessing/saveFlowResult.ts)), `model_trained` (neural in [modelSaving.ts](lib/ml/modelSaving.ts), classical in [runEvaluation.ts](lib/ml/runEvaluation.ts), head and fine-tune in their `records.ts`, and the pipeline Train steps in [coordinator.ts](lib/pipelines/runtime/coordinator.ts): only a step that ran and made a model, not a reused result), `pipeline_run` (when the run ends, with how it started and whether it succeeded, [coordinator.ts](lib/pipelines/runtime/coordinator.ts)), `deployment_published` ([publishDeployment.ts](lib/deploy/publishDeployment.ts)), `copilot_message` (the three Copilot surfaces; the message is never sent), `device_connected` ([recorderService.ts](lib/dataHub/streaming/recorderService.ts); the simulated board does not count).
 
 **Where it differs from the plan**
 
@@ -322,18 +322,17 @@ The user answered the open decisions: **D1** count active accounts on the server
 - **No side-by-side run with PostHog.** The dual write of A1 was dropped: PostHog was already off in the code, so there was nothing to compare against. Its history stays in PostHog, and was not exported.
 - **Pages are server-rendered with a link-based range picker** (no client state), except the charts and the live count.
 - **Do Not Track and Global Privacy Control are honoured in the server's daily account count too** (the privacy page promised them for analytics), so people with either on are not counted as active. The in-app switch cannot be seen by the server, so it does not change that count, and the privacy page and the Usage page say so.
-- A new project made by uploading a folder or files, or opening a folder, is not counted as `project_created`; only a project made from a template is.
+- `project_created`: opening a folder that already carries DLWAY's project file is not counted (it is an existing project). Opening the same folder without one twice makes two projects, and counts two. (Added 30 November 2026, with the counting of pipeline-trained models.)
 
 **Not verified.**
 
 - **Nothing was run against a real MongoDB.** No `mongod` was available and Docker was not running. The writer's update operators, the duplicate-key retry on a first write, the index definitions and the reader's queries are checked only through the in-memory stand-in. [analyticsMongo.live.test.ts](__tests__/live/analyticsMongo.live.test.ts) compares the real writer and reader with the stand-in on a throwaway server (`DLWAY_LIVE_ANALYTICS_MONGO_URL`); it has **never been run**, so its first run also checks the test.
-- **Not clicked in a browser.** The Studio's sign-in check blocks the usual headless run, and the admin pages need a signed-in admin with two-factor on. The pages were rendered on the server with data, the routes were requested on a running dev server (a signed-out visitor gets the 404 they should), and everything was type-checked and linted. Things to look at first: the charts' look and legend, the range picker, the CSV downloads, the "visiting now" number, and a first real visit arriving in Traffic.
+- **Not clicked in a browser.** The Studio's sign-in check blocks the usual headless run, and the admin pages need a signed-in admin. The pages were rendered on the server with data, the routes were requested on a running dev server (a signed-out visitor gets the 404 they should), and everything was type-checked and linted. Things to look at first: the charts' look and legend, the range picker, the CSV downloads, the "visiting now" number, and a first real visit arriving in Traffic.
 - **Atlas free tier.** The free tier is 512 MB with limited operations a second. The store is small by design (one document per visit, tallies per day), but check the size after the first week, and move to `ANALYTICS_MONGODB_URI` on another cluster if it grows.
 
 ### 11.2 To switch it on (the user's steps)
 
-1. In `.env.local` (and the host's environment): `ANALYTICS_ENABLED=true`, `ANALYTICS_TIME_ZONE` (for example `Asia/Karachi`), `DLWAY_ADMIN_ACCOUNTS` (your own email). Optionally `ANALYTICS_SECRET` (16 or more characters; keys are made from `JWT_SECRET` otherwise, and changing either makes returning visitors look new). Restart.
-2. Turn on two-factor sign-in on the admin account (Settings), or `/admin` will say it is needed.
-3. Open `/admin`. Use the site for a minute with analytics on and look for the visit in Traffic.
-4. Remove the leftover `POSTHOG_*` and `NEXT_PUBLIC_POSTHOG_*` lines from `.env.local`, and delete the PostHog project (or its data) in PostHog's own settings: what it already received stays there until you do.
-5. Run the live test once on a throwaway `mongod` if you can.
+1. In `.env.local` (and the host's environment): `ANALYTICS_ENABLED=true`, `ANALYTICS_TIME_ZONE` (for example `Asia/Karachi`), `DLWAY_ADMIN_ACCOUNTS` (the email of your own, already existing account). Optionally `ANALYTICS_SECRET` (16 or more characters; keys are made from `JWT_SECRET` otherwise, and changing either makes returning visitors look new). Restart.
+2. Open `/admin`. Use the site for a minute with analytics on and look for the visit in Traffic.
+3. Remove the leftover `POSTHOG_*` and `NEXT_PUBLIC_POSTHOG_*` lines from `.env.local`, and delete the PostHog project (or its data) in PostHog's own settings: what it already received stays there until you do.
+4. Run the live test once on a throwaway `mongod` if you can.

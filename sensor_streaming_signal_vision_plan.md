@@ -453,7 +453,28 @@ The user asked for everything §11.3 still listed as not built. Built and tested
 
 **Not done, and why**
 
-- **Contour tracing** (the one item of the vision list left out): not asked for again, and Connected components covers most of what a student wants from it.
+- **Contour tracing** (left out then; built on 30 November 2026, see [11.5](#115-contour-tracing-bluetooth-mqtt-binary-frames-and-several-boards-30-november-2026)).
 - **The worker and the port have not met a real board.** What is checked is the protocol and the fallbacks. A real Chrome, a real Arduino and a busy page are what is left.
 - **Live prediction has not run in a browser.** It uses the same TF.js worker as batch prediction, which the browser tests did cover, but the first click should be on a real model and a real board.
 - **A published recording is read by whatever reads the dataset**: PrepFlow loads a partitioned version whole, so a table past a few hundred thousand rows should go through **Process signals** rather than the flow editor.
+
+### 11.5 Contour tracing, Bluetooth, MQTT, binary frames and several boards (30 November 2026)
+
+The user asked for what §11.4 left out, and lifted the "USB only" decision.
+
+| Item | What it is | Checked by |
+| --- | --- | --- |
+| **Contour tracing** | [contours.ts](lib/vision/contours.ts): Suzuki–Abe border following as `cv2.findContours` does it (all four retrieval modes, none/simple), area, length, box, centroid, convex hull, `approxPolyDP`, drawing. An Image Lab operation with a table of the shapes found; a method of the PrepFlow step *Find outlines, lines and circles*; seven picture features (shapes, holes, and the largest shape's length, roundness, solidity, aspect and corners); the OpenCV code writer. | [contoursOpencv.live.test.ts](__tests__/live/contoursOpencv.live.test.ts): 400 random pictures, **point for point equal to OpenCV 4.11** (order, hierarchy, measures, simplification, drawing); fixed cases in [reference.test.ts](__tests__/vision/reference.test.ts); [opencvCode.live.test.ts](__tests__/live/opencvCode.live.test.ts) |
+| **Bluetooth LE** | [ble.ts](lib/dataHub/streaming/ble.ts): Nordic UART, HM-10 (FFE0) or a named service; characteristics picked by what they can do (the micro:bit swaps the Nordic numbers); writing in 20-byte pieces; a dropped device ends that board. | [mqttBle.test.ts](__tests__/streaming/mqttBle.test.ts) with a stand-in Bluetooth. **No real device, no browser.** |
+| **MQTT over WebSocket** | [mqtt.ts](lib/dataHub/streaming/mqtt.ts), a small MQTT 3.1.1 client (no new dependency): login, wildcards, quality 0 (1 and 2 acknowledged), pings, publish for send-back. Recorder source and *Record from a device* transport; the pipeline holds the **name** of a browser-kept secret, never the password. | mqttBle.test.ts, and [mqttBroker.live.test.ts](__tests__/live/mqttBroker.live.test.ts) **against a real broker (aedes over WebSocket)** |
+| **Binary frames** | [binary.ts](lib/dataHub/streaming/binary.ts): header, typed fields with scale and offset, byte order, five checksums, resynchronising; the setup writes the Arduino code that sends the frames. | [binary.test.ts](__tests__/streaming/binary.test.ts) (published CRC check values), [arduinoFrames.live.test.ts](__tests__/live/arduinoFrames.live.test.ts): the generated code and the example sketch **compiled with g++** and decoded |
+| **Several boards** | Up to four in one recording, any mix. Labels and markers go on all; one session per board in one dataset (a dataset per further board for long recordings); a board that drops out stops alone. | [multiBoard.test.ts](__tests__/streaming/multiBoard.test.ts), [multiBoardSave.test.ts](__tests__/streaming/multiBoardSave.test.ts) |
+
+**Limits and what is not checked**
+
+- Nothing here has been clicked in a browser or run on real hardware (Bluetooth most of all). Web Bluetooth exists in Chrome and Edge on computers and Android only.
+- Bluetooth is not offered in pipelines (a device opens only on a click). A chosen Bluetooth device is forgotten when the page reloads.
+- Classic Bluetooth serial (HC-05) is read as a USB serial port after pairing in the operating system; not checked.
+- Binary frames are fixed-size (no length byte, no COBS or SLIP framing).
+- MQTT brokers need a WebSocket listener, and `wss://` (or `ws://localhost`).
+- Boards are not clock-synchronised: each session's `t` starts at its own first sample; `received_at` is the computer's clock.

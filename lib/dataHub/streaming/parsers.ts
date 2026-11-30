@@ -2,9 +2,12 @@
 //   plotter  temp:23.4,hum:51.2 or ax:0.01 ay:-0.98 az:0.12 (the Arduino Serial Plotter's own format, also with =), or bare numbers
 //   csv      t,ax,ay,az on the first line, then 1203,0.01,-0.98,0.12 (a header is optional; , ; tab or spaces separate)
 //   jsonl    {"t":1203,"temp":23.4} one object per line (numbers and booleans become channels)
-// The format is guessed from the first lines and can be overridden. A line that does not fit is reported, never dropped quietly.
+// The format is guessed from the first lines and can be overridden. A line that does not fit is reported, never dropped quietly. A board may also send binary frames (binary.ts), which are never
+// guessed: their layout has to be described.
 
-export type LineFormat = "plotter" | "csv" | "jsonl";
+import type { FrameSpec } from "./binary";
+
+export type LineFormat = "plotter" | "csv" | "jsonl" | "binary";
 
 export interface FormatSpec {
   format: LineFormat;
@@ -14,6 +17,8 @@ export interface FormatSpec {
   columns?: string[];
   /** csv: the first line is a header, so a repeat of it (the board restarted) is not data. */
   hasHeader?: boolean;
+  /** binary: how a frame is laid out. */
+  frame?: FrameSpec;
 }
 
 export type LineResult =
@@ -87,6 +92,8 @@ function parseJsonLine(line: string): LineResult {
 export function createLineParser(spec: FormatSpec): LineParser {
   if (spec.format === "plotter") return parsePlotterLine;
   if (spec.format === "jsonl") return parseJsonLine;
+  // Binary frames are decoded from the bytes, not from lines.
+  if (spec.format === "binary") return () => ({ ok: false, reason: "binary frames are not read as lines" });
   const delimiter = spec.delimiter ?? ",";
   const columns = spec.columns ?? [];
   const headerLine = spec.hasHeader ? columns.join(delimiter === " " ? " " : delimiter) : null;
