@@ -1,7 +1,7 @@
 {
   "headers": [
     {
-      "source": "/(.*)",
+      "source": "/((?!oauth/callback/microsoft).*)",
       "headers": [
         {
           "key": "Cross-Origin-Opener-Policy",

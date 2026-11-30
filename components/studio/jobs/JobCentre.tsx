@@ -15,6 +15,7 @@ import { Dot, FieldLabel, HubButton, HubScreen, HubTopBar, Pill, ProgressBar, Sp
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useNotificationPrefs } from "@/lib/jobs/notifyPrefs";
 import { NotificationSettings } from "./NotificationSettings";
+import { DriveSignInAgain } from "@/components/studio/datahub/DriveSignInAgain";
 import { formatBytes, formatDuration, formatRate, formatRelativeTime } from "@/components/studio/datahub/ui/format";
 
 // Job centre — design/DataHub Design.dc.html artboard 14b ("summary rail + queue as a ledger, no
@@ -356,6 +357,12 @@ export function JobCentre({
                       )}
                       {job.state === "failed" && (
                         <>
+                          {!isRunRow(job) && job.error?.reauth && (
+                            <>
+                              <DriveSignInAgain reauth={job.error.reauth} label="Sign in again & retry" onSignedIn={() => retryJob(job.id)} />
+                              <span className="text-muted-foreground/60">·</span>
+                            </>
+                          )}
                           {!isRunRow(job) && job.error?.retryable !== false && (
                             <button type="button" onClick={() => retryJob(job.id)} className="text-primary hover:opacity-80">
                               Retry
@@ -410,7 +417,7 @@ export function JobCentre({
                             <span className={entry.level === "error" ? "text-hub-danger" : "text-hub-warn"}>{entry.level}</span> {entry.message}
                           </div>
                         ))}
-                      {(job.kind === "import" || job.kind === "extract") && onOpenAddData && (
+                      {(job.kind === "import" || job.kind === "extract") && onOpenAddData && !job.error?.reauth && (
                         <div>
                           <span className="text-muted-foreground/70">hint </span>
                           <span className="text-foreground/85">

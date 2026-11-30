@@ -52,6 +52,9 @@ function firebaseAuthOrigin(): string {
 const OWN_COPIES = !!process.env.NEXT_PUBLIC_OWN_COPY_BASES;
 const STYLE_HOSTS = OWN_COPIES ? "" : ` ${JSDELIVR}`;
 
+// Google's file picker draws itself in frames of Google's own. Only a build that has Google Drive set up allows them.
+const GOOGLE_PICKER_FRAMES = process.env.NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID ? " https://docs.google.com https://drive.google.com https://accounts.google.com" : "";
+
 function buildAppCsp(nonce: string) {
   return [
     "default-src 'self'",
@@ -71,7 +74,7 @@ function buildAppCsp(nonce: string) {
     // Keep insecure connections scoped to loopback; arbitrary HTTP hosts stay blocked.
     "connect-src 'self' https: wss: blob: data: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
     `worker-src 'self' blob: ${JSDELIVR}`,
-    `frame-src 'self' ${firebaseAuthOrigin()}`,
+    `frame-src 'self' ${firebaseAuthOrigin()}${GOOGLE_PICKER_FRAMES}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

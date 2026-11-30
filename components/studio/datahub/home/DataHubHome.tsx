@@ -22,6 +22,8 @@ import { getCachedProfile } from "@/lib/dataHub/profile/profileStore";
 import { useProfileCacheRevision } from "../useProfileCacheRevision";
 import { getStorageEstimate, type StorageEstimate } from "@/lib/dataHub/quota";
 import { checkKaggleUpdate, type KaggleUpdateStatus } from "@/lib/dataHub/kaggleSync";
+import { driveAvailability } from "@/lib/cloudDrive/config";
+import { PROVIDER_NAME } from "@/lib/cloudDrive/types";
 import { useAccountStore } from "@/lib/account-store";
 import type { Dataset, DatasetVersion } from "@/lib/dataHub/model/types";
 import { ExportBundleDialog } from "../bundle/ExportBundleDialog";
@@ -95,6 +97,8 @@ export interface DataHubHomeProps {
   onImportKaggle: () => void;
   onImportUrl: () => void;
   onImportCloud: () => void;
+  /** Opens the wizard on Google Drive or OneDrive. */
+  onImportDrive: (provider: "google" | "microsoft") => void;
   onOpenConnections: () => void;
   onOpenJobs: () => void;
   onOpenModel: () => void;
@@ -559,7 +563,9 @@ export function DataHubHome(props: DataHubHomeProps) {
                 ? "Hugging Face"
                 : view.origin === "cloud_storage"
                   ? "Cloud buckets"
-                  : "Uploads"
+                  : view.origin === "cloud_drive"
+                    ? "Cloud drives"
+                    : "Uploads"
             : "DataHub";
   const inTrash = view.kind === "trash";
   const inArchived = view.kind === "archived";
@@ -678,6 +684,15 @@ export function DataHubHome(props: DataHubHomeProps) {
               onClick={() => switchView({ kind: "origin", origin: "cloud_storage" })}
             >
               Cloud buckets
+            </NavItem>
+          )}
+          {originCount("cloud_drive") > 0 && (
+            <NavItem
+              active={view.kind === "origin" && view.origin === "cloud_drive"}
+              count={originCount("cloud_drive")}
+              onClick={() => switchView({ kind: "origin", origin: "cloud_drive" })}
+            >
+              Cloud drives
             </NavItem>
           )}
           <NavItem count={connectionCount ?? undefined} onClick={onOpenConnections}>
@@ -1076,6 +1091,7 @@ function FirstRun({
   onImportKaggle,
   onImportUrl,
   onImportCloud,
+  onImportDrive,
   onOpenConnections,
   onAddData,
   trashedCount,
@@ -1106,6 +1122,14 @@ function FirstRun({
         <HubButton variant="ghost" size="lg" onClick={onImportCloud} title="Amazon S3 or any S3-compatible bucket: your browser reads it directly">
           Cloud bucket
         </HubButton>
+        {(["google", "microsoft"] as const).map((provider) => {
+          const availability = driveAvailability(provider);
+          return (
+            <HubButton key={provider} variant="ghost" size="lg" disabled={!availability.ok} onClick={() => onImportDrive(provider)} title={availability.ok ? `Choose files from your ${PROVIDER_NAME[provider]}: your browser reads them directly` : availability.reason}>
+              {PROVIDER_NAME[provider]}
+            </HubButton>
+          );
+        })}
         <HubButton variant="ghost" size="lg" onClick={onOpenConnections}>
           Database
         </HubButton>

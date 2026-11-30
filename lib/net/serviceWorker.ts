@@ -23,11 +23,20 @@ export function isSiteWorker(scriptURL: string | undefined | null): boolean {
 
 const supported = (): boolean => typeof navigator !== "undefined" && "serviceWorker" in navigator && typeof window !== "undefined" && window.isSecureContext;
 
-/** Registers the site's worker for the Studio. Does nothing where service workers are unavailable or offline use is not enabled. */
+/** Registers the site's worker for the Studio, and asks it to keep this Studio page and the files the page has loaded: on the first visit
+ *  they arrived before the worker was in charge. Does nothing where service workers are unavailable or offline use is not enabled. */
 export async function registerSiteWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!supported() || !offlineStudioEnabled()) return null;
   try {
-    return await navigator.serviceWorker.register(siteWorkerUrl());
+    const registration = await navigator.serviceWorker.register(siteWorkerUrl());
+    const ready = await navigator.serviceWorker.ready;
+    const files = performance
+      .getEntriesByType("resource")
+      .map((entry) => entry.name)
+      .filter((name) => name.startsWith(window.location.origin + "/"))
+      .map((name) => name.slice(window.location.origin.length));
+    ready.active?.postMessage({ type: "keep-studio", page: window.location.pathname, files: [...new Set(files)] });
+    return registration;
   } catch {
     return null;
   }

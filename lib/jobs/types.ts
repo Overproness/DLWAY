@@ -23,13 +23,13 @@ export const LIVE_WORK_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(["explain"
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 
 /**
- * A job that downloads a file through the download manager (lib/net/downloads), which keeps every whole part it fetched: a Kaggle import, or a Hugging Face import that copies the
- * files. Such a job is not lost by a reload: it is held, and when it is resumed it carries on from the last whole part.
+ * A job that downloads a file through the download manager (lib/net/downloads), which keeps every whole part it fetched: a Kaggle import, a Hugging Face import that copies the
+ * files, or an import or pull from Google Drive / OneDrive. Such a job is not lost by a reload: it is held, and when it is resumed it carries on from the last whole part.
  */
 export function isDownloadJob(job: Pick<Job, "kind" | "input">): boolean {
   if (job.kind !== "import" || !job.input || typeof job.input !== "object") return false;
-  const input = job.input as { kaggleImport?: unknown; hfImport?: unknown; mode?: unknown };
-  return input.kaggleImport === true || (input.hfImport === true && input.mode !== "live");
+  const input = job.input as { kaggleImport?: unknown; hfImport?: unknown; driveImport?: unknown; drivePull?: unknown; mode?: unknown };
+  return input.kaggleImport === true || input.driveImport === true || input.drivePull === true || (input.hfImport === true && input.mode !== "live");
 }
 
 export type JobProgressUnit = "rows" | "bytes" | "files" | "steps";
@@ -53,6 +53,8 @@ export interface JobProgress {
 export interface JobErrorInfo {
   message: string;
   retryable: boolean;
+  /** A drive sign-in ran out: signing in again and retrying carries on (lib/cloudDrive). Names the account, never a token. */
+  reauth?: { provider: "google" | "microsoft"; accountId: string; shared?: boolean };
   /** A pipeline step's failure that can pass by itself; the run retries it (not the same as `retryable`, which re-queues a job by hand). */
   transient?: boolean;
 }

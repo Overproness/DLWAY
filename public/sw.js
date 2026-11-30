@@ -68,6 +68,46 @@ self.addEventListener("fetch", (event) => {
   if (IMMUTABLE.test(url.pathname) || RUNTIME_COPIES.test(url.pathname)) return event.respondWith(keptAsIs(request));
 });
 
+// The first time the Studio opens, its page and the files it loaded came before this worker was in charge, so nothing kept them. The
+// page then asks for them to be kept: { type: "keep-studio", page: "/studio/…", files: ["/_next/static/…", …] } (lib/net/serviceWorker.ts).
+self.addEventListener("message", (event) => {
+  const message = event.data || {};
+  if (message.type !== "keep-studio" || OFF || !APP) return;
+  event.waitUntil(keepStudio(message.page, Array.isArray(message.files) ? message.files : []));
+});
+
+async function keepStudio(page, files) {
+  const origin = self.location.origin;
+  if (typeof page === "string" && (page === "/studio" || page.startsWith("/studio/"))) {
+    try {
+      const response = await fetch(origin + page, { credentials: "same-origin" });
+      if (keepable(response)) {
+        const cache = await caches.open(SHELL);
+        await cache.put(origin + page, response.clone());
+        await cache.put(origin + LAST_STUDIO, response);
+      }
+    } catch {
+      // No connection: the next visit keeps it.
+    }
+  }
+  for (const file of files.slice(0, 2000)) {
+    if (typeof file !== "string" || !file.startsWith("/")) continue;
+    const url = new URL(file, origin);
+    if (url.origin !== origin) continue;
+    if (RUNTIME.some((p) => p.test(url.href)) || KEPT.some((p) => p.test(url.href))) continue;
+    const name = FIXED_NAMES.test(url.pathname) ? FILES : IMMUTABLE.test(url.pathname) || RUNTIME_COPIES.test(url.pathname) ? STATIC : null;
+    if (!name) continue;
+    const cache = await caches.open(name);
+    if (await cache.match(url.href)) continue;
+    try {
+      const response = await fetch(url.href, { credentials: "same-origin" });
+      if (keepable(response)) await cache.put(url.href, response);
+    } catch {
+      // Kept on a later visit.
+    }
+  }
+}
+
 /** The network's answer when there is one (and it is a Studio page, not a redirect to sign in), kept for next time; else the kept one. */
 async function studioPage(request, url) {
   const key = url.origin + url.pathname;
@@ -79,7 +119,7 @@ async function studioPage(request, url) {
       await cache.put(url.origin + LAST_STUDIO, response.clone());
     }
     return response;
-  } catch (error) {
+  } catch {
     const cache = await caches.open(SHELL);
     const kept = (await cache.match(key)) || (await cache.match(url.origin + LAST_STUDIO));
     if (kept) return kept;

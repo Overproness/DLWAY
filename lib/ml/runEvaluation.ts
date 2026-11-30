@@ -13,7 +13,7 @@
 import { getAsset, upsertAsset, type ProjectAsset } from "@/lib/project-store";
 import { track } from "@/lib/analytics/track";
 import { asSeed } from "@/lib/repro/seed";
-import { HOLD_OUT_HELPER } from "@/components/studio/builder/tfCodeGenerator";
+import { HOLD_OUT_FRACTION, holdOutPositions } from "@/lib/portable/data/split";
 import { classificationMetrics, regressionMetrics } from "./metrics";
 import { scoreSummary, type ScoreSummary } from "./scoreMetrics";
 import { decodeClassification, decodeRegression } from "./predictions";
@@ -69,12 +69,13 @@ export function partitionDatasetRows(records: readonly Row[], headers: readonly 
   });
   let basis: PartitionedRows["basis"] = hasSplit ? "split column" : "hold-out";
   if (val.length === 0) {
-    // The script's own helper, run on the train rows (each tagged with its position) so the same rows are held out.
-    const holdOut = new Function(`${HOLD_OUT_HELPER}\nreturn __holdOut;`)() as (rows: Row[], column: string | null, fraction: number, seed?: number) => { train: Row[]; val: Row[] };
+    // The script's own hold-out (HOLD_OUT_HELPER), as the page-safe copy lib/portable/data/split.ts keeps of it: this page's
+    // Content-Security-Policy refuses eval, so running the helper's text here (as this did) failed in production builds. The tests of
+    // split.ts hold the two to the same rows.
     const tagged = train.map((index) => ({ ...(holdOutColumn ? { [holdOutColumn]: records[index][holdOutColumn] } : {}), __index: index }));
-    const held = holdOut(tagged, holdOutColumn, 0.2, seed);
-    train = held.train.map((r) => r.__index as number);
-    val = held.val.map((r) => r.__index as number);
+    const held = holdOutPositions(tagged, holdOutColumn, HOLD_OUT_FRACTION, seed);
+    train = tagged.filter((_, i) => !held.has(i)).map((r) => r.__index);
+    val = tagged.filter((_, i) => held.has(i)).map((r) => r.__index);
     if (hasSplit) basis = "split column";
   }
   return { train, val, test, basis };

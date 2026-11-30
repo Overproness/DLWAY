@@ -44,6 +44,8 @@ import { RefreshHuggingFaceForm } from "./config/RefreshHuggingFaceForm";
 import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
 import type { RefreshBucketAdapterConfig } from "@/lib/pipelines/adapters/refreshBucketAdapter";
 import { RefreshBucketForm } from "./config/RefreshBucketForm";
+import type { RefreshDriveAdapterConfig } from "@/lib/pipelines/adapters/refreshDriveAdapter";
+import { RefreshDriveForm } from "./config/RefreshDriveForm";
 import { RefreshDatabaseForm } from "./config/RefreshDatabaseForm";
 import { WriteDatabaseForm } from "./config/WriteDatabaseForm";
 import type { WriteDatabaseAdapterConfig } from "@/lib/pipelines/adapters/writeDatabaseAdapter";
@@ -140,6 +142,7 @@ const SHEET_DESCRIPTION: Record<string, string> = {
   "data.refreshKaggle": "Downloads a Kaggle dataset when it has a newer version and publishes it.",
   "data.refreshHuggingFace": "Downloads a public Hugging Face dataset file when it has a newer commit and publishes it.",
   "data.refreshBucket": "Downloads a file from a cloud bucket when it changed (its ETag) and publishes it.",
+  "data.refreshDrive": "Downloads a file from Google Drive or OneDrive when it changed and publishes it.",
   "data.refreshDatabase": "Reads a table of a saved database connection and publishes it when its rows changed.",
   "data.writeDatabase": "Writes the connected rows into a table of a saved database connection, once the connection allows pipeline writes.",
   "deploy.buildPackage": "Packages a trained model into a browser demo and a model file.",
@@ -328,6 +331,9 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
     case "data.refreshBucket":
       body = <RefreshBucketForm key={`form-${node.id}`} config={config as RefreshBucketAdapterConfig} update={update} />;
       break;
+    case "data.refreshDrive":
+      body = <RefreshDriveForm key={`form-${node.id}`} config={config as RefreshDriveAdapterConfig} update={update} />;
+      break;
     case "data.refreshDatabase":
       body = <RefreshDatabaseForm key={`form-${node.id}`} config={config as RefreshDatabaseAdapterConfig} update={update} />;
       break;
@@ -427,7 +433,13 @@ export function NodeConfigSheet({ node, connectedPorts, connections, upstreamDat
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="flex w-[420px] flex-col gap-4 overflow-y-auto">
+      <SheetContent
+        className="flex w-[420px] flex-col gap-4 overflow-y-auto"
+        // Google's file picker is drawn on the page body: a click in it is not a click away from this panel
+        onInteractOutside={(event) => {
+          if ((event.target as Element | null)?.closest?.(".picker-dialog, .picker-dialog-bg")) event.preventDefault();
+        }}
+      >
         <SheetHeader>
           <SheetTitle>{operationLabel(node.data.operationId)}</SheetTitle>
           <SheetDescription>{SHEET_DESCRIPTION[node.data.operationId] ?? "Settings for this step."}</SheetDescription>

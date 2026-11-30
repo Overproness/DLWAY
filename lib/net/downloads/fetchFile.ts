@@ -41,6 +41,8 @@ export interface FetchResumableOptions {
   sinks?: DownloadSinks;
   chunkBytes?: number;
   onStatus?: RunDownloadOptions["onStatus"];
+  /** Tests: how a wait between tries passes. */
+  sleep?: RunDownloadOptions["sleep"];
 }
 
 let shared: DownloadStore | null = null;
@@ -62,6 +64,7 @@ export function fetchResumable(options: FetchResumableOptions): Promise<Download
     onStatus: options.onStatus,
     expectedSha256: options.expectedSha256,
     chunkBytes: options.chunkBytes,
+    sleep: options.sleep,
     networkBack: (signal) =>
       new Promise<void>((resolve) => {
         if (typeof window === "undefined") return;

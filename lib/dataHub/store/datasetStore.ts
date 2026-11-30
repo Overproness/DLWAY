@@ -159,6 +159,8 @@ interface DatasetStoreState {
   setDatasetHuggingFaceOrigin(id: string, hfRef: NonNullable<DatasetVersion["hfRef"]>): Promise<void>;
   /** The cloud-bucket counterpart of setDatasetHuggingFaceOrigin. */
   setDatasetBucketOrigin(id: string, bucketRef: NonNullable<DatasetVersion["bucketRef"]>): Promise<void>;
+  /** The Google Drive / OneDrive counterpart. */
+  setDatasetDriveOrigin(id: string, driveRef: NonNullable<DatasetVersion["driveRef"]>): Promise<void>;
   /** Writes a complete dataset (all its versions and trees) read from a .dlway bundle, creating
    *  its project assets and lineage. Overwrites records with the same ids (an archive restore). */
   importDatasetRecords(entry: { dataset: Dataset; versions: DatasetVersion[]; assets: DatasetAsset[] }): Promise<void>;
@@ -701,6 +703,28 @@ export const useDatasetStore = create<DatasetStoreState>((set, get) => ({
     let updatedVersion: DatasetVersion | undefined;
     if (version) {
       updatedVersion = { ...version, bucketRef };
+      await idbPut(db, "versions", updatedVersion);
+    }
+
+    set((state) => ({
+      datasets: { ...state.datasets, [id]: updatedDataset },
+      versions: updatedVersion ? { ...state.versions, [updatedVersion!.id]: updatedVersion! } : state.versions,
+    }));
+  },
+
+  async setDatasetDriveOrigin(id: string, driveRef: NonNullable<DatasetVersion["driveRef"]>) {
+    const { datasets, versions } = get();
+    const existing = datasets[id];
+    if (!existing) return;
+    const version = versions[existing.currentVersionId];
+    const db = await openStudioDb();
+
+    const updatedDataset: Dataset = { ...existing, origin: "cloud_drive", updatedAt: Date.now() };
+    await idbPut(db, "datasets", updatedDataset);
+
+    let updatedVersion: DatasetVersion | undefined;
+    if (version) {
+      updatedVersion = { ...version, driveRef };
       await idbPut(db, "versions", updatedVersion);
     }
 

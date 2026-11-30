@@ -21,6 +21,8 @@ import { formatCompact, formatRelativeTime } from "../ui/format";
 import { ENGINE_ORDER, engineMeta } from "./engineMeta";
 import { WritePolicyDialog, type WriteLogRow } from "./WritePolicyDialog";
 import { CloudStorageConnections } from "./CloudStorageConnections";
+import { CloudDriveAccounts } from "./CloudDriveAccounts";
+import type { DriveProviderId } from "@/lib/cloudDrive/types";
 import { SqlPanel, type SqlRequestBody, type SqlResponse } from "./SqlPanel";
 import { canWriteTo, WRITE_MODE_INFO, type WritePolicy } from "@/lib/database/write/policy";
 import { DEFAULT_PRIVACY, PRIVACY_INFO, PRIVACY_LEVELS, parsePrivacy, type PrivacyLevel } from "@/lib/governance/privacy";
@@ -71,6 +73,8 @@ export interface ConnectionsScreenProps {
   onLoadWrites: (connectionId: string) => Promise<WriteLogRow[]>;
   /** Opens the Add data wizard on its cloud-bucket source, where a bucket is connected. */
   onAddCloudBucket?: () => void;
+  /** Opens the wizard on Google Drive or OneDrive. */
+  onAddCloudDrive?: (provider: DriveProviderId) => void;
 }
 
 function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
@@ -227,6 +231,7 @@ export function ConnectionsScreen(props: ConnectionsScreenProps) {
           )}
 
           {props.onAddCloudBucket && <CloudStorageConnections onAddBucket={props.onAddCloudBucket} />}
+          {props.onAddCloudDrive && <CloudDriveAccounts onAdd={props.onAddCloudDrive} />}
 
           <div className="mb-4 mt-[34px] flex items-center gap-3">
             <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground/80">catalog</span>

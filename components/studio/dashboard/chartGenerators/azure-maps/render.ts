@@ -79,7 +79,13 @@ const points = data.map(d => ({
 // htmlRootSnippet already threw away the old #dlway-map DOM node, so the detached Leaflet
 // instance would otherwise leak its tile-layer network requests and event listeners forever
 // (same reasoning as scatter's window.__dlwayPlayTimer guard).
-if (window.__dlwayLeafletMap) { window.__dlwayLeafletMap.remove(); window.__dlwayLeafletMap = null; }
+if (window.__dlwayLeafletMap) {
+  const old = window.__dlwayLeafletMap;
+  // A wheel zoom waits on a timer of its own before it zooms; it must not fire on the removed map (see the guards below).
+  if (old.scrollWheelZoom && old.scrollWheelZoom._timer) clearTimeout(old.scrollWheelZoom._timer);
+  old.remove();
+  window.__dlwayLeafletMap = null;
+}
 
 root.style.padding = "0";
 const mapEl = document.createElement("div");
@@ -104,14 +110,22 @@ const map = L.map(mapEl, {
   preferCanvas: true,
 }).setView([20, 0], 2, { animate: false });
 window.__dlwayLeafletMap = map;
-// Leaflet finishes a zoom animation on a 250 ms timer that map.remove() does not cancel. render() removes the map and builds a new one
-// whenever the frame is resized (the ResizeObserver below fires once straight away), so a redraw during a zoom left that timer to run
-// against the removed map: "Cannot read properties of undefined (reading '_leaflet_pos')". Once the map is gone, the timer does nothing.
+// Leaflet finishes a zoom on timers that map.remove() does not cancel: the end of a zoom animation (250 ms) and a wheel zoom's wait
+// before it zooms. render() removes the map and builds a new one whenever the frame is resized (the ResizeObserver below fires once
+// straight away), so a redraw during a zoom left those timers to run against the removed map: "Cannot read properties of undefined
+// (reading '_leaflet_pos')". Once the map is gone, they do nothing.
 const finishZoom = map._onZoomTransitionEnd;
 map._onZoomTransitionEnd = function () {
   if (!this._mapPane) return;
   return finishZoom.apply(this, arguments);
 };
+if (map.scrollWheelZoom) {
+  const wheelZoom = map.scrollWheelZoom._performZoom;
+  map.scrollWheelZoom._performZoom = function () {
+    if (!map._mapPane) return;
+    return wheelZoom.apply(this, arguments);
+  };
+}
 
 ${streetTiles ? `L.tileLayer(${JSON.stringify(tileUrl)}, {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',

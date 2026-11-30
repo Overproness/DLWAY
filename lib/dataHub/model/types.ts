@@ -79,6 +79,45 @@ export interface BucketRef {
   importedAt: number;
 }
 
+export type DriveProviderId = "google" | "microsoft";
+
+/** One file of a cloud drive as it was when a dataset was made from it. Never holds a token, a download address or a resource key. */
+export interface DriveItemRef {
+  id: string;
+  /** OneDrive's drive id, and a Google shared drive's id when there is one. */
+  driveId?: string;
+  name: string;
+  /** Where it sits in the dataset's file tree. */
+  path: string;
+  mimeType?: string;
+  size: number;
+  /** What identifies the content that was read: Google's head revision (a binary file) or modified time (a Google-native one), OneDrive's cTag. */
+  revision: string | null;
+  checksum?: { kind: "sha256" | "md5" | "quickXor" | "sha1"; value: string };
+  modifiedTime: string | null;
+  /** Set when a Google file was exported: the MIME type it was exported as. */
+  exportedAs?: string;
+  /** Reached through a share link or a shortcut (OneDrive needs a wider permission to read it). */
+  shared?: boolean;
+  /** Our content hash of the stored bytes. */
+  hash?: ContentHash;
+}
+
+/** Where a Google Drive or OneDrive dataset came from. See DatasetVersion.driveRef. */
+export interface DriveRef {
+  provider: DriveProviderId;
+  /** The account record this browser holds (lib/cloudDrive/accounts.ts). Empty on a dataset that came in from a bundle. */
+  accountId: string;
+  /** Shown beside the dataset ("a@example.com"). Not written into bundles. */
+  accountLabel: string;
+  /** Folders taken whole: on a check, a new file inside one of them counts as added. */
+  folders?: { id: string; driveId?: string; path: string; shared?: boolean }[];
+  layout: "single" | "folder";
+  mode: "import";
+  items: DriveItemRef[];
+  importedAt: number;
+}
+
 export type AssetRole =
   | "primary"   // the tabular asset the grid/profile default to
   | "sidecar"   // annotations, labels, schema files
@@ -201,6 +240,9 @@ export interface DatasetVersion {
   /** Provenance for a dataset made from files in a cloud bucket (origin === "cloud_storage"): where they are, and what each one was when it was read, so a later "check for changes"
    *  can say what was added, changed or removed (lib/objectStore/diff.ts). Never holds a key or a signed link: the connection is named by id and its key stays on this device. */
   bucketRef?: BucketRef;
+  /** Provenance for a dataset made from files of Google Drive or OneDrive (origin === "cloud_drive"): which files they were and what each was when read, so a later "check for
+   *  updates" can say what changed (lib/cloudDrive/updates.ts). Never holds a token. */
+  driveRef?: DriveRef;
   /** Relative-to-project-root path this version was also mirrored to on real disk, if any
    *  (see DATASET_DISK_PERSIST_THRESHOLD_BYTES in lib/dataHub/materialize.ts). */
   diskPath?: string;
@@ -270,7 +312,7 @@ export interface Dataset {
   versionCount: number;
   /** Dataset-browser folder label (today's flat DataSource.folderPath). NOT the file tree. */
   folderPath?: string;
-  origin: "data_hub" | "preprocessing_output" | "kaggle_import" | "transform" | "database" | "huggingface" | "cloud_storage";
+  origin: "data_hub" | "preprocessing_output" | "kaggle_import" | "transform" | "database" | "huggingface" | "cloud_storage" | "cloud_drive";
   tags?: string[];
   /** Soft-delete timestamp — set by datasetStore.trashDataset(), cleared by restoreDataset().
    *  Absent (the default) means active/not trashed. Nothing else in the dataset (versions,

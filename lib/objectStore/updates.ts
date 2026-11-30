@@ -7,7 +7,8 @@
 import { createByteReporter } from "@/lib/jobs/throughput";
 import type { JobContext } from "@/lib/jobs/types";
 import { detectFileFormat } from "@/lib/dataHub/formats/detectFile";
-import type { BucketObjectRef, BucketRef, DatasetAsset } from "@/lib/dataHub/model/types";
+import type { BucketObjectRef, BucketRef } from "@/lib/dataHub/model/types";
+import { addSyncedVersion } from "@/lib/dataHub/remoteSync";
 import { getBlobByHash, putBlob, releaseBlob } from "@/lib/dataHub/storage/opfs";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { listAll, listObjects } from "./client";
@@ -135,36 +136,14 @@ export async function runBucketPull(ctx: JobContext, input: PullInput, deps: Pul
       stored.set(object.key, { hash: blob.hash, size: blob.size, formatId: detection.formatId });
     }
 
-    const current = await store.listAllAssets(version.treeId);
     const now = Date.now();
-    const removedPaths = new Set(diff.removed.map((o) => o.path));
-    const replaced = new Map(diff.changed.map((o) => [o.path, o]));
-    const assets: DatasetAsset[] = [];
-    for (const asset of current) {
-      if (asset.kind !== "file" || removedPaths.has(asset.path)) continue;
-      const change = replaced.get(asset.path);
-      if (!change) {
-        assets.push(asset);
-        continue;
-      }
-      const blob = stored.get(change.key)!;
-      // the new bytes: what was worked out from the old ones (a parsed table, a row index, a schema) does not hold for them, and is worked out again when the file is read
-      assets.push({ treeId: "", path: asset.path, parentPath: asset.parentPath, name: asset.name, nameLower: asset.nameLower, kind: "file", role: asset.role, formatId: blob.formatId, blob: { hash: blob.hash, size: blob.size, contentType: asset.blob?.contentType }, addedAt: now });
-    }
-    for (const object of diff.added) {
-      const blob = stored.get(object.key)!;
-      const slash = object.path.lastIndexOf("/");
-      const name = object.path.slice(slash + 1);
-      assets.push({ treeId: "", path: object.path, parentPath: slash < 0 ? "" : object.path.slice(0, slash), name, nameLower: name.toLowerCase(), kind: "file", role: "primary", formatId: blob.formatId, blob: { hash: blob.hash, size: blob.size }, addedAt: now });
-    }
-    const totalBytes = assets.reduce((sum, a) => sum + (a.blob?.size ?? 0), 0);
     const parts = [diff.changed.length && `${diff.changed.length} changed`, diff.added.length && `${diff.added.length} added`, diff.removed.length && `${diff.removed.length} removed`].filter(Boolean).join(", ");
-    const next = await store.addVersion(dataset.id, {
-      createdBy: "sync",
-      assets,
-      primaryAssetPath: version.primaryAssetPath,
-      ...(singleFile ? {} : { schema: version.schema }),
-      stats: { fileCount: assets.length, totalBytes, rowCount: singleFile ? null : assets.length, columnCount: singleFile ? null : version.stats.columnCount },
+    const next = await addSyncedVersion({
+      datasetId: dataset.id,
+      version,
+      removedPaths: new Set(diff.removed.map((o) => o.path)),
+      replaced: new Map(diff.changed.map((o) => [o.path, stored.get(o.key)!])),
+      added: diff.added.map((o) => ({ path: o.path, ...stored.get(o.key)! })),
       label: `pulled from ${ref.bucket}: ${parts}`,
     });
 

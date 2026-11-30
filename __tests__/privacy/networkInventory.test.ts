@@ -33,7 +33,8 @@ describe("network inventory check", () => {
     const { unlisted, uncovered } = check(inventory, hostsInSource(sourceFiles(root)), apiRoutes(root));
     expect(unlisted).toEqual([]);
     expect(uncovered).toEqual([]);
-  });
+    // It reads every source file: allow for a busy machine.
+  }, 60_000);
 
   it("fails on a host or a route nobody wrote down", () => {
     const found = new Map([["tracker.example-analytics.io", new Set(["lib/x.ts"])], ["cdn.jsdelivr.net", new Set(["lib/y.ts"])]]);

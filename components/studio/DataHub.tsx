@@ -44,6 +44,8 @@ import { gcProject, putBlob, releaseBlob } from "@/lib/dataHub/storage/opfs";
 import { ingestFolderAsDataset, type FolderIngestFile } from "@/lib/dataHub/ingestFolderDataset";
 import type { HfImportJobInput } from "@/lib/huggingface/importJob";
 import type { BucketImportJobInput } from "@/lib/objectStore/importJob";
+import type { DriveImportJobInput } from "@/lib/cloudDrive/importJob";
+import type { DrivePullInput } from "@/lib/cloudDrive/updates";
 import type { PullInput } from "@/lib/objectStore/updates";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import { registerJobHandler, cancelJob } from "@/lib/jobs/runner";
@@ -1752,6 +1754,8 @@ export const DataHubView = memo(function DataHubView({
         | HfImportJobInput
         | BucketImportJobInput
         | PullInput
+        | DriveImportJobInput
+        | DrivePullInput
         | { bundleImport: true; file: File };
       if ("bundleImport" in rawInput) {
         const projectId = getActiveProject()?.id;
@@ -1778,6 +1782,27 @@ export const DataHubView = memo(function DataHubView({
           addFile: async (file, signal) => ({ id: (await addFile(file, undefined, 0, signal)).id || null }),
           ingestFolder: ingestFolderAsDataset,
         });
+        return { folderResult: { datasetId: result.datasetId } };
+      }
+      if ("driveImport" in rawInput) {
+        const projectId = getActiveProject()?.id;
+        if (!projectId) throw new Error("No active project, open a project before importing from a drive.");
+        const { runDriveImport } = await import("@/lib/cloudDrive/importJob");
+        const result = await runDriveImport(ctx, rawInput, {
+          projectId,
+          addFile: async (file, signal) => {
+            const added = await addFile(file, undefined, 0, signal);
+            return { id: added.id || null, datasetIds: added.datasetIds };
+          },
+          ingestFolder: ingestFolderAsDataset,
+        });
+        return { folderResult: { datasetId: result.datasetId } };
+      }
+      if ("drivePull" in rawInput) {
+        const projectId = getActiveProject()?.id;
+        if (!projectId) throw new Error("No active project, open a project before pulling from a drive.");
+        const { runDrivePull } = await import("@/lib/cloudDrive/updates");
+        const result = await runDrivePull(ctx, rawInput, { projectId });
         return { folderResult: { datasetId: result.datasetId } };
       }
       if ("bucketPull" in rawInput) {
@@ -2630,6 +2655,28 @@ export const DataHubView = memo(function DataHubView({
     });
   }, []);
 
+  /** Enqueues a "driveImport" job and resolves with the dataset it created (null on failure). The input names the account; the token is read when the job runs. */
+  const addDriveDataset = useCallback((input: DriveImportJobInput, onJob?: (jobId: string) => void): Promise<{ datasetId: string } | null> => {
+    const jobId = genId();
+    onJob?.(jobId);
+    const projectId = getActiveProject()?.id ?? "";
+    return new Promise((resolve) => {
+      const unsubscribe = useJobStore.subscribe((state) => {
+        const job = state.jobs[jobId];
+        if (!job) return;
+        if (job.state === "done") {
+          unsubscribe();
+          const folderResult = (job.resultRefs as { folderResult?: { datasetId: string } } | undefined)?.folderResult;
+          resolve(folderResult ? { datasetId: folderResult.datasetId } : null);
+        } else if (job.state === "failed" || job.state === "cancelled") {
+          unsubscribe();
+          resolve(null);
+        }
+      });
+      useJobStore.getState().enqueue({ id: jobId, projectId, kind: "import", title: input.layout === "single" ? input.items[0].path : input.datasetName, input });
+    });
+  }, []);
+
   /** Enqueues a "bucketImport" job and resolves with the dataset it created (null on failure). The input names the connection; the key is read when the job runs. */
   const addBucketDataset = useCallback((input: BucketImportJobInput, onJob?: (jobId: string) => void): Promise<{ datasetId: string } | null> => {
     const jobId = genId();
@@ -3294,6 +3341,7 @@ export const DataHubView = memo(function DataHubView({
         onSaveQueryAsDataset={saveQueryAsDataset}
         onLoadWrites={loadConnectionWrites}
         onAddCloudBucket={() => openAddData("cloud")}
+        onAddCloudDrive={(provider) => openAddData(provider === "google" ? "googledrive" : "onedrive")}
         onSelectConnection={(connection) => {
           setSelectedConnectionId(connection.id);
           setDatabaseSchema(connection.schemaCache ?? null);
@@ -3724,6 +3772,7 @@ export const DataHubView = memo(function DataHubView({
           addFolderDataset={addFolderDataset}
           addHuggingFaceDataset={addHuggingFaceDataset}
           addBucketDataset={addBucketDataset}
+          addDriveDataset={addDriveDataset}
           importBundleFile={importBundleFile}
           onOpenDatabasePanel={openDatabasePanel}
           onOpenStructureManager={openStructureManager}
@@ -3744,6 +3793,7 @@ export const DataHubView = memo(function DataHubView({
             onImportKaggle={() => openAddData("kaggle")}
             onImportUrl={() => openAddData("url")}
             onImportCloud={() => openAddData("cloud")}
+            onImportDrive={(provider) => openAddData(provider === "google" ? "googledrive" : "onedrive")}
             onOpenConnections={openDatabasePanel}
             onOpenJobs={() => setJobsOpen(true)}
             onOpenModel={() => setErdCanvasOpen(true)}
@@ -3859,6 +3909,7 @@ export const DataHubView = memo(function DataHubView({
           onImportFromUrl={() => openAddData("url")}
           onImportFromKaggle={() => openAddData("kaggle")}
           onImportFromCloud={() => openAddData("cloud")}
+          onImportFromDrive={(provider) => openAddData(provider === "google" ? "googledrive" : "onedrive")}
           onOpenConnections={openDatabasePanel}
           onOpenJobs={() => setJobsOpen(true)}
           onOpenModel={() => setErdCanvasOpen(true)}

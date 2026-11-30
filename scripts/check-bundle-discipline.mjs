@@ -14,6 +14,8 @@ const ROOT = process.cwd();
 // DataHub parser/worker/engine modules — see lib/dataHub/parse/*.ts and
 // lib/dataHub/engine/*.ts for the actual dynamic import() call sites.
 export const HEAVY_PACKAGES = [
+  // Microsoft sign-in (lib/cloudDrive): loaded only when OneDrive is used, never in the Studio's own bundle
+  "@azure/msal-browser",
   "@duckdb/duckdb-wasm",
   "@mozilla/readability",
   "@tmcw/togeojson",

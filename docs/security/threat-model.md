@@ -40,7 +40,6 @@
 - **The release pipeline has not run yet.** Until production is deployed only by `.github/workflows/release.yml` (with Vercel's own Git deployments turned off), the live site cannot be tied to a commit.
 - **Pages rendered per request are not covered by the manifest.** Their nonce changes every time. The manifest covers every script they load; Next's experimental script integrity (SRI) has not been tried.
 - **A server could send one person different code.** Only a check inside each browser can catch that (a verifying browser extension, not built).
-- **Python and in-browser AI models still come from CDNs** (Pyodide and its packages from jsDelivr, models from Hugging Face). They are declared, and Pyodide verifies its own packages' hashes, but they are outside the build manifest.
-- **The Studio is not yet usable offline**, so "it works with the network cut" cannot yet be used as a test.
-- **No network egress test in CI yet.** The static check reads the source; a test that drives the signed-in Studio and records every request is still to be written.
+- **Python packages and in-browser AI models still come from CDNs** (Python packages from jsDelivr, models from Hugging Face). They are declared; Python's runtime and lock file are served by DLWAY and pinned, and Pyodide checks every package against that lock's hashes. Models are outside the build manifest.
+- **The egress test is not in CI.** `scripts/egress-smoke.mjs` drives a signed-in production build, online and offline, and passed on 30 November; running it in CI needs a test account and a database for the build to talk to.
 - **No independent audit yet.**

@@ -23,7 +23,7 @@ export function assertGrantScope(policy: EffectiveAiPolicy, projectId: string, c
     const domain = grantCapabilityDomain(id); if (!domain) throw new Error(`Unknown capability ${id}.`);
     if (policy.controls.disabledDomains.includes(domain)) throw new Error(`Agent access to ${domain} is disabled.`);
     if (domain === "research") { const disabled = policyOffReason(policy, "research", projectId); if (disabled) throw new Error(disabled); }
-    if (policy.mode !== "normal" && (id === "research.run" || id === "research.importPaper" || id === "operation.code.runScript" || /operation\.(data\.(fetchUrl|callApi|refreshKaggle|refreshHuggingFace)|ml.scoreEndpoint|deploy.publish)/.test(id))) throw new Error("Industry policy blocks external or arbitrary-code capabilities.");
+    if (policy.mode !== "normal" && (id === "research.run" || id === "research.importPaper" || id === "operation.code.runScript" || /operation\.(data\.(fetchUrl|callApi|refreshKaggle|refreshHuggingFace|refreshDrive)|ml.scoreEndpoint|deploy.publish)/.test(id))) throw new Error("Industry policy blocks external or arbitrary-code capabilities.");
   }
   if (policy.mode !== "normal" && destinations.some(destination => !approvedOrigin(destination, policy.networkOrigins))) throw new Error("A destination is outside the approved company boundary.");
 }

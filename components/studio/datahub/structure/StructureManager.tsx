@@ -100,6 +100,7 @@ import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { getActiveProject } from "@/lib/project-store";
 import { DatasetOcrBanner } from "../DatasetOcrBanner";
 import { CloudBucketProvenance } from "../CloudBucketProvenance";
+import { CloudDriveProvenance } from "../CloudDriveProvenance";
 import { putBlob, getBlobByHash } from "@/lib/dataHub/storage/opfs";
 import { detectTemplates, type TemplateDetectionResult } from "@/lib/dataHub/structure/detectTemplate";
 import { summarizeRules, matchPath, type StructureRule } from "@/lib/dataHub/structure/rules";
@@ -1364,6 +1365,7 @@ function FileStructureManager({ datasetId, initialDetection, onClose }: { datase
           </DropdownMenuContent>
         </DropdownMenu>
         {version?.bucketRef && <CloudBucketProvenance compact datasetId={dataset.id} versionId={version.id} bucketRef={version.bucketRef} />}
+        {version?.driveRef && <CloudDriveProvenance compact datasetId={dataset.id} versionId={version.id} driveRef={version.driveRef} />}
         <Spacer />
         {!isAssetsStale && (
           <span className="font-mono text-[11px] text-muted-foreground">

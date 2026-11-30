@@ -467,6 +467,8 @@ export const useAccountStore = create<AuthState>((set, get) => ({
       // Keep the gate mounted until the cookie-clearing response arrives; navigating early
       // can abort logout and silently restore the session on the login page.
       await authSignOut();
+      // Google Drive and OneDrive sign-ins kept in this browser go with the session, so a shared computer does not hand them to the next person.
+      await import("@/lib/cloudDrive/accounts").then((m) => m.forgetAllDriveAccounts()).catch(() => {});
       forgetVerifiedSession();
       set({ user: null, profile: null, profileError: null, accessToken: null, expiresAt: null, loading: false,
         rehydrated: true, sessionStatus: "unauthenticated", error: null });

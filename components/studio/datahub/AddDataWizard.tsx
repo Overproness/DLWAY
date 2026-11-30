@@ -7,8 +7,9 @@
 //
 // What's real:
 //  - Sources: My computer (files or a folder), From URL (a browser fetch — CORS-friendly hosts
-//    only), Kaggle, Hugging Face (browser-direct: download Parquet or query it in place), Cloud
-//    bucket (browser-direct: Amazon S3 and S3-compatible stores, Google Cloud Storage with an HMAC
+//    only), Kaggle, Hugging Face (browser-direct: download Parquet or query it in place), Google
+//    Drive and OneDrive (browser-direct sign-in, pick files, download; wizard/GoogleDriveSource.tsx
+//    and OneDriveSource.tsx), Cloud bucket (browser-direct: Amazon S3 and S3-compatible stores, Google Cloud Storage with an HMAC
 //    key; Azure Blob is not built yet), Paste table, and Database (hands off to Connections).
 //  - Duplicate detection: each file is content-hashed before upload and checked against this
 //    project's blob index — "Link it" creates a dataset over the existing blob (no bytes copied),
@@ -26,7 +27,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getActiveProject } from "@/lib/project-store";
 import { useJobStore } from "@/lib/jobs/jobStore";
-import { cancelJobById } from "@/lib/jobs/enqueueAndAwait";
+import { awaitJob, cancelJobById } from "@/lib/jobs/enqueueAndAwait";
+import { retryJob } from "@/lib/jobs/runner";
 import { useDatasetStore } from "@/lib/dataHub/store/datasetStore";
 import { hashBlob } from "@/lib/dataHub/storage/hash";
 import { findDatasetsByContentHash, type DuplicateDatasetMatch } from "@/lib/dataHub/store/findDuplicateDatasets";
@@ -43,6 +45,14 @@ import { DropZone } from "./DropZone";
 import { KaggleSource, type KaggleAttachResult } from "./wizard/KaggleSource";
 import { HuggingFaceSource } from "./wizard/HuggingFaceSource";
 import { CloudBucketSource } from "./wizard/CloudBucketSource";
+import { GoogleDriveSource } from "./wizard/GoogleDriveSource";
+import { OneDriveSource } from "./wizard/OneDriveSource";
+import { driveAvailability } from "@/lib/cloudDrive/config";
+import { parseDriveLink } from "@/lib/cloudDrive/links";
+import { downloadDriveForReview, wantsDriveParseStep } from "@/lib/cloudDrive/reviewDownload";
+import { PROVIDER_NAME, type DriveProviderId, type DriveReauth } from "@/lib/cloudDrive/types";
+import { DriveSignInAgain } from "./DriveSignInAgain";
+import type { DriveImportJobInput } from "@/lib/cloudDrive/importJob";
 import { GenerateTable } from "./wizard/GenerateTable";
 import { WebByExample } from "./wizard/WebByExample";
 import { CustomConnector } from "./wizard/CustomConnector";
@@ -57,14 +67,14 @@ import type { HfImportJobInput } from "@/lib/huggingface/importJob";
 import type { BucketImportJobInput } from "@/lib/objectStore/importJob";
 import { downloadForReview, wantsParseStep } from "@/lib/objectStore/reviewDownload";
 import { bucketAddress } from "@/lib/objectStore/parseLocation";
-import type { BucketRef } from "@/lib/dataHub/model/types";
+import type { BucketRef, DriveRef } from "@/lib/dataHub/model/types";
 import { Callout, FieldLabel, HubButton, HubScreen, HubTopBar, Panel, Pill, SectionLabel, Spacer, Toggle, TypeBadge, hubInputClass, hubSelectClass } from "./ui/hub";
 import { formatBytes } from "./ui/format";
 import { ImportPaceControls, ImportProgressLine } from "./ui/ImportProgress";
 import { getDownloadLimit } from "@/lib/net/importPace";
 import { readBody } from "@/lib/net/readBody";
 
-export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "cloud" | "paste" | "generate" | "web" | "connector" | "samples" | "stream";
+export type AddDataSource = "computer" | "url" | "kaggle" | "huggingface" | "cloud" | "googledrive" | "onedrive" | "paste" | "generate" | "web" | "connector" | "samples" | "stream";
 type WizardStep = 1 | 2 | 3 | 4;
 type UploadRowStatus = "checking" | "duplicate" | "needs-password" | "pending-options" | "uploading" | "done" | "linked" | "error" | "cancelled";
 
@@ -97,6 +107,10 @@ interface UploadRow {
   sourceHandle?: FileSystemFileHandle;
   /** The bucket a file fetched for review came from: the dataset it becomes is marked with it. */
   bucketRef?: BucketRef;
+  /** The same for a file fetched from Google Drive or OneDrive. */
+  driveRef?: DriveRef;
+  /** A drive sign-in ran out: signing in again retries the job. */
+  reauth?: DriveReauth;
 }
 
 type OpenFilePickerWindow = Window & { showOpenFilePicker?: (options?: { multiple?: boolean }) => Promise<FileSystemFileHandle[]> };
@@ -143,6 +157,8 @@ const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label
   { id: "kaggle", label: "Kaggle", glyph: "K", description: "search or paste a dataset, pulled through the Kaggle API" },
   { id: "huggingface", label: "Hugging Face", glyph: "HF", description: "Hub datasets, download Parquet or query it in place" },
   { id: "cloud", label: "Cloud bucket", glyph: "☁", description: "Amazon S3, R2, MinIO, Backblaze, Wasabi, Google Cloud Storage; your browser reads it directly. Azure Blob is not supported yet" },
+  { id: "googledrive", label: "Google Drive", glyph: "GD", description: "choose files in Google's picker, or paste a share link; Sheets and Docs come in as Excel and Word" },
+  { id: "onedrive", label: "OneDrive", glyph: "OD", description: "browse your files or paste a share link; personal, work and school accounts" },
   { id: "database", label: "Database", glyph: "⛁", description: "Postgres, Snowflake, BigQuery… tables become datasets" },
   { id: "paste", label: "Paste table", glyph: "⎘", description: "CSV or TSV text copied from anywhere" },
   { id: "generate", label: "Make a table", glyph: "✦", description: "a blank table with chosen columns, or random data with a seed" },
@@ -150,7 +166,17 @@ const SOURCES: { id: AddDataSource | "database" | "huggingface" | "cloud"; label
   { id: "connector", label: "Custom connector", glyph: "⌬", description: "a source described in a small JSON file, for an API DLWAY does not ship with" },
 ];
 
-const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", cloud: "Cloud bucket", paste: "Paste table", generate: "Make a table", web: "Web page by example", connector: "Custom connector", samples: "Sample datasets", stream: "Live stream / device" };
+const SOURCE_LABEL: Record<AddDataSource, string> = { computer: "My computer", url: "From URL", kaggle: "Kaggle", huggingface: "Hugging Face", cloud: "Cloud bucket", googledrive: "Google Drive", onedrive: "OneDrive", paste: "Paste table", generate: "Make a table", web: "Web page by example", connector: "Custom connector", samples: "Sample datasets", stream: "Live stream / device" };
+
+const DRIVE_SOURCES: Partial<Record<AddDataSource, DriveProviderId>> = { googledrive: "google", onedrive: "microsoft" };
+
+/** Why a source can't be chosen here, if it can't: a drive that isn't set up, offline, or blocked by policy. */
+function sourceDisabled(entry: (typeof SOURCES)[number]): string | undefined {
+  const drive = DRIVE_SOURCES[entry.id as AddDataSource];
+  if (!drive) return entry.disabled;
+  const availability = driveAvailability(drive);
+  return availability.ok ? undefined : availability.reason;
+}
 
 function isDelimitedExt(name: string): boolean {
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
@@ -222,6 +248,8 @@ export interface AddDataWizardProps {
   addHuggingFaceDataset: (input: HfImportJobInput, onJob?: (jobId: string) => void) => Promise<{ datasetId: string } | null>;
   /** Runs a cloud-bucket download as a background job; resolves with the dataset. The input names the connection, never a key. */
   addBucketDataset: (input: BucketImportJobInput, onJob?: (jobId: string) => void) => Promise<{ datasetId: string } | null>;
+  /** Runs a Google Drive / OneDrive download as a background job; resolves with the dataset. The input names the account, never a token. */
+  addDriveDataset: (input: DriveImportJobInput, onJob?: (jobId: string) => void) => Promise<{ datasetId: string } | null>;
   /** Imports a .dlway bundle (every dataset and version inside it). */
   importBundleFile: (file: File) => Promise<{ datasetIds: string[]; names: string[] } | null>;
   onOpenDatabasePanel: () => void;
@@ -234,7 +262,7 @@ export interface AddDataWizardProps {
   initialHfRepo?: string;
 }
 
-export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, addHuggingFaceDataset, addBucketDataset, importBundleFile, onOpenDatabasePanel, onOpenStructureManager, onOpenDataset, onNavigateToView, initialSource, initialHfRepo }: AddDataWizardProps) {
+export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, addHuggingFaceDataset, addBucketDataset, addDriveDataset, importBundleFile, onOpenDatabasePanel, onOpenStructureManager, onOpenDataset, onNavigateToView, initialSource, initialHfRepo }: AddDataWizardProps) {
   const beforeLeave = useRef<(() => Promise<boolean>) | null>(null);
   const registerBeforeLeave = useCallback((handler: (() => Promise<boolean>) | null) => { beforeLeave.current = handler; }, []);
   const onClose = useCallback(async () => { if (beforeLeave.current && !(await beforeLeave.current())) return; dismiss(); }, [dismiss]);
@@ -253,6 +281,10 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
   const [cloudPanelOpen, setCloudPanelOpen] = useState(true);
   /** A bucket address handed over from From URL: the cloud step opens with it filled in. */
   const [cloudLink, setCloudLink] = useState<string | null>(null);
+  const [driveAccount, setDriveAccount] = useState<string | null>(null);
+  const [drivePanelOpen, setDrivePanelOpen] = useState(true);
+  /** A drive share link handed over from From URL. */
+  const [driveLink, setDriveLink] = useState<string | null>(null);
 
   const [parseDelimiter, setParseDelimiter] = useState(() => loadParsePrefs()?.delimiter ?? ",");
   const [parseHasHeaderRow, setParseHasHeaderRow] = useState(() => loadParsePrefs()?.hasHeaderRow ?? true);
@@ -313,22 +345,22 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
   const updateRow = (key: string, patch: Partial<UploadRow>) => setUploadRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   /** Imports a file with the parse options on screen; with a split pattern, the file is first cut at the pattern and handed on as comma-separated text. */
-  const importWithOptions = async (row: { key: string; file?: File; folderPath?: string; kaggleRef?: KaggleRef; sourceHandle?: FileSystemFileHandle; bucketRef?: BucketRef }, overrides: ParseOverrides | undefined) => {
+  const importWithOptions = async (row: { key: string; file?: File; folderPath?: string; kaggleRef?: KaggleRef; sourceHandle?: FileSystemFileHandle; bucketRef?: BucketRef; driveRef?: DriveRef }, overrides: ParseOverrides | undefined) => {
     if (!row.file) return;
     if (overrides && parsePattern.trim() !== "") {
       try {
         const converted = await patternSplitFile(row.file, { pattern: parsePattern, hasHeaderRow: overrides.hasHeaderRow, encoding: overrides.encoding });
-        await uploadFresh(row.key, converted, row.folderPath, { ...overrides, delimiter: ",", hasHeaderRow: true, quoteChar: '"', encoding: "utf-8" }, row.kaggleRef, row.sourceHandle, row.bucketRef);
+        await uploadFresh(row.key, converted, row.folderPath, { ...overrides, delimiter: ",", hasHeaderRow: true, quoteChar: '"', encoding: "utf-8" }, row.kaggleRef, row.sourceHandle, row.bucketRef, row.driveRef);
       } catch (err) {
         updateRow(row.key, { status: "error", errorMessage: err instanceof Error ? err.message : String(err) });
       }
       return;
     }
-    await uploadFresh(row.key, row.file, row.folderPath, overrides, row.kaggleRef, row.sourceHandle, row.bucketRef);
+    await uploadFresh(row.key, row.file, row.folderPath, overrides, row.kaggleRef, row.sourceHandle, row.bucketRef, row.driveRef);
   };
 
   const uploadFresh = useCallback(
-    async (key: string, file: File, folderPath?: string, parseOverrides?: ParseOverrides, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle, bucketRef?: BucketRef) => {
+    async (key: string, file: File, folderPath?: string, parseOverrides?: ParseOverrides, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle, bucketRef?: BucketRef, driveRef?: DriveRef) => {
       updateRow(key, { status: "uploading", jobId: undefined });
       const controller = new AbortController();
       importControllers.current.set(key, controller);
@@ -360,6 +392,9 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
         if (bucketRef) {
           await Promise.all(importedIds.map((datasetId) => useDatasetStore.getState().setDatasetBucketOrigin(datasetId, { ...bucketRef, importedAt: Date.now() }).catch(() => {})));
         }
+        if (driveRef) {
+          await Promise.all(importedIds.map((datasetId) => useDatasetStore.getState().setDatasetDriveOrigin(datasetId, { ...driveRef, importedAt: Date.now() }).catch(() => {})));
+        }
       } else {
         updateRow(key, { status: "error", errorMessage: "Import failed, the Jobs screen has the details." });
       }
@@ -370,7 +405,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
   /** `awaitOptions` pauses a lone delimited file at "review options" so the parse settings shown are
    *  the ones the import uses; multi-file drops upload immediately. */
   const handleAddSingleFile = useCallback(
-    async (file: File, folderPath?: string, awaitOptions = false, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle, releaseDownload?: () => Promise<void>, bucketRef?: BucketRef) => {
+    async (file: File, folderPath?: string, awaitOptions = false, kaggleRef?: KaggleRef, sourceHandle?: FileSystemFileHandle, releaseDownload?: () => Promise<void>, bucketRef?: BucketRef, driveRef?: DriveRef) => {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       if (releaseDownload) releaseDownloads.current.set(key, releaseDownload);
       if (file.name.toLowerCase().endsWith(".dlway")) {
@@ -384,7 +419,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
         }
         return;
       }
-      setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", folderPath, status: "checking", kaggleRef, sourceHandle, bucketRef }]);
+      setUploadRows((prev) => [...prev, { key, file, name: file.name, size: file.size, kind: "file", folderPath, status: "checking", kaggleRef, sourceHandle, bucketRef, driveRef }]);
       const projectId = getActiveProject()?.id;
       if (!projectId) {
         updateRow(key, { status: "error", errorMessage: "No active project." });
@@ -415,7 +450,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
         updateRow(key, { status: "pending-options" });
         return;
       }
-      await uploadFresh(key, file, folderPath, undefined, kaggleRef, sourceHandle, bucketRef);
+      await uploadFresh(key, file, folderPath, undefined, kaggleRef, sourceHandle, bucketRef, driveRef);
     },
     [uploadFresh, importBundleFile],
   );
@@ -580,6 +615,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
     setPasteName("");
   };
 
+  const driveUrl = parseDriveLink(urlInput);
   const soleFileRow = uploadRows.length === 1 && uploadRows[0].kind === "file" ? uploadRows[0] : null;
   const soleDelimitedKey = soleFileRow?.file && isDelimitedExt(soleFileRow.name) ? soleFileRow.key : null;
 
@@ -650,7 +686,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
       const opened = await decryptOfficeFile(new Uint8Array(await row.file.arrayBuffer()), password);
       const plain = new File([opened as BlobPart], row.file.name, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       updateRow(row.key, { file: plain, size: plain.size });
-      await uploadFresh(row.key, plain, row.folderPath, undefined, row.kaggleRef, row.sourceHandle, row.bucketRef);
+      await uploadFresh(row.key, plain, row.folderPath, undefined, row.kaggleRef, row.sourceHandle, row.bucketRef, row.driveRef);
       return null;
     } catch (err) {
       return err instanceof OfficePasswordError ? err.message : `The workbook could not be opened: ${err instanceof Error ? err.message : String(err)}`;
@@ -673,6 +709,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
     if (id === "kaggle") setKagglePanelOpen(true);
     if (id === "huggingface") setHfPanelOpen(true);
     if (id === "cloud") setCloudPanelOpen(true);
+    if (id === "googledrive" || id === "onedrive") setDrivePanelOpen(true);
     setStep(2);
   };
 
@@ -683,6 +720,55 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
     setParseQuoteChar('"');
     setParseEncoding("utf-8");
     setCustomDelimiterOpen(false);
+  };
+
+  /** One job per dataset; a lone small CSV is fetched first and gets the parse options step, as a file dropped from the computer does. */
+  const importFromDrive = async (inputs: DriveImportJobInput[]) => {
+    if (inputs.length === 0) return;
+    if (inputs.length === 1 && wantsDriveParseStep(inputs[0])) {
+      const { file, driveRef } = await downloadDriveForReview(inputs[0]);
+      setDrivePanelOpen(false);
+      await handleAddSingleFile(file, undefined, true, undefined, undefined, undefined, undefined, driveRef);
+      return;
+    }
+    setDrivePanelOpen(false);
+    await Promise.all(
+      inputs.map(async (input) => {
+        const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const size = input.items.reduce((s, i) => s + i.size, 0);
+        const name = input.layout === "single" ? input.items[0].path : input.datasetName;
+        setUploadRows((prev) => [...prev, { key, name, size, kind: input.layout === "folder" ? "folder" : "file", status: "uploading" }]);
+        let jobId: string | undefined;
+        const result = await addDriveDataset(input, (id) => {
+          jobId = id;
+          updateRow(key, { jobId: id });
+        });
+        driveJobEnded(key, input.layout === "single" ? name : input.datasetName, input.provider, jobId, result?.datasetId);
+      }),
+    );
+  };
+
+  /** A drive import's end on its row: done, or what went wrong (with "Sign in again" when that is what it needs). */
+  const driveJobEnded = (key: string, name: string, provider: DriveProviderId, jobId: string | undefined, datasetId: string | undefined) => {
+    if (datasetId) {
+      updateRow(key, { status: "done", datasetId, reauth: undefined, errorMessage: undefined });
+      const made = useDatasetStore.getState().datasets[datasetId]?.name;
+      setCreatedDatasets((prev) => [...prev, { id: datasetId, name: made ?? name }]);
+      return;
+    }
+    const job = jobId ? useJobStore.getState().jobs[jobId] : undefined;
+    updateRow(key, { ...jobEnded(jobId, job?.error?.message ?? `The ${PROVIDER_NAME[provider]} import failed. The Jobs screen has the details.`), reauth: job?.error?.reauth, jobId });
+  };
+
+  const retryDriveRow = (row: UploadRow) => {
+    if (!row.jobId || !row.reauth) return;
+    const { jobId, reauth } = row;
+    updateRow(row.key, { status: "uploading", reauth: undefined, errorMessage: undefined });
+    retryJob(jobId);
+    void awaitJob(jobId).then((job) => {
+      const result = job.state === "done" ? (job.resultRefs as { folderResult?: { datasetId: string } } | undefined)?.folderResult?.datasetId : undefined;
+      driveJobEnded(row.key, row.name, reauth.provider, jobId, result);
+    });
   };
 
   const stepMeta: { n: WizardStep; label: string; sub: ReactNode; accent?: boolean; skipped?: boolean }[] = [
@@ -782,7 +868,12 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
 
       <HubTopBar size="xl" crumbs={[{ label: "DataHub", onClick: onClose }, { label: "Add data", strong: true }]} onClose={onClose} closeTitle="Live captures stop and save when closed. File imports already started keep running while this tab stays open.">
         <Spacer />
-        {source === "huggingface" && hfUser ? (
+        {source && DRIVE_SOURCES[source] && driveAccount ? (
+          <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
+            <span className="h-1.5 w-1.5 rounded-full bg-hub-success" />
+            {SOURCE_LABEL[source]} · connected as <span className="font-semibold text-foreground/90">{driveAccount}</span>
+          </span>
+        ) : source === "huggingface" && hfUser ? (
           <span className="flex items-center gap-[7px] rounded-full border border-border px-3 py-1 text-[11.5px] text-muted-foreground">
             <span className="h-1.5 w-1.5 rounded-full bg-hub-success" />
             Hugging Face · connected as <span className="font-semibold text-foreground/90">@{hfUser}</span>
@@ -849,7 +940,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
 
         {/* ── Step content ── */}
         <div className="flex min-w-0 flex-1 justify-center overflow-y-auto">
-          <div className={cn("flex h-fit min-h-full w-full flex-col gap-[18px] px-5 pb-8 pt-[34px]", step === 2 && ((source === "kaggle" && kagglePanelOpen) || (source === "huggingface" && hfPanelOpen) || (source === "cloud" && cloudPanelOpen)) ? "max-w-[1000px]" : "max-w-[780px]")}>
+          <div className={cn("flex h-fit min-h-full w-full flex-col gap-[18px] px-5 pb-8 pt-[34px]", step === 2 && ((source === "kaggle" && kagglePanelOpen) || (source === "huggingface" && hfPanelOpen) || (source === "cloud" && cloudPanelOpen) || (source && DRIVE_SOURCES[source] && drivePanelOpen)) ? "max-w-[1000px]" : "max-w-[780px]")}>
             {step === 1 && (
               <>
                 <div className="flex flex-col gap-2">
@@ -861,15 +952,15 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                     <button
                       key={s.id}
                       type="button"
-                      disabled={!!s.disabled}
-                      title={s.disabled}
+                      disabled={!!sourceDisabled(s)}
+                      title={sourceDisabled(s)}
                       onClick={() => chooseSource(s.id)}
                       className="flex items-center gap-3.5 rounded-xl border border-border bg-card/55 px-4 py-3.5 text-left transition-colors hover:border-primary/45 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-border"
                     >
                       <TypeBadge label={s.glyph} size={34} tone={s.id === "kaggle" || s.id === "database" ? "magenta" : "accent"} />
                       <span className="flex min-w-0 flex-col gap-0.5">
                         <span className="text-[13.5px] font-semibold">{s.label}</span>
-                        <span className="text-[11.5px] text-muted-foreground">{s.disabled ?? s.description}</span>
+                        <span className="text-[11.5px] text-muted-foreground">{sourceDisabled(s) ?? s.description}</span>
                       </span>
                     </button>
                   ))}
@@ -879,14 +970,27 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
 
             {step === 2 && (
               <>
-                {!(source === "kaggle" && kagglePanelOpen) && !(source === "huggingface" && hfPanelOpen) && !(source === "cloud" && cloudPanelOpen) && (
+                {!(source === "kaggle" && kagglePanelOpen) && !(source === "huggingface" && hfPanelOpen) && !(source === "cloud" && cloudPanelOpen) && !(source && DRIVE_SOURCES[source] && drivePanelOpen) && (
                   <div className="flex flex-col gap-2">
                     <h2 className="font-display text-[26px] font-semibold tracking-[-0.01em]">{source === "stream" ? "Live stream / device" : source === "samples" ? "Sample datasets" : pendingRow ? "Parse options" : "Files & parse"}</h2>
                     <SourcePills source={source} onChoose={chooseSource} />
                   </div>
                 )}
 
-                {source === "huggingface" && hfPanelOpen ? (
+                {source && DRIVE_SOURCES[source] && drivePanelOpen ? (
+                  <>
+                    <SourcePills source={source} onChoose={chooseSource} />
+                    {source === "googledrive" ? (
+                      <GoogleDriveSource key={driveLink ?? "google"} initialLink={driveLink ?? undefined} onAccountChange={setDriveAccount} onImport={importFromDrive} />
+                    ) : (
+                      <OneDriveSource key={driveLink ?? "microsoft"} initialLink={driveLink ?? undefined} onAccountChange={setDriveAccount} onImport={importFromDrive} />
+                    )}
+                  </>
+                ) : source && DRIVE_SOURCES[source] ? (
+                  <HubButton variant="outline" className="self-start" onClick={() => setDrivePanelOpen(true)}>
+                    ＋ Add more from {SOURCE_LABEL[source]}
+                  </HubButton>
+                ) : source === "huggingface" && hfPanelOpen ? (
                   <>
                     <SourcePills source={source} onChoose={chooseSource} />
                     <HuggingFaceSource
@@ -1012,6 +1116,28 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                         This is an address in {bucketAddress(urlInput)!.store}. As a cloud bucket it can be read with a key, browsed, and taken a whole folder at a time.
                       </Callout>
                     )}
+                    {driveUrl && (
+                      <Callout
+                        tone="accent"
+                        icon="⌗"
+                        actions={
+                          driveUrl.kind !== "unsupported" ? (
+                            <HubButton
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setDriveLink(urlInput.trim());
+                                void chooseSource(driveUrl.provider === "google" ? "googledrive" : "onedrive");
+                              }}
+                            >
+                              Open in {PROVIDER_NAME[driveUrl.provider]} →
+                            </HubButton>
+                          ) : undefined
+                        }
+                      >
+                        {driveUrl.kind === "unsupported" ? driveUrl.reason : `This is a ${PROVIDER_NAME[driveUrl.provider]} link. A browser can't download it directly; open it in the ${PROVIDER_NAME[driveUrl.provider]} source.`}
+                      </Callout>
+                    )}
                     {urlBusy && urlProgress && <ImportProgressLine bytes={{ ...urlProgress, label: "Downloading" }} />}
                     <ImportPaceControls compact />
                     {urlError ? <Callout tone="danger">{urlError}</Callout> : <span className="text-[11.5px] text-muted-foreground">The browser downloads the file directly, so the host must allow cross-origin requests.</span>}
@@ -1087,6 +1213,7 @@ export function AddDataWizard({ onClose: dismiss, addFile, addFolderDataset, add
                           {row.status === "uploading" && <ImportProgressLine jobId={row.jobId} />}
                           {row.status === "cancelled" && <span className="text-[11.5px] text-muted-foreground">Cancelled before it finished.</span>}
                           {row.status === "error" && row.errorMessage && <span className="text-[11.5px] text-hub-danger">{row.errorMessage}</span>}
+                          {row.status === "error" && row.reauth && <DriveSignInAgain reauth={row.reauth} label="Sign in again & retry" onSignedIn={() => retryDriveRow(row)} />}
                         </span>
                         <span
                           className={cn(
@@ -1468,7 +1595,7 @@ function SourcePills({ source, onChoose }: { source: AddDataSource | null; onCho
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {SOURCES.map((s) => (
-        <Pill key={s.id} active={s.id === source} disabled={!!s.disabled} title={s.disabled} onClick={() => onChoose(s.id)}>
+        <Pill key={s.id} active={s.id === source} disabled={!!sourceDisabled(s)} title={sourceDisabled(s)} onClick={() => onChoose(s.id)}>
           {s.label}
         </Pill>
       ))}

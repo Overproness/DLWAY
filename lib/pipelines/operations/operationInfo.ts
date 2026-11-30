@@ -39,6 +39,7 @@ export const OPERATION_LABELS: Record<string, string> = {
   "data.refreshKaggle": "Refresh from Kaggle",
   "data.refreshHuggingFace": "Refresh from Hugging Face",
   "data.refreshBucket": "Refresh from bucket",
+  "data.refreshDrive": "Refresh from cloud drive",
   "data.refreshDatabase": "Refresh from Database",
   "data.writeDatabase": "Write to Database",
   "control.branch": "Branch",

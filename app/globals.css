@@ -919,3 +919,10 @@
 .landing-root[data-plain] .landing-copy::before {
   inset: -32px 0;
 }
+
+/* Google's file picker is appended to <body>; without this a modal panel of ours would leave it unclickable. */
+.picker-dialog-bg,
+.picker-dialog {
+  pointer-events: auto !important;
+  z-index: 10000 !important;
+}

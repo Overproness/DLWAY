@@ -21,6 +21,7 @@
     "notices": "node scripts/third-party-notices.mjs",
     "release:manifest": "node scripts/release-manifest.mjs",
     "verify:deployment": "node scripts/verify-deployment.mjs",
+    "test:egress": "node scripts/egress-smoke.mjs",
     "build:search-catalog": "node scripts/build-search-catalog.mjs",
     "check:search-catalog": "node scripts/build-search-catalog.mjs --check",
     "build:deploy-runtime": "node scripts/build-deploy-runtime.mjs",
@@ -36,6 +37,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",
+    "@azure/msal-browser": "^5.21.0",
     "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
     "@google-cloud/bigquery": "^8.3.1",
     "@hookform/resolvers": "^5.4.0",

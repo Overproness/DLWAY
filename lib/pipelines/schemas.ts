@@ -710,6 +710,24 @@ export const refreshBucketAdapterConfigSchema = z.object({
 
 export type RefreshBucketAdapterConfigInput = z.infer<typeof refreshBucketAdapterConfigSchema>;
 
+export const refreshDriveAdapterConfigSchema = z.object({
+  projectId: z.string().min(1),
+  provider: z.enum(["google", "microsoft"]),
+  /** The signed-in account this browser holds (Data Hub → Google Drive or OneDrive). Only its id is kept here, never a token. */
+  accountId: z.string().trim().min(1, "Choose an account."),
+  accountLabel: z.string().max(200).optional(),
+  fileId: z.string().trim().min(1, "Choose the file to follow.").max(512),
+  driveId: z.string().max(512).optional(),
+  fileName: z.string().max(300),
+  exportAs: z.string().max(200).optional(),
+  shared: z.boolean().optional(),
+  whenUnchanged: z.enum(["skip", "pass"]).optional(),
+  restartToken: z.number().int().min(0).optional(),
+  output: datasetOutputPolicySchema.optional(),
+});
+
+export type RefreshDriveAdapterConfigInput = z.infer<typeof refreshDriveAdapterConfigSchema>;
+
 const databaseTableRefSchema = z.object({
   engine: z.string().trim().min(1, "Choose a table.").max(40),
   kind: z.enum(["table", "view", "collection"]),

@@ -72,7 +72,7 @@ export function assetBlobRefs(asset: DatasetAsset): { hash: ContentHash; size: n
   return [asset.blob, asset.parquet, asset.rowIndex, asset.parsedTable].filter((b): b is NonNullable<typeof b> => !!b);
 }
 
-/** Strips what's specific to this browser: database connection ids (credentials never leave the
+/** Strips what's specific to this browser: cloud-drive account ids and names, database connection ids (credentials never leave the
  *  server anyway), the on-disk mirror path, trash and archive state, and pins or current-version
  *  pointers to versions that aren't in the bundle. */
 export function sanitizeDatasetEntry(entry: BundleDatasetEntry): BundleDatasetEntry {
@@ -91,6 +91,8 @@ export function sanitizeDatasetEntry(entry: BundleDatasetEntry): BundleDatasetEn
     diskPath: undefined,
     parentVersionId: v.parentVersionId && included.has(v.parentVersionId) ? v.parentVersionId : null,
     databaseRef: v.databaseRef ? { ...v.databaseRef, connectionId: "" } : undefined,
+    // which account of this browser read the files is not part of the bundle (and neither is its name); the file ids stay, which grant nothing without access
+    driveRef: v.driveRef ? { ...v.driveRef, accountId: "", accountLabel: "" } : undefined,
   }));
   return { ...entry, dataset, versions };
 }
@@ -143,6 +145,7 @@ export function remapDatasetEntry(entry: BundleDatasetEntry, opts: RemapOptions)
     recipeRef: v.recipeRef ? { ...v.recipeRef, assetId: recipeIds.get(v.recipeRef.assetId) ?? v.recipeRef.assetId } : undefined,
     hfRef: v.hfRef ? { ...v.hfRef, files: v.hfRef.files.map((f) => ({ ...f, hash: f.hash ? hash(f.hash) : undefined })) } : undefined,
     bucketRef: v.bucketRef ? { ...v.bucketRef, objects: v.bucketRef.objects.map((o) => ({ ...o, hash: o.hash ? hash(o.hash) : undefined })) } : undefined,
+    driveRef: v.driveRef ? { ...v.driveRef, items: v.driveRef.items.map((i) => ({ ...i, hash: i.hash ? hash(i.hash) : undefined })) } : undefined,
   }));
 
   const dataset: Dataset = {

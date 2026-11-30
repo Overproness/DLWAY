@@ -61,6 +61,7 @@ import { formatBytes, formatCompact, formatNumber, formatPercent, formatRelative
 import { MODALITY_BADGE, ORIGIN_LABEL, modalityOf, qualityFromProfiles, sizeHint } from "./ui/datasetMeta";
 import { HuggingFaceProvenance } from "./HuggingFaceProvenance";
 import { CloudBucketProvenance } from "./CloudBucketProvenance";
+import { CloudDriveProvenance } from "./CloudDriveProvenance";
 import { ConvertToMeasureDialog } from "./ConvertToMeasureDialog";
 import { withColumnFormats } from "@/lib/dataHub/transform/columnFormats";
 import { DatasetFieldsPanel } from "./DatasetFieldsPanel";
@@ -314,6 +315,7 @@ export function ProfileView({
         )}
         {!tabCrumb && version.hfRef && <HuggingFaceProvenance hfRef={version.hfRef} />}
         {!tabCrumb && version.bucketRef && <CloudBucketProvenance datasetId={dataset.id} versionId={version.id} bucketRef={version.bucketRef} />}
+        {!tabCrumb && version.driveRef && <CloudDriveProvenance datasetId={dataset.id} versionId={version.id} driveRef={version.driveRef} />}
         {!tabCrumb && <IntegrityPill versionId={version.id} onClick={() => setActiveTab("health")} />}
         {!tabCrumb && version.kaggleRef && (
           <span className="ml-1.5" title={`Kaggle licence for ${version.kaggleRef.ownerSlug}/${version.kaggleRef.datasetSlug} at import time`}>

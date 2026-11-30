@@ -2,7 +2,7 @@
 
 import { useJobStore } from "./jobStore";
 import { advanceThroughput, throughputFields, type ThroughputState } from "./throughput";
-import { LIVE_WORK_KINDS, type Job, type JobHandler, type JobKind } from "./types";
+import { LIVE_WORK_KINDS, type Job, type JobErrorInfo, type JobHandler, type JobKind } from "./types";
 
 // AbortControllers live here, not in the Zustand store — they aren't JSON-serializable and have
 // no business surviving a hydrate() from IDB.
@@ -125,7 +125,12 @@ async function runJob(job: Job): Promise<void> {
     } else {
       useJobStore.getState().updateJob(job.id, {
         state: "failed",
-        error: { message: err instanceof Error ? err.message : String(err), retryable: isRetryableKind(job.kind), ...((err as { transient?: boolean } | null)?.transient === true ? { transient: true } : {}) },
+        error: {
+          message: err instanceof Error ? err.message : String(err),
+          retryable: isRetryableKind(job.kind),
+          ...((err as { transient?: boolean } | null)?.transient === true ? { transient: true } : {}),
+          ...((err as { reauth?: JobErrorInfo["reauth"] } | null)?.reauth ? { reauth: (err as { reauth: JobErrorInfo["reauth"] }).reauth } : {}),
+        },
       });
     }
   } finally {

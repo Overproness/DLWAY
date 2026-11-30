@@ -3580,6 +3580,14 @@
     "fields": []
   },
   {
+    "id": "data.refreshDrive",
+    "title": "Refresh from cloud drive",
+    "description": "Follow a file in Google Drive or OneDrive: download it only when it changed",
+    "group": "Operations",
+    "module": "pipelines",
+    "fields": []
+  },
+  {
     "id": "data.refreshDatabase",
     "title": "Refresh from database",
     "description": "Read a table of a saved connection, only when its rows changed",

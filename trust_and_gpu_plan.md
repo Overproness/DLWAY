@@ -1,6 +1,6 @@
 # Trust, without an install
 
-**Status:** In progress. Revised 30 November 2026; most of phases A, B, D and E is built and uncommitted ([status](#5-status-by-workstream)).
+**Status:** In progress. Revised 30 November 2026 (twice); phases A to E are built and uncommitted, apart from the steps that need you ([status](#5-status-by-workstream)).
 
 **Written:** 9 October 2026. **Revised:** 10 October and 30 November 2026 ([what changed](#2-what-changed-on-30-november)).
 
@@ -42,7 +42,7 @@ What that does to this plan:
 - **W1 is done**, except one step for you: delete the PostHog project that received data on 10–11 October, in PostHog's own settings.
 - **The privacy page's four untrue sentences are gone**: the analytics section is accurate for the new system (rewritten again on 30 November with the rest of the page).
 - **W8's first condition is met:** no script from another site is loaded into the page for analytics.
-- **One thing was lost with PostHog:** numbers about AI use (model, tokens, latency). The new analytics counts only that a Copilot message was sent. If you want token and latency numbers, they can be added to the allowlist as counts, with no content.
+- **AI numbers are back, without content (added later on 30 November):** two allowed events, `ai_call` (feature, provider, model, the tokens the provider reported, seconds, success) and `ai_tool` (agent, tool name, seconds, success). They go through the same browser pipeline, so the off switch, Do Not Track, Global Privacy Control and the excluded accounts apply. The server adds them up per day; the admin panel has an **AI** page and a CSV export. Measured in the Copilot agent (each model request and each tool), Copilot chat, the Studio Agent (each planning turn and each capability it runs), Research analysis and page reading, and inline completion.
 
 **The licence changed** from MIT OR Apache-2.0 to a fair-code model ([§6](#6-licence)). Effects on the plan:
 
@@ -78,7 +78,7 @@ Checked against the code on 30 November 2026.
 
 ### W1. Analytics that match the promise — done
 
-See [§2](#2-what-changed-on-30-november). Left: delete the October PostHog data in PostHog (you). Optional: AI usage numbers (model, tokens, latency) as counted events.
+See [§2](#2-what-changed-on-30-november), including the AI numbers. Left: delete the October PostHog data in PostHog (you).
 
 ### W2. The guided GPU switch — deferred
 
@@ -87,19 +87,25 @@ Kept for when it returns. Detect the GPU from the WebGPU adapter's `info` and th
 ### W3. Our own copies of libraries, and two leaks closed
 
 - **Libraries — done for the core Studio.** `lib/net/ownCopies.json` pins each file by SHA-256; `scripts/runtime-assets.mjs` (postinstall) copies it from `node_modules` when the installed file matches, else downloads and checks it, and refuses a mismatch. `next.config.ts` turns the copies on only when all are in place (`DLWAY_REQUIRE_OWN_COPIES=1` makes a missing one a build error). `runtimeAssetUrl` and the workers rewrite only the pinned CDN addresses; the chart frame's libraries are pinned to exact versions (they floated before); Monaco is pointed at the copy; the CSP no longer allows jsDelivr or Google Fonts for styles and fonts when the copies are on. Size: 31 MB under `public/runtime-assets/`.
-- **Left:** Pyodide (D6; its packages are large and its offline cache and hash lock need care), and the Titanic sample, which still downloads from GitHub because the seaborn-data repository states no licence.
+- **Python's runtime too (D6, decided 30 November):** Pyodide 0.26.4's runtime, standard library and lock file (13.8 MB) are served from this site. Its lock file is rewritten so each package's file name is its absolute jsDelivr address: packages still come from jsDelivr (no 300 MB of wheels on our host), and Pyodide checks each one against the SHA-256 in the lock file we pin. Before, the lock file itself came from the CDN, so a changed CDN could change both a package and its expected hash.
+- **Left:** the Titanic sample, which still downloads from GitHub because the seaborn-data repository states no licence.
 - **Leak 1, git relay — phase A done.** No relay by default; a dialog before the first clone, pull or push says which relay and what it sees (the repository, the token, every file); the answer is remembered per relay, so the old silent default asks once. Settings explains how to run your own relay and use a fine-grained token.
-- **Left:** GitHub direct mode through the REST API (D5; a spike first).
+- **GitHub direct mode: not built (D5, decided 30 November).** Pulling and pushing through GitHub's REST API means one request per changed file and per tree, against a limit of 5,000 an hour, and rebuilding GitHub's commit objects byte for byte to keep commit ids in step (signed web commits included). It would be slower than a relay for any real project and work for GitHub only. A relay you run yourself (the Settings card says how) gives the same privacy with ordinary git behaviour and any host.
 - **Leak 2, map tiles — done.** Outline map by default; "Street map (loads tiles from CARTO)" per chart.
 
-### W4. An offline-capable Studio — not started
+### W4. An offline-capable Studio — done
 
-Unchanged from the October plan: one `/sw.js` for the whole site (absorbing the Python worker, with its hash lock and strict mode), caching the Studio document, its `_next/static` files, the workers and the own copies; network-first navigation with the cached document (and its CSP header) used offline; an update banner and a kill switch. It needs testing in a signed-in browser before it ships, because a broken service worker can trap users on a bad version.
+- **One service worker for the site,** [public/sw.js](public/sw.js). It imports the Python and library keeping worker unchanged, so the two never replace each other; Python keeping now turns on only while its cache exists, because the worker is registered for everyone.
+- **Registered by the Studio in production builds** as `/sw.js?app=1` ([lib/net/serviceWorker.ts](lib/net/serviceWorker.ts)). On the first visit the page asks it to keep the Studio page and the files the page already loaded, since they arrived before the worker was in charge.
+- **What it keeps:** Studio pages (network first; the kept copy, with its own CSP header and nonce, when the network fails), Next's content-named build files and the libraries under `/runtime-assets`, `/duckdb`, `/pdfjs` and `/tesseract` (kept as they are), and the worker scripts and few fixed-name files (refreshed in the background). Never an `/api` request, another page or another site.
+- **The session offline** ([lib/offlineSession.ts](lib/offlineSession.ts)): when the session check gets no answer at all, a browser that was signed in to the account within the last week opens the Studio with an "offline" banner and no access token, so everything that needs the server waits. Signing out, or the server ending the session, removes the marker. A 5xx error page is now read as the server answering, not as being offline.
+- **Ways out:** `?sw=off` on a Studio address removes the worker and everything it kept; setting `OFF = true` in `public/sw.js` and deploying does the same for every browser. On the development server the worker does only the keeping job.
+- **Checked** in Edge against a production build, signed in: after one visit with the network on, the Studio opened with the network cut, showed the project and its dataset, and trained a model. Python offline still needs "Keep for offline use" in a code step (its packages come from jsDelivr).
 
 ### W5. Network inventory and the network test
 
 - **Done:** the inventory (`lib/privacy/networkInventory.json`): per host and per route, what is sent, browser or server, what is kept, and when. The static check (`npm run check:network-hosts`, in `prebuild` and CI) fails on an undeclared host or route; a test proves it catches a planted host and route. The privacy page's tables come from it. Settings → Privacy → "Connections this session" lists the sites the page contacted, matched to the inventory, and says plainly that the developer tools are the real check.
-- **Left:** the egress test (Playwright, signed in, every request recorded, the core journeys, then again offline after W4). It needs a test login.
+- **Done: the egress test,** [scripts/egress-smoke.mjs](scripts/egress-smoke.mjs) (`npm run test:egress` against a production build, with a test account in the environment). It signs in for real; creates a project; imports a CSV carrying a unique marker; trains a model; runs Python with numpy; opens every module; then cuts the network and opens, reads and trains again. It records every request (pages, workers, service worker) and fails on an undeclared host, on a server route outside the session's own, or on the marker appearing in any request. **Result on 30 November: passed.** 1,002 requests; the only other host was cdn.jsdelivr.net (2 requests, the numpy wheel); no unexpected server route; the marker never left the browser.
 
 ### W6. The privacy policy — done, needs a legal read
 
@@ -131,13 +137,17 @@ Names DLWAY and Pakistan; keeps "DLWAY Privacy Team". Checked against the code:
 | Phase | Work | State |
 | --- | --- | --- |
 | A. Honest basics | W1; W6; W5 inventory; no silent git relay | Done (W6 needs a legal read; PostHog data deletion is yours) |
-| B. Close the leaks | W3 libraries and map tiles; W5 static check | Done, except Pyodide (D6) and GitHub direct mode (D5) |
-| C. Offline | W4; offline journeys in the egress test | Not started |
+| B. Close the leaks | W3 libraries (Pyodide's runtime included) and map tiles; W5 static check | Done; GitHub direct mode decided against (D5) |
+| C. Offline | W4; offline journeys in the egress test | Done, checked signed in against a production build |
 | D. Ready to publish | W7 | Mostly done; gitleaks, history (D2), lock file, route pass, D11 left |
 | E. Publish and prove | W8 | Built; not run (D1, D15) |
 | F. Outside eyes | W9 | Self-audit done; outside audit left (D8) |
 
-All of the 30 November work is uncommitted. Tests: 27 new tests, all passing; the full suite passes apart from four heavy tests that time out under load and pass when run alone. Checked in Edge against a dev server: TF.js trained on WebGPU, Monaco, the chart libraries and the outline map all loaded from `/runtime-assets/` with no request to any other host; the street option loaded CARTO tiles only when chosen; the privacy page rendered with 17 online features and 15 server routes.
+The first part of the 30 November work was committed (`90d35f05`); the second part (AI numbers, Pyodide, offline Studio, egress test, the map and evaluation fixes) is uncommitted.
+
+**Fixed along the way (30 November):** the Azure Map chart's "reading '_leaflet_pos'" error (Leaflet's zoom timers ran against a map the redraw had removed; checked by zooming with the wheel while resizing), and the model evaluation after training, which ran its hold-out helper with `new Function` on the page, which the production CSP refuses; it now uses the page-safe copy in `lib/portable/data/split.ts` (the egress test found it).
+
+Earlier: Tests: 27 new tests, all passing; the full suite passes apart from four heavy tests that time out under load and pass when run alone. Checked in Edge against a dev server: TF.js trained on WebGPU, Monaco, the chart libraries and the outline map all loaded from `/runtime-assets/` with no request to any other host; the street option loaded CARTO tiles only when chosen; the privacy page rendered with 17 online features and 15 server routes.
 
 ## 6. Licence
 
@@ -178,11 +188,9 @@ All of the 30 November work is uncommitted. Tests: 27 new tests, all passing; th
 | # | Decision | Recommendation |
 | --- | --- | --- |
 | D13 | Have a lawyer read the two licences, the CLA and the privacy policy; choose the governing law; decide on an evaluation period for companies | Before publishing or relying on the policy |
-| D15 | Turn off Vercel's own Git deployments for production, so the release workflow is the only deployer | Yes, once the workflow has run once |
+| D15 | Turn off Vercel's own Git deployments for production, so the release workflow is the only deployer. Today Vercel builds each push on its own machines, where no one else can see what it built from; the workflow builds in GitHub Actions instead, records and signs the hash of every file, and uploads exactly that build. While Vercel's own deployments stay on, Vercel would replace that build on the next push. Steps: add `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as repository secrets; run the Release workflow once (Actions tab, or push a `v*` tag) and check the site; then turn off production deployments from Git in the Vercel project (Settings → Git, or `"git": { "deploymentEnabled": { "main": false } }` in `vercel.json`). | Yes, once the workflow has run once |
 | D1 | When to publish, and what | After D2, D13 and the route pass |
 | D2 | Publish the full history (cleaned) or a clean snapshot; keep or drop the QA notes | A clean snapshot; drop the QA notes |
-| D5 | Is GitHub the only git remote that matters? | Yes: spike GitHub direct mode |
-| D6 | Pyodide on our own site: core only, core plus the packages the Studio loads, or everything | Measure first; core plus loaded packages |
 | D8 | Outside audit route and budget | A focused paid audit when funded |
 | D11 | The university's rights in the code | Check once, before publishing |
 
@@ -190,7 +198,9 @@ All of the 30 November work is uncommitted. Tests: 27 new tests, all passing; th
 
 | # | Outcome |
 | --- | --- |
-| D12 | Analytics: PostHog removed 11 October; DLWAY's own analytics, no content, own database. |
+| D12 | Analytics: PostHog removed 11 October; DLWAY's own analytics, no content, own database. AI numbers (no content) added 30 November. |
+| D5 | 30 November, left to me by you: no GitHub direct mode. Relays stay, asked for per relay, and you can run your own ([W3](#w3-our-own-copies-of-libraries-and-two-leaks-closed)). |
+| D6 | 30 November, left to me by you: Pyodide's runtime and lock file from our site; its packages from jsDelivr, checked against the pinned lock. |
 | D7 | The policy names DLWAY and Pakistan; contact info@dlway.org; "DLWAY Privacy Team" stays. |
 | D9 | Folded into the Community License, section 7: forks are welcome; modified builds may not call themselves DLWAY. |
 | D10 | Yes, for when W2 returns. |

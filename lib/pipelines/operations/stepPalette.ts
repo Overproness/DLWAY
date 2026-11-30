@@ -33,6 +33,7 @@ import type { ScoreEndpointAdapterConfig } from "@/lib/pipelines/adapters/scoreE
 import type { RefreshKaggleAdapterConfig } from "@/lib/pipelines/adapters/refreshKaggleAdapter";
 import type { RefreshHuggingFaceAdapterConfig } from "@/lib/pipelines/adapters/refreshHuggingFaceAdapter";
 import type { RefreshBucketAdapterConfig } from "@/lib/pipelines/adapters/refreshBucketAdapter";
+import type { RefreshDriveAdapterConfig } from "@/lib/pipelines/adapters/refreshDriveAdapter";
 import type { RefreshDatabaseAdapterConfig } from "@/lib/pipelines/adapters/refreshDatabaseAdapter";
 import type { WriteDatabaseAdapterConfig } from "@/lib/pipelines/adapters/writeDatabaseAdapter";
 import type { BranchAdapterConfig } from "@/lib/pipelines/adapters/branchAdapter";
@@ -211,6 +212,13 @@ export const STEP_PALETTE: PaletteStep[] = [
     detail: "Follow a file in a cloud bucket: download it only when it changed",
     icon: "download",
     defaultConfig: (projectId): RefreshBucketAdapterConfig => ({ projectId, connectionId: "", key: "" }),
+  },
+  {
+    operationId: "data.refreshDrive",
+    label: "Refresh from cloud drive",
+    detail: "Follow a file in Google Drive or OneDrive: download it only when it changed",
+    icon: "download",
+    defaultConfig: (projectId): RefreshDriveAdapterConfig => ({ projectId, provider: "google", accountId: "", fileId: "", fileName: "" }),
   },
   {
     operationId: "data.refreshDatabase",

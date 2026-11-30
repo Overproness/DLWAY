@@ -291,6 +291,11 @@ export function summarizeNode(data: OperationNodeData, connectedPorts: string[] 
       const key = String((config as { key?: string }).key ?? "").trim();
       return [key ? `${config.connectionName ?? "Bucket"}: ${key}` : "no file yet", config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];
     }
+    case "data.refreshDrive": {
+      const file = String((config as { fileName?: string }).fileName ?? "").trim();
+      const drive = (config as { provider?: string }).provider === "microsoft" ? "OneDrive" : "Google Drive";
+      return [file ? `${drive}: ${file}` : "no file yet", config.whenUnchanged === "pass" ? "hands on the last copy when unchanged" : "skips what follows when unchanged", outputLine()];
+    }
     case "data.refreshDatabase": {
       const table = config.table?.name ? tableLabel(config.table) : "";
       const incremental = config.incremental?.column ? `only rows newer by ${config.incremental.column}` : null;

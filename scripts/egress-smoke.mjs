@@ -75,16 +75,19 @@ async function journey(name, steps) {
     await shot(`failed-${name}`);
   }
 }
+/** A view's button in the sidebar. Some names carry their shortcut ("Explorer (Ctrl⇧E)"). */
 const openView = async (name) => {
   await page.evaluate(() => document.activeElement && document.activeElement.blur());
   await page.mouse.move(900, 600);
-  await page.getByRole('button', { name, exact: true }).first().click();
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await page.getByRole('button', { name: new RegExp(`^${escaped}( \\(.*\\))?$`) }).locator('visible=true').first().click();
 };
 
 const csv = ['id,feature_a,feature_b,feature_c,feature_d,label,note', ...Array.from({ length: 120 }, (_, i) => `${i},${(i % 7) / 7},${(i % 5) / 5},${(i % 3) / 3},${(i % 11) / 11},${i % 2 ? 'yes' : 'no'},${MARKER}`)].join('\n');
 const model = JSON.stringify({
   nodes: [
-    { id: 'in', type: 'input', x: 400, y: 40, config: { shape: '4' } },
+    // Six features: id, the four numbers, and the note (a text column counts as one).
+    { id: 'in', type: 'input', x: 400, y: 40, config: { shape: '6' } },
     { id: 'hidden', type: 'dense', x: 400, y: 120, config: { units: 8, activation: 'relu', use_bias: 'true' } },
     { id: 'out', type: 'dense', x: 400, y: 200, config: { units: 1, activation: 'sigmoid', use_bias: 'true' } },
   ],
@@ -130,11 +133,27 @@ async function train() {
   await page.getByRole('button', { name: 'Training', exact: true }).click();
   await dialog().getByLabel('Epochs', { exact: true }).fill('3');
   await dialog().getByRole('button', { name: 'Done', exact: true }).click();
-  await page.getByText(/Shapes checked by TF\.js/).first().waitFor({ timeout: 120000 }).catch(() => {});
-  await page.getByRole('button', { name: 'Train', exact: true }).first().click();
-  const problems = page.getByRole('dialog').filter({ hasText: /problems/i });
-  if (await problems.isVisible({ timeout: 3000 }).catch(() => false)) await problems.getByRole('button').filter({ hasText: /train anyway|continue/i }).first().click().catch(() => {});
-  await page.getByRole('tabpanel', { name: 'Run' }).getByRole('log').getByText(/Run complete/).waitFor({ timeout: 240000 });
+  // The shape check holds TensorFlow.js for a moment after a change; a run started then is refused, so it is started again.
+  const log = page.getByRole('tabpanel', { name: 'Run' }).getByRole('log');
+  const logText = async () => (await log.allInnerTexts().catch(() => [])).join('\n');
+  const runs = async () => (await logText()).split('Run complete').length;
+  await page.locator('[title*="Shapes checked" i], [aria-label*="Shapes checked" i]').first().waitFor({ timeout: 120000 }).catch(() => {});
+  for (let attempt = 1; ; attempt++) {
+    const before = await runs();
+    await page.getByRole('button', { name: 'Train', exact: true }).first().click();
+    const problems = page.getByRole('dialog').filter({ hasText: /problems/i });
+    if (await problems.isVisible({ timeout: 3000 }).catch(() => false)) await problems.getByRole('button').filter({ hasText: /train anyway|continue/i }).first().click().catch(() => {});
+    for (let waited = 0; (await runs()) <= before; waited++) {
+      if (waited > 240) throw new Error('no run finished within 4 minutes');
+      await page.waitForTimeout(1000);
+    }
+    const text = await logText();
+    const last = text.slice(text.lastIndexOf('$ node'));
+    if (/using TensorFlow\.js right now/.test(last) && attempt < 6) { await page.waitForTimeout(4000); continue; }
+    if (/\[error\]/.test(last)) throw new Error(`training failed: ${last.slice(0, 200)}`);
+    if (!/[Ee]poch/.test(last)) throw new Error(`no epochs in the run log: ${last.slice(0, 200)}`);
+    return;
+  }
 }
 
 const summary = { base: BASE, marker: MARKER, journeys, offline: {} };
@@ -169,7 +188,8 @@ try {
     const result = await runPython();
     if (!result.ok) throw new Error(`Python did not print the sum: ${result.out}`);
   });
-  for (const view of ['Explorer', 'PrepFlow', 'Pipelines', 'Dashboard', 'Experiments', 'Deployment', 'Research', 'Settings']) {
+  summary.sidebar = await page.evaluate(() => [...document.querySelectorAll('nav button, aside button, [role="navigation"] button')].map((b) => b.getAttribute('aria-label') || b.textContent?.trim()).filter(Boolean).slice(0, 40));
+  for (const view of ['Explorer', 'Pipelines', 'Dashboard', 'Experiments', 'Deployment', 'Research', 'Fine-Tune', 'Settings']) {
     await journey(`open-${view.toLowerCase()}`, async () => {
       await openView(view);
       await page.waitForTimeout(2500);
@@ -180,6 +200,16 @@ try {
     const registration = await navigator.serviceWorker.getRegistration();
     return { script: registration?.active?.scriptURL ?? null, controlling: !!navigator.serviceWorker.controller };
   }).catch((e) => ({ error: String(e) }));
+
+  // The worker keeps the page and its files in the background after it registers; give it a moment, then visit once more (a navigation it
+  // is now in charge of, which it keeps too).
+  await journey('second-visit', async () => {
+    await page.waitForTimeout(5000);
+    await page.goto(`${BASE}/studio/projects`, { timeout: 120000 });
+    await page.getByRole('button', { name: 'New Project', exact: true }).waitFor({ timeout: 120000 });
+    await page.waitForTimeout(3000);
+  });
+  summary.kept = await page.evaluate(async () => Object.fromEntries(await Promise.all((await caches.keys()).map(async (n) => [n, (await (await caches.open(n)).keys()).length])))).catch((e) => String(e));
 
   // ── The same Studio with the network cut ────────────────────────────────────────────────────────────────────────────────────────────
   phase = 'offline';
