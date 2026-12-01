@@ -236,7 +236,7 @@
   {
     "section": "compute",
     "title": "Compute",
-    "description": "Where Python runs: in this browser, or on a Jupyter kernel you attach.",
+    "description": "Where Python runs, working on a low battery or a metered connection, and opening without a connection.",
     "anchor": "settings-section"
   },
   {

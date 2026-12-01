@@ -70,7 +70,7 @@ Checked against the code on 30 November 2026.
 | Privacy page | Rewritten: on-device data, the account record, online features (from the inventory), what passes through our server, analytics, email and logs, every cookie, sharing, security, rights, commitments, how to check. | [app/privacy/page.tsx](app/privacy/page.tsx) |
 | Account deletion | Settings → Profile → Delete account, or by email. | [deleteAccount.ts](lib/account/deleteAccount.ts), [route.ts](app/api/user/delete/route.ts) |
 | Licence | `LICENSE.md` (DLWAY Community License), `ee/LICENSE.md` (Enterprise), `CLA.md`, `docs/licensing.md`. | |
-| Build identity | Build id and build time come from the commit; a manifest of every static file and a verifier exist; the release workflow is written, not run. | [next.config.ts](next.config.ts), [release.yml](.github/workflows/release.yml) |
+| Build identity | Build id and build time come from the commit; a manifest of every static file and a verifier exist; the release workflow is written and switched off for now. | [next.config.ts](next.config.ts), [release.yml](.github/workflows/release.yml) |
 | Offline | Unchanged: no app-wide service worker. The Python and library cache worker now also keeps the own copies. | [dlway-python-cache-sw.js](public/dlway-python-cache-sw.js) |
 | Dependency licences | 892 production packages, all permissive or with a permissive option. | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
 
@@ -96,11 +96,11 @@ Kept for when it returns. Detect the GPU from the WebGPU adapter's `info` and th
 ### W4. An offline-capable Studio — done
 
 - **One service worker for the site,** [public/sw.js](public/sw.js). It imports the Python and library keeping worker unchanged, so the two never replace each other; Python keeping now turns on only while its cache exists, because the worker is registered for everyone.
-- **Registered by the Studio in production builds** as `/sw.js?app=1` ([lib/net/serviceWorker.ts](lib/net/serviceWorker.ts)). On the first visit the page asks it to keep the Studio page and the files the page already loaded, since they arrived before the worker was in charge.
+- **Off by default (your decision, 1 December).** It is switched on per browser in Settings → Compute → **Open the Studio without a connection** ([OfflineStudioCard.tsx](components/studio/settings/OfflineStudioCard.tsx)). Only then does the Studio register the worker as `/sw.js?app=1` ([lib/net/serviceWorker.ts](lib/net/serviceWorker.ts)) and keep the account marker; switching it off removes the Studio copy and the marker, and turns the worker back into one that keeps only Python or the libraries (or removes it when nothing else is kept). Available in production builds only. When switched on, the page asks the worker to keep the current Studio page and the files it already loaded, since they arrived before the worker was in charge.
 - **What it keeps:** Studio pages (network first; the kept copy, with its own CSP header and nonce, when the network fails), Next's content-named build files and the libraries under `/runtime-assets`, `/duckdb`, `/pdfjs` and `/tesseract` (kept as they are), and the worker scripts and few fixed-name files (refreshed in the background). Never an `/api` request, another page or another site.
-- **The session offline** ([lib/offlineSession.ts](lib/offlineSession.ts)): when the session check gets no answer at all, a browser that was signed in to the account within the last week opens the Studio with an "offline" banner and no access token, so everything that needs the server waits. Signing out, or the server ending the session, removes the marker. A 5xx error page is now read as the server answering, not as being offline.
+- **The session offline** ([lib/offlineSession.ts](lib/offlineSession.ts)), only when switched on: when the session check gets no answer at all, a browser that was signed in to the account within the last week opens the Studio with an "offline" banner and no access token, so everything that needs the server waits. Signing out, or the server ending the session, removes the marker. A 5xx error page is now read as the server answering, not as being offline.
 - **Ways out:** `?sw=off` on a Studio address removes the worker and everything it kept; setting `OFF = true` in `public/sw.js` and deploying does the same for every browser. On the development server the worker does only the keeping job.
-- **Checked** in Edge against a production build, signed in: after one visit with the network on, the Studio opened with the network cut, showed the project and its dataset, and trained a model. Python offline still needs "Keep for offline use" in a code step (its packages come from jsDelivr).
+- **Checked** in Edge against a production build, signed in (before it became opt-in; the egress test now switches it on first): after one visit with the network on, the Studio opened with the network cut, showed the project and its dataset, and trained a model. Python offline still needs "Keep for offline use" in a code step (its packages come from jsDelivr).
 
 ### W5. Network inventory and the network test
 
@@ -125,7 +125,8 @@ Names DLWAY and Pakistan; keeps "DLWAY Privacy Team". Checked against the code:
 ### W8. Published build hashes
 
 - **Done:** the build id is the commit and the build time is the commit's time (`SOURCE_DATE_EPOCH`); `scripts/release-manifest.mjs` hashes every static file under its served path; `scripts/verify-deployment.mjs` compares a live site with its manifest (and optionally a release's), and a test shows it catches one altered file; `.github/workflows/release.yml` builds once, attests the manifest with GitHub's build provenance, attaches it to the release, deploys exactly that build with `vercel deploy --prebuilt`, and rebuilds independently to compare.
-- **Left:** run the workflow; turn off Vercel's own Git deployments for production so CI is the only deployer (D15); try Next's experimental SRI for the per-request pages; the verifying browser extension.
+- **Switched off by you on 1 December:** the release workflow is kept, commented out, at [.github/disabled-workflows/release.yml](.github/disabled-workflows/release.yml) (outside `.github/workflows`, so GitHub does not show it as a broken workflow); its header says how to switch it back on. Vercel goes on building and deploying as before. The build id and build time from the commit, and the manifest and verify scripts, stay; they do nothing on their own.
+- **Left, for when it is switched on:** add the Vercel secrets, run it once, then turn off Vercel's own Git deployments for production (D15); try Next's experimental SRI for the per-request pages; the verifying browser extension.
 
 ### W9. Independent audit
 
@@ -138,9 +139,9 @@ Names DLWAY and Pakistan; keeps "DLWAY Privacy Team". Checked against the code:
 | --- | --- | --- |
 | A. Honest basics | W1; W6; W5 inventory; no silent git relay | Done (W6 needs a legal read; PostHog data deletion is yours) |
 | B. Close the leaks | W3 libraries (Pyodide's runtime included) and map tiles; W5 static check | Done; GitHub direct mode decided against (D5) |
-| C. Offline | W4; offline journeys in the egress test | Done, checked signed in against a production build |
+| C. Offline | W4; offline journeys in the egress test | Done, off by default and switched on per browser; checked signed in against a production build |
 | D. Ready to publish | W7 | Mostly done; gitleaks, history (D2), lock file, route pass, D11 left |
-| E. Publish and prove | W8 | Built; not run (D1, D15) |
+| E. Publish and prove | W8 | Built; the release workflow is switched off for now (your decision, 1 December) |
 | F. Outside eyes | W9 | Self-audit done; outside audit left (D8) |
 
 The first part of the 30 November work was committed (`90d35f05`); the second part (AI numbers, Pyodide, offline Studio, egress test, the map and evaluation fixes) is uncommitted.
@@ -188,7 +189,7 @@ Earlier: Tests: 27 new tests, all passing; the full suite passes apart from four
 | # | Decision | Recommendation |
 | --- | --- | --- |
 | D13 | Have a lawyer read the two licences, the CLA and the privacy policy; choose the governing law; decide on an evaluation period for companies | Before publishing or relying on the policy |
-| D15 | Turn off Vercel's own Git deployments for production, so the release workflow is the only deployer. Today Vercel builds each push on its own machines, where no one else can see what it built from; the workflow builds in GitHub Actions instead, records and signs the hash of every file, and uploads exactly that build. While Vercel's own deployments stay on, Vercel would replace that build on the next push. Steps: add `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as repository secrets; run the Release workflow once (Actions tab, or push a `v*` tag) and check the site; then turn off production deployments from Git in the Vercel project (Settings → Git, or `"git": { "deploymentEnabled": { "main": false } }` in `vercel.json`). | Yes, once the workflow has run once |
+| D15 | Turn off Vercel's own Git deployments for production, so the release workflow is the only deployer. Today Vercel builds each push on its own machines, where no one else can see what it built from; the workflow builds in GitHub Actions instead, records and signs the hash of every file, and uploads exactly that build. While Vercel's own deployments stay on, Vercel would replace that build on the next push. Steps: add `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as repository secrets; run the Release workflow once (Actions tab, or push a `v*` tag) and check the site; then turn off production deployments from Git in the Vercel project (Settings → Git, or `"git": { "deploymentEnabled": { "main": false } }` in `vercel.json`). | Deferred by you on 1 December, together with the release workflow |
 | D1 | When to publish, and what | After D2, D13 and the route pass |
 | D2 | Publish the full history (cleaned) or a clean snapshot; keep or drop the QA notes | A clean snapshot; drop the QA notes |
 | D8 | Outside audit route and budget | A focused paid audit when funded |

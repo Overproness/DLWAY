@@ -45,4 +45,40 @@ export async function syncSiteWorker(): Promise<void> {
   try {
     const keeping = typeof caches !== "undefined" && (await Promise.all(KEEPING_CACHES.map((name) => caches.has(name)))).some(Boolean);
     for (const registration of await navigator.serviceWorker.getRegistrations()) {
-      const
+      const workers = [registration.active, registration.waiting, registration.installing];
+      if (!workers.some((worker) => isSiteWorker(worker?.scriptURL) && worker?.scriptURL.includes("app=1"))) continue;
+      // The worker in its other mode drops what it kept for the Studio when it takes over (public/sw.js, "activate").
+      if (keeping) await navigator.serviceWorker.register(SITE_WORKER_PATH);
+      else await registration.unregister();
+    }
+    if (typeof caches !== "undefined") for (const name of APP_CACHES) await caches.delete(name);
+  } catch {
+    // Nothing kept, or nothing to remove.
+  }
+}
+
+/** Registers the site's worker to keep the Studio, and asks it to keep this Studio page and the files the page has loaded: on the
+ *  first visit they arrived before the worker was in charge. Does nothing unless opening without a connection is switched on. */
+export async function registerSiteWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (!supported() || !offlineStudioOn()) return null;
+  try {
+    const registration = await navigator.serviceWorker.register(siteWorkerUrl());
+    const ready = await navigator.serviceWorker.ready;
+    const files = performance
+      .getEntriesByType("resource")
+      .map((entry) => entry.name)
+      .filter((name) => name.startsWith(window.location.origin + "/"))
+      .map((name) => name.slice(window.location.origin.length));
+    ready.active?.postMessage({ type: "keep-studio", page: window.location.pathname, files: [...new Set(files)] });
+    return registration;
+  } catch {
+    return null;
+  }
+}
+
+/** ?sw=off: drops every DLWAY service worker and what they kept on this browser (a way out if a worker ever misbehaves). */
+export async function disableSiteWorker(): Promise<void> {
+  if (!supported()) return;
+  for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
+  if (typeof caches !== "undefined") for (const name of await caches.keys()) if (name.startsWith("dlway-")) await caches.delete(name);
+}

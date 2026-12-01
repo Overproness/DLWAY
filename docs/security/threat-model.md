@@ -33,11 +33,11 @@
 | SSRF through server relays | SSRF guard on outgoing requests, redirects re-checked hop by hop | `lib/net/ssrf-guard.ts`, `lib/net/safe-fetch.ts` |
 | Stolen sessions | Short-lived access tokens, rotating refresh tokens stored hashed, httpOnly cookies, optional two-factor sign-in | `app/api/auth/_lib.ts`, `lib/db-helpers.ts` |
 | Server-side secrets | Saved credentials encrypted with a server key | `lib/crypto/` |
-| A build that differs from the source | Build id and build time from the commit; a signed manifest of every static file; a script anyone can run to compare the live site with it | `next.config.ts`, `scripts/release-manifest.mjs`, `scripts/verify-deployment.mjs`, `.github/workflows/release.yml` |
+| A build that differs from the source | Build id and build time from the commit; a signed manifest of every static file; a script anyone can run to compare the live site with it (the release workflow that would sign and deploy it is switched off for now) | `next.config.ts`, `scripts/release-manifest.mjs`, `scripts/verify-deployment.mjs`, `.github/disabled-workflows/release.yml` |
 
 ## Known gaps
 
-- **The release pipeline has not run yet.** Until production is deployed only by `.github/workflows/release.yml` (with Vercel's own Git deployments turned off), the live site cannot be tied to a commit.
+- **The release pipeline is switched off (1 December 2026).** It is kept, commented out, at `.github/disabled-workflows/release.yml`. Until it is switched on and production is deployed only by it (with Vercel's own Git deployments turned off), the live site cannot be tied to a commit.
 - **Pages rendered per request are not covered by the manifest.** Their nonce changes every time. The manifest covers every script they load; Next's experimental script integrity (SRI) has not been tried.
 - **A server could send one person different code.** Only a check inside each browser can catch that (a verifying browser extension, not built).
 - **Python packages and in-browser AI models still come from CDNs** (Python packages from jsDelivr, models from Hugging Face). They are declared; Python's runtime and lock file are served by DLWAY and pinned, and Pyodide checks every package against that lock's hashes. Models are outside the build manifest.

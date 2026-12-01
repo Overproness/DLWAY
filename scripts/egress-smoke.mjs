@@ -7,7 +7,8 @@
 //   - a marker planted in the test's dataset appears in any request's address or body, to any host;
 //   - with the network cut, the Studio does not open on this device's project, or a core journey stops working.
 //
-// It needs a production build (the service worker keeps the Studio only there) and a real account:
+// It needs a production build (the service worker keeps the Studio only there, and only after "Open the Studio without a connection"
+// is switched on in Settings > Compute, which the test does) and a real account:
 //
 //   npm run build && npx next start -p 3011
 //   DLWAY_TEST_URL=http://localhost:3011 DLWAY_EMAIL=… DLWAY_PASSWORD=… node scripts/egress-smoke.mjs
@@ -203,6 +204,16 @@ try {
 
   // The worker keeps the page and its files in the background after it registers; give it a moment, then visit once more (a navigation it
   // is now in charge of, which it keeps too).
+  // Opening without a connection is off unless switched on (Settings > Compute); the test switches it on for this browser, then
+  // visits once more so the worker keeps the Studio.
+  await journey('switch-on-offline', async () => {
+    await openView('Settings');
+    const toggle = page.getByRole('switch', { name: 'Open the Studio without a connection' });
+    await page.getByRole('button', { name: /^Compute$/ }).locator('visible=true').first().click().catch(() => {});
+    await toggle.waitFor({ timeout: 30000 });
+    if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click();
+    await page.waitForFunction(() => localStorage.getItem('dlway:offline-studio') === 'on', null, { timeout: 15000 });
+  });
   await journey('second-visit', async () => {
     await page.waitForTimeout(5000);
     await page.goto(`${BASE}/studio/projects`, { timeout: 120000 });

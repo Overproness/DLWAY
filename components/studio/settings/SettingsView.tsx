@@ -61,6 +61,7 @@ import { OfflineAiCard } from "./OfflineAiCard";
 import { BatteryCard } from "./BatteryCard";
 import { DataSaverCard } from "./DataSaverCard";
 import { PacksCard } from "./PacksCard";
+import { OfflineStudioCard } from "./OfflineStudioCard";
 import { GlobalAgentCard } from "./GlobalAgentCard";
 import { IndustryAiCard } from "./IndustryAiCard";
 import { useAiPolicy } from "../ai/useAiPolicy";
@@ -111,7 +112,7 @@ const GROUPS: { label: string; sections: Section[] }[] = [
       { id: "data", label: "Data and pipelines", icon: Database, summary: "Automatic analysis in Data Hub, and how pipeline runs are kept and retried." },
       { id: "research", label: "Research", icon: ScanText, summary: "How scanned papers are read, and whether page images may go to your AI provider." },
       { id: "notifications", label: "Notifications", icon: Bell, summary: "Alerts for jobs that finish while you are doing something else." },
-      { id: "compute", label: "Compute", icon: CloudCog, summary: "Where Python runs: in this browser, or on a Jupyter kernel you attach." },
+      { id: "compute", label: "Compute", icon: CloudCog, summary: "Where Python runs, working on a low battery or a metered connection, and opening without a connection." },
       { id: "git", label: "Source control", icon: GitBranch, summary: "The identity, token and remote that Studio's git client uses." },
       { id: "privacy", label: "Privacy", icon: Eye, summary: "What usage information DLWAY collects, and how to turn it off." },
     ],
@@ -391,6 +392,7 @@ export function SettingsView({
             <RemoteComputeCard />
             <BatteryCard />
             <DataSaverCard />
+            <OfflineStudioCard />
             <PacksCard />
           </>
         );

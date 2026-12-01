@@ -5,10 +5,10 @@ import { WifiOff } from "lucide-react";
 import { useAccountStore } from "@/lib/account-store";
 import { StudioLoading } from "@/components/studio/StudioLoading";
 import { Button } from "@/components/ui/button";
-import { disableSiteWorker, registerSiteWorker } from "@/lib/net/serviceWorker";
+import { disableSiteWorker, syncSiteWorker } from "@/lib/net/serviceWorker";
 
-/** Never mount project runners or settings until the client session is verified, or, with no connection at all, until this browser is
- *  known to have been signed in to the account recently (lib/offlineSession.ts). */
+/** Never mount project runners or settings until the client session is verified, or, with no connection at all and opening without
+ *  one switched on, until this browser is known to have been signed in to the account recently (lib/offlineSession.ts). */
 export function StudioAuthGate({ children }: { children: React.ReactNode }) {
   const status = useAccountStore((s) => s.sessionStatus);
   const [verified, setVerified] = useState(false);
@@ -17,7 +17,8 @@ export function StudioAuthGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (status === "unauthenticated") window.location.replace("/login");
   }, [status]);
-  // The site's service worker keeps the Studio for opening without a connection (public/sw.js). ?sw=off removes it and what it kept.
+  // The site's service worker (public/sw.js) keeps the Studio for opening without a connection only when that is switched on in Settings
+  // > Compute; this puts it in the state chosen. ?sw=off removes every DLWAY worker and what it kept.
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.get("sw") === "off") {
@@ -27,7 +28,7 @@ export function StudioAuthGate({ children }: { children: React.ReactNode }) {
       });
       return;
     }
-    void registerSiteWorker();
+    void syncSiteWorker();
   }, []);
   const allowed = status === "authenticated" || status === "offline";
   return (

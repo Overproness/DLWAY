@@ -50,4 +50,36 @@ interface Marker {
 function read(): Marker | null {
   try {
     if (typeof localStorage === "undefined") return null;
-    const raw = 
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "null") as Marker | null;
+    if (!raw || typeof raw.at !== "number" || !raw.user || typeof raw.user.id !== "string") return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberVerifiedSession(user: AuthUser, now = Date.now()): void {
+  if (!offlineStudioChosen()) return;
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ user: { id: user.id, email: user.email, name: user.name }, at: now }));
+  } catch {
+    // Storage blocked: the Studio then needs a connection to open, as before.
+  }
+}
+
+export function forgetVerifiedSession(): void {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // Nothing to forget.
+  }
+}
+
+/** The account to open the Studio as while offline, or null. A user already in memory must be the same account as the one remembered. */
+export function offlineSessionUser(current: AuthUser | null, now = Date.now()): AuthUser | null {
+  if (!offlineStudioChosen()) return null;
+  const marker = read();
+  if (!marker || now - marker.at > OFFLINE_SESSION_MAX_AGE_MS || marker.at > now + 60_000) return null;
+  if (current && current.id !== marker.user.id) return null;
+  return marker.user;
+}

@@ -40,7 +40,7 @@ const sections: Section[] = [
 
 **Preferences:** Your theme, layout and similar settings are kept in your browser's local storage, not in cookies and not on our server.
 
-**Opening without a connection:** Your browser keeps a copy of the Studio's own files (its pages, scripts and libraries, never your data) so that, once it has been opened with a connection, it opens without one. So that it can open as you, the account's id, name and email are kept in local storage for a week after your session was last confirmed; signing out removes them. While offline, nothing that needs our server works until you reconnect.
+**Opening without a connection (off unless you switch it on):** If you switch on Settings → Compute → Open the Studio without a connection, your browser keeps a copy of the Studio's own files (its pages, scripts and libraries, never your data) so that, once it has been opened with a connection, it opens without one. So that it can open as you, the account's id, name and email are then kept in local storage for a week after your session was last confirmed; signing out or switching it off removes them. While offline, nothing that needs our server works until you reconnect.
 
 **What you remove:** Clearing this site's data in your browser removes all of the above from that browser. Export anything you want to keep first.`,
   },
@@ -173,7 +173,7 @@ No method of transmission or storage is completely secure, and we cannot guarant
     title: "How to Check This Yourself",
     content: `**Your browser's developer tools:** Open them (F12), choose the Network tab, and use the Studio. Every request your browser makes is listed, with where it went and what it carried.
 
-**Cut the connection:** Open the Studio once with a connection, then disconnect (or tick Offline in the developer tools' Network tab) and reload. The Studio opens, and your projects, data and model training keep working on your computer. (Python also works without a connection once you have chosen Keep for offline use in a code step.)
+**Cut the connection:** Switch on Settings → Compute → Open the Studio without a connection, open the Studio once with a connection, then disconnect (or tick Offline in the developer tools' Network tab) and reload. The Studio opens, and your projects, data and model training keep working on your computer. (Python also works without a connection once you have chosen Keep for offline use in a code step.)
 
 **Settings → Privacy → Connections this session:** Lists the sites this page contacted while you used it, matched to the features above. A page could misreport its own activity, so the developer tools are the stronger check; this list is a convenience.`,
   },
