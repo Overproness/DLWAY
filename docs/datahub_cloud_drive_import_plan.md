@@ -539,14 +539,14 @@ This is one-time setup that needs the owner's own accounts.
 
 **Microsoft**
 
-1. An Entra tenant is needed. A free one comes with an Azure free account or the Microsoft 365 Developer Program, which also gives a work account for testing.
+1. An Entra tenant (directory) is needed: sign up for an Azure free account (phone and a non-prepaid card) or Azure for Students (school email, no card). The Microsoft 365 Developer Program sandbox is now limited to qualifying subscribers (such as Visual Studio Professional or Enterprise), so do not count on it for a work test account.
 2. In App registrations → New, name it DLWAY and choose **Accounts in any organizational directory and personal Microsoft accounts**. Add the platform **Single-page application** with redirect URIs `https://dlway.org/oauth/callback/microsoft`, `http://localhost:3000/oauth/callback/microsoft` and `http://localhost:3005/oauth/callback/microsoft`.
 3. Under API permissions, add the Microsoft Graph delegated permissions `User.Read`, `Files.Read` and `offline_access`, plus `Files.Read.All` per D5.
 4. Under Branding, set the publisher domain to dlway.org. DLWAY serves the proof file `public/.well-known/microsoft-identity-association.json`. Add the home, terms and privacy addresses and the logo.
 5. Publisher verification is optional (D4).
 6. Set the env var `NEXT_PUBLIC_MS_CLIENT_ID`.
 
-**Test accounts (D8):** one Google account and one Microsoft personal account with sample files (a CSV, a big Parquet, a three-tab Sheet, a Doc, a COCO folder), and one developer-tenant work account.
+**Test accounts (D8):** one Google account and one Microsoft personal account with sample files (a CSV, a big Parquet, a three-tab Sheet, a Doc, a COCO folder), and one work or school account (any Microsoft 365 account with OneDrive).
 
 ---
 
