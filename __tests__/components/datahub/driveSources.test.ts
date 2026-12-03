@@ -8,6 +8,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeGoogleDrive, FakeGraph, text as bytes } from "../../helpers/fakeDrive";
+import { FakeDropbox } from "../../helpers/fakeDropbox";
 import type { DriveImportJobInput } from "../../../lib/cloudDrive/importJob";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,6 +34,7 @@ afterEach(() => {
   vi.doUnmock("@/lib/cloudDrive/google/auth");
   vi.doUnmock("@/lib/cloudDrive/google/picker");
   vi.doUnmock("@/lib/cloudDrive/microsoft/msal");
+  vi.doUnmock("@/lib/cloudDrive/dropbox/auth");
 });
 
 const page = () => document.body.textContent ?? "";
@@ -47,7 +49,7 @@ async function settle(until: () => boolean, what: string) {
   expect(until(), `${what} (page says: ${page().slice(0, 600)})`).toBe(true);
 }
 
-async function signedIn(provider: "google" | "microsoft", label: string) {
+async function signedIn(provider: "google" | "microsoft" | "dropbox", label: string) {
   const accounts = await import("../../../lib/cloudDrive/accounts");
   await accounts.saveDriveAccount({ id: `${provider}:a`, provider, label, providerUserId: "a", remember: true, createdAt: 1, lastUsedAt: 1 });
 }
@@ -174,5 +176,135 @@ describe("the OneDrive step", () => {
     expect(button(/Import 1 file/)).toBeTruthy();
     await click(checkbox("one.csv"));
     expect(page()).toContain("Nothing picked yet");
+  });
+});
+
+describe("the Dropbox step", () => {
+  const ACCOUNT = { id: "dropbox:dbid:AAA111", provider: "dropbox" as const, label: "a@example.com", providerUserId: "dbid:AAA111", remember: true, createdAt: 1, lastUsedAt: 1 };
+  const setUp = (dropbox: FakeDropbox) => {
+    vi.stubEnv("NEXT_PUBLIC_DROPBOX_APP_KEY", "app-key");
+    vi.stubGlobal("fetch", dropbox.fetch);
+    const auth = {
+      dropboxToken: async () => dropbox.token,
+      prepareDropboxSignIn: async () => {},
+      signInDropbox: vi.fn(async () => {
+        const accounts = await import("../../../lib/cloudDrive/accounts");
+        await accounts.saveDriveAccount(ACCOUNT);
+        return ACCOUNT;
+      }),
+      disconnectDropbox: vi.fn(async () => ({ revoked: true })),
+    };
+    vi.doMock("@/lib/cloudDrive/dropbox/auth", () => auth);
+    return auth;
+  };
+  const render = async (onImport: (inputs: DriveImportJobInput[]) => Promise<void> = async () => {}) => {
+    const { DropboxSource } = await import("../../../components/studio/datahub/wizard/DropboxSource");
+    await act(async () => root.render(createElement(DropboxSource, { onImport })));
+  };
+
+  it("says why it can't be used when it isn't set up", async () => {
+    await render();
+    expect(page()).toContain("is not set up on this copy of DLWAY");
+    expect(button(/Sign in with Dropbox/)).toBeUndefined();
+  });
+
+  it("offers sign-in, saying that nothing can be changed, and signs in from the click", async () => {
+    const auth = setUp(new FakeDropbox());
+    await render();
+    await settle(() => !!button(/Sign in with Dropbox/) && !button(/Sign in with Dropbox/)!.disabled, "the sign-in button");
+    expect(page()).toContain("can't change, move or delete anything");
+    expect(page()).toContain("Remember on this device");
+    await click(button(/Sign in with Dropbox/));
+    expect(auth.signInDropbox).toHaveBeenCalledWith({ remember: true, expectAccountId: undefined, addAnother: false });
+    await settle(() => page().includes("This folder is empty") || page().includes("Listing"), "the listing after signing in");
+  });
+
+  it("browses folders, takes a ticked folder whole and imports it as one dataset that keeps its layout", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.put({ id: "id:coco", name: "coco", folder: true });
+    dropbox.put({ id: "id:train", name: "train", folder: true, parent: "id:coco" });
+    dropbox.put({ id: "id:a", name: "a.jpg", parent: "id:coco", bytes: bytes("a") });
+    dropbox.put({ id: "id:c", name: "c.jpg", parent: "id:train", bytes: bytes("ccc") });
+    dropbox.put({ id: "id:loose", name: "loose.csv", bytes: bytes("x\n1\n") });
+    dropbox.put({ id: "id:paper", name: "notes.paper", downloadable: false });
+    setUp(dropbox);
+    await signedIn("dropbox", "a@example.com");
+    const onImport = vi.fn<(inputs: DriveImportJobInput[]) => Promise<void>>(async () => {});
+    await render(onImport);
+    await settle(() => page().includes("loose.csv"), "the listing (it comes in two pages)");
+    expect(page()).toContain("Dropbox");
+
+    await click(checkbox("coco"));
+    await settle(() => page().includes("2 files"), "the folder's files");
+    await click(button(/Import 2 files/));
+    await settle(() => onImport.mock.calls.length === 1, "the import");
+    const [input] = onImport.mock.calls[0][0];
+    expect(input).toMatchObject({ provider: "dropbox", layout: "folder", datasetName: "coco", folders: [{ id: "id:coco", path: "" }] });
+    expect(input.items.map((i) => i.path).sort()).toEqual(["a.jpg", "train/c.jpg"]);
+    expect(JSON.stringify(input)).not.toContain(dropbox.token);
+  });
+
+  it("shows a Paper doc as something that can't be picked, and picks single files and unticks them again", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.pageSize = 10;
+    dropbox.put({ id: "id:one", name: "one.csv", bytes: bytes("x\n1\n") });
+    dropbox.put({ id: "id:paper", name: "notes.paper", downloadable: false });
+    setUp(dropbox);
+    await signedIn("dropbox", "a@example.com");
+    await render();
+    await settle(() => page().includes("one.csv"), "the listing");
+    expect(checkbox("notes.paper")!.disabled).toBe(true);
+    await click(checkbox("one.csv"));
+    expect(button(/Import 1 file/)).toBeTruthy();
+    await click(checkbox("one.csv"));
+    expect(page()).toContain("Nothing picked yet");
+  });
+
+  it("searches by name", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.pageSize = 10;
+    dropbox.put({ id: "id:one", name: "one.csv", bytes: bytes("x") });
+    dropbox.put({ id: "id:sales", name: "sales-2026.csv", bytes: bytes("x") });
+    setUp(dropbox);
+    await signedIn("dropbox", "a@example.com");
+    await render();
+    await settle(() => page().includes("one.csv"), "the listing");
+    const input = document.querySelector('input[aria-label="Search your files"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "sales");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await settle(() => page().includes("sales-2026.csv"), "the results");
+    expect(page()).toContain("results for");
+    expect(page()).not.toContain("one.csv");
+  });
+
+  it("disconnects, taking the permission back at Dropbox, and says so", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.pageSize = 10;
+    const auth = setUp(dropbox);
+    await signedIn("dropbox", "a@example.com");
+    await render();
+    await settle(() => !!button(/^Disconnect$/), "the account bar");
+    await click(button(/^Disconnect$/));
+    expect(auth.disconnectDropbox).toHaveBeenCalledWith("dropbox:a", { revoke: true });
+    await settle(() => page().includes("ended at Dropbox"), "the note");
+  });
+
+  it("offers to sign in again when the sign-in has run out", async () => {
+    const dropbox = new FakeDropbox();
+    const auth = setUp(dropbox);
+    const { DriveError } = await import("../../../lib/cloudDrive/types");
+    vi.doMock("@/lib/cloudDrive/dropbox/auth", () => ({
+      ...auth,
+      dropboxToken: async () => {
+        throw new DriveError("auth", "Your Dropbox sign-in has expired. Sign in again.", { reauth: { provider: "dropbox", accountId: "dropbox:a" } });
+      },
+    }));
+    await signedIn("dropbox", "a@example.com");
+    await render();
+    await settle(() => page().includes("has expired"), "the message");
+    expect(button(/Sign in again/)).toBeTruthy();
   });
 });

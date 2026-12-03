@@ -3582,7 +3582,7 @@
   {
     "id": "data.refreshDrive",
     "title": "Refresh from cloud drive",
-    "description": "Follow a file in Google Drive or OneDrive: download it only when it changed",
+    "description": "Follow a file in Google Drive, OneDrive or Dropbox: download it only when it changed",
     "group": "Operations",
     "module": "pipelines",
     "fields": []

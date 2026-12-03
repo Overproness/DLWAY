@@ -26,7 +26,7 @@ export interface FakeFile {
 export const text = (value: string) => new TextEncoder().encode(value);
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-function ranged(bytes: Uint8Array, headers: Headers, extra: Record<string, string> = {}): Response {
+export function ranged(bytes: Uint8Array, headers: Headers, extra: Record<string, string> = {}): Response {
   const range = /^bytes=(\d+)-(\d+)$/.exec(headers.get("range") ?? "");
   if (!range) return new Response(bytes.slice().buffer, { status: 200, headers: { "content-length": String(bytes.length), ...extra } });
   const from = Number(range[1]);

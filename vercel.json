@@ -1,7 +1,7 @@
 {
   "headers": [
     {
-      "source": "/((?!oauth/callback/microsoft).*)",
+      "source": "/((?!oauth/callback/microsoft|oauth/callback/dropbox).*)",
       "headers": [
         {
           "key": "Cross-Origin-Opener-Policy",

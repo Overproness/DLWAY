@@ -546,6 +546,14 @@ This is one-time setup that needs the owner's own accounts.
 5. Publisher verification is optional (D4).
 6. Set the env var `NEXT_PUBLIC_MS_CLIENT_ID`.
 
+**Dropbox** (added 2026-12-02, §13)
+
+1. Sign in at https://www.dropbox.com/developers/apps with any Dropbox account (the free Basic plan is enough; the API costs nothing) and choose **Create app**: **Scoped access**, **Full Dropbox**, name it DLWAY (the name must be unique across Dropbox and cannot be changed after production approval).
+2. **Permissions** tab: tick `account_info.read`, `files.metadata.read` and `files.content.read`, then **Submit**. Nothing else (no write scope).
+3. **Settings** tab: add the redirect URIs `https://dlway.org/oauth/callback/dropbox`, `http://localhost:3000/oauth/callback/dropbox` and `http://localhost:3005/oauth/callback/dropbox`; turn **Allow public clients (Implicit Grant & PKCE)** on. Leave the access-token expiration on **short-lived**. Copy the **App key**; never use or copy the App secret.
+4. Set `NEXT_PUBLIC_DROPBOX_APP_KEY` in `.env.local` and on Vercel, and redeploy.
+5. The app starts in **Development** status: it works at once for the owner's own account, and for others after **Enable additional users** (Settings tab), up to 500 people. When the 50th person links it Dropbox gives two weeks to apply for **production** status (Settings → Apply for production; it needs an app icon on the Branding tab and a short description of how the API is used, and costs nothing). Without approval the app stops linking new people.
+
 **Test accounts (D8):** one Google account and one Microsoft personal account with sample files (a CSV, a big Parquet, a three-tab Sheet, a Doc, a COCO folder), and one work or school account (any Microsoft 365 account with OneDrive).
 
 ---
@@ -641,3 +649,37 @@ This is one-time setup that needs the owner's own accounts.
 - `scripts/datahub-drive-smoke.mjs` and the egress-smoke Drive journey are not written (they need the accounts; `egress-smoke.mjs` was also being edited by another session).
 - Saving to a drive, query in place, SharePoint team sites (§8): not built, as planned.
 
+
+## 13. Dropbox (added 2026-12-02)
+
+Dropbox is the third drive. It follows the same rules as §2: the browser talks to Dropbox directly, no DLWAY server route carries a file or a token, and nothing from a Dropbox is kept on DLWAY's side.
+
+### How it works
+
+- **Sign-in:** OAuth authorization code with PKCE, no secret (`dropbox/auth.ts`). A window opens on Dropbox's consent page with `token_access_type=offline` and the three scopes; Dropbox sends it back to `/oauth/callback/dropbox`, which reads the one-time code, takes it out of its own address and hands it to the asking window on a `BroadcastChannel` named after the random `state` (`dropbox/callbackProtocol.ts`; the page is excluded from the COOP header in `vercel.json`, as the Microsoft one is). The asking window swaps the code for tokens with the verifier that never left it.
+- **Tokens:** an access token (hours) and a refresh token, kept in IndexedDB when the person says "remember", in memory otherwise, and sent only to Dropbox. A renewal needs no window; several downloads asking at once share one renewal. DLWAY itself forgets a remembered refresh token after **30 days without use** (each renewal pushes it on), so a stolen disk image does not hold a permanent key. Disconnecting calls `/2/auth/token/revoke`, which ends this sign-in (its refresh token and every access token made from it) at Dropbox, not just here; a sign-in made on another device is its own and is not touched. Google can do this too; Microsoft cannot.
+- **Reading:** `POST content.dropboxapi.com/2/files/download` with `Authorization`, `Dropbox-API-Arg: {"path":"id:…"}` and `Range`. The file is named by its **id**, so a rename or a move does not break a dataset. There is no temporary address (unlike OneDrive) and no export step (unlike Google). Probed live on 2026-12-02 with CORS preflights from `https://dlway.org`: `api.dropboxapi.com` and `content.dropboxapi.com` allow `Authorization`, `Range` and `Dropbox-API-Arg` and expose `Content-Range`, `Accept-Ranges`, `ETag` and `Dropbox-API-Result`; the token address allows any origin. (The code still synthesises `Content-Range` if a response lacks it.)
+- **Listing:** `list_folder` (500 a page, `continue` by cursor); a folder ticked whole is read with `recursive: true`, paths made relative to it from the segments (`path_lower` for the count, `path_display` for the names), at most 10,000 files. Search is `search_v2` with `filename_only`. Identical calls made at the same moment share one answer, because Dropbox itself answers the second of two identical folder listings with 429.
+- **Revision:** Dropbox's `rev`. A file with `is_downloadable: false` (a Paper doc) is shown but cannot be picked.
+- **Not built:** shared links (the Add-to-my-Dropbox route is the way, and the screen says so), Dropbox Business team spaces and shared team folders outside the person's own root (no `Dropbox-API-Path-Root`), Paper docs, saving to Dropbox.
+
+### Cost and rate limits
+
+- The Dropbox API, an app registration and production approval cost nothing. No call is billed to the app: every call is made by the person's browser with their own sign-in. DLWAY's own hosting is untouched, because the files do not pass through it.
+- What Dropbox does limit is calls per person who linked the app (429 with `Retry-After`; the numbers are not published). `lib/cloudDrive/requestPacer.ts` makes every Dropbox call of an account, from every screen, job and pipeline step, wait its turn: at most 4 waiting for an answer and 100 ms between starts (about 10 a second). A 429 is waited out for the time Dropbox names (JSON calls up to five tries; a download part by the download manager, which honours `Retry-After`).
+- The same cap on folder size (10,000 files) and on files read at once (`SMALL_FILE_CONCURRENCY`, 6) applies to all three drives.
+
+### Tests
+
+`__tests__/cloudDrive/dropbox.test.ts`, `dropboxAuth.test.ts`, `dropboxImport.test.ts`, `requestPacer.test.ts` and the Dropbox part of `__tests__/components/datahub/driveSources.test.ts`, against `__tests__/helpers/fakeDropbox.ts`: listing and search, error meanings, 429 waiting, the PKCE sign-in with a stood-in window and channel (the verifier behind the challenge, no secret, wrong state ignored, cancelled, blocked, wrong account, missing scope), renewal (single flight, 30-day forgetting, revoked refresh token, offline), revoking, the full import through the real download manager (nested folder, resume after a run-out sign-in, 429 mid-download, a file changed while read), check and pull, and the wizard step rendered in jsdom.
+
+### Not verified
+
+- Never run against a real Dropbox account or app: the consent screen, `force_reauthentication` (ignored by Dropbox if unknown), the exact token-response `scope` string, a second account, a Dropbox Business account, and large (GB) files.
+- The callback page was checked in headless Chromium against the production build (the hand-over, the address cleared, a refusal, no state, someone else's state); the real redirect from dropbox.com was not.
+
+### Sources (checked 2026-12-02)
+
+- OAuth guide (PKCE, offline access, `refresh_token` call with `client_id` only): https://docs.dropboxapi.com/dropbox-api/docs/oauth , https://dropbox.tech/developers/using-oauth-2-0-with-offline-access
+- Endpoints: `files/download`, `get_metadata`, `list_folder`, `search_v2`, `auth/token/revoke`, `users/get_current_account` under https://docs.dropboxapi.com/dropbox-api/api-reference/user-endpoints/
+- Rate limits and production approval: https://docs.dropboxapi.com/dropbox-api/docs/performance , https://docs.dropboxapi.com/dropbox-api/docs/developer-resources/developer-guide
