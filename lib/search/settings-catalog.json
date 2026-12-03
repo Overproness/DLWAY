@@ -241,9 +241,9 @@
   },
   {
     "section": "compute",
-    "title": "Compute Runtime",
-    "anchor": "search-compute-runtime",
-    "description": "Route Python from the editor, Copilot tools, and pipeline code steps to one Jupyter kernel. Browser execution remains the fallback when nothing is attached.  "
+    "title": "Where Python runs",
+    "anchor": "search-where-python-runs",
+    "description": "Whatever compute you have works. Python runs on your own compute (this device) until you connect Kaggle, Colab or a Jupyter server; then the editor, Copilot tools and pipeline code steps all run there.  "
   },
   {
     "section": "git",
