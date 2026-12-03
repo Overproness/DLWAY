@@ -310,11 +310,11 @@ Type **/** in the Copilot's message box to open the slash-command list. See [AI 
       description: "Attach a Kaggle notebook or a Jupyter server to run Python and native model training on bigger hardware, and understand exactly what is sent, what is shared and what the limits are.",
       readTime: "6 min read",
       content: `## Why attach a kernel
-By default Python runs in your browser (Pyodide). That covers NumPy, pandas and scikit-learn work, but native PyTorch or TensorFlow, large installs and heavy training need a real Python environment. You can attach a **Jupyter** server, including a **Kaggle** notebook, and the Studio routes its Python through it. Nothing is attached unless you choose to, and with no kernel attached everything keeps running in the browser.
+By default Python runs on **your own compute**: this device, in the browser tab (Pyodide). That covers NumPy, pandas and scikit-learn work, but native PyTorch or TensorFlow, large installs and heavy training need a real Python environment. You can attach a **Jupyter** server, including a **Kaggle** notebook, and the Studio routes its Python through it. Nothing is attached unless you choose to, and with no kernel attached everything keeps running in the browser.
 
 ## Connecting
 1. Sign in to DLWAY.
-2. Open **Settings → Compute** (or the Compute runtime control in the editor) and paste the server URL.
+2. Open the **Where Python runs** menu at the top of the Studio (it says **Your own compute**) and pick Kaggle, Colab or Jupyter server, or open **Settings → Compute**. Paste the server URL.
 3. The Studio reuses the first running kernel, or starts the server's \`python3\` kernel if none is running. There is no kernel picker yet.
 
 ### Kaggle
@@ -342,7 +342,7 @@ Generated files never contain your dataset or a token. The Studio injects the cu
 ## What is sent, and who can see it
 - A **public HTTPS** server is reached through DLWAY's authenticated relay, because browser CORS and WebSocket origin checks usually reject third-party web editors. In this mode your credential, your code, synced files and pulled content pass through DLWAY's backend while a request is processed. The relay refuses private, loopback, link-local and cloud-metadata addresses.
 - A **local or private** server is reached directly from your browser and must explicitly allow the DLWAY origin.
-- Connection details are kept only in the current tab's session storage. **Use browser Python** removes them.
+- Connection details are kept only in the current tab's session storage. **Switch to your own compute** removes them.
 - A remote kernel can execute arbitrary code and reach whatever its account can reach. Connect only servers you trust.
 
 ## Syncing project files
@@ -355,7 +355,7 @@ Remote edits are kept while the matching local file has not changed. Connecting,
 ## Stopping, restarting and disconnecting
 - **Stop** interrupts the shared kernel. This can also interrupt work you started from the provider's own page.
 - **Restart kernel** clears Python memory and the sync cache. It does not delete remote files, uninstall packages, end the provider session or release quota.
-- **Use browser Python** detaches DLWAY without shutting the kernel down.
+- **Switch to your own compute** detaches DLWAY without shutting the kernel down.
 - The kernel runs **one request at a time**. If the editor, Model Builder, PrepFlow, Copilot or a pipeline asks while it is busy, the new request is rejected with a busy message instead of replacing the running one.
 - A dropped connection reports the run as disconnected and tries to find a usable kernel for the next run. Code is never retried automatically, because it may already have had side effects. Reconnecting does not guarantee the same in-memory state.
 - Reloading the same tab restores the connection; a new tab or a later browser session does not.

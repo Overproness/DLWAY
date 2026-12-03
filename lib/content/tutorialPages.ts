@@ -773,7 +773,7 @@ Use **Save to project** and enter the exact path from the Jupyter root, for exam
 ## Step 8: Stop, restart, detach
 - **Stop** interrupts the shared kernel. The kernel handles one request at a time, so other requests are told it is busy.
 - **Restart kernel** clears Python memory and the sync cache but not remote files or installed packages.
-- **Use browser Python** detaches DLWAY. It does not shut down the kernel, and a Kaggle session keeps using quota until you stop it there.
+- **Switch to your own compute** detaches DLWAY. It does not shut down the kernel, and a Kaggle session keeps using quota until you stop it there.
 
 ## Know the limits
 Runs stream for up to 120 seconds (290 through the relay), the kernel runs one request at a time, \`input()\` is disabled, and only streams, text and PNG images are shown. For long training, use the provider's own jobs and checkpoints.

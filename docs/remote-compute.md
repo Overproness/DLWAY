@@ -11,7 +11,7 @@ Kaggle documents an experimental Jupyter Server panel with both “Colab Compati
 1. Start a Kaggle notebook session and keep it running.
 2. Open **Run → Kaggle Jupyter Server**.
 3. Copy the **VS Code Compatible URL**, not the Colab-compatible value.
-4. Sign in to DLWAY, open **Compute runtime**, and paste the URL. Public providers use the authenticated relay.
+4. Sign in to DLWAY, open the **Where Python runs** menu (it says **Your own compute**), choose **Kaggle**, and paste the URL. Public providers use the authenticated relay.
 5. Treat the URL as a credential. It expires when Kaggle ends the session, and detaching DLWAY does not stop the Kaggle session or its quota usage.
 
 See [Kaggle Notebooks: Kaggle Jupyter Server](https://www.kaggle.com/docs/notebooks). Because Kaggle marks this feature experimental, its URL or behavior may change independently of DLWAY.
@@ -79,7 +79,7 @@ What this has been checked against: a local Jupyter server (Linux), with a real 
 
 - Public HTTPS servers use the authenticated DLWAY relay because browser CORS and WebSocket Origin checks commonly reject third-party web editors. The relay's URL input uses the shared SSRF guard; private, loopback, link-local, and cloud-metadata addresses are rejected.
 - Local/private servers use a direct browser connection and must explicitly allow the DLWAY web origin.
-- Connection values are persisted only in the current tab's `sessionStorage` and are removed by **Use browser Python**. In relay mode, the credential, code, synced files, and pulled content still pass through DLWAY's backend while requests are processed.
+- Connection values are persisted only in the current tab's `sessionStorage` and are removed by **Switch to your own compute**. In relay mode, the credential, code, synced files, and pulled content still pass through DLWAY's backend while requests are processed.
 - A remote kernel can execute arbitrary code and access whatever its Jupyter account can access. Only connect trusted servers and treat copied connection URLs as secrets.
 
 ## Project files versus the remote filesystem
@@ -102,7 +102,7 @@ The remote filesystem is provider-controlled and may be temporary or durable. DL
   pipeline requests made while it is busy are rejected with a busy message instead of replacing
   the active run's interrupt handle.
 - **Restart kernel** clears Python memory and the local sync cache, but does not delete remote files, uninstall packages, end the provider session, or release provider quota.
-- **Use browser Python** detaches DLWAY and clears its session value. It does not shut down the remote kernel.
+- **Switch to your own compute** detaches DLWAY and clears its session value. It does not shut down the remote kernel.
 - A timeout or lost stream does not prove execution stopped; inspect provider state before rerunning side-effecting work. (A LoRA run's process is not tied to any stream: it is looked at again, not rerun.)
 
 ## Known limits
