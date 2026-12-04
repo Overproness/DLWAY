@@ -1023,6 +1023,24 @@ describe("lib/dataHub/store/datasetStore.ts", () => {
     });
   });
 
+  it("addDataset keeps what its first version was prepared for (PrepFlow's chosen target)", async () => {
+    const { projectStore, useDatasetStore } = await freshStores();
+    await projectStore.initProjectStore();
+    projectStore.setActiveProjectId("proj-1");
+    await useDatasetStore.getState().load("proj-1");
+
+    const dataset = await useDatasetStore.getState().addDataset({
+      name: "prepared",
+      kind: "tabular",
+      origin: "preprocessing_output",
+      initialVersion: { createdBy: "prepflow", assets: [], primaryAssetPath: null, stats: { fileCount: 0, totalBytes: 0, rowCount: 1, columnCount: 2 }, carryOver: { modelMeta: { targetColumns: ["income"] } } },
+    });
+
+    expect(useDatasetStore.getState().versions[dataset.currentVersionId].modelMeta).toEqual({ targetColumns: ["income"] });
+    await useDatasetStore.getState().load("proj-1");
+    expect(useDatasetStore.getState().versions[dataset.currentVersionId].modelMeta).toEqual({ targetColumns: ["income"] });
+  });
+
   describe("restoreVersionAsNew", () => {
     const file = (name: string, hash: string) => ({ treeId: "", path: name, parentPath: "", name, nameLower: name, kind: "file" as const, role: "primary" as const, formatId: "csv", blob: { hash, size: 10 }, addedAt: 0 });
     const stats = (rows: number) => ({ fileCount: 1, totalBytes: 10, rowCount: rows, columnCount: 2 });

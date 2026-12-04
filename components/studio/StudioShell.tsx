@@ -820,10 +820,13 @@ export function Studio() {
     if (!mounted || projectOpen || projectRequestActive) return;
     if (!UNGATED_VIEWS.has(activeView)) setActiveView("projects", { replace: true });
   }, [mounted, projectOpen, projectRequestActive, activeView, setActiveView]);
-  const [workspaceName, setWorkspaceName] = useState(() => {
+  // The name the Code editor says, once it is mounted. Until then (a reload on any other view) the header shows the stored project's name.
+  const [editorProjectName, setEditorProjectName] = useState(() => {
     const workspace = getWorkspace();
-    return workspace.projectOpened ? workspace.projectName : "No project";
+    return workspace.projectOpened ? workspace.projectName : null;
   });
+  const [storedProjectName, setStoredProjectName] = useState<string | null>(null);
+  const workspaceName = editorProjectName ?? storedProjectName ?? "No project";
   const [dataRegistry, setDataRegistry] = useState<DataRegistry>({
     sources: [],
     activeId: null,
@@ -850,6 +853,7 @@ export function Studio() {
       }
       setProjectOpen(!!project);
       setActiveProjectId(project?.id ?? null);
+      setStoredProjectName(project?.name ?? null);
       const nextRegistry = await legacyDataRegistryFromProject(project);
       if (!cancelled && request === generation && getActiveProjectId() === (project?.id ?? null)) {
         // Merge, not replace: a live query-backed source (a DB table import's ephemeral token)
@@ -972,8 +976,8 @@ export function Studio() {
   useEffect(
     () =>
       subscribeWorkspace((workspace) => {
-        setWorkspaceName(
-          workspace.projectOpened ? workspace.projectName : "No project",
+        setEditorProjectName(
+          workspace.projectOpened ? workspace.projectName : null,
         );
       }),
     [],

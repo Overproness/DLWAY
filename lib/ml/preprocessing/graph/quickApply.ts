@@ -1,5 +1,6 @@
 import { usePrepFlowStore } from "../prepFlowStore";
 import { getTransform } from "../registry";
+import { spotAfter } from "./graphUtils";
 import type { PrepFlowNode, StepNodeData } from "./types";
 
 /** Reads the params of an existing single-input step node of `transformId` immediately
@@ -56,7 +57,7 @@ export function quickApplyStep(
     const newNode: PrepFlowNode = {
       id: `step-${crypto.randomUUID()}`,
       type: "step",
-      position: { x: sourceNode.position.x + 260, y: sourceNode.position.y },
+      position: spotAfter(graph.nodes, sourceNode.position),
       data: { kind: "step", transformId, params, enabled: true, status: "not_configured", label },
     };
     store.addNode(newNode);
