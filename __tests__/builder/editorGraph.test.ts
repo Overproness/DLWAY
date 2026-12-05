@@ -32,6 +32,9 @@ const iris = dataset(
   ],
 );
 
+/** Iris with a number where the species is, for a model that predicts one of the measurements: a column of text among its inputs is a problem of its own. */
+const measures = dataset([...iris.headers.slice(0, 4), "sample"], iris.rows.map((row, index) => [...row.slice(0, 4), index]));
+
 describe("graph.ts, connection rules", () => {
   it("refuses a self-loop, a duplicate pair and an occupied input port", () => {
     expect(canConnect(chain.connections, "d1", "d1", 0)).toBe(false);
@@ -389,14 +392,14 @@ describe("validation.ts", () => {
     const graph = (last: BuilderNodeData, out: BuilderNodeData): ModelGraph => ({ nodes: [chain.nodes[0], chain.nodes[1], last, out], connections: [...chain.connections, link("d2", "out")] });
     const classifier = validateGraph(graph(node("d2", "dense", 2 * ROW_GAP, { units: 3, activation: "relu" }), head("classification", "species")), iris);
     expect(classifier).toMatchObject([{ id: "activation:d2", fails: true }]);
-    const regressor = validateGraph(graph(node("d2", "dense", 2 * ROW_GAP, { units: 1, activation: "relu" }), head("regression", "petal_w")), iris);
+    const regressor = validateGraph(graph(node("d2", "dense", 2 * ROW_GAP, { units: 1, activation: "relu" }), head("regression", "petal_w")), measures);
     expect(regressor).toMatchObject([{ id: "activation:d2", fails: false }]);
   });
 
   it("accepts the registry's linear activation for a regression head", () => {
     const head = node("out", "output", 360, { name: "petal_w", targetColumn: "petal_w", taskType: "regression", lossFn: "mse" });
     const graph: ModelGraph = { nodes: [node("in", "input", 0, { shape: "4" }), node("d1", "dense", 120, { units: 1, activation: "none" }), head], connections: [link("in", "d1"), link("d1", "out")] };
-    expect(validateGraph(graph, iris)).toEqual([]);
+    expect(validateGraph(graph, measures)).toEqual([]);
   });
 
   it("asks for a target when the last column is the split column", () => {

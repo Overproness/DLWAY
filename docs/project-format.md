@@ -195,6 +195,7 @@ python dlway/designs/<slug>/pytorch/runner/train.py    --run dlway/runs/<id> [--
 python …/runner/evaluate.py --run … --split validation|test [--device …]
 python …/runner/predict.py  --run … --input <file.parquet> --output <file.parquet> [--device …]
 python …/runner/self_check.py --design dlway/designs/<slug>
+python …/runner/probe_memory.py --run dlway/runs/<id> [--device auto|cuda] [--sizes 16,32,64]
 ```
 
 Run from the project folder (the one that holds `dlway.json`); the runner finds everything else through it.
@@ -215,6 +216,8 @@ Exit codes: `0` completed or stopped, `2` configuration or data error, `3` out o
 - **`run.json`** gains `recoveries` (the `oom` and `recovery` events, newest 200) and `finalTraining` (`microBatch`, `accumulation`, `checkpointing`, `precision` the run finished with), both **only when the run recovered at least once**. A run that never ran short has neither.
 - **`--no-oom-recovery`** switches the guard off: an out-of-memory error ends the run as any other error does.
 - **Testing without a GPU:** `DLWAY_OOM_INJECT="step=2,micro>4,phase=backward,times=1,fatal,fresh"` raises a stand-in error (`step`: the 1-based step; `micro>n`: only while the piece has more than n rows; `phase`: `forward`, `backward` or `optimizer`; `fatal`: a lost CUDA context; `fresh`: only before a restart). It does nothing when unset.
+
+**`probe_memory.py`** measures, before a run trains, the GPU memory one real training step of the run's design on its own training rows takes at several batch sizes (around the run's own, or `--sizes`), and prints one JSON object: the card, what a run may use (`limitBytes`: on Windows the share the out-of-memory guard holds a run to, elsewhere what is free), the peak of each size, the first size that ran out of memory, the largest size that peaks below nine tenths of the limit (`largestFitting`) and the number of training rows (`trainRows`). It takes one step first that it does not count (CUDA's start-up and the optimizer's state). It writes nothing, so the run can still be trained. Model Builder's "Measure GPU memory" uses it.
 
 **`self_check.py`** loads `model.py`, requires its `state_dict()` to have exactly the IR's `parameters` (names and shapes; PyTorch's `num_batches_tracked` is allowed), requires the `ir.json:` hash in `model.py`'s header to be the hash of the `ir.json` beside it, and runs one forward pass of zeros. Exit 0 when the two agree, 2 (`MODEL_MISMATCH`) with each disagreement when they do not.
 

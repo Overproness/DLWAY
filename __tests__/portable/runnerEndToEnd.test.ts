@@ -51,6 +51,38 @@ for path in sorted(root.rglob("events.jsonl")):
 print(json.dumps(problems))
 `;
 
+// Windows has no signal to send: Node's child.kill ends the process outright, whatever name it is given. This starts the command in a
+// console of its own, waits for the third epoch, and presses Ctrl+C there, which is what a person does. Its exit code is the command's.
+const CTRL_C_ON_WINDOWS = `
+import ctypes, subprocess, sys, time
+events, command = sys.argv[1], sys.argv[2:]
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.SetConsoleCtrlHandler(None, False)  # a process started from one that ignores Ctrl+C would ignore it too
+hidden = subprocess.STARTUPINFO()
+hidden.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+hidden.wShowWindow = 0
+child = subprocess.Popen(command, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hidden)
+deadline = time.monotonic() + 120
+while time.monotonic() < deadline and child.poll() is None:
+    try:
+        if open(events, encoding="utf-8").read().count('"kind": "epoch"') >= 3:
+            break
+    except OSError:
+        pass
+    time.sleep(0.025)
+kernel.FreeConsole()
+if not kernel.AttachConsole(child.pid):
+    sys.exit(90)
+kernel.SetConsoleCtrlHandler(None, True)  # not this process
+if not kernel.GenerateConsoleCtrlEvent(0, 0):
+    sys.exit(91)
+try:
+    sys.exit(child.wait(timeout=60))
+except subprocess.TimeoutExpired:
+    child.kill()
+    sys.exit(92)
+`;
+
 describe.skipIf(!ready)("the portable runner on an exported project", () => {
   const dirs: string[] = [];
   const fresh = () => {
@@ -263,14 +295,18 @@ describe.skipIf(!ready)("the portable runner on an exported project", () => {
       const dir = fresh();
       writeProject(dir, long.files);
       const events = join(dir, "dlway/runs/run_long/events.jsonl");
-      const child = spawn(python!, [`dlway/designs/${long.designSlug}/pytorch/runner/train.py`, "--run", "dlway/runs/run_long", "--device", "cpu"], { cwd: dir, stdio: "ignore" });
+      const command = [`dlway/designs/${long.designSlug}/pytorch/runner/train.py`, "--run", "dlway/runs/run_long", "--device", "cpu"];
+      const windows = process.platform === "win32";
+      const child = spawn(python!, windows ? ["-c", CTRL_C_ON_WINDOWS, events, python!, ...command] : command, { cwd: dir, stdio: "ignore" });
       const exited = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
-      const started = Date.now();
-      while (Date.now() - started < 120000) {
-        if (existsSync(events) && readFileSync(events, "utf8").split("\n").filter((l) => l.includes('"kind": "epoch"')).length >= 3) break;
-        await new Promise((r) => setTimeout(r, 25));
+      if (!windows) {
+        const started = Date.now();
+        while (Date.now() - started < 120000) {
+          if (existsSync(events) && readFileSync(events, "utf8").split("\n").filter((l) => l.includes('"kind": "epoch"')).length >= 3) break;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        child.kill("SIGINT");
       }
-      child.kill("SIGINT");
       expect(await exited).toBe(0);
       const stopped = runSchema.parse(readJson(join(dir, "dlway/runs/run_long/run.json")));
       expect(stopped.status).toBe("stopped");

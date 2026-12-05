@@ -65,8 +65,9 @@ describe.skipIf(!python)("TypeScript and Python agree on a hash", () => {
 
   it.each(values.map((value, index) => [index, value] as const))("value %i", async (_index, value) => {
     const script = "import json,math,hashlib\n" + PYTHON_CANONICAL + "\nvalue=json.loads(" + JSON.stringify(JSON.stringify(value)) + ")\nprint(canonical(value))\nprint(hashlib.sha256(canonical(value).encode()).hexdigest())";
-    const { stdout } = await execute(python!, ["-I", "-c", script]);
-    const [text, digest] = stdout.trim().split("\n");
+    // On Windows, Python prints in the console's code page and ends lines with "\r\n"; -I ignores PYTHONUTF8, so ask with -X.
+    const { stdout } = await execute(python!, ["-I", "-X", "utf8", "-c", script]);
+    const [text, digest] = stdout.trim().split(/\r?\n/);
     expect(text).toBe(canonicalJson(value));
     expect(digest).toBe(await fingerprint(value));
   });

@@ -91,6 +91,21 @@ describe("lib/dataHub/storage/opfs.ts", () => {
     expect(copy).toMatchObject({ hash: first.hash, deduped: true });
   });
 
+  it("stores the bytes again when the row is there but its file is gone, so importing again mends it", async () => {
+    const { opfs } = await freshOpfs();
+    const a = await opfs.putBlob("proj-1", new File(["kept bytes"], "a.txt"));
+    const root = await navigator.storage.getDirectory();
+    const blobsDir = await (await (await (await root.getDirectoryHandle("dlway")).getDirectoryHandle("projects")).getDirectoryHandle("proj-1")).getDirectoryHandle("blobs");
+    await blobsDir.removeEntry(a.opfsKey); // the files went, the database stayed
+    expect(await opfs.getBlobByHash("proj-1", a.hash)).toBeNull();
+
+    const b = await opfs.putBlob("proj-1", new File(["kept bytes"], "b.txt"));
+    expect(b.hash).toBe(a.hash);
+    expect(b.deduped).toBe(false);
+    expect(b.opfsKey).not.toBe(a.opfsKey);
+    expect(await (await opfs.getBlobByHash("proj-1", a.hash))!.text()).toBe("kept bytes");
+  });
+
   it("different content never dedupes, even if written by the same project", async () => {
     const { opfs } = await freshOpfs();
     const a = await opfs.putBlob("proj-1", new File(["content A"], "a.txt"));

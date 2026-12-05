@@ -10,7 +10,6 @@ import "../../../lib/ml/preprocessing/transforms/index";
 import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "../../ui/button";
-import { Badge } from "../../ui/badge";
 import {
   Select,
   SelectContent,
@@ -33,6 +32,7 @@ import {
 } from "../../ui/dropdown-menu";
 import {
   Database,
+  Globe,
   Loader2,
   Save,
   HardDriveDownload,
@@ -41,8 +41,10 @@ import {
   Terminal,
   Crosshair,
   Play,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  X,
 } from "lucide-react";
 import type { DataSource, ParsedDataset } from "../../../lib/dataHub/types";
 import { usePrepFlowStore } from "../../../lib/ml/preprocessing/prepFlowStore";
@@ -72,6 +74,8 @@ import {
   upsertAsset,
 } from "../../../lib/project-store";
 import { AddToPipelineMenu } from "../pipelines/AddToPipelineMenu";
+import { HubButton } from "../datahub/ui/hub";
+import { PriorityBar, useElementWidth, type BarItem, type BarMode } from "../shell/PriorityBar";
 import {
   stepForAsset,
   suggestedPipelineName,
@@ -119,6 +123,16 @@ interface PrepFlowPanelProps {
   onOpenDataHub?: () => void;
   onSampleLoaded?: (datasetId: string, parsed: ParsedDataset) => void;
 }
+
+/** The look of the header's buttons (datahub/ui/hub.tsx HubButton, ghost) for a trigger another component draws (Add to pipeline). */
+const HEADER_POPOVER_BUTTON =
+  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-foreground/[0.04] px-3 py-[5px] text-xs font-semibold text-foreground transition-colors hover:bg-foreground/[0.08] [&>svg]:h-3 [&>svg]:w-3";
+
+// The canvas keeps at least this much room; the datasets rail and the applied-steps outline sit beside it only when there is
+// room for them as well, and otherwise open over it.
+const CANVAS_MIN = 480;
+const RAIL_WIDTH = 236;
+const OUTLINE_WIDTH = 280;
 
 /** Main PrepFlow tab shell — the canvas-first, drag-and-drop node-graph editor. Every attached
  *  dataset is an undeletable Source node; transforms are dropped from the palette (in
@@ -187,6 +201,13 @@ export function PrepFlowPanel({
   const closeConfigPanel = useCallback(() => setConfigNodeId(null), []);
   const [showLog, setShowLog] = useState(false);
   const [showOutline, setShowOutline] = useState(false);
+  const [railOpen, setRailOpen] = useState(false);
+  const [bodyRef, bodyWidth] = useElementWidth<HTMLDivElement>();
+  const roomFor = (needed: number) => bodyWidth === 0 || bodyWidth >= needed;
+  const railDocked = roomFor(RAIL_WIDTH + CANVAS_MIN);
+  const outlineDocked = roomFor((railDocked ? RAIL_WIDTH : 0) + CANVAS_MIN + OUTLINE_WIDTH);
+  // a share of the body, for the resizable panels, from a width in pixels
+  const share = (px: number, min: number, max: number) => (bodyWidth > 0 ? Math.min(max, Math.max(min, (px / bodyWidth) * 100)) : min);
   // `materializing` is true while a result is being written to Data Hub (the dialog's Save button waits on it).
   const [materializing, setMaterializing] = useState(false);
   const [pendingSave, setPendingSave] = useState<{
@@ -730,192 +751,223 @@ export function PrepFlowPanel({
   };
 
 
+  // The header: one row that never wraps. PrepFlow's name and what it is working on at the left, its actions at the right with
+  // Run flow last; when the row is narrow the actions give way to their icons and then to the "More" menu (shell/PriorityBar).
+  const busy = runStatus === "running" || materializing;
+  const canRun = !!graph && !busy && !(runtimeTarget === "remote" && remoteStatus !== "ready");
+  const canSaveResult = !!graph && displayResult?.status === "ok" && !busy;
+  const pipelineProjectId = getActiveProjectId();
+  const targetLabel =
+    targetColumns.length === 0
+      ? "Target"
+      : targetColumns.length === 1
+        ? `Target: ${targetColumns[0]}`
+        : `Targets: ${targetColumns.length}`;
+  const headerItems: BarItem[] = [
+    {
+      id: "identity",
+      priority: 95,
+      shrink: true,
+      render: () => (
+        <div className="flex min-w-[5.5rem] flex-col justify-center leading-none">
+          <span className="font-display text-[14px] font-semibold tracking-tight text-foreground">PrepFlow</span>
+          <span className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
+            {busy && <Loader2 aria-hidden className="h-3 w-3 shrink-0 animate-spin" />}
+            <span className="truncate">
+              {runStatus === "running" ? "Running the flow…" : materializing ? "Saving the result…" : (activeDataset?.name ?? "No dataset yet")}
+            </span>
+          </span>
+        </div>
+      ),
+    },
+    { id: "spacer", priority: 0, spacer: true, render: () => null },
+    {
+      id: "runtime",
+      priority: 75,
+      compact: true,
+      render: (mode: BarMode) => (
+        <Select value={runtimeTarget} onValueChange={(value) => setRuntimePreference(value as "browser" | "remote")}>
+          <SelectTrigger
+            aria-label="PrepFlow execution runtime"
+            title={runtimeTarget === "remote" ? "Runs on the attached Jupyter kernel, in Python" : "Runs in this browser, in JavaScript"}
+            className={`h-8 gap-2 rounded-[9px] border-border bg-foreground/[0.03] px-2.5 text-[12px] font-medium ${mode === "full" ? "w-[11.25rem]" : "w-auto"}`}
+          >
+            {mode === "full" ? (
+              <SelectValue />
+            ) : runtimeTarget === "remote" ? (
+              <Terminal aria-hidden className="h-3.5 w-3.5" />
+            ) : (
+              <Globe aria-hidden className="h-3.5 w-3.5" />
+            )}
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="browser">Browser · JavaScript</SelectItem>
+            <SelectItem value="remote" disabled={!remoteAttached}>
+              {remoteAttached ? "Jupyter · Python" : "Jupyter · connect first"}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      ),
+    },
+    ...(runtimeTarget === "remote"
+      ? [
+          {
+            id: "python",
+            priority: 35,
+            compact: true,
+            menu: { label: "Python code", icon: <Terminal />, onSelect: () => void handleGeneratePython(), disabled: !graph || remoteStatus === "running", detail: "pandas and scikit-learn, with requirements" },
+            render: (mode: BarMode) => (
+              <HubButton aria-label="Python code" onClick={handleGeneratePython} disabled={!graph || remoteStatus === "running"} title="Generate inspectable pandas/scikit-learn code and its requirements file">
+                <Terminal aria-hidden className="h-3 w-3" />
+                {mode === "full" && <span>Python</span>}
+              </HubButton>
+            ),
+          },
+        ]
+      : []),
+    {
+      id: "undo",
+      priority: 45,
+      menu: { label: "Undo", icon: <Undo2 />, onSelect: undoGraph, disabled: graphPast.length === 0 },
+      render: () => (
+        <HubButton aria-label="Undo" title="Undo" onClick={undoGraph} disabled={graphPast.length === 0} className="px-2">
+          <Undo2 aria-hidden className="h-3.5 w-3.5" />
+        </HubButton>
+      ),
+    },
+    {
+      id: "redo",
+      priority: 44,
+      menu: { label: "Redo", icon: <Redo2 />, onSelect: redoGraph, disabled: graphFuture.length === 0 },
+      render: () => (
+        <HubButton aria-label="Redo" title="Redo" onClick={redoGraph} disabled={graphFuture.length === 0} className="px-2">
+          <Redo2 aria-hidden className="h-3.5 w-3.5" />
+        </HubButton>
+      ),
+    },
+    {
+      id: "target",
+      priority: 60,
+      compact: true,
+      render: (mode: BarMode) => (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <HubButton
+              aria-label={targetLabel}
+              title="Mark the prediction target column(s), feeds stratified split, SMOTE, target encoding, and Model Builder's Output node(s)"
+            >
+              <Crosshair aria-hidden className="h-3 w-3" />
+              {mode === "full" ? (
+                <span className="max-w-[10rem] truncate">{targetLabel}</span>
+              ) : (
+                targetColumns.length > 0 && <span className="font-mono text-[10.5px] text-muted-foreground">{targetColumns.length}</span>
+              )}
+            </HubButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-h-72 overflow-y-auto">
+            <DropdownMenuLabel>Prediction target column(s)</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {availableColumns.length === 0 ? (
+              <div className="px-2 py-1.5 text-xs text-muted-foreground">No columns resolved yet, attach or run a dataset first.</div>
+            ) : (
+              availableColumns.map((column) => (
+                <DropdownMenuCheckboxItem
+                  key={column}
+                  checked={targetColumns.includes(column)}
+                  onCheckedChange={() => toggleTargetColumn(column)}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  {column}
+                </DropdownMenuCheckboxItem>
+              ))
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ),
+    },
+    {
+      id: "save-workflow",
+      priority: 55,
+      compact: true,
+      menu: { label: "Save workflow", icon: <Save />, onSelect: () => void handleSave(), disabled: !graph, detail: "A preprocessing artifact for Model Builder" },
+      render: (mode: BarMode) => (
+        <HubButton aria-label="Save workflow" onClick={handleSave} disabled={!graph} title="Save the active chain as a Model Builder-compatible preprocessing artifact">
+          <Save aria-hidden className="h-3 w-3" />
+          {mode === "full" && <span>Save workflow</span>}
+        </HubButton>
+      ),
+    },
+    ...(pipelineProjectId && graph
+      ? [
+          {
+            id: "pipeline",
+            priority: 40,
+            compact: true,
+            render: (mode: BarMode) => (
+              <AddToPipelineMenu
+                projectId={pipelineProjectId}
+                what="this workflow"
+                label={mode === "full" ? "Add to pipeline" : undefined}
+                suggestedName={suggestedPipelineName(graph.name)}
+                unavailable="Save the workflow first, then add it."
+                step={() => stepForAsset(pipelineProjectId, "prepFlow", graph.id)}
+                className={HEADER_POPOVER_BUTTON}
+              />
+            ),
+          },
+        ]
+      : []),
+    {
+      id: "log",
+      priority: 50,
+      compact: true,
+      menu: { label: showLog ? "Hide the log" : "Show the log", icon: <Terminal />, onSelect: () => setShowLog((v) => !v), detail: runLog.length > 0 ? `${runLog.length} lines` : undefined },
+      render: (mode: BarMode) => (
+        <HubButton aria-label="Log" aria-pressed={showLog} onClick={() => setShowLog((v) => !v)} className={showLog ? "bg-foreground/[0.1]" : undefined} title="What the last run and save did">
+          <Terminal aria-hidden className="h-3 w-3" />
+          {mode === "full" && <span>Log</span>}
+          {runLog.length > 0 && <span className="rounded bg-foreground/[0.08] px-1 font-mono text-[10px] font-medium text-muted-foreground">{runLog.length}</span>}
+        </HubButton>
+      ),
+    },
+    {
+      id: "save-result",
+      priority: 70,
+      compact: true,
+      menu: { label: "Save result", icon: <HardDriveDownload />, onSelect: () => void handleSaveResult(), disabled: !canSaveResult, detail: "As a dataset or a new version" },
+      render: (mode: BarMode) => (
+        <HubButton
+          aria-label="Save result"
+          onClick={handleSaveResult}
+          disabled={!canSaveResult}
+          title={
+            runtimeTarget === "remote"
+              ? "Save the current successful result as a dataset or a new version"
+              : "Save the current successful result as a new dataset version or a new dataset"
+          }
+        >
+          {materializing ? <Loader2 aria-hidden className="h-3 w-3 animate-spin" /> : <HardDriveDownload aria-hidden className="h-3 w-3" />}
+          {mode === "full" && <span>{materializing ? "Saving…" : "Save result"}</span>}
+        </HubButton>
+      ),
+    },
+    {
+      id: "run",
+      priority: 100,
+      render: () => (
+        <HubButton variant="gradient" onClick={() => void handleRunFlow()} disabled={!canRun} busy={runStatus === "running"} title="Run every step of the flow on the active dataset">
+          {runStatus !== "running" && <Play aria-hidden className="h-3 w-3" />}
+          {runStatus === "running" ? "Running…" : "Run flow"}
+        </HubButton>
+      ),
+    },
+  ];
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-studio-bg">
-      <div className="flex flex-wrap items-center gap-2 border-b border-studio-border bg-studio-panel px-3 py-2">
-        <span className="text-sm font-semibold">PrepFlow</span>
-        {runStatus === "running" && (
-          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            Running
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          <Select
-            value={runtimeTarget}
-            onValueChange={(value) =>
-              setRuntimePreference(value as "browser" | "remote")
-            }
-          >
-            <SelectTrigger
-              className="h-7 w-[174px] text-xs"
-              aria-label="PrepFlow execution runtime"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="browser">Browser · JavaScript</SelectItem>
-              <SelectItem value="remote" disabled={!remoteAttached}>
-                {remoteAttached
-                  ? "Jupyter · Python"
-                  : "Jupyter · connect first"}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          {runtimeTarget === "remote" && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleGeneratePython}
-              disabled={!graph || remoteStatus === "running"}
-              className="gap-1.5"
-              title="Generate inspectable pandas/scikit-learn code and its requirements file"
-            >
-              <Terminal className="h-3.5 w-3.5" />
-              Python
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={undoGraph}
-            disabled={graphPast.length === 0}
-            className="h-7 w-7 p-0"
-            title="Undo"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={redoGraph}
-            disabled={graphFuture.length === 0}
-            className="h-7 w-7 p-0"
-            title="Redo"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="sm"
-                variant="outline"
-                className="gap-1.5"
-                title="Mark the prediction target column(s), feeds stratified split, SMOTE, target encoding, and Model Builder's Output node(s)"
-              >
-                <Crosshair className="w-3.5 h-3.5" />
-                {targetColumns.length === 0
-                  ? "Target"
-                  : targetColumns.length === 1
-                    ? `Target: ${targetColumns[0]}`
-                    : `Targets: ${targetColumns.length}`}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              className="max-h-72 overflow-y-auto"
-            >
-              <DropdownMenuLabel>Prediction target column(s)</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {availableColumns.length === 0 ? (
-                <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                  No columns resolved yet, attach or run a dataset first.
-                </div>
-              ) : (
-                availableColumns.map((column) => (
-                  <DropdownMenuCheckboxItem
-                    key={column}
-                    checked={targetColumns.includes(column)}
-                    onCheckedChange={() => toggleTargetColumn(column)}
-                    onSelect={(e) => e.preventDefault()}
-                  >
-                    {column}
-                  </DropdownMenuCheckboxItem>
-                ))
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleSave}
-            disabled={!graph}
-            className="gap-1.5"
-            title="Save the active chain as a Model Builder-compatible preprocessing artifact"
-          >
-            <Save className="w-3.5 h-3.5" />
-            Save workflow
-          </Button>
-          {getActiveProjectId() && graph && (
-            <AddToPipelineMenu
-              projectId={getActiveProjectId()!}
-              what="this workflow"
-              label="Add to pipeline"
-              suggestedName={suggestedPipelineName(graph.name)}
-              unavailable="Save the workflow first, then add it."
-              step={() =>
-                stepForAsset(getActiveProjectId()!, "prepFlow", graph.id)
-              }
-            />
-          )}
-          <Button
-            size="sm"
-            onClick={() => void handleRunFlow()}
-            disabled={
-              !graph ||
-              runStatus === "running" ||
-              materializing ||
-              (runtimeTarget === "remote" && remoteStatus !== "ready")
-            }
-            className="gap-1.5"
-          >
-            <Play className="h-3.5 w-3.5" />
-            {runStatus === "running" ? "Running…" : "Run flow"}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleSaveResult}
-            disabled={
-              !graph ||
-              displayResult?.status !== "ok" ||
-              runStatus === "running" ||
-              materializing
-            }
-            className="gap-1.5"
-            title={
-              runtimeTarget === "remote"
-                ? "Save the current successful result as a dataset or a new version"
-                : "Save the current successful result as a new dataset version or a new dataset"
-            }
-          >
-            {runStatus === "running" || materializing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <HardDriveDownload className="w-3.5 h-3.5" />
-            )}
-            {runStatus === "running"
-              ? "Running…"
-              : materializing
-                ? "Saving…"
-                : "Save result"}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setShowLog((v) => !v)}
-            className={`gap-1.5 ${showLog ? "bg-muted" : ""}`}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            Log
-            {runLog.length > 0 && (
-              <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-                {runLog.length}
-              </Badge>
-            )}
-          </Button>
-        </div>
-      </div>
+      <header className="flex h-[52px] shrink-0 items-center border-b border-studio-border bg-studio-panel px-4">
+        <PriorityBar items={headerItems} gap={6} moreBefore="run" moreLabel="More PrepFlow actions" />
+      </header>
 
       {activeDataset?.queryBacked && (
         <div className="mx-3 mt-2 flex items-center gap-1.5 rounded border border-dashed border-studio-border px-2 py-1 text-xs text-muted-foreground">
@@ -925,30 +977,49 @@ export function PrepFlowPanel({
         </div>
       )}
 
+      <div ref={bodyRef} className="relative flex min-h-0 flex-1 overflow-hidden">
       <ResizablePanelGroup
         direction="horizontal"
         className="min-h-0 flex-1 overflow-hidden"
       >
-        <ResizablePanel
-          id="dataset-browser"
-          order={1}
-          defaultSize={18}
-          minSize={12}
-          maxSize={30}
-        >
-          <DatasetBrowserPanel
-            activeDataset={activeDataset}
-            onOpenDataHub={onOpenDataHub}
-            onConfigure={setConfigNodeId}
-          />
-        </ResizablePanel>
-        <ResizableHandle withHandle />
+        {railDocked && (
+          <>
+            <ResizablePanel
+              id="dataset-browser"
+              order={1}
+              defaultSize={share(RAIL_WIDTH, 12, 30)}
+              minSize={share(200, 8, 30)}
+              maxSize={30}
+            >
+              <DatasetBrowserPanel
+                activeDataset={activeDataset}
+                onOpenDataHub={onOpenDataHub}
+                onConfigure={setConfigNodeId}
+              />
+            </ResizablePanel>
+            <ResizableHandle withHandle />
+          </>
+        )}
 
         <ResizablePanel id="prepflow-center" order={2} minSize={30}>
           <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
             <div className="flex flex-shrink-0 items-center justify-between border-b border-studio-border bg-studio-panel px-3 py-1.5">
-              <span className="text-[13px] font-medium text-muted-foreground">
-                Workflow
+              <span className="flex items-center gap-2">
+                {!railDocked && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setRailOpen((open) => !open)}
+                    aria-expanded={railOpen}
+                    className="h-8 gap-2 text-[13px]"
+                  >
+                    <PanelLeftOpen className="h-4 w-4" />
+                    Datasets
+                  </Button>
+                )}
+                <span className="text-[13px] font-medium text-muted-foreground">
+                  Workflow
+                </span>
               </span>
               <Button
                 size="sm"
@@ -995,14 +1066,14 @@ export function PrepFlowPanel({
           </div>
         </ResizablePanel>
 
-        {showOutline && (
+        {showOutline && outlineDocked && (
           <>
             <ResizableHandle withHandle />
             <ResizablePanel
               id="outline"
               order={3}
-              defaultSize={20}
-              minSize={14}
+              defaultSize={share(OUTLINE_WIDTH, 14, 34)}
+              minSize={share(220, 10, 34)}
               maxSize={34}
             >
               <OutlinePanel onOpenNodeConfig={setConfigNodeId} />
@@ -1010,6 +1081,31 @@ export function PrepFlowPanel({
           </>
         )}
       </ResizablePanelGroup>
+
+      {/* Without room beside the canvas, the rail and the outline open over it, the canvas still in view at the side. */}
+      {!railDocked && railOpen && (
+        <div className="absolute inset-y-0 left-0 z-30 flex w-[min(260px,calc(100%-2.5rem))] flex-col border-r border-border bg-background shadow-[12px_0_32px_-12px_rgba(0,0,0,0.45)]">
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-studio-border px-3">
+            <span className="text-[12px] font-medium text-muted-foreground">Datasets and steps</span>
+            <button type="button" aria-label="Close" onClick={() => setRailOpen(false)} className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground">
+              <X aria-hidden className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1">
+            <DatasetBrowserPanel
+              activeDataset={activeDataset}
+              onOpenDataHub={onOpenDataHub}
+              onConfigure={setConfigNodeId}
+            />
+          </div>
+        </div>
+      )}
+      {showOutline && !outlineDocked && (
+        <div className="absolute inset-y-0 right-0 z-30 flex w-[min(300px,calc(100%-2.5rem))] flex-col border-l border-border bg-background shadow-[-12px_0_32px_-12px_rgba(0,0,0,0.45)]">
+          <OutlinePanel onOpenNodeConfig={setConfigNodeId} />
+        </div>
+      )}
+      </div>
 
       <NodeConfigPanel
         nodeId={configNodeId}

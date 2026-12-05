@@ -48,7 +48,7 @@ dots
     showTip(\`<div style="font-weight:600;margin-bottom:4px;color:${TEXT_BRIGHT}">\${d.name}</div>\${seriesRows}\`, event);
   })
   .on("mousemove", event => {
-    tip.style("left",(event.clientX+14)+"px").style("top",(event.clientY-32)+"px");
+    placeTip(event);
   })
   .on("mouseout", function() {
     d3.select(this).transition().duration(100).attr("r",3.5).attr("stroke-width",1.5);
