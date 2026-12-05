@@ -42,7 +42,9 @@ export type DatabaseEngine =
   | "bigquery"
   | "mssql"
   | "http"
-  | "vector";
+  | "vector"
+  // A SQLite file on the person's computer: DLWAY Desktop only. The server cannot read the file and refuses it.
+  | "sqlite";
 
 export interface IDatabaseConnection extends Document {
   connectionId: string;

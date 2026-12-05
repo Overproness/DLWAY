@@ -592,7 +592,8 @@ const bigQueryAdapter: DatabaseAdapter = {
   },
 };
 
-const adapters: Record<DatabaseEngine, DatabaseAdapter> = {
+// SQLite has no adapter here: a SQLite file is on the person's computer, which only DLWAY Desktop can open.
+const adapters: Record<Exclude<DatabaseEngine, "sqlite">, DatabaseAdapter> = {
   postgres: makePostgresAdapter("postgres"),
   redshift: makePostgresAdapter("redshift"),
   mysql: mysqlAdapter,
@@ -605,6 +606,7 @@ const adapters: Record<DatabaseEngine, DatabaseAdapter> = {
 };
 
 export function getDatabaseAdapter(engine: DatabaseEngine): DatabaseAdapter {
+  if (engine === "sqlite") throw new Error("SQLite files open in DLWAY Desktop only: the server cannot read a file on your computer.");
   const adapter = adapters[engine];
   if (!adapter) throw new Error(`Unsupported database engine: ${engine}`);
   return adapter;

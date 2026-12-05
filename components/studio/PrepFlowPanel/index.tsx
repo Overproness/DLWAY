@@ -1102,7 +1102,15 @@ export function PrepFlowPanel({
       )}
       {showOutline && !outlineDocked && (
         <div className="absolute inset-y-0 right-0 z-30 flex w-[min(300px,calc(100%-2.5rem))] flex-col border-l border-border bg-background shadow-[-12px_0_32px_-12px_rgba(0,0,0,0.45)]">
-          <OutlinePanel onOpenNodeConfig={setConfigNodeId} />
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-studio-border px-3">
+            <span className="text-[12px] font-medium text-muted-foreground">Applied steps</span>
+            <button type="button" aria-label="Close applied steps" onClick={() => setShowOutline(false)} className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground">
+              <X aria-hidden className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1">
+            <OutlinePanel onOpenNodeConfig={setConfigNodeId} />
+          </div>
         </div>
       )}
       </div>
