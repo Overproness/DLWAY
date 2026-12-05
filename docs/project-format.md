@@ -44,7 +44,9 @@ This document describes **version 1 of the format**. What exists today (Phases 0
   .dlway/                                    the Web Studio's own browser-state mirror. Not part of this format.
 ```
 
-`dlway/` is visible on purpose: a person should be able to open the folder and read `model.py`. `.dlway/` stays hidden and private to the Web Studio.
+`dlway/` is visible on purpose: a person should be able to open the folder and read `model.py`. `.dlway/` stays hidden and is not part of this format: it is the two Studios' own.
+
+**The Studio workspace travels beside the format**, so a folder opens in the other Studio with its data, preparation steps, models, runs and dashboards: `.dlway/records.json` (written and read by [`lib/projectFolder/records.ts`](../lib/projectFolder/records.ts); secrets are never in it) and the dataset files it names under `.dlway/store/projects/<project-id>/blobs/`. The Web Studio writes it while a project has a folder; the Desktop writes it beside its own `.dlway/project.db`. Each write has a revision: an app loads a revision once and never overwrites one it has not seen.
 
 ## Conventions
 

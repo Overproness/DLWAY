@@ -72,6 +72,16 @@ describe("looking at a project folder for runs", () => {
     expect(summary).toMatchObject({ id: "trainingRun_portable_run_done", modelPath: "browser:modelArtifact_portable_run_done", epochsCompleted: 3, designName: "Net", datasetName: "table", datasetVersionNumber: 1, hasDesignSnapshot: true });
   });
 
+  it("keeps the runner's score on the test rows", async () => {
+    const w = await world();
+    const path = "dlway/runs/run_done/run.json";
+    const record = JSON.parse(decode(w.files.get(path)!));
+    w.files.set(path, json({ ...record, metrics: { ...record.metrics, testLoss: 0.25, testAccuracy: 0.875 } }));
+    const { store, imports } = await env(w.files);
+    await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    expect(store.getAsset("trainingRun_portable_run_done", "proj")!.metadata.metrics).toMatchObject({ testLoss: 0.25, testAccuracy: 0.875 });
+  });
+
   it("scores the imported model on the folder's own rows and split, so Compare lists it, and the numbers are the model's own", async () => {
     const w = await world();
     const { store, imports } = await env(w.files);

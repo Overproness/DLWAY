@@ -88,6 +88,9 @@ import {
 } from "@/lib/project-store";
 import { confirmLeaveProject } from "@/lib/pipelines/runtime/projectSwitchGuard";
 import { deleteDiskHandle, getDiskHandle, putDiskHandle, type PermissionedDirectoryHandle } from "@/lib/idb/diskHandles";
+import type { LoadResult } from "@/lib/projectFolder/records";
+import { openFolderRecords, saveFolderRecords, scheduleFolderRecords } from "@/lib/projectFolder/web";
+import { onProjectWrite } from "@/lib/projectFolder/watch";
 import { bumpCounter, logActivity } from "@/lib/account-store";
 import { applyExtensionEffects } from "@/lib/extension-engine";
 import { ensureGitStoreStarted, getGitState, subscribeGitState } from "@/lib/git-store";
@@ -651,12 +654,59 @@ export function CodeEditorView({
     }
   }, [handleDiskAccessLost]);
 
+  // ── The project's records in its folder (lib/projectFolder) ─────────────────
+  // What the folder was last seen to say: its datasets, steps, models, runs and dashboards.
+  const sayRecords = useCallback((result: LoadResult, folder: string) => {
+    if (result.status === "loaded") {
+      toast.success(`Loaded the project kept in "${folder}": its data, steps, models and dashboards.`);
+      if (result.notice) toast.warning(result.notice, { duration: 15000 });
+      if (result.missingFiles) toast.warning(`${result.missingFiles} dataset file${result.missingFiles === 1 ? " is" : "s are"} not in "${folder}", so that data cannot be read.`, { duration: 15000 });
+    } else if (result.status === "local-changes") {
+      toast.warning(`"${folder}" was changed elsewhere, and so was this project here.`, { id: "folder-records", description: "Open the folder again to load its version. Until then nothing there is overwritten.", duration: 15000 });
+    }
+  }, []);
+
+  /** On reconnect: what was changed in the folder elsewhere (DLWAY Desktop, say), unless this copy changed too. */
+  const takeFolderChanges = useCallback(
+    async (handle: FileSystemDirectoryHandle, projectId: string) => {
+      try {
+        sayRecords(await openFolderRecords(handle, { keepLocalChanges: true, only: projectId }), handle.name);
+      } catch (error) {
+        toast.error(`Couldn't read the project kept in "${handle.name}"`, { description: error instanceof Error ? error.message : String(error) });
+      }
+    },
+    [sayRecords],
+  );
+
+  /** Writes the records into the folder a moment from now. */
+  const queueFolderRecords = useCallback((folder: FileSystemDirectoryHandle, projectId: string) => {
+    scheduleFolderRecords(
+      folder,
+      projectId,
+      (result) => {
+        if (result.status === "changed-elsewhere") toast.warning(`"${folder.name}" was changed elsewhere`, { id: "folder-records", description: "Open the folder again to load its changes. Nothing there was overwritten.", duration: 15000 });
+      },
+      (error) => toast.error(`Couldn't save the project's records to "${folder.name}"`, { id: "folder-records", description: error instanceof Error ? error.message : String(error) }),
+    );
+  }, []);
+
+  // A preparation step or a dataset version is written without the project record changing, so every write counts.
+  useEffect(
+    () =>
+      onProjectWrite(() => {
+        const folder = rootDirHandleRef.current;
+        const projectId = getActiveProjectId();
+        if (folder && projectId) queueFolderRecords(folder, projectId);
+      }),
+    [queueFolderRecords],
+  );
+
   // ── Reconnect to a folder picked in an earlier session ──────────────────────
   // A handle kept in IndexedDB (lib/idb/diskHandles.ts) outlives a reload, but the browser usually
   // wants a click before it lets the page write again. Still allowed → reconnect at once; else the
   // project says it is not connected and offers Reconnect (a click, so the prompt may show).
-  // Reconnecting does NOT re-read the folder: the restored copy may hold edits made since, and only
-  // re-attaching the handle lets saving write to disk again.
+  // Reconnecting does NOT re-read the folder's files: the restored copy may hold edits made since. Only the
+  // project's records are taken, and only when this copy of them has not changed.
   useEffect(() => {
     if (!currentProjectId || rootDirHandleRef.current) return;
     if (typeof window === "undefined" || !("showDirectoryPicker" in window)) return;
@@ -667,6 +717,8 @@ export function CodeEditorView({
       try {
         const permission = await (handle as PermissionedDirectoryHandle).queryPermission?.({ mode: "readwrite" });
         if (permission === "granted") {
+          if (cancelled) return;
+          await takeFolderChanges(handle, currentProjectId);
           if (cancelled) return;
           attachFolder(handle);
           toast.success(`Reconnected to "${handle.name}", changes will save to disk again.`);
@@ -680,7 +732,7 @@ export function CodeEditorView({
     return () => {
       cancelled = true;
     };
-  }, [currentProjectId, attachFolder]);
+  }, [currentProjectId, attachFolder, takeFolderChanges]);
 
   const reconnectFolder = useCallback(async () => {
     const handle = pendingHandle;
@@ -688,6 +740,7 @@ export function CodeEditorView({
     try {
       const granted = await (handle as PermissionedDirectoryHandle).requestPermission?.({ mode: "readwrite" });
       if (granted === "granted") {
+        if (currentProjectId) await takeFolderChanges(handle, currentProjectId);
         attachFolder(handle);
         toast.success(`Reconnected to "${handle.name}", changes will save to disk again.`);
       } else {
@@ -696,7 +749,7 @@ export function CodeEditorView({
     } catch (error) {
       toast.error("Couldn't reconnect to this project's folder", { description: error instanceof Error ? error.message : String(error) });
     }
-  }, [pendingHandle, attachFolder]);
+  }, [pendingHandle, attachFolder, currentProjectId, takeFolderChanges]);
 
   // ── Saving ──────────────────────────────────────────────────────────────────
   const saveFile = useCallback(
@@ -792,23 +845,37 @@ export function CodeEditorView({
     [setFileContents, setOriginalContents],
   );
 
-  const openFolder = async () => {
+  /** `picked`: a folder already chosen elsewhere (the Projects view), so no picker is shown. */
+  const openDirectory = async (picked?: FileSystemDirectoryHandle) => {
     if (!(await confirmLeaveProject(currentProjectId))) return;
-    if (!("showDirectoryPicker" in window)) {
+    if (!picked && !("showDirectoryPicker" in window)) {
       folderInputRef.current?.click();
       return;
     }
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see rootDirHandleRef
-      const dir = await (window as any).showDirectoryPicker({ mode: "readwrite" });
+      const dir = picked ?? (await (window as any).showDirectoryPicker({ mode: "readwrite" }));
       const contents: Record<string, string> = {};
       let manifestProjectId: string | null = null;
+      // The folder's records first (data, steps, models, dashboards); a folder without them may still have the
+      // asset list.
       try {
-        const metadataDir = await dir.getDirectoryHandle(".dlway");
-        const manifestHandle = await metadataDir.getFileHandle("project.json");
-        manifestProjectId = importProjectManifest(await (await manifestHandle.getFile()).text())?.id || null;
-      } catch {
-        // A folder may have no DLWAY metadata yet.
+        const records = await openFolderRecords(dir, { keepLocalChanges: false });
+        if (records.status !== "none") {
+          manifestProjectId = records.projectId;
+          sayRecords(records, dir.name);
+        }
+      } catch (error) {
+        toast.error(`Couldn't read the project kept in "${dir.name}"`, { description: error instanceof Error ? error.message : String(error) });
+      }
+      if (!manifestProjectId) {
+        try {
+          const metadataDir = await dir.getDirectoryHandle(".dlway");
+          const manifestHandle = await metadataDir.getFileHandle("project.json");
+          manifestProjectId = importProjectManifest(await (await manifestHandle.getFile()).text())?.id || null;
+        } catch {
+          // A folder may have no DLWAY metadata yet.
+        }
       }
       const skipped = new Map<string, SkippedFile>();
       const tree = await scanDirectory(dir, "", contents, skipped);
@@ -832,9 +899,13 @@ export function CodeEditorView({
       // A folder that already carries DLWAY's project file is an existing project being opened, not a new one.
       if (!manifestProjectId) track("project_created");
     } catch (error) {
-      if ((error as { name?: string })?.name !== "AbortError") folderInputRef.current?.click();
+      if ((error as { name?: string })?.name === "AbortError") return;
+      if (picked) toast.error(`Couldn't open "${picked.name}"`, { description: error instanceof Error ? error.message : String(error) });
+      else folderInputRef.current?.click();
     }
   };
+  // Buttons call this one, so a click event is never taken for a folder.
+  const openFolder = () => openDirectory();
 
   const openFiles = () => fileInputRef.current?.click();
 
@@ -1023,6 +1094,10 @@ export function CodeEditorView({
       for (const [path, content] of Object.entries(contents)) if (await writeFileToDisk(path, content)) written++;
       void putDiskHandle(currentProjectId, dir).catch(() => {});
       setOriginalContents({ ...contents });
+      // The data, steps, models and dashboards go with the files, so the folder opens complete elsewhere.
+      await saveFolderRecords(dir, currentProjectId).catch((error) => {
+        toast.error("The files were written, but the project's data, models and dashboards could not be saved to the folder", { description: error instanceof Error ? error.message : String(error), duration: 15000 });
+      });
       toast.success(`Kept in the folder "${dir.name}": ${written} file${written === 1 ? "" : "s"} written. Saving now writes there.`);
       logActivity(`Kept ${projectName} in the folder ${dir.name}`);
     } catch (error) {
@@ -2276,8 +2351,10 @@ export function CodeEditorView({
         // The browser's manifest is mirrored to the folder, without handing others the folder handle.
         const project = detail?.project as { id?: string } | undefined;
         if (!project?.id || project.id !== getActiveProjectId() || !rootDirHandleRef.current) return;
+        const folder = rootDirHandleRef.current;
+        queueFolderRecords(folder, project.id);
         try {
-          const metadataDir = await rootDirHandleRef.current.getDirectoryHandle(".dlway", { create: true });
+          const metadataDir = await folder.getDirectoryHandle(".dlway", { create: true });
           const writable = await (await metadataDir.getFileHandle("project.json", { create: true })).createWritable();
           await writable.write(JSON.stringify(project, null, 2));
           await writable.close();
@@ -2477,6 +2554,8 @@ export function CodeEditorView({
       if (request.kind === "open") {
         openSavedProject(request.projectId, request.filePath);
         done();
+      } else if (request.kind === "folder") {
+        void openDirectory(request.directory).finally(done);
       } else if (request.template in TEMPLATES) {
         void loadTemplate(request.template as TemplateKey, request.projectName).finally(done);
       } else {

@@ -302,7 +302,11 @@ def train(args):
         metrics["testLoss"] = tested["loss"]
         if classification:
             metrics["testAccuracy"] = tested["accuracy"]
-        events.emit("warning", message="Test rows (%d): loss %.4f" % (len(test_rows), tested["loss"]))
+        said = "Test rows (%d): loss %.4f" % (len(test_rows), tested["loss"])
+        if classification:
+            said += ", accuracy %.4f" % tested["accuracy"]
+        # Kept as a "warning" event so that older readers still show it; level says it is only information.
+        events.emit("warning", message=said, level="info")
 
     state = {name: value.detach().cpu().contiguous() for name, value in model.state_dict().items()}
     save_file(state, str(run_dir / "weights.tmp"))

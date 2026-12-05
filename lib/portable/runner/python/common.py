@@ -193,7 +193,13 @@ def select_device(requested):
 
 
 def seed_everything(seed):
+    # Imported here: the single-file script export copies this function on its own.
+    import os
     import random
+
+    # Without this CuBLAS cannot repeat a run exactly on an NVIDIA card, and PyTorch warns for every layer. It is read at the
+    # first GPU operation, so it is set here; a value the person has set is kept.
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
     import numpy as np
     import torch

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
 import {
-  FolderKanban, Folder, Info, Plus, Pencil, Trash2, Search,
+  FolderKanban, Folder, FolderOpen, Info, Plus, Pencil, Trash2, Search,
   Database, Boxes, FileCode2, MonitorUp,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -44,6 +44,9 @@ import { StorageView } from "@/components/studio/projects/StorageView";
 import { ProjectDetailsPopover } from "@/components/studio/projects/ProjectDetailsPopover";
 import { OPEN_VIEW_EVENT, consumeOpenViewRequest, peekOpenViewRequest } from "@/lib/studioNavigation";
 import { desktopUrl, launchDesktop } from "@/lib/portable/desktop";
+
+/** Whether the browser has a folder picker never changes while the page is open. */
+const noChanges = () => () => {};
 
 /** What a project card says about what is in the project: counts, and the datasets by name. The way items
  *  connect (lineage) is not here; it is in Data Hub, on the dataset it belongs to. */
@@ -177,6 +180,21 @@ export function ProjectsView({
     toast.info(`Deleted "${target.projectName}"`);
   };
 
+  // The way in for a project this browser has never seen: a folder from the Desktop or another computer.
+  const hasFolderPicker = useSyncExternalStore(noChanges, canSaveToFolder, () => false);
+  const openProjectFolder = async () => {
+    let directory: FileSystemDirectoryHandle;
+    try {
+      // Asked first: the browser only shows its picker straight from the click.
+      directory = await (window as unknown as { showDirectoryPicker: (options: { mode: "readwrite" }) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker({ mode: "readwrite" });
+    } catch (error) {
+      if ((error as { name?: string })?.name !== "AbortError") toast.error("Couldn't open a folder", { description: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    requestProject({ kind: "folder", directory });
+    onNavigateToCode();
+  };
+
   const createFromTemplate = async (key: keyof typeof TEMPLATES) => {
     if (!(await mayLeaveForProject())) return;
     const name = newName.trim() || "my-project";
@@ -208,9 +226,16 @@ export function ProjectsView({
             ]}
           />
         </div>
-        <Button size="sm" onClick={() => setNewOpen(true)} className="gap-1.5">
-          <Plus className="h-4 w-4" /> New Project
-        </Button>
+        <div className="flex items-center gap-2">
+          {hasFolderPicker && (
+            <Button size="sm" variant="outline" onClick={() => void openProjectFolder()} className="gap-1.5" title="Open a project kept in a folder on this computer">
+              <FolderOpen className="h-4 w-4" /> Open folder
+            </Button>
+          )}
+          <Button size="sm" onClick={() => setNewOpen(true)} className="gap-1.5">
+            <Plus className="h-4 w-4" /> New Project
+          </Button>
+        </div>
       </div>
 
       {tab === "storage" && <StorageView />}
