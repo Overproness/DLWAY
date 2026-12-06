@@ -14,14 +14,14 @@ const weights = (count: number, seed: number, scale = 0.5) => {
 const finish = (g: Graph, input: { name: string; type: "float" | "int64"; shape: (number | string)[] }, output: { name: string; shape: (number | string)[] }, producer: string) =>
   modelBytes({ name: "imported", nodes: g.nodes, initializers: g.initializers, inputs: [input], outputs: [{ ...output, type: "float" }] }, { producer, producerVersion: "1.0" });
 
-/** A table model: 4 numbers in, 3 class scores out. `ending` says what its last operator is. */
-export function tableModel(ending: "softmax" | "raw" | "sigmoid" = "softmax"): Uint8Array {
+/** A table model: 4 numbers in, 3 class scores out (`classes` of them when given). `ending` says what its last operator is. */
+export function tableModel(ending: "softmax" | "raw" | "sigmoid" = "softmax", classes = 3): Uint8Array {
   const g = new Graph();
   const hidden = g.one("Relu", [g.one("Gemm", ["features", g.constant(weights(4 * 6, 1), [4, 6]), g.constant(weights(6, 2), [6])])]);
-  const scores = g.one("Gemm", [hidden, g.constant(weights(6 * 3, 3), [6, 3]), g.constant(weights(3, 4), [3])]);
+  const scores = g.one("Gemm", [hidden, g.constant(weights(6 * classes, 3), [6, classes]), g.constant(weights(classes, 4), [classes])]);
   const out = ending === "softmax" ? g.one("Softmax", [scores], { axis: attr.int(1) }) : ending === "sigmoid" ? g.one("Sigmoid", [scores]) : scores;
   g.nodes.push({ op: "Identity", name: "named_output", inputs: [out], outputs: ["scores"] });
-  return finish(g, { name: "features", type: "float", shape: ["batch", 4] }, { name: "scores", shape: ["batch", 3] }, "sklearn-onnx");
+  return finish(g, { name: "features", type: "float", shape: ["batch", 4] }, { name: "scores", shape: ["batch", classes] }, "sklearn-onnx");
 }
 
 /** A picture classifier that takes channels first: 3 × 8 × 8 in, 3 class scores out, ending in a Softmax. */

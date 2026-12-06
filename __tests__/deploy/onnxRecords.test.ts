@@ -101,6 +101,28 @@ describe("the deployment of an ONNX file brought in", () => {
     expect(records.listDeployments("proj-1")).toHaveLength(0);
   });
 
+  it("remembers the native run that exported the file, and takes the run on for a file that was brought in by hand first", async () => {
+    const { records } = await freshEnv();
+    const bytes = tableModel("softmax");
+    const info = readOnnxFile(bytes);
+    const byHand = (await records.ensureOnnxDeployment("proj-1", { fileName: "scores.onnx", bytes, info }))!;
+    expect(byHand.onnx!.runAssetId).toBeUndefined();
+    // The run's own copy of the very same file: one deployment, now held to the run's answers.
+    const fromRun = (await records.ensureOnnxDeployment("proj-1", { fileName: "model.onnx", bytes, info, name: "net, run", runAssetId: "trainingRun_portable_run_1" }))!;
+    expect(fromRun.asset.id).toBe(byHand.asset.id);
+    expect(fromRun.onnx!.runAssetId).toBe("trainingRun_portable_run_1");
+    expect(records.getDeployment("proj-1", byHand.asset.id)!.onnx!.runAssetId).toBe("trainingRun_portable_run_1");
+    expect(records.listDeployments("proj-1")).toHaveLength(1);
+    // A file the run made first keeps the run it came from, and a second run with the same bytes does not take it over.
+    const other = tableModel("raw");
+    const first = (await records.ensureOnnxDeployment("proj-1", { fileName: "model.onnx", bytes: other, info: readOnnxFile(other), runAssetId: "trainingRun_a", corrections: { classNames: ["x", "y", "z"] } }))!;
+    expect(first.onnx!.runAssetId).toBe("trainingRun_a");
+    expect(first.corrections).toMatchObject({ classNames: ["x", "y", "z"] });
+    const second = (await records.ensureOnnxDeployment("proj-1", { fileName: "model.onnx", bytes: other, info: readOnnxFile(other), runAssetId: "trainingRun_b" }))!;
+    expect(second.asset.id).toBe(first.asset.id);
+    expect(second.onnx!.runAssetId).toBe("trainingRun_a");
+  });
+
   it("is not a trained model's deployment and not a Hugging Face one", async () => {
     const { records } = await freshEnv();
     const bytes = tableModel("sigmoid");

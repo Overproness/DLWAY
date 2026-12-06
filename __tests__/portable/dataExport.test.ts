@@ -2,7 +2,7 @@ import { parquetReadObjects } from "hyparquet";
 import { compressors } from "hyparquet-compressors";
 import { describe, expect, it } from "vitest";
 import { HOLD_OUT_HELPER } from "@/components/studio/builder/tfCodeGenerator";
-import { exportDatasetVersion } from "@/lib/portable/data/exportVersion";
+import { exportDatasetVersion, type KnownImage } from "@/lib/portable/data/exportVersion";
 import { assignSplit, holdOutPositions } from "@/lib/portable/data/split";
 import { canonicalJson, sha256 } from "@/lib/portable/hash";
 import { fromBuilderGraph } from "@/lib/portable/ir/fromBuilderGraph";
@@ -155,6 +155,63 @@ describe("exporting an image dataset version", () => {
     expect(out.manifest.files).toHaveLength(7);
     // An image dataset holds nothing out by itself: every row trains.
     expect(out.splits).toEqual({ train: 6, validation: 0, test: 0, excluded: 0 });
+  });
+
+  describe("pictures that are known without being read", () => {
+    const hex = (bytes: Uint8Array) => sha256(bytes);
+    const factsOf = async (refs: string[], skip: string[] = []) => {
+      const known = new Map<string, KnownImage>();
+      for (const ref of refs) if (!skip.includes(ref)) known.set(ref, { sha256: await hex(png(Number(ref.slice(1)))), size: png(Number(ref.slice(1))).byteLength, extension: "png" });
+      return known;
+    };
+
+    it("records the same index and manifest as reading them, and reads none", async () => {
+      const read: string[] = [];
+      const reference = await exportDatasetVersion({ ir, dataset, slug: "digits", readImage: async (ref) => png(Number(ref.slice(1))) });
+      const asked: string[][] = [];
+      const lazy = await exportDatasetVersion({
+        ir, dataset, slug: "digits",
+        readImage: async (ref) => {
+          read.push(ref);
+          return png(Number(ref.slice(1)));
+        },
+        knownImages: async (refs) => {
+          asked.push(refs);
+          return factsOf(refs);
+        },
+      });
+      expect(read).toEqual([]);
+      expect(asked).toEqual([["m0", "m1", "m2", "m3", "m4", "m5"]]);
+      // Only the labels file is in `files`; the pictures are references with their paths, hashes and sizes.
+      expect(lazy.files.map((f) => f.path)).toEqual(["dlway/datasets/digits/v1/labels.parquet"]);
+      expect(lazy.references.map((r) => r.path)).toEqual(reference.files.slice(0, 6).map((f) => f.path));
+      expect(lazy.references.map((r) => r.mediaRef)).toEqual(["m0", "m1", "m2", "m3", "m4", "m5"]);
+      // The version is the same version: same content hash, same manifest files, same id.
+      expect(lazy.contentHash).toBe(reference.contentHash);
+      expect(lazy.versionId).toBe(reference.versionId);
+      expect(lazy.manifest).toEqual(reference.manifest);
+      expect(Array.from(lazy.files[0].bytes)).toEqual(Array.from(reference.files.at(-1)!.bytes));
+    });
+
+    it("reads the pictures it was not told about, and names a known picture that is not an image", async () => {
+      const read: string[] = [];
+      const reference = await exportDatasetVersion({ ir, dataset, slug: "digits", readImage: async (ref) => png(Number(ref.slice(1))) });
+      const mixed = await exportDatasetVersion({
+        ir, dataset, slug: "digits",
+        readImage: async (ref) => {
+          read.push(ref);
+          return png(Number(ref.slice(1)));
+        },
+        knownImages: (refs) => factsOf(refs, ["m1", "m4"]),
+      });
+      expect(read).toEqual(["m1", "m4"]);
+      expect(mixed.references.map((r) => r.mediaRef)).toEqual(["m0", "m2", "m3", "m5"]);
+      expect(mixed.files.map((f) => f.path)).toEqual(["dlway/datasets/digits/v1/images/000001.png", "dlway/datasets/digits/v1/images/000004.png", "dlway/datasets/digits/v1/labels.parquet"]);
+      expect(mixed.contentHash).toBe(reference.contentHash);
+      await expect(
+        exportDatasetVersion({ ir, dataset, slug: "d", readImage: async () => png(0), knownImages: async () => new Map([["m2", { sha256: "0".repeat(64), size: 4, extension: null }]]) }),
+      ).rejects.toThrow(/Row 3 of .* \(m2\) is not a PNG, JPEG/);
+    });
   });
 
   it("refuses a file that is not an image, or a missing reader", async () => {

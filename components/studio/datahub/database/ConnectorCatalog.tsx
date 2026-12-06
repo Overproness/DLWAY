@@ -7,7 +7,7 @@
 // the design's own static footer item; kept, non-functional, matching the mockup.
 
 import type { DatabaseEngine } from "@/lib/database/types";
-import { ENGINE_ORDER, engineMeta } from "./engineMeta";
+import { ENGINE_ORDER, engineAvailable, engineMeta, WEBSITE_ONLY } from "./engineMeta";
 
 export function ConnectorCatalog({
   selected,
@@ -22,12 +22,14 @@ export function ConnectorCatalog({
         {ENGINE_ORDER.map((engine) => {
           const m = engineMeta(engine);
           const active = engine === selected;
+          const available = engineAvailable(engine);
           return (
             <button
               key={engine}
               type="button"
+              disabled={!available}
               onClick={() => onSelect(engine)}
-              className={`flex items-start gap-2 rounded-md border p-2 text-left ${
+              className={`flex items-start gap-2 rounded-md border p-2 text-left disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-transparent ${
                 active ? "border-primary/50 bg-primary/5" : "border-studio-border hover:bg-muted/40"
               }`}
             >
@@ -36,7 +38,7 @@ export function ConnectorCatalog({
               </span>
               <span className="flex min-w-0 flex-col">
                 <span className="truncate text-[11px] font-semibold">{m.label}</span>
-                <span className="truncate font-mono text-[9px] text-muted-foreground">{m.desc}</span>
+                <span className="truncate font-mono text-[9px] text-muted-foreground">{available ? m.desc : WEBSITE_ONLY}</span>
               </span>
             </button>
           );

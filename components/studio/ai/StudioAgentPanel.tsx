@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { getAISettings } from "@/lib/account-store";
 import { getProjectAssets, peekProject, setActiveAsset, subscribeProject } from "@/lib/project-store";
 import { PROVIDERS } from "@/lib/ai/providers/registry";
+import { activeProviderProfile, connectionLabel } from "@/lib/ai/settings";
 import { requestOpenView } from "@/lib/studioNavigation";
 import { getWorkspace, openWorkspaceFile } from "@/lib/workspace-store";
 import { requestProject } from "@/lib/studio/projectRequests";
@@ -113,7 +114,7 @@ export function StudioAgentPanel({ projectId, onClose, request }: { projectId: s
     </header>
     <div className="border-b border-studio-border px-4 py-3 text-xs text-muted-foreground">
       <p className="truncate font-medium text-foreground">Project: {projectId ? peekProject(projectId)?.name ?? projectId : "Open a project"}</p>
-      <p className="mt-1 truncate">{offline ? `On this computer · ${getLocalModelName() ?? "connect a model in Settings → AI"}` : `${PROVIDERS[settings.provider].label} · ${settings.model || "Choose a model"}`}</p>
+      <p className="mt-1 truncate">{offline ? `On this computer · ${getLocalModelName() ?? "connect a model in Settings → AI"}` : `${connectionLabel(activeProviderProfile(), PROVIDERS[settings.provider].label)} · ${settings.model || "Choose a model"}`}</p>
       <p className="mt-1">{policy?.mode === "normal" ? "Browser and attached compute" : "Approved internal services"}</p>
       <p className="mt-1">Plan approval required · {policy?.controls.shareSamples ? "Redacted samples enabled" : "Schemas and aggregates only"}</p>
       {history.length > 0 && <label className="mt-3 block">Task history<select aria-label="Task history" className="mt-1 w-full rounded border border-studio-border bg-studio-bg p-2 text-foreground" value={run?.id ?? ""} disabled={active} onChange={event => { const next = history.find(item => item.id === event.target.value); if (next) { currentId.current = next.id; setRun(next); void listAgentEvents(next.id).then(setEvents); } }}><option value="">New task</option>{history.slice(0, 30).map(item => <option key={item.id} value={item.id}>{item.plan?.title ?? item.messages[0]?.text.slice(0, 70)} · {item.status.replaceAll("_", " ")}</option>)}</select></label>}

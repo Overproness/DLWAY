@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { getAISettings } from "@/lib/account-store";
 import { PROVIDERS } from "@/lib/ai/providers/registry";
-import { activeProviderProfile, imageInputStatus, setShareImages } from "@/lib/ai/settings";
+import { activeProviderProfile, connectionLabel, imageInputStatus, setShareImages } from "@/lib/ai/settings";
 import { ImageInputTest } from "./ImageInputTest";
 import { useProviderSettings } from "./useProviderSettings";
 
@@ -17,7 +17,7 @@ export const ResearchImagesCard = memo(function ResearchImagesCard() {
   const status = imageInputStatus(profile);
   const ai = getAISettings();
   const ready = !!(ai.apiKey && ai.model);
-  const where = profile ? `${PROVIDERS[profile.provider]?.label ?? profile.provider}${profile.model ? ` · ${profile.model}` : ""}` : "the provider configured in Settings";
+  const where = profile ? `${connectionLabel(profile, PROVIDERS[profile.provider]?.label ?? profile.provider)}${profile.model ? ` · ${profile.model}` : ""}` : "the provider configured in Settings";
 
   return (
     <Card className="p-6">

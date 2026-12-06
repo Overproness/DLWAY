@@ -7,7 +7,7 @@ import { sha256 } from "@/lib/portable/hash";
 import { PortableWriteError, planWrite, readProjectIndex, writePortableProject } from "@/lib/portable/write";
 import { planZip, writeProjectZip } from "@/lib/portable/zip";
 import { datasetManifestSchema, irSchema, projectConsistencyProblems, projectSchema, runConfigSchema } from "@/lib/portable/schema";
-import { chain, classificationHead, tabular, withNode } from "./graphs";
+import { chain, classificationHead, images, tabular, withNode } from "./graphs";
 
 const graph = withNode(chain(["input", { shape: "3" }], ["dense", { units: 4 }], ["dense", { units: 2, activation: "softmax" }]), { id: "out", type: "output", config: classificationHead() }, ["n2"]);
 const input = (over: Partial<ExportInput> = {}): ExportInput => ({
@@ -22,6 +22,35 @@ const built = async (over: Partial<ExportInput> = {}): Promise<BuiltProject> => 
 const asDir = (fake: FakeDirectory) => fake as unknown as FileSystemDirectoryHandle;
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const fileOf = (b: BuiltProject, path: string) => b.files.find((f) => f.path === path)!;
+
+describe("a project whose pictures are known without being read", () => {
+  const picture = (n: number) => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n, n, n, n]);
+  const pictures = chain(["input", { shape: "8,8,1" }], ["flatten"], ["dense", { units: 2, activation: "softmax" }]);
+  const imageGraph = withNode(pictures, { id: "out", type: "output", config: classificationHead() }, ["n2"]);
+  const imageInput = (over: Partial<ExportInput> = {}): ExportInput =>
+    input({ design: { id: "mg_1", name: "Digits", graph: imageGraph, training: {} }, dataset: images(["0", "1", "0", "1"], [8, 8, 1]), readImage: async (ref) => picture(Number(ref.slice(1))), ...over });
+
+  it("is the same project as one that read them: the same index, the same hashes, the pictures as references", async () => {
+    const read = await buildPortableProject(imageInput());
+    const known = await buildPortableProject(
+      imageInput({
+        readImage: async () => {
+          throw new Error("a known picture was read");
+        },
+        knownImages: async (refs) => new Map(await Promise.all(refs.map(async (ref) => [ref, { sha256: await sha256(picture(Number(ref.slice(1)))), size: picture(0).byteLength, extension: "png" }] as const))),
+      }),
+    );
+    if (!read.ok || !known.ok) throw new Error("the build failed");
+    expect(known.project).toEqual(read.project);
+    expect(known.references.map((r) => r.path)).toEqual(read.files.filter((f) => f.path.includes("/images/")).map((f) => f.path));
+    expect(known.files.map((f) => f.path)).toEqual(read.files.filter((f) => !f.path.includes("/images/")).map((f) => f.path));
+    expect(read.references).toEqual([]);
+    expect(projectConsistencyProblems(known.project)).toEqual([]);
+    // The index records every picture, and what the version weighs.
+    for (const reference of known.references) expect(known.project.files[reference.path]).toBe(`sha256:${reference.sha256}`);
+    expect(known.project.datasets[0].versions[0].bytes).toBe(read.project.datasets[0].versions[0].bytes);
+  });
+});
 
 describe("toSlug", () => {
   it("makes a folder name that is lowercase, safe and never empty", () => {

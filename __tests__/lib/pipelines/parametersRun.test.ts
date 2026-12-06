@@ -216,6 +216,29 @@ describe("running a pipeline with parameters", () => {
       stop();
     }
   });
+
+  it("stops a run before it starts when the host's gate says the pipeline is running elsewhere, and a gate that fails stops nothing", async () => {
+    const { env, seen, stop } = await setup();
+    try {
+      const gate = await import("../../../lib/pipelines/runtime/runGate");
+      const revision = await publish(env, [threshold, label, limit]);
+      gate.setRunGate(async (projectId, definitionId) => (projectId === "proj-1" && definitionId === revision.definitionId ? "This pipeline is running without the Studio (since 14:02)." : null));
+      const stopped = await start(env, revision.id);
+      expect(!stopped.ok && stopped.issues).toEqual(["This pipeline is running without the Studio (since 14:02)."]);
+      expect(seen).toHaveLength(0);
+      expect(await env.runsStore.queryRunsByProject("proj-1")).toHaveLength(0);
+      // Another pipeline is not held by it, and once the gate lets go the run starts.
+      gate.setRunGate(async () => {
+        throw new Error("the gate broke");
+      });
+      expect((await start(env, revision.id)).ok).toBe(true);
+      gate.setRunGate(null);
+      expect((await start(env, revision.id)).ok).toBe(true);
+      expect(seen).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  });
 });
 
 describe("parameters in a pipeline's saved form", () => {

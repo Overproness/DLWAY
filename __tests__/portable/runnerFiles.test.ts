@@ -16,7 +16,7 @@ describe("the bundled runner (lib/portable/runner/files.generated.ts)", () => {
   });
 
   it("holds the five commands, the shared module, the out-of-memory guard and the X-ray, with the canonical-JSON function filled in from hash.ts", () => {
-    expect(Object.keys(RUNNER_FILES).sort()).toEqual(["common.py", "dlway_explain.py", "dlway_oom.py", "dlway_xray.py", "evaluate.py", "predict.py", "self_check.py", "train.py"]);
+    expect(Object.keys(RUNNER_FILES).sort()).toEqual(["common.py", "dlway_explain.py", "dlway_oom.py", "dlway_xray.py", "evaluate.py", "predict.py", "probe_memory.py", "self_check.py", "train.py"]);
     // The guard is one file for every host: the runner's copy is the one in lib/training/oom.
     expect(Object.keys(RUNNER_FILES).sort()).toEqual([...readdirSync(SOURCE).filter((f) => f.endsWith(".py")), "dlway_oom.py"].sort());
     expect(RUNNER_FILES["dlway_oom.py"]).toBe(readFileSync(join(process.cwd(), "lib/training/oom/python/dlway_oom.py"), "utf8").replace(/\r\n/g, "\n"));

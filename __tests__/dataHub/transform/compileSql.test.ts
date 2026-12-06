@@ -79,7 +79,9 @@ describe("compileSteps", () => {
       [step("sort-rows", { columns: [{ column: "a", direction: "asc" }, { column: "b", direction: "desc" }] })],
       "src",
     );
-    expect(result.sql).toBe('SELECT * FROM (SELECT * FROM src) ORDER BY "a" ASC NULLS FIRST, "b" DESC NULLS LAST');
+    // Text goes ignoring case first and then exactly (docs/native-port/19 D1); a column that is not text has no first key, because typeof() is a constant for it.
+    const text = (c: string) => `(CASE WHEN typeof("${c}") = 'VARCHAR' THEN lower(CAST("${c}" AS VARCHAR)) END)`;
+    expect(result.sql).toBe(`SELECT * FROM (SELECT * FROM src) ORDER BY ${text("a")} ASC NULLS FIRST, "a" ASC NULLS FIRST, ${text("b")} DESC NULLS LAST, "b" DESC NULLS LAST`);
   });
 
   it("drop-missing-rows how=any requires every target column non-missing", () => {
@@ -153,7 +155,7 @@ describe("compileSteps", () => {
     const result = compileSteps(steps, "src");
     expect(result.foldedCount).toBe(3);
     expect(result.sql).toMatch(/^SELECT \* FROM \(SELECT \* FROM \(SELECT "a", "b" FROM \(SELECT \* FROM src\)\) WHERE/);
-    expect(result.sql).toMatch(/ORDER BY "a" ASC NULLS FIRST$/);
+    expect(result.sql).toMatch(/, "a" ASC NULLS FIRST$/);
   });
 
   describe("cast-type", () => {
@@ -259,7 +261,7 @@ describe("compileSteps", () => {
         "src",
       );
       expect(result.sql).toBe(
-        'SELECT "city", sum("amount") AS "total", count(DISTINCT "id") AS "n" FROM (SELECT * FROM src) GROUP BY "city"',
+        'SELECT "city", COALESCE(sum("amount"), 0) AS "total", count(DISTINCT "id") AS "n" FROM (SELECT * FROM src) GROUP BY "city"',
       );
     });
 
