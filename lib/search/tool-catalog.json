@@ -2981,7 +2981,7 @@
   },
   {
     "id": "stacked-column-100",
-    "title": "100% Stacked Col",
+    "title": "100% Stacked Column",
     "description": "Vertical bars normalized to 100%.",
     "group": "composition",
     "module": "dashboard",
