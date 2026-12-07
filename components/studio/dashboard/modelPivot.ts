@@ -5,6 +5,7 @@
 import { rowKey, ROW_KEY_SEPARATOR, isRowOpen } from "./matrixRows";
 import { kpiStatusOf, type SemanticModel, type Session } from "@/lib/model/semantic";
 import type { Cell } from "@/lib/model/types";
+import { compareText } from "@/lib/text/compareText";
 
 export interface ModelPivotFilter {
   /** A column of the model: `Customer[region]`. */
@@ -161,7 +162,7 @@ export function modelPivot(model: SemanticModel, spec: ModelPivotSpec, session: 
       const order = new Map(model.sortedValues(refs[0].table, refs[0].column).map((v, i) => [key(v), i]));
       data.sort((a, b) => (order.get(a.name) ?? Infinity) - (order.get(b.name) ?? Infinity));
     } catch {
-      data.sort((a, b) => a.name.localeCompare(b.name));
+      data.sort((a, b) => compareText(a.name, b.name));
     }
   }
   return { chartData: data, measureKeys: keysOfValues, hasConfig: true, dax, formats };

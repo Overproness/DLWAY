@@ -107,6 +107,9 @@ describe("the Python targets", () => {
       expect(out.some((p) => p.startsWith("runtime/"))).toBe(false);
     }
     expect(paths(files(bundle, python, "streamlit"))).toEqual(expect.arrayContaining(["streamlit_app.py", "Dockerfile"]));
+    // A number box that is cleared stays empty and says so (`value=None`); without it Streamlit puts 0.00 back and the model is asked about a 0 the person never typed
+    // (seen in a real browser on 7 December 2026, the Streamlit app of a PyTorch run's ONNX file).
+    expect(decodeText(files(bundle, python, "streamlit").find((f) => f.path === "streamlit_app.py")!)).toContain("st.number_input(label, value=None, key=key");
     expect(paths(files(bundle, python, "gradio"))).toContain("app.py");
     expect(paths(files(bundle, python, "api"))).toEqual(expect.arrayContaining(["api.py", "Dockerfile"]));
     expect(paths(files(bundle, python, "notebook"))).toContain("model.ipynb");

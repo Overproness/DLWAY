@@ -6,13 +6,23 @@ import "@/lib/ml/preprocessing/transforms/row/sortRows";
 
 const sorted = (words: string[]) => [...words].sort(compareText);
 
-describe("compareText (docs/native-port/19 D1: ignoring case first, then exactly, by code point)", () => {
+describe("compareText (docs/native-port/19 D1: ignoring case and accents first, then exactly, by code point)", () => {
   it("puts one word's cases together, uppercase before lowercase", () => {
     expect(sorted(["karachi", "Lahore", "KARACHI", "Karachi", "lahore", "Islamabad"])).toEqual(["Islamabad", "KARACHI", "Karachi", "karachi", "Lahore", "lahore"]);
   });
 
-  it("puts accented letters after z, not beside their plain letters", () => {
-    expect(sorted(["Éclair", "zebra", "eclair", "Zurich", "zürich"])).toEqual(["eclair", "zebra", "Zurich", "zürich", "Éclair"]);
+  it("puts accented letters beside their plain letters, the plain one first", () => {
+    expect(sorted(["Éclair", "zebra", "eclair", "Zurich", "zürich"])).toEqual(["eclair", "Éclair", "zebra", "Zurich", "zürich"]);
+    expect(sorted(["resume", "résumé", "Resume", "reza", "rèsume"])).toEqual(["Resume", "resume", "rèsume", "résumé", "reza"]);
+  });
+
+  it("takes accents off the way DuckDB does: a letter and its mark apart, Hangul and letters with no accent kept, a byte order mark kept", () => {
+    expect(sortKey("Éclair")).toBe("eclair");
+    expect(sortKey("e\u0301")).toBe("e");
+    expect(sortKey("가")).toBe("가");
+    expect(sortKey("ø")).toBe("ø");
+    expect(sortKey("ﬁ")).toBe("ﬁ");
+    expect(sortKey("\ufeffa")).toBe("\ufeffa");
   });
 
   it("compares digits as text, as a database and pandas do", () => {
@@ -63,8 +73,8 @@ describe("the Sort Rows step", () => {
 
   it("sorts text the way compareText does, an empty cell first when ascending and last when descending", () => {
     const names = ["karachi", null, "Lahore", "KARACHI", "Éclair", "zebra", "lahore"];
-    expect(order(names, "asc")).toEqual([null, "KARACHI", "karachi", "Lahore", "lahore", "zebra", "Éclair"]);
-    expect(order(names, "desc")).toEqual(["Éclair", "zebra", "lahore", "Lahore", "karachi", "KARACHI", null]);
+    expect(order(names, "asc")).toEqual([null, "Éclair", "KARACHI", "karachi", "Lahore", "lahore", "zebra"]);
+    expect(order(names, "desc")).toEqual(["zebra", "lahore", "Lahore", "karachi", "KARACHI", "Éclair", null]);
   });
 
   it("sorts numbers by size, and numbers among text as text", () => {

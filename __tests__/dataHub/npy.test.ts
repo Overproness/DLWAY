@@ -69,6 +69,29 @@ describe("parseNpy", () => {
     expect(result.rows[0][2]).toBe("[2,2,2]");
   });
 
+  it("reads an array up to the row limit and says when rows were left out (as Parquet, Arrow and Avro do)", () => {
+    const values = Array.from({ length: 10 }, (_, i) => i);
+    const one = buildNpy("<i4", [10], i32Bytes(values));
+    const whole = parseNpy(one, "v.npy", 10);
+    expect(whole.rows).toHaveLength(10);
+    expect(whole.truncated).toBeUndefined();
+    const cut = parseNpy(one, "v.npy", 4);
+    expect(cut.rows).toEqual([[0], [1], [2], [3]]);
+    expect(cut.truncated).toBe(true);
+    const two = buildNpy("<i4", [5, 2], i32Bytes(values));
+    const grid = parseNpy(two, "g.npy", 3);
+    expect(grid.rows).toEqual([[0, 1], [2, 3], [4, 5]]);
+    expect(grid.truncated).toBe(true);
+    expect(parseNpy(two, "g.npy", 5).truncated).toBeUndefined();
+  });
+
+  it("makes at most the default limit of rows from a large array", () => {
+    const big = buildNpy("<i4", [100_050], i32Bytes(Array.from({ length: 100_050 }, (_, i) => i)));
+    const result = parseNpy(big, "big.npy");
+    expect(result.rows).toHaveLength(100_000);
+    expect(result.truncated).toBe(true);
+  });
+
   it("rejects a buffer with a bad magic number", () => {
     const garbage = new TextEncoder().encode("not an npy file").buffer;
     expect(() => parseNpy(garbage as ArrayBuffer)).toThrow(/magic/);

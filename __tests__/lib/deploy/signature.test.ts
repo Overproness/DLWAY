@@ -6,7 +6,7 @@ import * as tf from "@tensorflow/tfjs";
 import type { ColumnProfile } from "@/lib/dataHub/eda";
 import type { ModelArtifactFile } from "@/lib/ml/modelArtifact";
 import { labelOf, resolveSignature } from "@/lib/deploy/signature/resolve";
-import { outputForms } from "@/lib/deploy/signature/topology";
+import { embeddingRows, outputForms } from "@/lib/deploy/signature/topology";
 
 async function topologyOf(model: tf.LayersModel): Promise<unknown> {
   let captured: tf.io.ModelArtifacts | undefined;
@@ -22,6 +22,7 @@ beforeAll(async () => {
   topologies.softmax = await topologyOf(tf.sequential({ layers: [dense(6, "relu", [2]), dense(3, "softmax")] }));
   topologies.regression = await topologyOf(tf.sequential({ layers: [dense(6, "relu", [2]), dense(1)] }));
   topologies.activationLayer = await topologyOf(tf.sequential({ layers: [dense(6, undefined, [2]), dense(3), tf.layers.activation({ activation: "softmax" })] }));
+  topologies.embedding20 = await topologyOf(tf.sequential({ layers: [tf.layers.embedding({ inputDim: 20, outputDim: 4, inputLength: 12 }), tf.layers.globalAveragePooling1d(), dense(3, "softmax")] }));
   const input = tf.input({ shape: [2] });
   const trunk = dense(6, "relu").apply(input) as tf.SymbolicTensor;
   const species = tf.layers.dense({ units: 3, activation: "softmax", name: "species" }).apply(trunk) as tf.SymbolicTensor;
@@ -228,6 +229,27 @@ describe("the signature of other kinds of model", () => {
     const recorded = resolveSignature({ artifact: artifact({ ...base, tokenizer: { scheme: "hashing-v1", vocabSize: 5000 } }) });
     expect(recorded.signature.input).toMatchObject({ kind: "text", tokenizer: { vocabSize: 5000 } });
     expect(ids(recorded.findings)).not.toContain("tokenizer-not-recorded");
+  });
+
+  it("keeps the ids a text is turned into inside the model's embedding table (a 20-row table was given ids up to 9,999)", () => {
+    expect(embeddingRows(topologies.embedding20)).toBe(20);
+    expect(embeddingRows(topologies.binary)).toBeNull();
+    const base = { modality: { input: "text" as const, output: "classification" as const }, inputShape: [12], featureNames: undefined, classNames: ["a", "b", "c"], topology: topologies.embedding20 };
+    // Never told its tokenizer: the default one, with the table's size in place of 10,000.
+    const guessed = resolveSignature({ artifact: artifact(base) });
+    expect(guessed.signature.input).toEqual({ kind: "text", maxLength: 12, tokenizer: { scheme: "hashing-v1", vocabSize: 20 } });
+    expect(ids(guessed.findings)).toEqual(expect.arrayContaining(["tokenizer-not-recorded", "tokenizer-larger-than-model"]));
+    // One that was told it, larger than the table.
+    const recorded = resolveSignature({ artifact: artifact({ ...base, tokenizer: { scheme: "hashing-v1", vocabSize: 5000 } }) });
+    expect(recorded.signature.input).toMatchObject({ tokenizer: { vocabSize: 20 } });
+    // One that fits is left as it is, and says nothing.
+    const fits = resolveSignature({ artifact: artifact({ ...base, tokenizer: { scheme: "hashing-v1", vocabSize: 20 } }) });
+    expect(fits.signature.input).toMatchObject({ tokenizer: { vocabSize: 20 } });
+    expect(ids(fits.findings)).not.toContain("tokenizer-larger-than-model");
+    // A vocabulary's own ids cannot be moved into a smaller table: said, not changed.
+    const words = resolveSignature({ artifact: artifact({ ...base, tokenizer: { scheme: "whitespace", vocabSize: 5000 } }) });
+    expect(words.signature.input).toMatchObject({ tokenizer: { scheme: "whitespace", vocabSize: 5000 } });
+    expect(ids(words.findings)).toContain("tokenizer-larger-than-model");
   });
 
   it("reads a head on an encoder as an encoded input of the encoder's kind", () => {

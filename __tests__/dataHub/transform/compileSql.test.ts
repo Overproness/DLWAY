@@ -79,8 +79,8 @@ describe("compileSteps", () => {
       [step("sort-rows", { columns: [{ column: "a", direction: "asc" }, { column: "b", direction: "desc" }] })],
       "src",
     );
-    // Text goes ignoring case first and then exactly (docs/native-port/19 D1); a column that is not text has no first key, because typeof() is a constant for it.
-    const text = (c: string) => `(CASE WHEN typeof("${c}") = 'VARCHAR' THEN lower(CAST("${c}" AS VARCHAR)) END)`;
+    // Text goes ignoring case and accents first and then exactly (docs/native-port/19 D1); a column that is not text has no first key, because typeof() is a constant for it.
+    const text = (c: string) => `(CASE WHEN typeof("${c}") = 'VARCHAR' THEN strip_accents(lower(CAST("${c}" AS VARCHAR))) END)`;
     expect(result.sql).toBe(`SELECT * FROM (SELECT * FROM src) ORDER BY ${text("a")} ASC NULLS FIRST, "a" ASC NULLS FIRST, ${text("b")} DESC NULLS LAST, "b" DESC NULLS LAST`);
   });
 
