@@ -85,7 +85,7 @@ describe("the export dialog", () => {
   });
 
   it("still offers the Keras script for a design the portable format does not carry", async () => {
-    const lstm = withNode(graph, { id: "lstm1", type: "conv1d", config: {} }, ["n1"]);
+    const lstm = withNode(graph, { id: "lstm1", type: "lambda", config: {} }, ["n1"]);
     await mount({ intent: "code", design: { ...design, graph: lstm } });
     expect(body()).toContain("Keras / scikit-learn");
     expect(body()).not.toContain("PyTorch script");
@@ -101,10 +101,10 @@ describe("the export dialog", () => {
     expect(body()).toContain("No dataset to train on");
     expect(body()).toContain("Pick a dataset.");
 
-    const lstm = withNode(graph, { id: "lstm1", type: "conv1d", config: {} }, ["n1"]);
+    const lstm = withNode(graph, { id: "lstm1", type: "lambda", config: {} }, ["n1"]);
     await mount({ design: { ...design, graph: lstm } });
     expect(body()).toContain("This model cannot be exported yet");
-    expect(body()).toContain("This kind of convolution is not in the portable subset");
+    expect(body()).toContain("A Lambda layer holds an arbitrary expression");
 
     await mount({ dataset: tabular(5, ["a", "b", "a", "b"]) });
     expect(body()).toContain("do not fit together");
@@ -199,7 +199,7 @@ describe("the dialog as Open in Desktop (Scale to GPU)", () => {
   });
 
   it("stops before writing anything for a design that is browser only", async () => {
-    const lstm = withNode(graph, { id: "lstm1", type: "conv1d", config: {} }, ["n1"]);
+    const lstm = withNode(graph, { id: "lstm1", type: "lambda", config: {} }, ["n1"]);
     await mount({ intent: "desktop", design: { ...design, graph: lstm } });
     expect(body()).toContain("This model cannot be exported yet");
     expect(button(/Write and open Desktop/)).toBeUndefined();

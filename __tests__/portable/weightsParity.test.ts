@@ -16,7 +16,7 @@ import { lowerToPyTorch } from "@/lib/portable/lower/pytorch";
 import { serializeModelArtifact } from "@/lib/ml/modelArtifact";
 import { canonicalToTfjs, tfjsToCanonical, weightsOfArtifact } from "@/lib/portable/weights/convert";
 import { readSafetensors, writeSafetensors } from "@/lib/portable/weights/safetensors";
-import { ORACLE_GRAPHS, build, randomize, rng, variablesOf } from "./oracle";
+import { ORACLE_GRAPHS, build, drawInput, randomize, rng, variablesOf } from "./oracle";
 import { pythonCanRun, runPython } from "./projectOnDisk";
 
 const DRIVER = `
@@ -67,7 +67,7 @@ describe.skipIf(!pythonCanRun())("weights through safetensors, both ways, in eve
       const next = rng(3000 + index);
       const batch = 3;
       const size = inputShape.reduce((a, b) => a * b, 1);
-      const x = Float32Array.from({ length: batch * size }, () => next() * 2 - 1);
+      const x = Float32Array.from({ length: batch * size }, () => drawInput(ir, next));
       inputs[`c${index}`] = { shape: [batch, ...inputShape], data: Array.from(x) };
       tfOutputs[`c${index}`] = Array.from(await (model.predict(tf.tensor(x, [batch, ...inputShape])) as tf.Tensor).data());
       const file = writeSafetensors(converted.tensors, { format: "pt" });

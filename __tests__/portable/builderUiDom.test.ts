@@ -37,7 +37,7 @@ describe("Portable layers only", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("true");
     const shown = labels();
     expect(shown).toEqual(expect.arrayContaining(["Dense", "Conv2D", "Flatten", "BatchNorm", "Add"]));
-    for (const unsupported of ["Conv3D", "Bidirectional", "Embedding", "Lambda", "Mish", "Multiply"]) expect(shown).not.toContain(unsupported);
+    for (const unsupported of ["Conv3D", "Lambda", "Split"]) expect(shown).not.toContain(unsupported);
     // Categories with nothing portable left in them are gone, and the rest open by themselves.
     // LSTM, GRU and SimpleRNN are carried, so their section stays
     expect(host.querySelector("section[aria-label=Recurrent]")).not.toBeNull();

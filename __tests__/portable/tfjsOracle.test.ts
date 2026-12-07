@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import type { ModelGraph } from "@/components/studio/builder/types";
 import { toCanonical } from "@/lib/portable/ir/weightLayout";
 import { outputSize, spatialPads } from "@/lib/portable/ir/core";
-import { ORACLE_GRAPHS, build, randomize, rng, variablesOf } from "./oracle";
+import { ORACLE_GRAPHS, build, drawInput, randomize, rng, variablesOf } from "./oracle";
 import { template } from "./graphs";
 import { runIr, toNhwc } from "./referenceInterpreter";
 
@@ -58,7 +58,7 @@ function check(name: string, graph: ModelGraph, batch = 2) {
         weights.set(p.name, toCanonical(p, variable.shape as number[], await variable.read().data()));
       }
       const size = built.inputShape.reduce((a, b) => a * b, 1);
-      const samples = Array.from({ length: batch }, () => Float32Array.from({ length: size }, () => next() * 2 - 1));
+      const samples = Array.from({ length: batch }, () => Float32Array.from({ length: size }, () => drawInput(ir, next)));
       const x = tf.tensor(Float32Array.from(samples.flatMap((s) => [...s])), [batch, ...built.inputShape]);
       const expected = Array.from(await (model.predict(x) as tf.Tensor).data());
       const width = expected.length / batch;

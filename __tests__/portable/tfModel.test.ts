@@ -4,14 +4,14 @@
 
 import * as tf from "@tensorflow/tfjs";
 import { describe, expect, it } from "vitest";
-import { generateTFJSCode, tfLayer } from "@/components/studio/builder/tfCodeGenerator";
+import { ATTENTION_TYPES, generateTFJSCode, tfLayer } from "@/components/studio/builder/tfCodeGenerator";
 import type { ModelGraph } from "@/components/studio/builder/types";
 import { deserializeModelArtifact, serializeModelArtifact } from "@/lib/ml/modelArtifact";
 import type { Ir } from "@/lib/portable/schema";
 import { tfjsToCanonical, weightsOfArtifact } from "@/lib/portable/weights/convert";
 import { TfModelError, artifactFromWeights, buildTfjsModel, readLayerCall } from "@/lib/portable/weights/tfModel";
 import { chain } from "./graphs";
-import { ORACLE_GRAPHS, build, randomize, rng } from "./oracle";
+import { ORACLE_GRAPHS, build, drawInput, randomize, rng } from "./oracle";
 
 describe("reading the generator's layer text", () => {
   it("reads a factory, numbers, strings, booleans and arrays", () => {
@@ -71,7 +71,8 @@ describe.each(ORACLE_GRAPHS.map(([name], i) => [name, i] as const))("%s", (_name
   const graph = ORACLE_GRAPHS[index][1];
 
   it("reads every layer exactly as evaluating its text would", () => {
-    for (const node of graph.nodes.filter((n) => !MODULE.has(n.type))) {
+    // An attention node is not a factory call (it is the helper's function), so there is no text of that kind to compare: the topology test holds its layers to the browser's.
+    for (const node of graph.nodes.filter((n) => !MODULE.has(n.type) && !ATTENTION_TYPES.has(n.type))) {
       const text = tfLayer(node, false);
       const evaluated = new Function("tf", `return ${text};`)(capture) as { factory: string; config: unknown };
       expect(readLayerCall(text), node.type).toEqual(evaluated);
@@ -100,7 +101,7 @@ describe.each(ORACLE_GRAPHS.map(([name], i) => [name, i] as const))("%s", (_name
 
     const next = rng(31);
     const size = original.inputShape.reduce((a, b) => a * b, 1);
-    const x = tf.tensor(Float32Array.from({ length: 5 * size }, () => next() * 2 - 1), [5, ...original.inputShape]);
+    const x = tf.tensor(Float32Array.from({ length: 5 * size }, () => drawInput(original.ir, next)), [5, ...original.inputShape]);
     const reloaded = await deserializeModelArtifact(made.artifact);
     const want = (original.model.predict(x) as tf.Tensor).dataSync();
     const got = (reloaded.predict(x) as tf.Tensor).dataSync();

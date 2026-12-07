@@ -20,8 +20,10 @@ export const epochs = [1, 2, 3].map((epoch) => ({ epoch, totalEpochs: 3, loss: 1
 export const NOW = Date.parse("2026-11-01T11:00:00.000Z");
 
 /** A project folder as a map of paths to bytes, with one run in it. */
-export async function world() {
-  const built = await buildPortableProject({ projectId: "proj", projectName: "P", design: { id: "mg_1", name: "Net", graph, training }, dataset, runId: "run_prepared", now: new Date("2026-11-01T10:00:00.000Z") });
+export async function world(options: { exported?: typeof graph } = {}) {
+  // The design the folder was exported from. A test of a design the browser cannot build (a layer without weights, so the browser's model has the same ones) gives its own.
+  const exported = options.exported ?? graph;
+  const built = await buildPortableProject({ projectId: "proj", projectName: "P", design: { id: "mg_1", name: "Net", graph: exported, training }, dataset, runId: "run_prepared", now: new Date("2026-11-01T10:00:00.000Z") });
   if (!built.ok) throw new Error(built.diagnostics.map((d) => d.message).join("; "));
   const files = new Map<string, Uint8Array>(built.files.map((f) => [f.path, f.bytes]));
   const original = build(graph);
@@ -30,7 +32,7 @@ export async function world() {
   const made = await buildBrowserRun({
     index: built.project,
     ir: JSON.parse(decode(files.get("dlway/designs/net/ir.json")!)),
-    snapshot: { id: "mg_1", nodes: graph.nodes, connections: graph.connections, training },
+    snapshot: { id: "mg_1", nodes: exported.nodes, connections: exported.connections, training },
     datasetVersionId: "dsv_test",
     weights: weightsOfArtifact(artifact),
     epochs,

@@ -100,7 +100,7 @@ The IR says **what the model is**, never what a library does when a value is lef
 |---|---|
 | `irVersion` | `1` |
 | `designId` | the design this was compiled from |
-| `input` | `{ shape, layout }`: `shape` excludes the batch axis. `layout` is `NC` (a vector), `NHWC` or `NCHW`, as the data is stored. A tabular feature list is read in order and reshaped **row-major** into `shape`. |
+| `input` | `{ shape, layout }`: `shape` excludes the batch axis. `layout` is `NC` (a vector), `NTC` (a sequence: steps, then features), `NHWC` or `NCHW`, as the data is stored. A tabular feature list is read in order and reshaped **row-major** into `shape`. |
 | `ops[]` | in **topological order**: an op reads `"input"` or an op listed before it |
 | `output` | `{ id, kind }`: the op whose result is the model's answer, and whether that is `logits`, `probabilities` or `values`. A canvas that ends in softmax is `probabilities`; the loss then reads probabilities. |
 | `parameters[]` | the contract between runtimes (below) |
@@ -116,26 +116,55 @@ The IR says **what the model is**, never what a library does when a value is lef
 | `conv2d` | 1 | `filters`, `kernel` [kh, kw], `stride` [sh, sw], `padding`, `dilation` [dh, dw], `bias` |
 | `maxpool2d` | 1 | `kernel`, `stride`, `padding` |
 | `avgpool2d` | 1 | `kernel`, `stride`, `padding`, `countIncludePad` |
-| `globalavgpool2d`, `flatten` | 1 | — |
+| `globalavgpool2d`, `globalmaxpool2d`, `flatten` | 1 | — |
+| `reshape` | 1 | `shape` (a vector or sequence read as another of the same size, row-major) |
+| `embedding` | 1 | `vocab`, `dim` (token ids in, read from a vector of numbers; an id outside `[0, vocab)` is an error on the PyTorch side) |
+| `conv1d` | 1 | `filters`, `kernel`, `stride`, `padding` (`pads: [before, after]`), `dilation`, `bias` (over `[steps, channels]`) |
+| `maxpool1d`, `avgpool1d` | 1 | `kernel`, `stride` (windows are never padded) |
+| `spatialdropout1d`, `alphadropout` | 1 | `rate` (the identity when the model is used) |
+| `depthwiseconv2d` | 1 | `kernel`, `stride`, `padding`, `bias` (one kernel for each channel; depth multiplier 1) |
+| `separableconv2d` | 1 | `filters`, `kernel`, `stride`, `padding`, `bias` (a depthwise convolution, then a 1×1 one that holds the bias) |
+| `convtranspose2d` | 1 | `filters`, `kernel`, `stride`, `crop` (`pads` cut from the full result), `outputPadding` (cells after it that only the bias reaches), `bias` |
+| `lstm`, `gru`, `simple_rnn` | 1 | `units`, `returnSequences`, `bidirectional`, `dropout` |
 | `batchnorm` | 1 | `epsilon`, `runningAverageDecay` (not either library's `momentum`, which mean opposite things) |
 | `layernorm` | 1 | `epsilon` (over the last axis) |
 | `dropout` | 1 | `rate` |
 | `relu`, `silu`, `sigmoid`, `tanh`, `softmax` | 1 | — (softmax over the last axis) |
 | `leaky_relu` | 1 | `negativeSlope` |
 | `gelu` | 1 | `approximate`: `none` or `tanh` |
-| `add` | ≥ 2 | — |
+| `add`, `multiply`, `average` | ≥ 2 | — (element by element; the shapes must be the same) |
+| `subtract` | 2 | — (first minus second) |
 | `concat` | ≥ 2 | `axis` (in the IR's layout, batch excluded) |
+| `mish` | 1 | — |
+| `groupnorm` | 1 | `groups` (must divide the channels, or the features of a vector), `epsilon` |
+| `instancenorm` | 1 | `epsilon` (each channel of each sample on its own; a channel of a vector is one number, which has no spread: it is an error) |
+| `rmsnorm` | 1 | `epsilon` (over the last axis; a scale and no shift) |
+| `adaptiveavgpool2d` | 1 | `output` [h, w] (the windows PyTorch's `AdaptiveAvgPool2d` uses; the ONNX file is written bin by bin when the sizes do not divide) |
+| `permute` | 1 | `dims` (the axes of a sequence or a feature map in a new order, 1-indexed, batch excluded) |
+| `repeatvector` | 1 | `n` (a vector becomes `n` copies of itself, as a sequence) |
+| `timedense` | 1 | `units`, `bias` (one Dense applied to every step) |
+| `convtranspose1d` | 1 | `filters`, `kernel`, `stride`, `crop`, `outputPadding`, `bias` |
+| `attention` | 1 | `heads`, `dim`, `dropout` (multi-head self-attention over a sequence; each head has its own query, key and value) |
+| `crossattention` | 2 | `heads`, `dim` (queries from the first input, keys and values from the second) |
+| `positionalencoding` | 1 | `maxLen` (sinusoidal, added; a table, not a weight) |
+| `transformerencoder` | 1 | `dModel`, `heads`, `layers`, `ff`, `dropout` (PyTorch's `nn.TransformerEncoder`, batch first, post-norm) |
+| `transformerdecoder` | 2 | `dModel`, `heads`, `layers`, `ff`, `dropout` (target, then memory) |
+| `feedforward` | 1 | `dModel`, `ff`, `activation`, `dropout` (two Dense layers with the activation between) |
+
+A bidirectional LSTM, GRU or SimpleRNN is the same op with `bidirectional: true` (its weights are `forward_kernel`, `backward_kernel`, …).
+
+**No TF.js layer (`pytorchOnly`).** The layers that TF.js has no layer for (Mish, Subtract, GroupNorm, InstanceNorm, RMSNorm, AdaptiveAvgPool2D, Permute, RepeatVector, TimeDistributed, Bidirectional, Conv1DTranspose, CrossAttention, PositionalEncoding, TransformerEncoder, TransformerDecoder, FeedForward) carry `pytorchOnly: true` on each of their ops. A design with one trains on PyTorch and deploys as ONNX: the browser cannot build a TF.js model of it, so a run of it is imported without one and the ONNX file the run wrote is what Deployment offers. A test compares PyTorch with a plain-loop reading of the IR (`__tests__/portable/referenceInterpreter.ts`) and ONNX Runtime with PyTorch.
 
 `padding` is always `{ mode: "explicit", pads: [top, left, bottom, right] }`. TensorFlow's `same` with a stride above 1 pads unevenly and PyTorch's does not allow it, so the amounts are written down.
 
-Everything else (recurrent layers, attention, Conv1D/3D, transposed and separable convolutions, Embedding, Lambda, multiply/average/subtract/split, Hugging Face blocks, classical nodes, **more than one Output head**) is **not portable in v1**. The compiler returns one `{ nodeId, reason }` per such node and `dlway.json` records them.
+Everything else (Conv3D, Lambda, Split, Hugging Face blocks, classical nodes, **more than one Output head**) is **not portable in v1**. The compiler returns one `{ nodeId, reason }` per such node and `dlway.json` records them.
 
-**Parameters.** One entry per tensor of the model: `name` is `<op id>.<leaf>` with leaf one of `weight`, `bias`, `running_mean`, `running_var`, `num_batches_tracked`, **exactly the key PyTorch's `state_dict()` uses**; `shape` and `dtype` are the **canonical (PyTorch) layout**. `buffer: true` marks a tensor that is kept but not trained. `tfjs` says where the tensor lives in a TF.js model and how to get from there to canonical:
+**Parameters.** One entry per tensor of the model: `name` is `<op id>.<leaf>` with leaf one of `weight`, `bias`, `running_mean`, `running_var`, `num_batches_tracked` (and `in_proj_weight`, `in_proj_bias`, and a recurrent layer's `kernel` names), **exactly the key PyTorch's `state_dict()` uses**; a layer made of modules has their path between (`n2.layers.0.self_attn.in_proj_weight`, `n1.depthwise.weight`, `cross.q.0.weight`); `shape` and `dtype` are the **canonical (PyTorch) layout**. `buffer: true` marks a tensor that is kept but not trained. `tfjs` says where the tensor lives in a TF.js model and how to get from there to canonical:
 
 | `tfjs` field | Meaning |
 |---|---|
 | `layer`, `var` | the TF.js layer name and its variable (`kernel`, `bias`, …) |
-| `perm` | the axis permutation that turns the TF.js tensor into the canonical one (a Conv kernel is `[kh, kw, in, out]` in TF.js and `[out, in, kh, kw]` in PyTorch: `[3, 2, 0, 1]`; a Dense kernel is `[in, out]` against `[out, in]`: `[1, 0]`) |
+| `perm` | the axis permutation that turns the TF.js tensor into the canonical one (a Conv kernel is `[kh, kw, in, out]` in TF.js and `[out, in, kh, kw]` in PyTorch: `[3, 2, 0, 1]`; a Dense kernel is `[in, out]` against `[out, in]`: `[1, 0]`; a Conv1D kernel `[k, in, out]` against `[out, in, k]`: `[2, 1, 0]`; a depthwise kernel `[kh, kw, in, 1]` against `[in, 1, kh, kw]`: `[2, 3, 0, 1]`; a transposed kernel `[kh, kw, out, in]` against `[in, out, kh, kw]`: `[3, 2, 0, 1]`) |
 | `flattenFrom.hwc` | for the first Dense after a Flatten of an NHWC tensor: its input rows are in H·W·C order in TF.js and C·H·W order in PyTorch, and are re-ordered |
 
 **Training.** `loss.kind` is `cross_entropy`, `bce`, `mse`, `mae` or `huber`; `loss.from` says whether the model's output is `logits`, `probabilities` or `values`. `optimizer.kind` is `adam`, `adamw`, `sgd` or `rmsprop`; `epsilon` is written out (TF.js's Adam default is `1e-7`, PyTorch's `1e-8`).

@@ -145,9 +145,11 @@ ok("P03.S074", "Flash Fill: a column made from examples typed beside it — two 
   const unclear = synthesizeFromExamples({ columns: ["first"], rows: people, examples: [{ row: 0, output: "zzz" }] });
   expect(unclear.ok).toBe(false);
 });
-  ok("P03.S077", "Sort order of text: a sort puts 'apple', 'Banana' and 'cherry' in the order a person reads them (not capitals first), and an accented 'Élodie' with the E words", async () => {
+  // Plan 19 D1: text sorts ignoring case first, then exactly by code point, the same in JavaScript, SQL and pandas on every computer. An accented letter therefore sorts after z (it no longer
+  // goes by the computer's language, as the browser's localeCompare did).
+  ok("P03.S077", "Sort order of text: a sort puts 'apple', 'Banana' and 'cherry' in the order a person reads them (not capitals first), and an accented 'Élodie' after the plain letters, the same on every computer", async () => {
     const out = await run(text("s", ["cherry", "Banana", "Élodie", "apple", "Eve"]), step("sort-rows", { columns: [{ column: "s", direction: "asc" }] }));
-    expect(values(out, "s")).toEqual(["apple", "Banana", "cherry", "Élodie", "Eve"]);
+    expect(values(out, "s")).toEqual(["apple", "Banana", "cherry", "Eve", "Élodie"]);
   }, { level: "L1" });
   audited("P03.S095", "Descriptions and tags on a dataset and on its columns, kept with it", [{ file: "lib/dataHub/model/types.ts", has: ["description", "tags"] }, { file: "components/studio/datahub/SchemaEditor.tsx" }], { level: "L1" });
   audited("P03.S096", "A column's meaning (email, phone, currency, percentage, category) found from its values and kept as its semantic type, and a role for models", [{ file: "lib/ml/preprocessing/schemaInference.ts", has: ["inferSemanticType", "email"] }, { file: "lib/dataHub/schema/mlSchema.ts" }], { level: "L1" });

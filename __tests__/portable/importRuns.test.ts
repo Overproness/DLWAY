@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeDirectory } from "../helpers/fakeFolder";
 import { installLocalStorageShim, uninstallLocalStorageShim } from "../helpers/localStorageShim";
 import { installOpfsShim, uninstallOpfsShim } from "../helpers/opfsShim";
-import { NOW, decode, json, world } from "./runWorld";
+import { getDefaultConfig } from "@/components/studio/builder/layerRegistry";
+import type { ModelGraph } from "@/components/studio/builder/types";
+import { NOW, decode, graph, json, world } from "./runWorld";
 
 const asDir = (fake: FakeDirectory) => fake as unknown as FileSystemDirectoryHandle;
 
@@ -70,6 +72,23 @@ describe("looking at a project folder for runs", () => {
     // And the Runs tab's reader sees it as a run with a model.
     const [summary] = history.listTrainingRuns("proj");
     expect(summary).toMatchObject({ id: "trainingRun_portable_run_done", modelPath: "browser:modelArtifact_portable_run_done", epochsCompleted: 3, designName: "Net", datasetName: "table", datasetVersionNumber: 1, hasDesignSnapshot: true });
+  });
+
+  it("imports a run of a design with a layer the browser has no TF.js layer for as a record with no model, and says only its ONNX file can be deployed", async () => {
+    // The run's design has a Mish layer between its two Dense layers: it has no weights, so the model the browser trained and the one PyTorch would are the same size, but there is no TF.js layer for it.
+    const withMish: ModelGraph = {
+      nodes: [...graph.nodes, { id: "m", type: "mish", x: 0, y: 0, config: getDefaultConfig("mish") }],
+      connections: [...graph.connections.filter((c) => c.id !== "c1"), { id: "c1a", fromNode: "n1", fromPort: 0, toNode: "m", toPort: 0 }, { id: "c1b", fromNode: "m", fromPort: 0, toNode: "n2", toPort: 0 }],
+    };
+    const w = await world({ exported: withMish });
+    const { store, imports, history } = await env(w.files);
+    const result = await imports.checkForNewRuns("proj", { prompt: false, now: NOW });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.imported[0]).toMatchObject({ runId: "run_done", hasModel: false, note: expect.stringContaining("Trains on PyTorch; deploys as ONNX.") });
+    expect(result.imported[0].note).not.toMatch(/\.$/);
+    expect(store.getAsset("trainingRun_portable_run_done", "proj")!.metadata).toMatchObject({ importState: "record", onnxOnly: true });
+    expect(history.listTrainingRuns("proj")[0]).toMatchObject({ modelPath: null, onnxOnly: true, modelNote: expect.stringContaining("no TF.js model") });
+    expect(store.getProjectAssets("proj").filter((a) => a.type === "modelArtifact")).toEqual([]);
   });
 
   it("keeps the runner's score on the test rows", async () => {

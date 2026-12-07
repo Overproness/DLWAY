@@ -456,6 +456,153 @@ describe.skipIf(!ready)("the portable runner on an exported project", () => {
     }, 280000);
   });
 
+  describe("an exported text design (token ids: Embedding, Conv1D, MaxPool1D)", () => {
+    const steps = 12;
+    const vocab = 20;
+    let project: { dir: string; built: BuiltProject };
+    beforeAll(async () => {
+      // Three kinds of text, each drawn from its own third of the vocabulary, so a model that reads the ids can tell them apart.
+      let seed = 7;
+      const next = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const columns = Array.from({ length: steps }, (_, i) => `t${String(i).padStart(2, "0")}`);
+      const kinds = ["sport", "music", "food"];
+      const records = Array.from({ length: 240 }, (_, i) => {
+        const kind = i % 3;
+        const low = Math.floor((kind * vocab) / 3);
+        const high = Math.floor(((kind + 1) * vocab) / 3);
+        const row: Record<string, string | number> = {};
+        columns.forEach((name) => { row[name] = low + Math.floor(next() * (high - low)); });
+        row.topic = kinds[kind];
+        return row;
+      });
+      const headers = [...columns, "topic"];
+      const dataset: SharedDataset = { name: "topics", headers, rows: records.map((r) => headers.map((h) => r[h])), records };
+      let graph = chain(
+        ["input", { shape: String(steps) }], ["embedding", { num_embeddings: vocab, embedding_dim: 6 }], ["conv1d", { out_channels: 8, kernel_size: 3, padding: "same" }],
+        ["max_pool1d", { kernel_size: 2 }], ["flatten"], ["dense", { units: 3, activation: "softmax" }],
+      );
+      graph = withNode(graph, { id: "out", type: "output", config: classificationHead("topic") }, ["n5"]);
+      const built = await buildPortableProject({ projectId: "proj_test", projectName: "Topics", design: { id: "mg_topics", name: "Topic CNN", graph, training: { epochs: 30, batchSize: 32, shuffle: true } }, dataset, now: new Date("2026-11-01T10:00:00.000Z"), runId: "run_topics_1" });
+      if (!built.ok) throw new Error(built.diagnostics.map((d) => d.message).join("; "));
+      const dir = fresh();
+      writeProject(dir, built.files);
+      project = { dir, built };
+    }, 120000);
+
+    it("writes a project the schemas accept, with the layers in ir.json and in model.py", async () => {
+      expect(await schemasOk(project.dir)).toEqual([]);
+      const ir = readJson(join(project.dir, "dlway/designs/topic-cnn/ir.json"));
+      expect(ir.ops.map((op: { kind: string }) => op.kind)).toEqual(["embedding", "conv1d", "relu", "maxpool1d", "flatten", "dense", "softmax"]);
+      const model = readFileSync(join(project.dir, "dlway/designs/topic-cnn/pytorch/model.py"), "utf8");
+      expect(model).toContain("nn.Embedding(20, 6)");
+      expect(model).toMatch(/nn\.Conv1d\(6, 8, kernel_size=3,/);
+    });
+
+    it("self-checks, trains from the token ids, learns, and writes weights and an ONNX model that read them", async () => {
+      const check = await run(project.dir, "dlway/designs/topic-cnn/pytorch/runner/self_check.py", ["--design", "dlway/designs/topic-cnn"]);
+      expect(check.stderr).toBe("");
+      expect(check.code).toBe(0);
+      const result = await train(project.dir, project.built);
+      expect(result.stderr).toBe("");
+      expect(result.code).toBe(0);
+      const folder = join(project.dir, "dlway/runs/run_topics_1");
+      const record = runSchema.parse(readJson(join(folder, "run.json")));
+      expect(record.status).toBe("completed");
+      expect(record.metrics.valAccuracy).toBeGreaterThan(0.85);
+      expect(await schemasOk(project.dir)).toEqual([]);
+      if ((await runPython(["-c", "import onnx"], project.dir)).code !== 0) return;
+      const checked = await runPython(["-c", "import onnx, sys; m = onnx.load(sys.argv[1]); onnx.checker.check_model(m); print(sorted({n.op_type for n in m.graph.node if n.op_type in ('Gather', 'Conv', 'MaxPool')}))", join(folder, "model.onnx")], project.dir);
+      expect(checked.code).toBe(0);
+      expect(checked.stdout.trim()).toBe("['Conv', 'Gather', 'MaxPool']");
+    }, 280000);
+
+    it("fails loudly, in PyTorch, on an id the table has no row for (a model that clamped it would train on a lie)", async () => {
+      const probe = await runPython(["-c", [
+        "import sys",
+        "sys.path.insert(0, 'dlway/designs/topic-cnn/pytorch')",
+        "import torch, model",
+        "net = model.Model()",
+        "print(tuple(net(torch.zeros(2, 12)).shape))",
+        "try:",
+        "    net(torch.full((1, 12), 25.0))",
+        "    print('no error')",
+        "except IndexError:",
+        "    print('IndexError')",
+      ].join("\n")], project.dir);
+      expect(probe.stderr).toBe("");
+      expect(probe.stdout.trim().split("\n")).toEqual(["(2, 3)", "IndexError"]);
+    }, 120000);
+  });
+
+  describe("a design with layers the browser has no TF.js layer for (PositionalEncoding, TransformerEncoder)", () => {
+    const steps = 12;
+    const vocab = 20;
+    let project: { dir: string; built: BuiltProject };
+    let untouched = "";
+    beforeAll(async () => {
+      let seed = 11;
+      const next = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const columns = Array.from({ length: steps }, (_, i) => `t${String(i).padStart(2, "0")}`);
+      const kinds = ["sport", "music", "food"];
+      const records = Array.from({ length: 240 }, (_, i) => {
+        const kind = i % 3;
+        const low = Math.floor((kind * vocab) / 3);
+        const high = Math.floor(((kind + 1) * vocab) / 3);
+        const row: Record<string, string | number> = {};
+        columns.forEach((name) => { row[name] = low + Math.floor(next() * (high - low)); });
+        row.topic = kinds[kind];
+        return row;
+      });
+      const headers = [...columns, "topic"];
+      const dataset: SharedDataset = { name: "topics", headers, rows: records.map((r) => headers.map((h) => r[h])), records };
+      let graph = chain(
+        ["input", { shape: String(steps) }], ["embedding", { num_embeddings: vocab, embedding_dim: 8 }], ["positional_encoding", { max_len: 16, d_model: 8 }],
+        ["transformer_encoder", { d_model: 8, nhead: 2, num_layers: 1, dim_feedforward: 16, dropout: 0 }], ["flatten"], ["dense", { units: 3, activation: "softmax" }],
+      );
+      graph = withNode(graph, { id: "out", type: "output", config: classificationHead("topic") }, ["n5"]);
+      const built = await buildPortableProject({ projectId: "proj_test", projectName: "Topics", design: { id: "mg_xf", name: "Topic Transformer", graph, training: { epochs: 30, batchSize: 32, shuffle: true } }, dataset, now: new Date("2026-11-01T10:00:00.000Z"), runId: "run_xf_1" });
+      if (!built.ok) throw new Error(built.diagnostics.map((d) => d.message).join("; "));
+      const dir = fresh();
+      writeProject(dir, built.files);
+      untouched = fresh();
+      cpSync(dir, untouched, { recursive: true });
+      project = { dir, built };
+    }, 120000);
+
+    it("writes the layers as PyTorch's own modules, marks them in ir.json, and the project validates", async () => {
+      expect(await schemasOk(project.dir)).toEqual([]);
+      const ir = readJson(join(project.dir, "dlway/designs/topic-transformer/ir.json"));
+      expect(ir.ops.filter((op: { pytorchOnly?: boolean }) => op.pytorchOnly).map((op: { kind: string }) => op.kind)).toEqual(["positionalencoding", "transformerencoder"]);
+      const model = readFileSync(join(project.dir, "dlway/designs/topic-transformer/pytorch/model.py"), "utf8");
+      expect(model).toContain("nn.TransformerEncoder(");
+      expect(model).toContain("batch_first=True");
+    });
+
+    it("trains from the token ids, learns, and writes the ONNX file that is the only form of this model the browser can use", async () => {
+      const result = await train(project.dir, project.built);
+      expect(result.stderr).toBe("");
+      expect(result.code).toBe(0);
+      const folder = join(project.dir, "dlway/runs/run_xf_1");
+      const record = runSchema.parse(readJson(join(folder, "run.json")));
+      expect(record.status).toBe("completed");
+      expect(record.metrics.valAccuracy).toBeGreaterThan(0.85);
+      expect(await schemasOk(project.dir)).toEqual([]);
+      if ((await runPython(["-c", "import onnx"], project.dir)).code !== 0) return;
+      expect(existsSync(join(folder, "model.onnx"))).toBe(true);
+      expect(record.artifacts.onnx).not.toBeNull();
+    }, 280000);
+
+    it("says so, in the run's events, when the Python has no onnx package: for this design the ONNX file is all there is to deploy", async () => {
+      const copy = untouched;
+      const script = ["import sys, runpy", "sys.modules['onnx'] = None", "sys.path.insert(0, 'dlway/designs/topic-transformer/pytorch/runner')", "sys.argv = ['train.py', '--run', 'dlway/runs/run_xf_1', '--device', 'cpu']", "runpy.run_path('dlway/designs/topic-transformer/pytorch/runner/train.py', run_name='__main__')"].join("\n");
+      const result = await runPython(["-c", script], copy);
+      expect(result.code, result.stderr).toBe(0);
+      const folder = join(copy, "dlway/runs/run_xf_1");
+      expect(existsSync(join(folder, "model.onnx"))).toBe(false);
+      expect(lines(join(folder, "events.jsonl")).some((e) => e.kind === "warning" && /No ONNX file was written: the onnx package is not installed/.test(e.message))).toBe(true);
+    }, 280000);
+  });
+
   describe("the two portable templates", () => {
     it("exports the Simple CNN template with 28×28 images, self-checks it, and trains an epoch of it", async () => {
       const labels = Array.from({ length: 40 }, (_, i) => String(i % 10));

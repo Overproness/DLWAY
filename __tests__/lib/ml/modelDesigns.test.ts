@@ -163,6 +163,20 @@ describe("lib/ml/modelDesigns.ts, the set of designs", () => {
     expect(projectStore.getAsset(run.id, "proj-1")).not.toBeNull();
   });
 
+  it("deleting the open design never leaves the project with no design open while another exists (the Builder would save its stale layers over that other design)", async () => {
+    const { projectStore, designs } = await freshEnv();
+    const a = designs.createModelDesign("proj-1", { name: "alpha" })!;
+    const b = designs.createModelDesign("proj-1", { name: "beta" })!;
+    expect(projectStore.getActiveProject()!.active.modelGraphId).toBe(b.id);
+    const seen: (string | undefined)[] = [];
+    const stop = projectStore.subscribeProject((project) => seen.push(project?.active.modelGraphId));
+    expect(designs.deleteModelDesign("proj-1", b.id)).toBe(true);
+    stop();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((open) => open === a.id)).toBe(true);
+    expect(projectStore.getAsset(b.id, "proj-1")).toBeNull();
+  });
+
   it("deleting the only design leaves the project with none open", async () => {
     const { projectStore, designs } = await freshEnv();
     const only = designs.createModelDesign("proj-1")!;

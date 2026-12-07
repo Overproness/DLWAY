@@ -344,7 +344,9 @@ def train(args):
         os.replace(run_dir / "model.tmp", run_dir / "model.onnx")
         onnx = sha_artifact(run_dir, "model.onnx")
     except ImportError:
-        pass
+        # Silent for a design the browser can build as well (its TF.js copy deploys); not for one it cannot: the ONNX file is the only form of that model.
+        if any(op.get("pytorchOnly") for op in ir.get("ops", [])):
+            events.emit("warning", message="No ONNX file was written: the onnx package is not installed in this Python (pip install onnx). This design has layers only ONNX can carry to a deployment, so install it and train again.")
     except Exception as error:  # the ONNX export is a bonus: its failure never fails the run
         events.emit("warning", message="ONNX export failed: %s: %s" % (type(error).__name__, error))
         for leftover in (run_dir / "model.tmp",):

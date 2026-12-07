@@ -8,8 +8,9 @@ import { canonicalJson } from "@/lib/portable/hash";
 import { fromBuilderGraph, lowerGraph, portabilityOf, type CompileResult, type PortabilityDiagnostic } from "@/lib/portable/ir/fromBuilderGraph";
 import { NOT_PORTABLE_LAYER_TYPES, PORTABLE_LAYER_TYPES, isPortableLayerType, notPortableReason } from "@/lib/portable/ir/layerSupport";
 import { inferIrShapes } from "@/lib/portable/ir/shapes";
-import { V1_OP_KINDS, irSchema } from "@/lib/portable/schema";
-import { chain, classificationHead, configured, images, tabular, template, withNode } from "./graphs";
+import { V1_OP_KINDS, irSchema, parameterSchema } from "@/lib/portable/schema";
+import { chain, classificationHead, configured, images, tabular, template, withNode, type Spec } from "./graphs";
+import { PYTORCH_ONLY_GRAPHS } from "./pytorchOnlyGraphs";
 
 const HASH = `sha256:${"a".repeat(64)}`;
 const compile = (graph: ModelGraph, dataset: Parameters<typeof fromBuilderGraph>[0]["dataset"], extra: Partial<Parameters<typeof fromBuilderGraph>[0]> = {}): CompileResult =>
@@ -41,7 +42,8 @@ describe("the table of layer types", () => {
   });
 
   it("gives a reason for an unknown type, and none for a portable one", () => {
-    expect(notPortableReason("bidirectional")).toMatch(/recurrent wrapper/);
+    expect(notPortableReason("conv3d")).toMatch(/volume/);
+    expect(notPortableReason("bidirectional")).toBeNull();
     expect(notPortableReason("lstm")).toBeNull();
     expect(notPortableReason("dense")).toBeNull();
     expect(notPortableReason("teleporter")).toMatch(/not a layer this builder knows/);
@@ -61,6 +63,19 @@ describe("every op of the v1 subset", () => {
       ["global_avg_pool2d"],
     ),
     flatten: chain(["input", { shape: "4,4,2" }], ["flatten"], ["dense", { units: 3, activation: "none" }]),
+    text: chain(
+      ["input", { shape: "10" }], ["embedding", { num_embeddings: 30, embedding_dim: 4 }], ["conv1d", { out_channels: 3, kernel_size: 3 }], ["max_pool1d", { kernel_size: 2 }], ["avg_pool1d", { kernel_size: 2, stride: 1 }],
+      ["spatial_dropout1d"], ["alpha_dropout"], ["flatten"], ["dense", { units: 2, activation: "softmax" }],
+    ),
+    globalMax: chain(["input", { shape: "4,4,2" }], ["conv2d", { out_channels: 3, kernel_size: 1 }], ["global_max_pool2d"]),
+    joins: (() => {
+      let g = chain(["input", { shape: "4" }], ["dense", { units: 3, activation: "none" }]);
+      g = withNode(g, { id: "b", type: "dense", config: { units: 3, activation: "none" } }, ["n0"]);
+      g = withNode(g, { id: "mul", type: "multiply", config: {} }, ["n1", "b"]);
+      return withNode(g, { id: "avg", type: "average", config: {} }, ["mul", "b"]);
+    })(),
+    attention: chain(["input", { shape: "5,6" }], ["multi_head_attention", { embed_dim: 6, num_heads: 3 }], ["self_attention", { embed_dim: 4, num_heads: 2 }]),
+    convolutions: chain(["input", { shape: "6,6,2" }], ["depthwise_conv2d", { kernel_size: 3 }], ["separable_conv2d", { out_channels: 3, kernel_size: 3, stride: 2 }], ["conv2d_transpose", { out_channels: 2, kernel_size: 3, stride: 2 }]),
     recurrent: chain(["input", { shape: "18" }], ["reshape", { shape: "-1,3" }], ["lstm", { hidden_size: 4, return_sequences: "true" }], ["gru", { hidden_size: 4, return_sequences: "true" }], ["simple_rnn", { hidden_size: 4 }]),
     merge: (() => {
       let g = chain(["input", { shape: "4" }], ["dense", { units: 3, activation: "none" }]);
@@ -72,12 +87,26 @@ describe("every op of the v1 subset", () => {
 
   it("lowers every op kind the schema defines, and nothing else", () => {
     const seen = new Set<string>();
-    for (const [name, graph] of Object.entries(graphs)) {
+    for (const [name, graph] of Object.entries({ ...graphs, ...Object.fromEntries(PYTORCH_ONLY_GRAPHS) })) {
       const lowered = lowerGraph(graph);
       expect(blockers(lowered.diagnostics), name).toEqual([]);
       lowered.ops.forEach((op) => seen.add(op.kind));
     }
     expect([...seen].sort()).toEqual([...V1_OP_KINDS].sort());
+  });
+
+  it("names the weights of a layer made of modules the way PyTorch does, and the schema accepts those names, and marks the layers with no TF.js twin", () => {
+    for (const [name, graph] of PYTORCH_ONLY_GRAPHS) {
+      const lowered = lowerGraph(graph);
+      for (const p of lowered.parameters) expect(parameterSchema.safeParse(p).success, `${name}: ${p.name}`).toBe(true);
+      expect(lowered.ops.some((op) => op.pytorchOnly === true), name).toBe(true);
+    }
+    // And the whole compile, with its own check of the IR against the schema, for the two designs that end in a classifier.
+    for (const [features, classes, [, graph]] of [[24, 3, PYTORCH_ONLY_GRAPHS[4]], [20, 2, PYTORCH_ONLY_GRAPHS[5]]] as const) {
+      const head = withNode(graph, { id: "out", type: "output", config: classificationHead() }, [graph.nodes.at(-1)!.id]);
+      const result = mustCompile(compile(head, tabular(features, Array.from({ length: classes }, (_, i) => `k${i}`))));
+      expect(irSchema.safeParse(result.ir).success).toBe(true);
+    }
   });
 
   it("writes every default out, and never 'same'", () => {
@@ -163,7 +192,7 @@ describe("what keeps a design from being portable", () => {
   });
 
   it("reports each of several blocked nodes once", () => {
-    const graph = chain(["input", { shape: "4,4,1" }], ["conv3d"], ["conv1d"], ["dense", { units: 2 }]);
+    const graph = chain(["input", { shape: "4,4,1" }], ["conv3d"], ["lambda"], ["dense", { units: 2 }]);
     expect(portabilityOf(graph).blockedNodeIds.sort()).toEqual(["n1", "n2"]);
   });
 
@@ -315,29 +344,28 @@ describe("the ten templates", () => {
     ]);
   });
 
-  it.each(["Simple CNN (MNIST)", "ResNet Block", "Autoencoder"])("%s is portable", (name) => {
+  it.each(["Simple CNN (MNIST)", "ResNet Block", "LSTM Text Classifier", "Autoencoder"])("%s is portable", (name) => {
     const v = verdict(name);
     expect(v.blockers.map((d) => `${d.code}: ${d.message}`)).toEqual([]);
     expect(v.portable).toBe(true);
   });
 
-  it("blocks the LSTM template on its Embedding", () => {
-    const g = template("LSTM Text Classifier");
-    const v = verdict("LSTM Text Classifier");
-    const typeOf = (id?: string) => g.nodes.find((n) => n.id === id)?.type;
-    expect(v.portable).toBe(false);
-    expect(v.blockers.map((d) => typeOf(d.nodeId)).sort()).toEqual(["embedding"]);
+  it("carries the LSTM template, whose Embedding reads token ids", () => {
+    const lowered = lowerGraph(template("LSTM Text Classifier"));
+    expect(blockers(lowered.diagnostics)).toEqual([]);
+    expect(lowered.ops.map((o) => o.kind)).toContain("embedding");
   });
 
-  it("blocks the Transformer and GPT templates on their attention blocks", () => {
-    for (const name of ["Transformer Encoder", "GPT-style Decoder"]) {
-      const g = template(name);
-      const v = verdict(name);
-      expect(v.portable, name).toBe(false);
-      const types = v.blockers.map((d) => g.nodes.find((n) => n.id === d.nodeId)?.type);
-      expect(types, name).toContain("transformer_encoder");
-      expect(types, name).toContain("positional_encoding");
-    }
+  it("carries the attention blocks of the Transformer and GPT templates, and says what their own sizes get wrong", () => {
+    // The layers are portable now; what is left is the templates' own sizes (a D Model of 512 over 128 features, a Dense over steps), which the shape rules report as they would in the browser.
+    const encoder = verdict("Transformer Encoder");
+    expect(encoder.portable).toBe(false);
+    expect(encoder.blockers.map((d) => d.code)).toEqual(["shape"]);
+    expect(encoder.blockers[0].message).toMatch(/D Model is 512/);
+    const decoder = verdict("GPT-style Decoder");
+    expect(decoder.portable).toBe(false);
+    expect(decoder.blockers[0].message).toMatch(/needs a flat input/);
+    expect(lowerGraph(template("GPT-style Decoder")).ops.map((o) => o.kind)).toEqual(expect.arrayContaining(["embedding", "positionalencoding", "transformerencoder"]));
   });
 
   it("blocks the three Hugging Face templates on their Hugging Face blocks", () => {
@@ -370,18 +398,18 @@ describe("editing a portable design into a non-portable one", () => {
   it("flips the verdict on the very next evaluation, with the reason on the new node", () => {
     const before = template("Simple CNN (MNIST)");
     expect(portabilityOf(before).portable).toBe(true);
-    // Put a Conv1D between the Flatten and the first Dense, as someone would on the canvas.
+    // Put a Lambda layer between the Flatten and the first Dense, as someone would on the canvas.
     const flatten = before.nodes.find((n) => n.type === "flatten")!;
     const dense = before.connections.find((c) => c.fromNode === flatten.id)!;
     const after: ModelGraph = {
-      nodes: [...before.nodes, { id: "lstm1", type: "conv1d", x: 0, y: 0, config: getDefaultConfig("conv1d") }],
+      nodes: [...before.nodes, { id: "lstm1", type: "lambda", x: 0, y: 0, config: getDefaultConfig("lambda") }],
       connections: before.connections.map((c) => (c === dense ? { ...c, fromNode: "lstm1" } : c)).concat({ id: "x", fromNode: flatten.id, fromPort: 0, toNode: "lstm1", toPort: 0 }),
     };
     const v = portabilityOf(after);
     expect(v.portable).toBe(false);
     expect(v.blockers).toHaveLength(1);
     expect(v.blockers[0]).toMatchObject({ nodeId: "lstm1", code: "unsupported-layer" });
-    expect(v.blockers[0].message).toMatch(/convolution/);
+    expect(v.blockers[0].message).toMatch(/Lambda/);
     // And back again.
     expect(portabilityOf({ nodes: before.nodes, connections: before.connections }).portable).toBe(true);
   });
@@ -512,7 +540,7 @@ describe("compiling a whole IR", () => {
     });
     it("when a classification has one class", () => expect(why(mlp(), tabular(3, ["a"])).map((d) => d.code)).toContain("classes"));
     it("when the design itself is not portable, passing its diagnostics on", () => {
-      const g = headed(chain(["input", { shape: "3" }], ["dense", { units: 4 }], ["conv1d"], ["dense", { units: 2, activation: "softmax" }]));
+      const g = headed(chain(["input", { shape: "3" }], ["dense", { units: 4 }], ["lambda"], ["dense", { units: 2, activation: "softmax" }]));
       expect(why(g, tabular(3, ["a", "b"])).map((d) => [d.nodeId, d.code])).toEqual([["n2", "unsupported-layer"]]);
     });
   });
@@ -562,5 +590,52 @@ describe("agreement with the hand-written fixtures", () => {
     const { ir } = mustCompile(compile(graph, dataset));
     expect(ir.input).toEqual(fixture.input);
     expect(ir.data.features).toEqual(fixture.data.features);
+  });
+});
+
+describe("layers for token sequences (plan 19 L, groups 1 and 2)", () => {
+  const text = (shape: string, ...more: Spec[]) => chain(["input", { shape }], ["embedding", { num_embeddings: 30, embedding_dim: 4 }], ...more);
+
+  it("reads a vector of ids as a sequence of vectors, and says how its table is stored", () => {
+    const lowered = lowerGraph(text("10", ["conv1d", { out_channels: 3, kernel_size: 3, padding: "same" }], ["max_pool1d", { kernel_size: 2 }], ["flatten"]));
+    expect(blockers(lowered.diagnostics)).toEqual([]);
+    expect(lowered.ops.map((o) => o.kind)).toEqual(["embedding", "conv1d", "relu", "maxpool1d", "flatten"]);
+    expect(lowered.ops[0].params).toEqual({ vocab: 30, dim: 4 });
+    expect(lowered.parameters.map((p) => [p.name, p.shape, p.tfjs])).toEqual([
+      ["n1.weight", [30, 4], { layer: "L_n1", var: "embeddings" }],
+      ["n2.weight", [3, 4, 3], { layer: "L_n2", var: "kernel", perm: [2, 1, 0] }],
+      ["n2.bias", [3], { layer: "L_n2", var: "bias" }],
+    ]);
+    expect(lowered.output!.shape).toEqual([15]);
+  });
+
+  it("writes a 'same' Conv1D's padding out: the odd cell goes after, as TensorFlow does", () => {
+    // 10 steps, a window of 4 and a stride of 3: 4 outputs need 13 cells, so 3 are added: one before and the odd one after.
+    const lowered = lowerGraph(chain(["input", { shape: "10" }], ["embedding", { num_embeddings: 5, embedding_dim: 2 }], ["conv1d", { out_channels: 2, kernel_size: 4, stride: 3, padding: "same", activation: "none" }]));
+    expect(blockers(lowered.diagnostics)).toEqual([]);
+    expect(lowered.ops[1].params).toEqual({ filters: 2, kernel: 4, stride: 3, padding: { mode: "explicit", pads: [1, 2] }, dilation: 1, bias: true });
+    expect(lowered.output!.shape).toEqual([4, 2]);
+  });
+
+  it("refuses an Embedding that does not read a flat vector, and a Conv1D that does not read a sequence", () => {
+    const image = lowerGraph(chain(["input", { shape: "4,4,2" }], ["embedding", { num_embeddings: 5, embedding_dim: 2 }]));
+    expect(blockers(image.diagnostics).map((d) => d.message)).toEqual([expect.stringMatching(/Embedding layer needs a flat vector of token ids/)]);
+    const vector = lowerGraph(chain(["input", { shape: "6" }], ["conv1d", { out_channels: 2 }]));
+    expect(blockers(vector.diagnostics).map((d) => d.message)).toEqual([expect.stringMatching(/needs a sequence/)]);
+    const dropout = lowerGraph(chain(["input", { shape: "6" }], ["spatial_dropout1d"]));
+    expect(blockers(dropout.diagnostics).map((d) => d.message)).toEqual([expect.stringMatching(/drops whole channels/)]);
+  });
+
+  it("notes an embedding that starts from other weights than the portable format does", () => {
+    const g = text("6");
+    const other = { ...g, nodes: g.nodes.map((n) => (n.type === "embedding" ? { ...n, config: { ...n.config, embeddingsInitializer: "randomNormal" } } : n)) };
+    const lowered = lowerGraph(other);
+    expect(lowered.diagnostics.filter((d) => d.severity === "note").map((d) => d.code)).toEqual(["initializer"]);
+  });
+
+  it("freezes nothing quietly: a frozen Embedding is a blocker, like any frozen layer", () => {
+    const g = text("6");
+    const frozen = { ...g, nodes: g.nodes.map((n) => (n.type === "embedding" ? { ...n, config: { ...n.config, trainable: "false" } } : n)) };
+    expect(blockers(lowerGraph(frozen).diagnostics).map((d) => d.code)).toEqual(["frozen-layer"]);
   });
 });

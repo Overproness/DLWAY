@@ -52,6 +52,12 @@ return ${text};`)(tf) as tf.layers.Layer).apply(value) as tf.SymbolicTensor;
   return { lowered, ir, model, symbolic, inputShape };
 }
 
+/** One number of a model's input: a value in [-1, 1), or, for a model that starts with an Embedding, a whole-number token id in [0, vocab) (the numbers a table of ids holds). */
+export function drawInput(ir: Pick<Ir, "ops">, next: () => number): number {
+  const table = ir.ops.find((op) => op.kind === "embedding");
+  return table && table.kind === "embedding" ? Math.floor(next() * table.params.vocab) : next() * 2 - 1;
+}
+
 /** TF.js's variables of a layer, by the last part of their name (`kernel`, `bias`, `gamma`, …), or `forward/kernel` for a bidirectional layer's halves. */
 export function variablesOf(model: tf.LayersModel, layerName: string): Map<string, tf.LayerVariable> {
   return new Map(model.getLayer(layerName).weights.map((w) => {
@@ -133,5 +139,55 @@ export const ORACLE_GRAPHS: [name: string, graph: ModelGraph][] = [
   [
     "LayerNorm over the channels of a feature map",
     chain(["input", { shape: "4,4,3" }], ["conv2d", { out_channels: 3, kernel_size: 1, padding: "valid" }], ["layer_norm"], ["relu"], ["global_avg_pool2d"], ["dense", { units: 2, activation: "softmax" }]),
+  ],
+  [
+    "a text model: Embedding of token ids, Conv1D ('same'), MaxPool1D, Flatten, Dense (plan 19 L, groups 1 and 2)",
+    chain(
+      ["input", { shape: "12" }], ["embedding", { num_embeddings: 20, embedding_dim: 5 }], ["conv1d", { out_channels: 4, kernel_size: 3, padding: "same" }], ["max_pool1d", { kernel_size: 2 }],
+      ["spatial_dropout1d", { p: 0.3 }], ["flatten"], ["dense", { units: 3, activation: "softmax" }],
+    ),
+  ],
+  [
+    "Conv1D with an even kernel and a stride ('same' pads unevenly), AvgPool1D with a stride of its own, AlphaDropout, an LSTM, LayerNorm",
+    chain(
+      ["input", { shape: "11" }], ["embedding", { num_embeddings: 9, embedding_dim: 4 }], ["conv1d", { out_channels: 3, kernel_size: 4, stride: 3, padding: "same", activation: "none" }],
+      ["conv1d", { out_channels: 3, kernel_size: 2, padding: "valid", activation: "gelu" }], ["avg_pool1d", { kernel_size: 2, stride: 1 }], ["alpha_dropout", { p: 0.2 }],
+      ["layer_norm"], ["lstm", { hidden_size: 3 }], ["dense", { units: 2, activation: "softmax" }],
+    ),
+  ],
+  [
+    "DepthwiseConv2D, SeparableConv2D with a stride ('same' pads unevenly) and Conv2DTranspose (plan 19 L, group 3)",
+    chain(
+      ["input", { shape: "5,5,3" }], ["depthwise_conv2d", { kernel_size: 3, padding: "same" }], ["separable_conv2d", { out_channels: 4, kernel_size: 3, stride: 2, padding: "same" }],
+      ["conv2d_transpose", { out_channels: 3, kernel_size: 3, stride: 2, padding: "same" }], ["flatten"], ["dense", { units: 3, activation: "softmax" }],
+    ),
+  ],
+  [
+    "Conv2DTranspose whose stride is above its kernel ('valid'), and one whose crop is uneven ('same', kernel 5, stride 2); a strided depthwise convolution",
+    chain(
+      ["input", { shape: "3,3,2" }], ["conv2d_transpose", { out_channels: 2, kernel_size: 2, stride: 3, padding: "valid" }], ["depthwise_conv2d", { kernel_size: 3, stride: 3, padding: "valid" }],
+      ["conv2d_transpose", { out_channels: 2, kernel_size: 5, stride: 2, padding: "same" }], ["flatten"], ["dense", { units: 2, activation: "softmax" }],
+    ),
+  ],
+  [
+    "Multiply and Average of branches (plan 19 L, group 4)",
+    (() => {
+      let g = chain(["input", { shape: "6" }], ["dense", { units: 4, activation: "relu" }]);
+      g = withNode(g, { id: "b", type: "dense", config: { units: 4, activation: "tanh" } }, ["n1"]);
+      g = withNode(g, { id: "mul", type: "multiply", config: {} }, ["n1", "b"]);
+      g = withNode(g, { id: "avg", type: "average", config: {} }, ["mul", "b"]);
+      return withNode(g, { id: "head", type: "dense", config: { units: 3, activation: "softmax" } }, ["avg"]);
+    })(),
+  ],
+  [
+    "Multi-head attention (dropout, three heads) and self-attention onto a smaller size: the browser's own helper (plan 19 L, group 5)",
+    chain(
+      ["input", { shape: "5,6" }], ["multi_head_attention", { embed_dim: 6, num_heads: 3, dropout: 0.2 }], ["self_attention", { embed_dim: 4, num_heads: 2 }], ["flatten"],
+      ["dense", { units: 3, activation: "softmax" }],
+    ),
+  ],
+  [
+    "GlobalMaxPool2D over a feature map",
+    chain(["input", { shape: "5,5,2" }], ["conv2d", { out_channels: 3, kernel_size: 3, padding: "same" }], ["global_max_pool2d"], ["dense", { units: 2, activation: "softmax" }]),
   ],
 ];

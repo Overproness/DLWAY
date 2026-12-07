@@ -5,7 +5,9 @@ import { fromCanonical, toCanonical } from "@/lib/portable/ir/weightLayout";
 import { V1_OP_KINDS } from "@/lib/portable/schema";
 import { canonicalToTfjs, decodeBase64, encodeBase64, stableWeightName, tfjsShapeOf, tfjsToCanonical, weightsOfArtifact, type TfjsWeights } from "@/lib/portable/weights/convert";
 import { readSafetensors, toFloat32, toNumbers, writeSafetensors } from "@/lib/portable/weights/safetensors";
-import { ORACLE_GRAPHS, build, randomize, rng, variablesOf } from "./oracle";
+import { lowerGraph } from "@/lib/portable/ir/fromBuilderGraph";
+import { ORACLE_GRAPHS, build, drawInput, randomize, rng, variablesOf } from "./oracle";
+import { PYTORCH_ONLY_GRAPHS } from "./pytorchOnlyGraphs";
 
 /** A model artifact of a random-weight TF.js model of the graph, exactly as the Builder keeps one. */
 async function artifactOf(index: number) {
@@ -19,7 +21,12 @@ describe("the exchange covers the portable subset", () => {
   it("has every v1 op in at least one of the graphs the parity tests use", () => {
     const seen = new Set<string>();
     for (const [, graph] of ORACLE_GRAPHS) for (const op of build(graph).ir.ops) seen.add(op.kind);
-    expect([...seen].sort()).toEqual([...V1_OP_KINDS].sort());
+    // The layers the browser has no layer for cannot be built as a TF.js model; pytorchOnly.test.ts holds them to the reference interpreter.
+    const noTwin = new Set<string>();
+    for (const [, graph] of PYTORCH_ONLY_GRAPHS) for (const op of lowerGraph(graph).ops) if (!seen.has(op.kind)) noTwin.add(op.kind);
+    expect([...seen, ...noTwin].sort()).toEqual([...V1_OP_KINDS].sort());
+    // …and each of those ops is marked, so nothing tries to build a TF.js model of a design that has one.
+    for (const [, graph] of PYTORCH_ONLY_GRAPHS) for (const op of lowerGraph(graph).ops) if (noTwin.has(op.kind)) expect(op.pytorchOnly, `${op.id} (${op.kind})`).toBe(true);
   });
 });
 
@@ -81,7 +88,7 @@ describe.each(ORACLE_GRAPHS.map(([name], i) => [name, i] as const))("TF.js ↔ c
     }
     const next = rng(9);
     const size = inputShape.reduce((a, b) => a * b, 1);
-    const x = tf.tensor(Float32Array.from({ length: 3 * size }, () => next() * 2 - 1), [3, ...inputShape]);
+    const x = tf.tensor(Float32Array.from({ length: 3 * size }, () => drawInput(ir, next)), [3, ...inputShape]);
     const a = Array.from(await (model.predict(x) as tf.Tensor).data());
     const b = Array.from(await (fresh.predict(x) as tf.Tensor).data());
     expect(b).toEqual(a);

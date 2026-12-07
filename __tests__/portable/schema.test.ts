@@ -77,6 +77,9 @@ describe("ir.json", () => {
     expect(irSchema.safeParse(digitsIr()).success).toBe(true);
     expect([...V1_OP_KINDS]).toEqual([
       "dense", "conv2d", "maxpool2d", "avgpool2d", "globalavgpool2d", "flatten", "reshape", "batchnorm", "layernorm", "dropout", "relu", "leaky_relu", "gelu", "silu", "sigmoid", "tanh", "softmax", "add", "concat", "lstm", "gru", "simple_rnn",
+      "embedding", "conv1d", "maxpool1d", "avgpool1d", "globalmaxpool2d", "depthwiseconv2d", "separableconv2d", "convtranspose2d", "spatialdropout1d", "alphadropout",
+      "multiply", "average", "subtract", "mish", "groupnorm", "instancenorm", "rmsnorm", "adaptiveavgpool2d", "permute", "repeatvector", "timedense", "convtranspose1d",
+      "attention", "crossattention", "positionalencoding", "transformerencoder", "transformerdecoder", "feedforward",
     ]);
   });
 

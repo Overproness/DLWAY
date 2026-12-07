@@ -1120,7 +1120,7 @@ describe("P01 Stage E — databases and warehouses", () => {
     expect(r.blockedAtStepId).toBe(steps[2].id);
     expect(r.sql).toMatch(/SELECT \* FROM orders/);
     expect(r.sql).toMatch(/WHERE .*"qty"/);
-    expect(r.sql).toMatch(/ORDER BY "qty" DESC/);
+    expect(r.sql).toMatch(/ORDER BY .*"qty" DESC/);
   });
   audited("P01.S089", "Authentication: password, connection string, service account, private key, bearer token, header key, basic and none; secrets encrypted with AES-256-GCM", [
     { file: "lib/database/types.ts", has: ['"password"', '"connectionString"', '"serviceAccount"', '"privateKey"', '"bearer"', '"header"', '"basic"'] },

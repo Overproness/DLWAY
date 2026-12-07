@@ -208,9 +208,14 @@ describe("E8: layers the browser cannot build", () => {
     const graph = chain(["input", { shape: "16" }], ["dense", { units: 8 }], ["transformer_encoder", {}], ["dense", { units: 2 }]);
     const [issue] = byCode(issuesOf(graph), "E8");
     expect(issue).toMatchObject({ severity: "error", fails: true, nodeId: "n2" });
-    expect(issue.message).toBe("TransformerEncoder is not built in browser training: TF.js has no such layer. The model trains without it.");
+    expect(issue.message).toBe("TransformerEncoder is not built in browser training: TF.js has no such layer. Trains on PyTorch; deploys as ONNX. The browser trains without it.");
     expect(issue.fixes[0]).toMatchObject({ kind: "remove", label: "Remove TransformerEncoder" });
     expect(mends(graph, issue, issue.fixes[0]).after).toEqual([]);
+  });
+
+  it("does not promise PyTorch for a layer it cannot build either (Lambda holds code)", () => {
+    const [issue] = byCode(issuesOf(chain(["input", { shape: "16" }], ["lambda", {}], ["dense", { units: 2 }])), "E8");
+    expect(issue.message).toBe("Lambda is not built in browser training: a Lambda layer holds arbitrary code, which the browser does not run. The model trains without it.");
   });
 
   it("builds attention as attention: nothing to warn of for a sequence, and an error for a flat input or heads that do not divide", () => {

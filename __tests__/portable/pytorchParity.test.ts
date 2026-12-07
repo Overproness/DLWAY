@@ -13,7 +13,7 @@ import * as tf from "@tensorflow/tfjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { toCanonical } from "@/lib/portable/ir/weightLayout";
 import { lowerToPyTorch } from "@/lib/portable/lower/pytorch";
-import { ORACLE_GRAPHS, build, randomize, rng, variablesOf } from "./oracle";
+import { ORACLE_GRAPHS, build, drawInput, randomize, rng, variablesOf } from "./oracle";
 
 const execute = promisify(execFile);
 const python = process.env.DLWAY_PYTHON ?? process.env.RESEARCH_PYTHON;
@@ -61,7 +61,7 @@ describe.skipIf(!python)("PyTorch parity (the generated model.py against TensorF
       }
       const batch = 3;
       const size = inputShape.reduce((a, b) => a * b, 1);
-      const xs = Float32Array.from({ length: batch * size }, () => next() * 2 - 1);
+      const xs = Float32Array.from({ length: batch * size }, () => drawInput(ir, next));
       const y = Array.from(await (model.predict(tf.tensor(xs, [batch, ...inputShape])) as tf.Tensor).data());
       expected[id] = { y, batch, names: ir.parameters.map((p) => p.name) };
       writeFileSync(join(dir, `${id}.py`), lowerToPyTorch(ir));
