@@ -7,6 +7,7 @@ import version from "@/public/version.json";
 const footerLinks = {
   Product: [
     { label: "Studio", href: "/studio" },
+    { label: "Download", href: "/download" },
     { label: "Features", href: "/#modules" },
     // { label: "Pricing", href: "/pricing" }, // Pricing is switched off for now.
     { label: "FAQ", href: "/#faq" },

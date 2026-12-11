@@ -15,6 +15,7 @@ import { metadata as blogMetadata } from "../../app/blog/page";
 import { metadata as contactMetadata } from "../../app/contact/layout";
 import { metadata as feedbackMetadata } from "../../app/feedback/page";
 import { metadata as privacyMetadata } from "../../app/privacy/layout";
+import { metadata as downloadMetadata } from "../../app/download/page";
 import { metadata as loginMetadata } from "../../app/login/layout";
 import { metadata as signupMetadata } from "../../app/signup/layout";
 import { metadata as forgotMetadata } from "../../app/forgot-password/layout";
@@ -96,6 +97,7 @@ describe("the public pages", () => {
   it("are indexable: none carries a noindex tag", () => {
     const metadata: Record<string, Metadata> = {
       "/": homeMetadata,
+      "/download": downloadMetadata,
       "/docs": docsMetadata,
       "/tutorials": tutorialsMetadata,
       "/about": aboutMetadata,

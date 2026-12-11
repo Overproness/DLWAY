@@ -12,7 +12,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useTheme } from "@/hooks/use-theme";
-import {
+import { Compass,
   BarChart3,
   BookOpen,
   Boxes,
@@ -77,6 +77,9 @@ import { OPEN_JOBS_EVENT, startJobNotifier } from "@/lib/jobs/notify";
 import { OPEN_VIEW_EVENT, requestOpenView, type OpenViewRequest } from "@/lib/studioNavigation";
 import { getActiveProjectId } from "@/lib/project-store";
 const LabsHost = dynamic(() => import("@/components/studio/labs/LabsHost").then((m) => m.LabsHost), { ssr: false });
+const StudioOnboarding = dynamic(() => import("./onboarding/StudioOnboarding").then((m) => m.StudioOnboarding), { ssr: false });
+// Spelled out here so the top bar does not load the tour to name its event.
+const GUIDE_EVENT = "studio:guide";
 const GlobalSearch = dynamic(() => import("./search/GlobalSearch").then(module => module.GlobalSearch), { ssr: false });
 import { REQUEST_RUNNER_EVENT } from "@/lib/studio/runConsole";
 import { OPEN_APPEARANCE_EVENT, type AppearanceTab } from "@/lib/studio/explorerAppearance";
@@ -504,6 +507,7 @@ function SidebarButton({
         if (!disabled) onSelect(item.id);
       }}
       aria-disabled={disabled}
+      data-tour={`nav-${item.id}`}
       aria-current={active ? "page" : undefined}
       aria-label={disabledReason ?? spoken}
       className={`relative flex w-full shrink-0 items-center overflow-hidden rounded-lg text-left transition-colors ${
@@ -1372,6 +1376,7 @@ export function Studio() {
     <div className="h-screen flex flex-col bg-studio-bg overflow-hidden">
       <AiRuntime />
       {globalSearchOpen && <GlobalSearch open onOpenChange={setGlobalSearchOpen} />}
+      {mounted && <StudioOnboarding onNavigate={setActiveView} projectOpen={projectOpen} userName={user?.name} />}
       {/* Command Palette */}
       <CommandPalette
         open={commandPaletteOpen}
@@ -1406,6 +1411,7 @@ export function Studio() {
           <button
             className="w-full h-10 overflow-hidden text-sm bg-studio-bg border border-studio-border rounded-md text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors flex items-center justify-center px-0 sm:px-3.5 gap-2.5"
             onClick={() => setGlobalSearchOpen(true)}
+            data-tour="search"
             aria-label="Search Studio"
           >
             <Search className="h-4 w-4 shrink-0" />
@@ -1419,7 +1425,7 @@ export function Studio() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <Button ref={askAiButton} variant="outline" size="sm" aria-expanded={studioAgentOpen} aria-controls="studio-agent-panel" onClick={() => {
+          <Button ref={askAiButton} data-tour="ask-ai" variant="outline" size="sm" aria-expanded={studioAgentOpen} aria-controls="studio-agent-panel" onClick={() => {
             const project = getActiveProject();
             const selected: Record<string, string | undefined> = { data: project?.active.datasetId, prepflow: project?.active.prepFlowId, model: project?.active.modelGraphId, dashboard: project?.active.visualReportId, finetune: project?.active.modelArtifactId, deploy: project?.active.deploymentId };
             if (!studioAgentOpen && selected[activeView]) setStudioAgentRequest({ assetId: selected[activeView], nonce: Date.now() });
@@ -1461,6 +1467,17 @@ export function Studio() {
           <div className="hidden sm:block"><NotificationCenter /></div>
           <div className="hidden md:block"><RemoteComputeButton /></div>
           <GpuPerformanceHelp />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-10 w-10"
+            data-tour="guide"
+            onClick={() => window.dispatchEvent(new CustomEvent(GUIDE_EVENT))}
+            aria-label="Getting started and tour"
+            title="Getting started and tour"
+          >
+            <Compass className="h-5 w-5" />
+          </Button>
           <Button
             variant="ghost"
             size="icon"

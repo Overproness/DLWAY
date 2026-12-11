@@ -41,6 +41,8 @@ export async function open(name, viewport = { width: 1500, height: 950 }) {
   await context.route("**/api/user/me", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "qa", name: "QA", email: "qa@example.invalid", plan: "free" }) }));
   const page = await context.newPage();
   await page.addInitScript(() => {
+    // The first-run tour would sit over what the test clicks.
+    try { localStorage.setItem('dlway.onboarding.v1', '1'); } catch { /* storage may be unavailable */ }
     window.showDirectoryPicker = async () => {
       throw new DOMException("browser storage", "AbortError");
     };

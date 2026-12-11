@@ -30,6 +30,8 @@ export function usePyodide() {
   const [status, setStatus] = useState<PyodideStatus>("loading");
   const callbacksRef = useRef<Map<string, RunOptions>>(new Map());
   const runIdCounter = useRef(0);
+  /** Notebook requests waiting for their messages. */
+  const notebookRef = useRef<Map<string, { onMessage: (type: string, content: Record<string, unknown>) => void; done: (result?: unknown) => void }>>(new Map());
   const readyRef = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null);
 
   const spawnWorker = useCallback(() => {
@@ -43,6 +45,16 @@ export function usePyodide() {
 
     worker.onmessage = (e) => {
       const { type, text, content, id } = e.data;
+
+      if (type === "nb-message") {
+        notebookRef.current.get(id)?.onMessage(e.data.msgType, content);
+        return;
+      }
+      if (type === "nb-done") {
+        notebookRef.current.get(id)?.done(e.data.result);
+        notebookRef.current.delete(id);
+        return;
+      }
 
       if (type === "ready") {
         setStatus("ready");
@@ -186,9 +198,33 @@ export function usePyodide() {
       cb.onDone();
     });
     callbacksRef.current.clear();
+    notebookRef.current.forEach((request) => {
+      request.onMessage("error", { ename: "KeyboardInterrupt", evalue: "Stopped.", traceback: ["Stopped. Python was restarted, so variables are gone."] });
+      request.done();
+    });
+    notebookRef.current.clear();
     setStatus("loading");
     spawnWorker();
   }, [spawnWorker]);
 
-  return { status, runCode, installPackages, checkSyntax, stop, whenReady };
+  /** A notebook request: run a cell, complete, or forget a notebook's variables. */
+  const notebook = useCallback(
+    async (
+      message: { type: "nb-run" | "nb-complete" | "nb-reset"; key: string; code?: string; cursor?: number },
+      onMessage: (type: string, content: Record<string, unknown>) => void = () => {},
+    ): Promise<unknown> => {
+      if (!(await (readyRef.current?.promise ?? Promise.resolve(false))) || !workerRef.current) {
+        onMessage("error", { ename: "Error", evalue: "Python could not start.", traceback: ["Python could not start. Check the connection and try again."] });
+        return undefined;
+      }
+      const id = `nb-${++runIdCounter.current}`;
+      return new Promise((done) => {
+        notebookRef.current.set(id, { onMessage, done });
+        workerRef.current!.postMessage({ ...message, id });
+      });
+    },
+    [],
+  );
+
+  return { status, runCode, installPackages, checkSyntax, stop, whenReady, notebook };
 }

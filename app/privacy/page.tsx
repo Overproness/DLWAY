@@ -9,7 +9,7 @@ import { HOST_ENTRIES, ROUTE_ENTRIES, VIA_LABELS, WHEN_LABELS } from "@/lib/priv
 // (scripts/check-network-hosts.mjs). What usage analytics may record is lib/analytics/events.ts. What the account record holds is
 // lib/models.ts. Deleting an account is lib/account/deleteAccount.ts.
 
-const LAST_UPDATED = "November 30, 2026";
+const LAST_UPDATED = "December 11, 2026";
 
 const summary = [
   "Your projects, datasets, files, code, notebooks, models and training results are processed and stored on your device: in your browser's storage or a folder you choose. DLWAY's server has no feature that stores them.",
@@ -28,6 +28,13 @@ const sections: Section[] = [
     content: `DLWAY is an independent project based in Pakistan. It is responsible for the information described in this policy.
 
 **Contact:** ${CONTACT_EMAIL}. For privacy questions, write to the DLWAY Privacy Team at the same address.`,
+  },
+  {
+    id: "desktop-app",
+    title: "Downloading and Installing DLWAY Desktop",
+    content: `**Downloads:** When you download the desktop app from our website, we add one to a daily count of that platform and version, with the country our host reports and whether you were signed in. No name, address or account is kept with it, and browsers sending Do Not Track or Global Privacy Control are not counted. The file itself comes from GitHub, which keeps its own logs.
+
+**Install count:** The app's first-run setup offers to share an anonymous install count, and you can switch it off there or later under Help → Check for Updates. When it is on, the app sends once per version: the version, your system, processor type, package type and Linux distribution name, and a random id it made on your computer (we store only a keyed hash of it). Nothing about your files, projects or account is sent. These counts are kept for up to 13 months.`,
   },
   {
     id: "on-your-device",
