@@ -19,7 +19,7 @@ try {
       import { CHART_REGISTRY } from "./components/studio/chart-registry";
       import { STEP_PALETTE } from "./lib/pipelines/operations/stepPalette";
       export default [
-        ...["prepflow", "dataHub"].flatMap(surface => getTransformsForSurface(surface).map(t => ({id:t.id, title: surface === "dataHub" ? dataHubLabel(t) : presentationFor(t).name, description:surface === "dataHub" ? t.description : presentationFor(t).purpose, fields:[t.name,t.description], group:t.category, module:surface === "dataHub" ? "transform" : "prepflow"}))),
+        ...["prepflow", "dataHub"].flatMap(surface => getTransformsForSurface(surface).map(t => ({id:t.id, title: surface === "dataHub" ? dataHubLabel(t) : presentationFor(t).name, description:surface === "dataHub" ? t.description : presentationFor(t).purpose, fields:[t.name,t.description,...(surface === "dataHub" ? [] : [presentationFor(t).plain])], group:t.category, module:surface === "dataHub" ? "transform" : "prepflow"}))),
         ...LAYER_REGISTRY.map(t => ({id:t.type,title:t.label,description:t.description,group:t.category,module:"model"})),
         ...TEMPLATES.map(t => ({id:"template:"+t.name,title:t.name,description:t.description,group:t.category,module:"model"})),
         ...CHART_REGISTRY.filter(t => !t.comingSoon).map(t => ({id:t.key,title:t.label,description:t.description,group:t.category,module:"dashboard"})),

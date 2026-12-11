@@ -1,715 +1,780 @@
 [
   {
     "id": "impute-statistic",
-    "title": "Fill missing values with statistics",
+    "title": "Statistical Imputation",
     "description": "Compare the actual mean, median and most common value, then choose a method for each column.",
     "fields": [
       "Missing Value Imputation (Statistic)",
-      "Fill null values with mean/median (numeric columns) or mode, the equivalent of sklearn's SimpleImputer(strategy='most_frequent'), on numeric or categorical columns, computed from training data."
+      "Fill null values with mean/median (numeric columns) or mode, the equivalent of sklearn's SimpleImputer(strategy='most_frequent'), on numeric or categorical columns, computed from training data.",
+      "Fill missing values with statistics"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "one-hot-encode",
-    "title": "Create a column for each category",
+    "title": "One-Hot Encoding",
     "description": "Turn category values into separate indicator columns and control unknown values.",
     "fields": [
       "One-Hot Encoding",
-      "Convert categorical columns into binary dummy arrays. Essential for neural networks and linear models."
+      "Convert categorical columns into binary dummy arrays. Essential for neural networks and linear models.",
+      "Create a column for each category"
     ],
     "group": "encoding",
     "module": "prepflow"
   },
   {
     "id": "ordinal-encode",
-    "title": "Give categories ordered numbers",
+    "title": "Ordinal / Label Encoding",
     "description": "Choose the category order and inspect the number assigned to each value.",
     "fields": [
       "Ordinal / Label Encoding",
-      "Map categorical values to integers. Use ordered param to specify ranking."
+      "Map categorical values to integers. Use ordered param to specify ranking.",
+      "Give categories ordered numbers"
     ],
     "group": "encoding",
     "module": "prepflow"
   },
   {
     "id": "z-score-standardization",
-    "title": "Scale around the average",
+    "title": "Standard Scaling (Z-Score)",
     "description": "Center number columns around their training mean and scale by their spread.",
     "fields": [
       "Z-Score Standardization",
-      "Scale features to zero mean and unit variance. Essential for gradient-based learners."
+      "Scale features to zero mean and unit variance. Essential for gradient-based learners.",
+      "Scale around the average"
     ],
     "group": "scaling",
     "module": "prepflow"
   },
   {
     "id": "min-max-scaling",
-    "title": "Scale to a chosen range",
+    "title": "Min-Max Scaling",
     "description": "Map numbers from their training range to the output minimum and maximum you choose.",
     "fields": [
       "Min-Max Scaling",
-      "Constrain numeric features to [targetMin, targetMax]. Default: [0, 1]."
+      "Constrain numeric features to [targetMin, targetMax]. Default: [0, 1].",
+      "Scale to a chosen range"
     ],
     "group": "scaling",
     "module": "prepflow"
   },
   {
     "id": "assert-not-null",
-    "title": "Check for missing values",
+    "title": "Assert Not Null",
     "description": "Choose required columns and whether a failed check warns or stops the flow.",
     "fields": [
       "Assert Not Null",
-      "Check that the chosen columns have no empty cells (empty text counts as empty). A column that is not in the table fails the check."
+      "Check that the chosen columns have no empty cells (empty text counts as empty). A column that is not in the table fails the check.",
+      "Check for missing values"
     ],
     "group": "validation",
     "module": "prepflow"
   },
   {
     "id": "assert-unique",
-    "title": "Check for unique values",
+    "title": "Assert Unique Values",
     "description": "Choose individual or combined keys and decide how a failed check is handled.",
     "fields": [
       "Assert Unique Values",
-      "Check that each chosen column (or, with the combined key, the combination of them) has no value twice. Empty cells are not counted as repeats, as in a database unique key."
+      "Check that each chosen column (or, with the combined key, the combination of them) has no value twice. Empty cells are not counted as repeats, as in a database unique key.",
+      "Check for unique values"
     ],
     "group": "validation",
     "module": "prepflow"
   },
   {
     "id": "geocode-places",
-    "title": "Match places to coordinates",
+    "title": "Geocoding",
     "description": "Map place fields to a reference table and decide how ambiguous names are handled.",
     "fields": [
       "Geocode from a table of places",
-      "Give rows a place on the map from your own table of places (names with coordinates): matched without case or accents, by other names, with a country or state to tell places apart, and, if asked, by a name one slip away. Places your table lacks can be looked up in the built-in list."
+      "Give rows a place on the map from your own table of places (names with coordinates): matched without case or accents, by other names, with a country or state to tell places apart, and, if asked, by a name one slip away. Places your table lacks can be looked up in the built-in list.",
+      "Match places to coordinates"
     ],
     "group": "combine",
     "module": "prepflow"
   },
   {
     "id": "select-features",
-    "title": "Choose useful features",
+    "title": "Select Features",
     "description": "Choose the evaluation method, target where needed and how many features to retain.",
     "fields": [
       "Select Features",
-      "Keep the columns worth giving a model: drop the ones that hardly vary, repeat another column, are mostly empty, or say little about the target (ANOVA F, chi-squared, mutual information)."
+      "Keep the columns worth giving a model: drop the ones that hardly vary, repeat another column, are mostly empty, or say little about the target (ANOVA F, chi-squared, mutual information).",
+      "Choose useful features"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "project-rows",
-    "title": "Project data into fewer dimensions",
+    "title": "Project Rows",
     "description": "Choose the projection method and output dimensions, then inspect the result.",
     "fields": [
       "Project Rows",
-      "Squash many number columns into two or three, to plot the rows or use as features: LDA (the directions that separate a target's classes), MDS (keeps the distances between rows), t-SNE and UMAP (keep each row's neighbourhood)."
+      "Squash many number columns into two or three, to plot the rows or use as features: LDA (the directions that separate a target's classes), MDS (keeps the distances between rows), t-SNE and UMAP (keep each row's neighbourhood).",
+      "Project data into fewer dimensions"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "learn-rules",
-    "title": "Discover rules in data",
+    "title": "Learn Rules",
     "description": "Choose the fields and support or confidence limits used to find rules.",
     "fields": [
       "Learn Rules",
-      "Learn a short list of IF-THEN rules (or fuzzy rules like \"recency is HIGH\") from a labelled table, to read, check and apply, as a decision-rule learner does."
+      "Learn a short list of IF-THEN rules (or fuzzy rules like \"recency is HIGH\") from a labelled table, to read, check and apply, as a decision-rule learner does.",
+      "Discover rules in data"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "interpolate-numeric",
-    "title": "Fill gaps between numbers",
+    "title": "Interpolation (Linear / Quadratic)",
     "description": "Calculate missing numbers between known values using an explicit order and method.",
     "fields": [
       "Interpolation (Linear / Quadratic)",
-      "Fill missing numeric values by fitting a line (2 nearest known points) or a quadratic curve (3 nearest known points) through the surrounding data, by row position."
+      "Fill missing numeric values by fitting a line (2 nearest known points) or a quadratic curve (3 nearest known points) through the surrounding data, by row position.",
+      "Fill gaps between numbers"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "impute-constant",
-    "title": "Fill missing values with a fixed value",
+    "title": "Constant Imputation",
     "description": "Select columns and enter the exact value to put in their missing cells.",
     "fields": [
       "Missing Value Imputation (Constant)",
-      "Replace null values with a fixed constant (e.g. 0, -1, or \"Unknown\")."
+      "Replace null values with a fixed constant (e.g. 0, -1, or \"Unknown\").",
+      "Fill missing values with a fixed value"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "outlier-flag",
-    "title": "Mark unusual values",
+    "title": "Outlier Detection",
     "description": "Choose a statistical boundary and add a flag without removing values.",
     "fields": [
       "Outlier Detection",
-      "Flag or remove outliers using Z-score or IQR method."
+      "Flag or remove outliers using Z-score or IQR method.",
+      "Mark unusual values"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "winsorize",
-    "title": "Limit extreme values",
+    "title": "Outlier Clipping / Winsorization",
     "description": "Replace values outside your chosen percentile bounds with the boundary values.",
     "fields": [
       "Outlier Clipping / Winsorization",
-      "Clip extreme values to percentile bounds without removing rows."
+      "Clip extreme values to percentile bounds without removing rows.",
+      "Limit extreme values"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "outlier-treatment",
-    "title": "Handle unusual values",
+    "title": "Outlier Treatment",
     "description": "Inspect the distribution, choose the limits, then decide whether to cap, replace or remove values.",
     "fields": [
       "Outlier Treatment",
-      "Detect outliers via Z-score, IQR, or percentile winsorization, then remove, cap, or flag them."
+      "Detect outliers via Z-score, IQR, or percentile winsorization, then remove, cap, or flag them.",
+      "Handle unusual values"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "target-encode",
-    "title": "Encode categories using a target",
+    "title": "Target / Mean Encoding",
     "description": "Replace categories with statistics of the target, learned only from eligible training data.",
     "fields": [
       "Target / Mean Encoding",
-      "Replace categories with smoothed target mean. Requires pipeline.targetColumn."
+      "Replace categories with smoothed target mean. Requires pipeline.targetColumn.",
+      "Encode categories using a target"
     ],
     "group": "encoding",
     "module": "prepflow"
   },
   {
     "id": "pca",
-    "title": "Reduce numeric dimensions",
+    "title": "PCA / SVD",
     "description": "Choose the number of components or retained variation and inspect the resulting features.",
     "fields": [
       "PCA / SVD Dimensionality Reduction",
-      "Project correlated features onto principal axes via power iteration."
+      "Project correlated features onto principal axes via power iteration.",
+      "Reduce numeric dimensions"
     ],
     "group": "scaling",
     "module": "prepflow"
   },
   {
     "id": "tokenize",
-    "title": "Split text into tokens",
+    "title": "Text Tokenization",
     "description": "Choose how text is split into words or smaller pieces.",
     "fields": [
       "Text Tokenization",
-      "Tokenize text using whitespace splitting (with vocabulary), hashing trick, or character-level encoding."
+      "Tokenize text using whitespace splitting (with vocabulary), hashing trick, or character-level encoding.",
+      "Split text into tokens"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "stem",
-    "title": "Reduce words to stems",
+    "title": "Stemming / Lemmatization",
     "description": "Choose a language and reduce related words to a shared stem.",
     "fields": [
       "Stemming / Lemmatization",
-      "Reduce words to their stem form using the Porter stemmer or a simple suffix-stripping algorithm."
+      "Reduce words to their stem form using the Porter stemmer or a simple suffix-stripping algorithm.",
+      "Reduce words to stems"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "tfidf-vectorize",
-    "title": "Turn text into weighted features",
+    "title": "TF-IDF Vectorization",
     "description": "Choose vocabulary limits and weighting settings for text features.",
     "fields": [
       "TF-IDF Vectorization",
-      "Convert text column to TF-IDF weighted term-frequency sparse matrix."
+      "Convert text column to TF-IDF weighted term-frequency sparse matrix.",
+      "Turn text into weighted features"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "remove-stopwords",
-    "title": "Remove selected common words",
+    "title": "Stopword Removal",
     "description": "Choose a language word list and any additional words to remove.",
     "fields": [
       "Stopword Removal",
-      "Remove common stopwords from tokenized text columns."
+      "Remove common stopwords from tokenized text columns.",
+      "Remove selected common words"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "fill-datetime",
-    "title": "Fill missing dates",
+    "title": "Datetime Forward/Backward Fill",
     "description": "Fill empty date cells using the date rule you choose.",
     "fields": [
       "Datetime Forward/Backward Fill",
-      "Fill null datetime cells by propagating the nearest non-null value forward or backward."
+      "Fill null datetime cells by propagating the nearest non-null value forward or backward.",
+      "Fill missing dates"
     ],
     "group": "datetime",
     "module": "prepflow"
   },
   {
     "id": "lag-lead",
-    "title": "Use a value from another time",
+    "title": "Lag / Lead Temporal Offsets",
     "description": "Choose the row order, groups and number of rows to look backward or forward.",
     "fields": [
       "Lag / Lead Temporal Offsets",
-      "Create lagged (past) or lead (future) versions of numeric time-series columns."
+      "Create lagged (past) or lead (future) versions of numeric time-series columns.",
+      "Use a value from another time"
     ],
     "group": "timeseries",
     "module": "prepflow"
   },
   {
     "id": "rolling-window",
-    "title": "Calculate over a moving window",
+    "title": "Rolling Window Aggregations",
     "description": "Choose the ordering, window size, grouping and calculation.",
     "fields": [
       "Rolling Window Aggregations",
-      "Apply mean, sum, min, max, median, count or std over a sliding window: the last N rows, or all the rows in the last 7 days (or any span of time) before each row."
+      "Apply mean, sum, min, max, median, count or std over a sliding window: the last N rows, or all the rows in the last 7 days (or any span of time) before each row.",
+      "Calculate over a moving window"
     ],
     "group": "timeseries",
     "module": "prepflow"
   },
   {
     "id": "smote",
-    "title": "Create synthetic minority records",
+    "title": "SMOTE Oversampling",
     "description": "Choose the target class and neighbor settings for new training records.",
     "fields": [
       "SMOTE Oversampling",
-      "Synthetic Minority Over-sampling Technique: generates synthetic minority-class samples."
+      "Synthetic Minority Over-sampling Technique: generates synthetic minority-class samples.",
+      "Create synthetic minority records"
     ],
     "group": "imbalance",
     "module": "prepflow"
   },
   {
     "id": "assert-range",
-    "title": "Check allowed ranges",
+    "title": "Assert Value Range",
     "description": "Set the acceptable limits and inspect values that fall outside them.",
     "fields": [
       "Assert Value Range",
-      "Check that numbers fall within a minimum and a maximum (inclusive or exclusive). Empty cells are not checked."
+      "Check that numbers fall within a minimum and a maximum (inclusive or exclusive). Empty cells are not checked.",
+      "Check allowed ranges"
     ],
     "group": "validation",
     "module": "prepflow"
   },
   {
     "id": "polynomial-features",
-    "title": "Create interactions and powers",
+    "title": "Polynomial and Interaction Features",
     "description": "Choose numeric fields and polynomial degree, with explicit interaction controls.",
     "fields": [
       "Polynomial and Interaction Features",
-      "Generate polynomial and/or interaction features from numeric columns."
+      "Generate polynomial and/or interaction features from numeric columns.",
+      "Create interactions and powers"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "as-of-join",
-    "title": "Match the nearest time",
+    "title": "As-Of Temporal Join",
     "description": "Match each row to a time in another table using your direction and tolerance.",
     "fields": [
       "As-Of Temporal Join",
-      "Join two datasets on the nearest prior timestamp, preventing data leakage."
+      "Join two datasets on the nearest prior timestamp, preventing data leakage.",
+      "Match the nearest time"
     ],
     "group": "structural",
     "module": "prepflow"
   },
   {
     "id": "cluster-rows",
-    "title": "Group similar records",
+    "title": "Cluster Rows",
     "description": "Choose features, grouping method and its size or distance settings.",
     "fields": [
       "Cluster Rows",
-      "Group similar rows: k-means, hierarchical (Ward, single, complete, average), DBSCAN (noise rows get −1) or a Gaussian mixture. Adds the cluster of each row and how far it is from the centre."
+      "Group similar rows: k-means, hierarchical (Ward, single, complete, average), DBSCAN (noise rows get −1) or a Gaussian mixture. Adds the cluster of each row and how far it is from the centre.",
+      "Group similar records"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "detect-anomalies",
-    "title": "Find unusual records",
+    "title": "Detect Anomalies",
     "description": "Choose the detection method, input features and anomaly threshold.",
     "fields": [
       "Detect Anomalies",
-      "Find rows that are unusual across several columns at once: isolation forest, local outlier factor, Mahalanobis distance, a one-class SVM or an autoencoder. Adds a score (higher = more unusual) and a flag for the most unusual share of rows."
+      "Find rows that are unusual across several columns at once: isolation forest, local outlier factor, Mahalanobis distance, a one-class SVM or an autoencoder. Adds a score (higher = more unusual) and a flag for the most unusual share of rows.",
+      "Find unusual records"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "geo-calculate",
-    "title": "Calculate geographic values",
+    "title": "Geo Calculate",
     "description": "Choose coordinate or shape columns and the geographic operation and units.",
     "fields": [
       "Geo Calculate",
-      "Give cities a place on the map, make points, measure distance and bearing between places, draw circles, find the geohash or hexagon of a point, project to Web Mercator, and measure the area, perimeter and centre of a polygon."
+      "Give cities a place on the map, make points, measure distance and bearing between places, draw circles, find the geohash or hexagon of a point, project to Web Mercator, and measure the area, perimeter and centre of a polygon.",
+      "Calculate geographic values"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "resample-series",
-    "title": "Summarize by time period",
+    "title": "Resample (to a period)",
     "description": "Choose the time interval, grouping and how values within each interval are combined.",
     "fields": [
       "Resample (to a period)",
-      "Aggregate rows to a day, week, month, quarter or year, and add the periods that have no rows (with nothing, 0, the previous value, the next, or a straight line between), so the series has no gaps."
+      "Aggregate rows to a day, week, month, quarter or year, and add the periods that have no rows (with nothing, 0, the previous value, the next, or a straight line between), so the series has no gaps.",
+      "Summarize by time period"
     ],
     "group": "timeseries",
     "module": "prepflow"
   },
   {
     "id": "difference-series",
-    "title": "Calculate changes over time",
+    "title": "Difference",
     "description": "Choose the time order and distance between values to subtract.",
     "fields": [
       "Difference",
-      "Subtract the previous value (or the value one season earlier) from each value, once or several times: what a series changed by, with its trend and its seasonal pattern taken out."
+      "Subtract the previous value (or the value one season earlier) from each value, once or several times: what a series changed by, with its trend and its seasonal pattern taken out.",
+      "Calculate changes over time"
     ],
     "group": "timeseries",
     "module": "prepflow"
   },
   {
     "id": "autocorrelation",
-    "title": "Compare a series with its past",
+    "title": "Autocorrelation (ACF and PACF)",
     "description": "Choose the series and lag range to measure repeating relationships.",
     "fields": [
       "Autocorrelation (ACF and PACF)",
-      "How much each value of a series says about the values some steps later: the autocorrelation and partial autocorrelation at each lag, with the band outside which a correlation is more than chance. Replaces the table with those."
+      "How much each value of a series says about the values some steps later: the autocorrelation and partial autocorrelation at each lag, with the band outside which a correlation is more than chance. Replaces the table with those.",
+      "Compare a series with its past"
     ],
     "group": "timeseries",
     "module": "prepflow"
   },
   {
     "id": "decompose-series",
-    "title": "Separate trend and seasonality",
+    "title": "Decompose (trend, season, remainder)",
     "description": "Choose the series, seasonal period and decomposition settings.",
     "fields": [
       "Decompose (trend, season, remainder)",
-      "Split a series into its trend, its repeating seasonal pattern and what is left: STL (robust to outliers, any season length) or the classical moving-average method (additive or multiplicative)."
+      "Split a series into its trend, its repeating seasonal pattern and what is left: STL (robust to outliers, any season length) or the classical moving-average method (additive or multiplicative).",
+      "Separate trend and seasonality"
     ],
     "group": "timeseries",
     "module": "prepflow"
   },
   {
     "id": "detect-changepoints",
-    "title": "Find changes in a series",
+    "title": "Detect Change Points",
     "description": "Choose the series and the method and threshold for detecting changes.",
     "fields": [
       "Detect Change Points",
-      "Find where the level of a series shifts. Adds the segment each row is in, the mean of that segment, and a flag on the first row after each change."
+      "Find where the level of a series shifts. Adds the segment each row is in, the mean of that segment, and a flag on the first row after each change.",
+      "Find changes in a series"
     ],
     "group": "timeseries",
     "module": "prepflow"
   },
   {
     "id": "event-paths",
-    "title": "Inspect event sequences",
+    "title": "Event Paths (Sankey data)",
     "description": "Choose event, time and entity fields to assemble ordered paths.",
     "fields": [
       "Event Paths (Sankey data)",
-      "From a table of events (a session, a time, a page or action) to the paths people take: each step to the next with how many, or the most common whole paths. Replaces the table."
+      "From a table of events (a session, a time, a page or action) to the paths people take: each step to the next with how many, or the most common whole paths. Replaces the table.",
+      "Inspect event sequences"
     ],
     "group": "timeseries",
     "module": "prepflow"
   },
   {
     "id": "text-tokens",
-    "title": "Clean and split text",
+    "title": "Text Tokens",
     "description": "Control the language, token boundaries and cleanup rules used on your text.",
     "fields": [
       "Text Tokens",
-      "Split text into words (Chinese and Japanese too) and clean them: lower case, no punctuation, no numbers, no words that are too short, no stop words of one of twelve languages, optionally stemmed (English). Adds the cleaned words as one text, how many there are, and how many sentences."
+      "Split text into words (Chinese and Japanese too) and clean them: lower case, no punctuation, no numbers, no words that are too short, no stop words of one of twelve languages, optionally stemmed (English). Adds the cleaned words as one text, how many there are, and how many sentences.",
+      "Clean and split text"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "detect-language",
-    "title": "Identify text language",
+    "title": "Detect Language",
     "description": "Choose the detection settings and inspect the assigned languages.",
     "fields": [
       "Detect Language",
-      "Which language each text is written in: English, German, French, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Norwegian, Finnish, Russian, Ukrainian, Chinese, Japanese, Korean, Arabic, Hindi, Greek, Hebrew or Thai, with how sure it is."
+      "Which language each text is written in: English, German, French, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Norwegian, Finnish, Russian, Ukrainian, Chinese, Japanese, Korean, Arabic, Hindi, Greek, Hebrew or Thai, with how sure it is.",
+      "Identify text language"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "score-sentiment",
-    "title": "Measure text sentiment",
+    "title": "Score Sentiment",
     "description": "Choose the supported scoring method and inspect scores beside the original text.",
     "fields": [
       "Score Sentiment",
-      "How positive or negative English text is, by a lexicon (as VADER): a score from −1 to +1 and a label. It reads negation (\"not good\"), emphasis (\"very\", capitals, !) and \"but\"; it does not read sarcasm or other languages."
+      "How positive or negative English text is, by a lexicon (as VADER): a score from −1 to +1 and a label. It reads negation (\"not good\"), emphasis (\"very\", capitals, !) and \"but\"; it does not read sarcasm or other languages.",
+      "Measure text sentiment"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "extract-keywords",
-    "title": "Find keywords",
+    "title": "Extract Keywords",
     "description": "Choose how phrases are scored and how many keywords to retain.",
     "fields": [
       "Extract Keywords",
-      "The phrases that say what a text is about (RAKE), the most frequent word pairs and triples, or the words that most go with one class of document (chi-squared). Adds the best phrases to each row, or replaces the table with the list for the whole set."
+      "The phrases that say what a text is about (RAKE), the most frequent word pairs and triples, or the words that most go with one class of document (chi-squared). Adds the best phrases to each row, or replaces the table with the list for the whole set.",
+      "Find keywords"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "topic-model",
-    "title": "Discover text topics",
+    "title": "Topic Model (LDA)",
     "description": "Choose the topic model settings and inspect the terms and assignments it produces.",
     "fields": [
       "Topic Model (LDA)",
-      "Find the topics a set of texts is about: groups of words that occur together. Adds the main topic of each text and how much of it is about that topic, or lists the most important words of each topic."
+      "Find the topics a set of texts is about: groups of words that occur together. Adds the main topic of each text and how much of it is about that topic, or lists the most important words of each topic.",
+      "Discover text topics"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "text-similarity",
-    "title": "Compare text similarity",
+    "title": "Text Similarity",
     "description": "Choose the text fields and comparison method, then inspect the resulting scores.",
     "fields": [
       "Text Similarity",
-      "How alike texts are (cosine similarity of their TF-IDF vectors): for every text, the most similar other text and how similar, and a group number that joins texts in a chain of near-duplicates above a threshold."
+      "How alike texts are (cosine similarity of their TF-IDF vectors): for every text, the most similar other text and how similar, and a group number that joins texts in a chain of near-duplicates above a threshold.",
+      "Compare text similarity"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "tag-text",
-    "title": "Label phrases and entities",
+    "title": "Tag Text",
     "description": "Choose entity types or supply your own phrase dictionary.",
     "fields": [
       "Tag Text",
-      "Find the people, organisations, places, dates, amounts and addresses in a text, tag each word with its part of speech (English), or label the phrases of a list you give (a dictionary tagger). One column of tagged text, or one row for each thing found."
+      "Find the people, organisations, places, dates, amounts and addresses in a text, tag each word with its part of speech (English), or label the phrases of a list you give (a dictionary tagger). One column of tagged text, or one row for each thing found.",
+      "Label phrases and entities"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "percentile-flag",
-    "title": "Mark values by percentile",
+    "title": "Percentile Classification Flag",
     "description": "Flag values above or below the percentile limits you specify.",
     "fields": [
       "Percentile Classification Flag",
-      "Label each row Low/Mid/High (or custom buckets) by where its value falls against percentile cutoffs of that column."
+      "Label each row Low/Mid/High (or custom buckets) by where its value falls against percentile cutoffs of that column.",
+      "Mark values by percentile"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "fuzzy-cluster",
-    "title": "Group similar text values",
+    "title": "Fuzzy String Clustering",
     "description": "Compare similar spellings and choose the similarity rule and grouping behavior.",
     "fields": [
       "Fuzzy String Clustering",
-      "Group spelling variations of the same value using Levenshtein distance."
+      "Group spelling variations of the same value using Levenshtein distance.",
+      "Group similar text values"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "label-noise-diagnostics",
-    "title": "Inspect inconsistent labels",
+    "title": "Label Noise Diagnostics",
     "description": "Find records whose target labels disagree with nearby or similar records.",
     "fields": [
       "Label Noise Diagnostics",
-      "Flag potentially mislabeled rows using confident learning (requires cross-val probabilities)."
+      "Flag potentially mislabeled rows using confident learning (requires cross-val probabilities).",
+      "Inspect inconsistent labels"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "rare-label-grouping",
-    "title": "Group infrequent categories",
+    "title": "Rare Label Grouping",
     "description": "Choose a frequency threshold and the label used for small categories.",
     "fields": [
       "Rare Label Grouping",
-      "Group infrequent categories below a threshold into a single \"Other\" bucket."
+      "Group infrequent categories below a threshold into a single \"Other\" bucket.",
+      "Group infrequent categories"
     ],
     "group": "encoding",
     "module": "prepflow"
   },
   {
     "id": "frequency-encode",
-    "title": "Encode category frequency",
+    "title": "Frequency / Count Encoding",
     "description": "Replace categories with their counts or proportions in the training data.",
     "fields": [
       "Frequency / Count Encoding",
-      "Replace categories with their frequency (proportion or raw count)."
+      "Replace categories with their frequency (proportion or raw count).",
+      "Encode category frequency"
     ],
     "group": "encoding",
     "module": "prepflow"
   },
   {
     "id": "sentence-embed",
-    "title": "Create text embeddings",
+    "title": "Sentence Embedding (HF Transformers)",
     "description": "Choose the embedding model and output settings; model files may need to load.",
     "fields": [
       "Sentence Embedding (HF Transformers)",
-      "Produce dense sentence embeddings via a Hugging Face Transformers.js feature-extraction pipeline."
+      "Produce dense sentence embeddings via a Hugging Face Transformers.js feature-extraction pipeline.",
+      "Create text embeddings"
     ],
     "group": "text",
     "module": "prepflow"
   },
   {
     "id": "random-oversample",
-    "title": "Repeat minority training records",
+    "title": "Random Over-Sampling",
     "description": "Choose the target class and desired balance, with a reproducible seed.",
     "fields": [
       "Random Over-Sampling",
-      "Randomly duplicate minority-class rows until the target class ratio is reached."
+      "Randomly duplicate minority-class rows until the target class ratio is reached.",
+      "Repeat minority training records"
     ],
     "group": "imbalance",
     "module": "prepflow"
   },
   {
     "id": "random-undersample",
-    "title": "Reduce majority training records",
+    "title": "Random Under-Sampling",
     "description": "Choose the target class and how many training records to retain.",
     "fields": [
       "Random Under-Sampling",
-      "Randomly remove majority-class rows until the target class ratio is reached."
+      "Randomly remove majority-class rows until the target class ratio is reached.",
+      "Reduce majority training records"
     ],
     "group": "imbalance",
     "module": "prepflow"
   },
   {
     "id": "drift-detection",
-    "title": "Compare data distributions",
+    "title": "Feature Drift Detection",
     "description": "Choose reference data, columns and thresholds for detecting a distribution change.",
     "fields": [
       "Feature Drift Detection",
-      "Detect distribution drift in numeric features using KL divergence against a reference distribution."
+      "Detect distribution drift in numeric features using KL divergence against a reference distribution.",
+      "Compare data distributions"
     ],
     "group": "validation",
     "module": "prepflow"
   },
   {
     "id": "relational-features",
-    "title": "Calculate features from another table",
+    "title": "Relational Aggregation Features",
     "description": "Choose a reference table, matching keys and calculations to add to this table.",
     "fields": [
       "Relational Aggregation Features",
-      "Join secondary datasets and aggregate features (count, sum, mean, min, max, nunique) by a key."
+      "Join secondary datasets and aggregate features (count, sum, mean, min, max, nunique) by a key.",
+      "Calculate features from another table"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "image-resize",
-    "title": "Resize images",
+    "title": "Image Resizing",
     "description": "Choose image fields, dimensions and how the aspect ratio is handled.",
     "fields": [
       "Image Resizing",
-      "Resize image columns to a fixed [H, W] using bilinear or nearest-neighbor interpolation."
+      "Resize image columns to a fixed [H, W] using bilinear or nearest-neighbor interpolation.",
+      "Resize images"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "image-normalize",
-    "title": "Normalize image values",
+    "title": "Image Channel Normalization",
     "description": "Choose image fields, numeric range and channel normalization settings.",
     "fields": [
       "Image Channel Normalization",
-      "Per-channel mean/std normalization. Defaults to ImageNet statistics."
+      "Per-channel mean/std normalization. Defaults to ImageNet statistics.",
+      "Normalize image values"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "image-augment",
-    "title": "Create image variations",
+    "title": "Image Spatial Augmentation",
     "description": "Choose transformations, strengths and randomness for training images.",
     "fields": [
       "Image Spatial Augmentation",
-      "Apply random flips, rotation, brightness, and crop augmentations. Uses TF.js image ops in the worker."
+      "Apply random flips, rotation, brightness, and crop augmentations. Uses TF.js image ops in the worker.",
+      "Create image variations"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "signal-detrend",
-    "title": "Remove a slow drift",
+    "title": "Remove drift (detrend)",
     "description": "Choose the channels and whether to remove only the average or the best straight line from each session.",
     "fields": [
       "Remove drift (detrend)",
-      "Take out a slow trend, such as a sensor warming up, so what is left is the signal's movement around zero. Removes the average or the best straight line, in each session on its own."
+      "Take out a slow trend, such as a sensor warming up, so what is left is the signal's movement around zero. Removes the average or the best straight line, in each session on its own.",
+      "Remove a slow drift"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-calibrate",
-    "title": "Calibrate to real units",
+    "title": "Calibrate to units",
     "description": "Choose the channels, then multiply and add, or give two known readings to turn the board's numbers into units.",
     "fields": [
       "Calibrate to units",
-      "Turn the board's raw numbers into real units: multiply and add, or give two readings you know (for example 0 °C and 100 °C) and let DLWAY work out the multiplier and offset."
+      "Turn the board's raw numbers into real units: multiply and add, or give two readings you know (for example 0 °C and 100 °C) and let DLWAY work out the multiplier and offset.",
+      "Calibrate to real units"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-filter",
-    "title": "Filter frequencies",
+    "title": "Filter (Butterworth)",
     "description": "Choose the channels, the kind of filter and its cutoff in Hz to keep or remove a range of frequencies.",
     "fields": [
       "Filter (Butterworth)",
-      "Keep or remove a range of frequencies with a Butterworth filter, the standard smooth-response design. Low-pass removes noise and hum, high-pass removes drift, band-pass keeps one band such as a heartbeat, band-stop removes one band."
+      "Keep or remove a range of frequencies with a Butterworth filter, the standard smooth-response design. Low-pass removes noise and hum, high-pass removes drift, band-pass keeps one band such as a heartbeat, band-stop removes one band.",
+      "Filter frequencies"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-notch",
-    "title": "Remove mains hum",
+    "title": "Remove mains hum (notch)",
     "description": "Choose the channels and the hum frequency, 50 or 60 Hz, to cut out electrical interference.",
     "fields": [
       "Remove mains hum (notch)",
-      "Cut out one narrow frequency, usually the 50 Hz (or 60 Hz) hum that mains power adds to sensor wires, and leave everything around it."
+      "Cut out one narrow frequency, usually the 50 Hz (or 60 Hz) hum that mains power adds to sensor wires, and leave everything around it.",
+      "Remove mains hum"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-smooth",
-    "title": "Smooth a signal",
+    "title": "Smooth",
     "description": "Choose the channels, a method and a window to average out jitter and single bad readings.",
     "fields": [
       "Smooth",
-      "Average out jitter: a moving average, a median (best against single bad readings) or a Savitzky–Golay filter (smooths without flattening peaks)."
+      "Average out jitter: a moving average, a median (best against single bad readings) or a Savitzky–Golay filter (smooths without flattening peaks).",
+      "Smooth a signal"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-despike",
-    "title": "Remove spikes",
+    "title": "Remove spikes (Hampel)",
     "description": "Choose the channels and how far from its neighbours a reading may be before it is replaced by the local median.",
     "fields": [
       "Remove spikes (Hampel)",
-      "Find readings far from their neighbours (a loose wire, a bad conversion) and replace them with the local median. Adds a true / false column that says which readings were replaced."
+      "Find readings far from their neighbours (a loose wire, a bad conversion) and replace them with the local median. Adds a true / false column that says which readings were replaced.",
+      "Remove spikes"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-envelope",
-    "title": "Find the envelope",
+    "title": "Envelope",
     "description": "Choose the channels and a method to follow how large the swings of an oscillating signal are over time.",
     "fields": [
       "Envelope",
-      "The outline of an oscillating signal: how big the swings are over time. The Hilbert envelope follows each swing closely; the RMS envelope averages the energy over a window."
+      "The outline of an oscillating signal: how big the swings are over time. The Hilbert envelope follows each swing closely; the RMS envelope averages the energy over a window.",
+      "Find the envelope"
     ],
     "group": "signal",
     "module": "prepflow"
@@ -720,18 +785,20 @@
     "description": "Choose the channels and the height, spacing and prominence a peak must have to be marked in a true or false column.",
     "fields": [
       "Find peaks",
-      "Mark the peaks of a signal in a true / false column: heartbeats in an ECG, steps in an accelerometer trace, pulses in a flow sensor. Filter by height, spacing, prominence and width to ignore noise."
+      "Mark the peaks of a signal in a true / false column: heartbeats in an ECG, steps in an accelerometer trace, pulses in a flow sensor. Filter by height, spacing, prominence and width to ignore noise.",
+      "Find peaks"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-magnitude",
-    "title": "Combine channels into one size",
+    "title": "Vector magnitude",
     "description": "Choose two or more channels, such as accelerometer axes, to combine into a single vector length.",
     "fields": [
       "Vector magnitude",
-      "Combine several channels into one size: sqrt(ax² + ay² + az²) turns a three-axis accelerometer into a single measure of how hard it is moving, whatever way it is turned."
+      "Combine several channels into one size: sqrt(ax² + ay² + az²) turns a three-axis accelerometer into a single measure of how hard it is moving, whatever way it is turned.",
+      "Combine channels into one size"
     ],
     "group": "signal",
     "module": "prepflow"
@@ -742,194 +809,212 @@
     "description": "Choose the channels and a new sample rate in Hz so every session has the same regular timing.",
     "fields": [
       "Resample to a fixed rate",
-      "Give every session the same, regular sample rate. A board that prints at an uneven rate, or two boards that sample at different rates, become comparable. Channels are interpolated; other columns take the nearest sample's value."
+      "Give every session the same, regular sample rate. A board that prints at an uneven rate, or two boards that sample at different rates, become comparable. Channels are interpolated; other columns take the nearest sample's value.",
+      "Resample to a fixed rate"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-spectrum",
-    "title": "Show the frequencies in a signal",
+    "title": "Spectrum (FFT)",
     "description": "Choose the channels and a method to make a table of frequency against strength for each session.",
     "fields": [
       "Spectrum (FFT)",
-      "Show which frequencies a signal contains: a table of frequency against strength for each channel of each session. A 3 Hz wave shows up as a peak at 3 Hz, mains hum as a peak at 50 Hz. Welch's method averages several windows for a smoother, more reliable picture."
+      "Show which frequencies a signal contains: a table of frequency against strength for each channel of each session. A 3 Hz wave shows up as a peak at 3 Hz, mains hum as a peak at 50 Hz. Welch's method averages several windows for a smoother, more reliable picture.",
+      "Show the frequencies in a signal"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-spectrogram",
-    "title": "Show frequencies over time",
+    "title": "Spectrogram",
     "description": "Choose the channels and a window to make a table of strength by time and frequency.",
     "fields": [
       "Spectrogram",
-      "How a signal's frequencies change over time: for each short stretch, the strength at each frequency. A whistle rising in pitch shows as a line climbing the chart. The table has one row per time, frequency and channel."
+      "How a signal's frequencies change over time: for each short stretch, the strength at each frequency. A whistle rising in pitch shows as a line climbing the chart. The table has one row per time, frequency and channel.",
+      "Show frequencies over time"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "signal-window-features",
-    "title": "Describe windows of signal",
+    "title": "Window features (for learning)",
     "description": "Choose the channels, a window length and the features to calculate, one row per window with its label.",
     "fields": [
       "Window features (for learning)",
-      "Cut each recording into short windows and describe each one with a few numbers (average, spread, RMS, dominant frequency…). One row per window, with its label: this is the table a model learns gestures, activities or faults from."
+      "Cut each recording into short windows and describe each one with a few numbers (average, spread, RMS, dominant frequency…). One row per window, with its label: this is the table a model learns gestures, activities or faults from.",
+      "Describe windows of signal"
     ],
     "group": "signal",
     "module": "prepflow"
   },
   {
     "id": "cluster-quality",
-    "title": "Evaluate record groups",
+    "title": "Cluster Quality (choose k)",
     "description": "Choose group labels and features to calculate group-quality measures.",
     "fields": [
       "Cluster Quality (choose k)",
-      "For each number of clusters from a lowest to a highest: the within-cluster spread (the elbow), silhouette, Calinski–Harabasz and Davies–Bouldin scores, and the k the silhouette prefers. Replaces the table with that result."
+      "For each number of clusters from a lowest to a highest: the within-cluster spread (the elbow), silhouette, Calinski–Harabasz and Davies–Bouldin scores, and the k the silhouette prefers. Replaces the table with that result.",
+      "Evaluate record groups"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "association-rules",
-    "title": "Find items that occur together",
+    "title": "Association Rules (Market Basket)",
     "description": "Choose basket fields and minimum frequency and confidence for item relationships.",
     "fields": [
       "Association Rules (Market Basket)",
-      "Which items are bought together: rules like \"A and B → C\" with support, confidence, lift, leverage and conviction, the highest lift first. Or, for event logs, which sequences of events many cases share (\"home → search → cart\"). Replaces the table with the rules, the frequent item sets or the patterns."
+      "Which items are bought together: rules like \"A and B → C\" with support, confidence, lift, leverage and conviction, the highest lift first. Or, for event logs, which sequences of events many cases share (\"home → search → cart\"). Replaces the table with the rules, the frequent item sets or the patterns.",
+      "Find items that occur together"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "graph-analysis",
-    "title": "Analyze a network",
+    "title": "Graph Analysis",
     "description": "Choose source and destination fields and the network measures to calculate.",
     "fields": [
       "Graph Analysis",
-      "From a table of ties to a table of nodes: how many ties each has, how often it lies between others (betweenness), how close it is to the rest (closeness), its PageRank, connected component and community (Louvain)."
+      "From a table of ties to a table of nodes: how many ties each has, how often it lies between others (betweenness), how close it is to the rest (closeness), its PageRank, connected component and community (Louvain).",
+      "Analyze a network"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "shortest-paths",
-    "title": "Find shortest network paths",
+    "title": "Shortest Paths",
     "description": "Choose network edges, a starting point and optional distance weights.",
     "fields": [
       "Shortest Paths",
-      "From one starting node, how far every other node is (in steps, or in total distance) and the route there. Replaces the table with that result."
+      "From one starting node, how far every other node is (in steps, or in total distance) and the route there. Replaces the table with that result.",
+      "Find shortest network paths"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "phonetic-fingerprint",
-    "title": "Group words by pronunciation",
+    "title": "String Phonetic Fingerprinting",
     "description": "Create pronunciation-based fingerprints using your selected language rule.",
     "fields": [
       "String Phonetic Fingerprinting",
-      "Group strings by phonetic code (Soundex) to normalize pronunciation variations."
+      "Group strings by phonetic code (Soundex) to normalize pronunciation variations.",
+      "Group words by pronunciation"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "woe-encode",
-    "title": "Encode categories by target odds",
+    "title": "Weight of Evidence (WoE) Encoding",
     "description": "Choose a binary target and inspect the learned relationship for each category.",
     "fields": [
       "Weight of Evidence (WoE) Encoding",
-      "Map categories to WoE for binary classification (risk modeling). Requires binary pipeline.targetColumn."
+      "Map categories to WoE for binary classification (risk modeling). Requires binary pipeline.targetColumn.",
+      "Encode categories by target odds"
     ],
     "group": "encoding",
     "module": "prepflow"
   },
   {
     "id": "hashing-encode",
-    "title": "Encode categories into fixed columns",
+    "title": "Hashing Encoding",
     "description": "Choose the output width and hashing rule without storing a category dictionary.",
     "fields": [
       "Hashing Encoding",
-      "Apply hashing trick to encode high-cardinality categoricals to a fixed number of columns."
+      "Apply hashing trick to encode high-cardinality categoricals to a fixed number of columns.",
+      "Encode categories into fixed columns"
     ],
     "group": "encoding",
     "module": "prepflow"
   },
   {
     "id": "smote-tomek",
-    "title": "Create and clean training records",
+    "title": "SMOTE-Tomek Hybrid",
     "description": "Choose synthetic sampling settings and remove overlapping class pairs.",
     "fields": [
       "SMOTE-Tomek Hybrid",
-      "SMOTE oversampling followed by Tomek link cleaning to remove borderline majority-class samples."
+      "SMOTE oversampling followed by Tomek link cleaning to remove borderline majority-class samples.",
+      "Create and clean training records"
     ],
     "group": "imbalance",
     "module": "prepflow"
   },
   {
     "id": "smote-enn",
-    "title": "Create and refine training records",
+    "title": "SMOTE-ENN Hybrid",
     "description": "Choose synthetic sampling and neighbor-cleaning settings.",
     "fields": [
       "SMOTE-ENN Hybrid",
-      "SMOTE oversampling followed by Edited Nearest Neighbors cleaning."
+      "SMOTE oversampling followed by Edited Nearest Neighbors cleaning.",
+      "Create and refine training records"
     ],
     "group": "imbalance",
     "module": "prepflow"
   },
   {
     "id": "cluster-features",
-    "title": "Create cluster-based features",
+    "title": "Cluster Distance Features (K-Means)",
     "description": "Choose the input features and cluster settings for new numeric features.",
     "fields": [
       "Cluster Distance Features (K-Means)",
-      "Fit K-Means clusters and add distance-to-centroid and cluster-label columns."
+      "Fit K-Means clusters and add distance-to-centroid and cluster-label columns.",
+      "Create cluster-based features"
     ],
     "group": "featureEngineering",
     "module": "prepflow"
   },
   {
     "id": "image-quality-check",
-    "title": "Check image quality",
+    "title": "Image Quality / Blur Detection",
     "description": "Choose quality measures and the thresholds used to flag images.",
     "fields": [
       "Image Quality / Blur Detection",
-      "Detect blurry/low-quality images using Laplacian variance. Requires TF.js in worker."
+      "Detect blurry/low-quality images using Laplacian variance. Requires TF.js in worker.",
+      "Check image quality"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "image-blur",
-    "title": "Blur or sharpen pictures",
+    "title": "Blur or sharpen images",
     "description": "Choose the image column, a method and a size to smooth noise away or make edges crisper.",
     "fields": [
       "Blur or sharpen images",
-      "Smooth pictures before looking for edges: a Gaussian or box blur, a median (best against speckle), or sharpen to make edges crisper."
+      "Smooth pictures before looking for edges: a Gaussian or box blur, a median (best against speckle), or sharpen to make edges crisper.",
+      "Blur or sharpen pictures"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "image-edges",
-    "title": "Find the edges in pictures",
+    "title": "Detect edges",
     "description": "Choose the image column and a method such as Canny, with its thresholds, to make an edge picture.",
     "fields": [
       "Detect edges",
-      "Find where brightness changes sharply: Canny (thin, connected edges: the classic), Sobel or Scharr (the strength of change), or Laplacian. The result is an edge picture, and the share of edge pixels can be measured as a number."
+      "Find where brightness changes sharply: Canny (thin, connected edges: the classic), Sobel or Scharr (the strength of change), or Laplacian. The result is an edge picture, and the share of edge pixels can be measured as a number.",
+      "Find the edges in pictures"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "image-threshold",
-    "title": "Make pictures black and white",
+    "title": "Threshold images (black and white)",
     "description": "Choose the image column and how to split bright from dark, a fixed value, Otsu or an adaptive neighbourhood.",
     "fields": [
       "Threshold images (black and white)",
-      "Turn each picture into black and white: white where it is brighter than a value you choose, a value found automatically (Otsu), or brighter than its own neighbourhood (adaptive, for uneven lighting)."
+      "Turn each picture into black and white: white where it is brighter than a value you choose, a value found automatically (Otsu), or brighter than its own neighbourhood (adaptive, for uneven lighting).",
+      "Make pictures black and white"
     ],
     "group": "imaging",
     "module": "prepflow"
@@ -940,18 +1025,20 @@
     "description": "Choose the image column, an operation and the size of the brush to remove specks or fill holes in white shapes.",
     "fields": [
       "Grow, shrink and clean shapes",
-      "Work on the white shapes of a black-and-white picture: erode shrinks them, dilate grows them, open removes specks, close fills small holes, outline draws their edges."
+      "Work on the white shapes of a black-and-white picture: erode shrinks them, dilate grows them, open removes specks, close fills small holes, outline draws their edges.",
+      "Grow, shrink and clean shapes"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "image-contrast",
-    "title": "Change grey, contrast and brightness",
+    "title": "Grey, contrast and brightness",
     "description": "Choose the image column and a method such as grey, equalise, brightness or gamma to prepare the pictures.",
     "fields": [
       "Grey, contrast and brightness",
-      "Prepare pictures for the steps that follow: convert to grey, equalise the contrast of a dull picture, change brightness and contrast, apply gamma, or invert light and dark."
+      "Prepare pictures for the steps that follow: convert to grey, equalise the contrast of a dull picture, change brightness and contrast, apply gamma, or invert light and dark.",
+      "Change grey, contrast and brightness"
     ],
     "group": "imaging",
     "module": "prepflow"
@@ -962,7 +1049,8 @@
     "description": "Choose the image column, how many neighbours and the radius to turn each picture into its local binary pattern.",
     "fields": [
       "Describe texture",
-      "Turn each picture into its local binary pattern: a code for how every pixel compares with its neighbours, so flat areas, edges and corners look different. The share of each code, measured as numbers, describes the texture of a picture for a model that learns from a table."
+      "Turn each picture into its local binary pattern: a code for how every pixel compares with its neighbours, so flat areas, edges and corners look different. The share of each code, measured as numbers, describes the texture of a picture for a model that learns from a table.",
+      "Describe texture"
     ],
     "group": "imaging",
     "module": "prepflow"
@@ -973,7 +1061,8 @@
     "description": "Choose the image column and whether to trace the outlines of white shapes or find straight lines or circles, with the settings of each.",
     "fields": [
       "Find outlines, lines and circles",
-      "Trace the outlines of white shapes (use a threshold or a colour mask first), or find straight lines (in an edge picture: use Detect edges first) or circles (in a grey picture) with the Hough transform, and draw them white on black. Measure how many shapes there are, how round or square the largest is, and more, to turn what was found into numbers."
+      "Trace the outlines of white shapes (use a threshold or a colour mask first), or find straight lines (in an edge picture: use Detect edges first) or circles (in a grey picture) with the Hough transform, and draw them white on black. Measure how many shapes there are, how round or square the largest is, and more, to turn what was found into numbers.",
+      "Find outlines, lines and circles"
     ],
     "group": "imaging",
     "module": "prepflow"
@@ -984,271 +1073,296 @@
     "description": "Choose the image column and the range of hue, saturation and brightness that counts as the colour to keep.",
     "fields": [
       "Pick out a colour",
-      "Make a black-and-white picture that is white wherever the colour falls in a range you give (in hue, saturation and value). Measure what share of each picture is that colour: how green a leaf is, how much of the frame is red."
+      "Make a black-and-white picture that is white wherever the colour falls in a range you give (in hue, saturation and value). Measure what share of each picture is that colour: how green a leaf is, how much of the frame is red.",
+      "Pick out a colour"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "image-measure",
-    "title": "Measure pictures as numbers",
+    "title": "Measure images",
     "description": "Choose the image column and which numbers to measure, such as brightness, white share, object count and sharpness.",
     "fields": [
       "Measure images",
-      "Describe each picture with numbers: how bright it is, how much of it is white or edge, how many objects it holds and how sharp it is. No picture is changed; the numbers become columns a model can learn from."
+      "Describe each picture with numbers: how bright it is, how much of it is white or edge, how many objects it holds and how sharp it is. No picture is changed; the numbers become columns a model can learn from.",
+      "Measure pictures as numbers"
     ],
     "group": "imaging",
     "module": "prepflow"
   },
   {
     "id": "resample-waveform",
-    "title": "Change audio sample rate",
+    "title": "Audio Waveform Resampling",
     "description": "Choose the audio column and target samples per second.",
     "fields": [
       "Audio Waveform Resampling",
-      "Resample PCM waveform columns to a target sample rate using linear interpolation."
+      "Resample PCM waveform columns to a target sample rate using linear interpolation.",
+      "Change audio sample rate"
     ],
     "group": "audio",
     "module": "prepflow"
   },
   {
     "id": "mel-spectrogram",
-    "title": "Create an audio spectrogram",
+    "title": "Mel Spectrogram Extraction",
     "description": "Choose the audio field and time, frequency and scaling settings.",
     "fields": [
       "Mel Spectrogram Extraction",
-      "Convert PCM waveform columns to log-mel spectrograms using a Hann window and triangular mel filterbank."
+      "Convert PCM waveform columns to log-mel spectrograms using a Hann window and triangular mel filterbank.",
+      "Create an audio spectrogram"
     ],
     "group": "audio",
     "module": "prepflow"
   },
   {
     "id": "correlation-matrix",
-    "title": "Compare numeric relationships",
+    "title": "Correlation Matrix",
     "description": "Choose columns and a correlation method to measure pairwise relationships.",
     "fields": [
       "Correlation Matrix",
-      "How strongly each pair of number columns moves together: Pearson, Spearman (ranks) or Kendall, as a matrix or as a list of pairs with p-values."
+      "How strongly each pair of number columns moves together: Pearson, Spearman (ranks) or Kendall, as a matrix or as a list of pairs with p-values.",
+      "Compare numeric relationships"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "statistical-test",
-    "title": "Compare groups statistically",
+    "title": "Statistical Test",
     "description": "Choose the test and inputs; inspect its assumptions and results.",
     "fields": [
       "Statistical Test",
-      "Run a hypothesis test (t-test, ANOVA, chi-square, Mann–Whitney, Shapiro–Wilk …) on columns of the table and get the report of its numbers: statistic, degrees of freedom, p-value, and a plain reading."
+      "Run a hypothesis test (t-test, ANOVA, chi-square, Mann–Whitney, Shapiro–Wilk …) on columns of the table and get the report of its numbers: statistic, degrees of freedom, p-value, and a plain reading.",
+      "Compare groups statistically"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "regression-analysis",
-    "title": "Analyze a numeric relationship",
+    "title": "Regression",
     "description": "Choose the outcome, explanatory fields and regression settings.",
     "fields": [
       "Regression",
-      "Fit a line (or curve) to a number column from other columns, as Excel's Regression tool does: a summary with the ANOVA, a table of coefficients with p-values and intervals, or the table with the fitted values and residuals added. Linear, polynomial, ridge, lasso and logistic."
+      "Fit a line (or curve) to a number column from other columns, as Excel's Regression tool does: a summary with the ANOVA, a table of coefficients with p-values and intervals, or the table with the fitted values and residuals added. Linear, polynomial, ridge, lasso and logistic.",
+      "Analyze a numeric relationship"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "forecast-series",
-    "title": "Forecast future values",
+    "title": "Forecast",
     "description": "Choose the time series, forecast length and method settings.",
     "fields": [
       "Forecast",
-      "Extend a series forward, as Excel's Forecast Sheet does: exponential smoothing (with the length of the season found automatically), a straight line, or a growth curve, with the band the future values are likely to fall in."
+      "Extend a series forward, as Excel's Forecast Sheet does: exponential smoothing (with the length of the season found automatically), a straight line, or a growth curve, with the band the future values are likely to fall in.",
+      "Forecast future values"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "adjust-p-values",
-    "title": "Adjust multiple test results",
+    "title": "Correct P-values",
     "description": "Choose the probability column and the multiple-comparison correction method.",
     "fields": [
       "Correct P-values",
-      "Adjust a column of p-values for running many tests at once (Bonferroni, Holm, Benjamini–Hochberg or Benjamini–Yekutieli), and mark which stay significant."
+      "Adjust a column of p-values for running many tests at once (Bonferroni, Holm, Benjamini–Hochberg or Benjamini–Yekutieli), and mark which stay significant.",
+      "Adjust multiple test results"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "sample-size-calculator",
-    "title": "Calculate a sample size",
+    "title": "Sample Size and Power",
     "description": "Set the statistical inputs and inspect the calculated sample size.",
     "fields": [
       "Sample Size and Power",
-      "How many to test in each group to tell two means or two shares apart, the smallest difference a test can see, or its power. Replaces the table with the answer."
+      "How many to test in each group to tell two means or two shares apart, the smallest difference a test can see, or its power. Replaces the table with the answer.",
+      "Calculate a sample size"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "bootstrap-interval",
-    "title": "Estimate an uncertainty interval",
+    "title": "Bootstrap Interval",
     "description": "Choose the statistic, number of resamples, confidence level and seed.",
     "fields": [
       "Bootstrap Interval",
-      "A confidence interval for a number computed from a column (its mean, median, standard deviation …) by resampling the rows, repeatable with a seed."
+      "A confidence interval for a number computed from a column (its mean, median, standard deviation …) by resampling the rows, repeatable with a seed.",
+      "Estimate an uncertainty interval"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "goal-seek",
-    "title": "Find an input for a target result",
+    "title": "Goal Seek",
     "description": "Choose the expression, desired result and the input that may vary.",
     "fields": [
       "Goal Seek",
-      "Find the value of one input that makes a formula give a result you want, as Excel's Goal Seek does: write the model as a formula over the table (SUM, AVG … of its columns) and name the value that changes."
+      "Find the value of one input that makes a formula give a result you want, as Excel's Goal Seek does: write the model as a formula over the table (SUM, AVG … of its columns) and name the value that changes.",
+      "Find an input for a target result"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "what-if-table",
-    "title": "Compare input scenarios",
+    "title": "What-If Table",
     "description": "Choose the expressions and values to compare across scenarios.",
     "fields": [
       "What-If Table",
-      "The result of a formula for a list of values of one input, or for a grid of two, as Excel's Data Table does. The model is a formula over the table; the inputs are values it uses by name."
+      "The result of a formula for a list of values of one input, or for a grid of two, as Excel's Data Table does. The model is a formula over the table; the inputs are values it uses by name.",
+      "Compare input scenarios"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "linear-solver",
-    "title": "Solve a constrained calculation",
+    "title": "Linear Solver",
     "description": "Define variables, the objective and allowed constraints.",
     "fields": [
       "Linear Solver",
-      "Solve a linear program, as Excel's Solver does with the Simplex method: the table has a row for every constraint, a column for each variable's coefficient, a column with its sign (<=, >= or =) and one with its limit."
+      "Solve a linear program, as Excel's Solver does with the Simplex method: the table has a row for every constraint, a column for each variable's coefficient, a column with its sign (<=, >= or =) and one with its limit.",
+      "Solve a constrained calculation"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "fit-distribution",
-    "title": "Fit a probability distribution",
+    "title": "Fit Distribution",
     "description": "Choose numeric values and distributions to compare.",
     "fields": [
       "Fit Distribution",
-      "Find which distribution (normal, lognormal, exponential, gamma, Weibull, Poisson) a number column looks like: each family is fitted by maximum likelihood and ranked by AIC, with the Kolmogorov–Smirnov distance, or draw the points of a Q-Q plot against one of them."
+      "Find which distribution (normal, lognormal, exponential, gamma, Weibull, Poisson) a number column looks like: each family is fitted by maximum likelihood and ranked by AIC, with the Kolmogorov–Smirnov distance, or draw the points of a Q-Q plot against one of them.",
+      "Fit a probability distribution"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "lorenz-curve",
-    "title": "Describe concentration of values",
+    "title": "Lorenz Curve",
     "description": "Choose the amount and optional weights to calculate concentration measures.",
     "fields": [
       "Lorenz Curve",
-      "How unequally an amount is spread: the share held by the smallest 10%, 20%… of the rows (the Lorenz curve) and the Gini coefficient (0 is equal, near 1 is one row holds it all). Customers by sales, incomes, costs."
+      "How unequally an amount is spread: the share held by the smallest 10%, 20%… of the rows (the Lorenz curve) and the Gini coefficient (0 is equal, near 1 is one row holds it all). Customers by sales, incomes, costs.",
+      "Describe concentration of values"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "kaplan-meier",
-    "title": "Estimate survival over time",
+    "title": "Survival Curve",
     "description": "Choose elapsed time, event status and optional groups for a survival curve.",
     "fields": [
       "Survival Curve",
-      "Kaplan–Meier: the chance of getting past each time without the event (a second order, a failure, a cancellation), when some of the rows have not had the event by the time they were last seen. One row per time with the survivors, the standard error and a 95% interval."
+      "Kaplan–Meier: the chance of getting past each time without the event (a second order, a failure, a cancellation), when some of the rows have not had the event by the time they were last seen. One row per time with the survivors, the standard error and a 95% interval.",
+      "Estimate survival over time"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "sessionize",
-    "title": "Group events into sessions",
+    "title": "Sessionize",
     "description": "Choose entity and timestamp fields and the gap that starts a new session.",
     "fields": [
       "Sessionize",
-      "Group events into sessions: when the gap since the same user's previous event is longer than the limit, a new session starts. Adds the session number, the event's place in it and the gap."
+      "Group events into sessions: when the gap since the same user's previous event is longer than the limit, a new session starts. Adds the session number, the event's place in it and the gap.",
+      "Group events into sessions"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "event-windows",
-    "title": "Summarize events in time windows",
+    "title": "Time Windows",
     "description": "Choose event timing, window boundaries, groups and calculations.",
     "fields": [
       "Time Windows",
-      "Count and total events in windows of time. A tumbling window is the next bucket after the last (every 10 minutes); a hopping window is longer than its step (the last 10 minutes, every 5), so an event falls in more than one window. One row per window, per key if keys are given."
+      "Count and total events in windows of time. A tumbling window is the next bucket after the last (every 10 minutes); a hopping window is longer than its step (the last 10 minutes, every 5), so an event falls in more than one window. One row per window, per key if keys are given.",
+      "Summarize events in time windows"
     ],
     "group": "aggregate",
     "module": "prepflow"
   },
   {
     "id": "apply-per-group",
-    "title": "Run steps within groups",
+    "title": "Apply Steps to Each Group",
     "description": "Apply a saved sequence separately to each group you choose.",
     "fields": [
       "Apply Steps to Each Group",
-      "Run a saved recipe on the rows of each group, or on each row, as a table of its own: sort the customer's orders and keep the first two, number the rows of each store, work out a value for every row. The results are stacked into one table, or reduced to one value added to the rows."
+      "Run a saved recipe on the rows of each group, or on each row, as a table of its own: sort the customer's orders and keep the first two, number the rows of each store, work out a value for every row. The results are stacked into one table, or reduced to one value added to the rows.",
+      "Run steps within groups"
     ],
     "group": "structural",
     "module": "prepflow"
   },
   {
     "id": "use-recipe",
-    "title": "Run a saved recipe",
+    "title": "Run a Saved Recipe",
     "description": "Choose a saved sequence and supply its parameter values.",
     "fields": [
       "Run a Saved Recipe",
-      "Run a saved recipe right here, on the table as it stands, as a function with arguments: the values given to the recipe's parameters. One recipe can be used in many others and on any table that has the columns it reads. Choose to follow the newest saved copy of it, or to keep the steps as they are now."
+      "Run a saved recipe right here, on the table as it stands, as a function with arguments: the values given to the recipe's parameters. One recipe can be used in many others and on any table that has the columns it reads. Choose to follow the newest saved copy of it, or to keep the steps as they are now.",
+      "Run a saved recipe"
     ],
     "group": "structural",
     "module": "prepflow"
   },
   {
     "id": "impute-model",
-    "title": "Fill missing values from other columns",
+    "title": "Model-Based Imputation",
     "description": "Choose which columns to fill and which other columns the method may learn from.",
     "fields": [
       "Fill empty cells from the other columns",
-      "Fill empty cells with a prediction from the other columns of the same row: the average of the nearest rows (kNN, numbers or text), or a straight-line model of the number from the other number columns."
+      "Fill empty cells with a prediction from the other columns of the same row: the average of the nearest rows (kNN, numbers or text), or a straight-line model of the number from the other number columns.",
+      "Fill missing values from other columns"
     ],
     "group": "cleaning",
     "module": "prepflow"
   },
   {
     "id": "near-miss",
-    "title": "Select nearby majority records",
+    "title": "NearMiss Under-Sampling",
     "description": "Choose the neighbor rule and target balance for training records.",
     "fields": [
       "NearMiss Under-Sampling",
-      "Select majority-class samples based on distance to minority class (NearMiss v1/v2/v3)."
+      "Select majority-class samples based on distance to minority class (NearMiss v1/v2/v3).",
+      "Select nearby majority records"
     ],
     "group": "imbalance",
     "module": "prepflow"
   },
   {
     "id": "data-valuation",
-    "title": "Estimate training-record value",
+    "title": "Data Valuation (KNN Shapley)",
     "description": "Choose features, target and valuation settings to inspect record contributions.",
     "fields": [
       "Data Valuation (KNN Shapley)",
-      "Compute a per-sample data Shapley value approximation via KNN influence scores."
+      "Compute a per-sample data Shapley value approximation via KNN influence scores.",
+      "Estimate training-record value"
     ],
     "group": "mlprep",
     "module": "prepflow"
   },
   {
     "id": "custom-code",
-    "title": "Run custom code",
+    "title": "Custom Code",
     "description": "Choose the language and write code using the input table; inspect the output and errors before applying.",
     "fields": [
       "Custom Code",
-      "Run manual Python or JavaScript against the current table. No AI/LLM call happens here."
+      "Run manual Python or JavaScript against the current table. No AI/LLM call happens here.",
+      "Run custom code"
     ],
     "group": "code",
     "module": "prepflow"

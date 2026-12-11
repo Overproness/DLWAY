@@ -441,7 +441,7 @@ checks.push(
   },
   {
     id: "restore",
-    title: "Restore: restoring v2 creates v5 with v2's rows, v5 is current, and a dashboard shows v2's rows",
+    title: "Go back: going back to v2 makes it current without copying it, and a dashboard shows v2's rows",
     async run({ page, check, shot, table }) {
       const m2m = table.rows.filter((r) => r.Contract === "Month-to-month");
       const v3 = m2m.filter((r) => r.Churn === "Yes");
@@ -464,16 +464,14 @@ checks.push(
       await page.waitForTimeout(1500);
       await shot("versions");
       await page.getByRole("button", { name: "Compare to v2" }).click();
-      await page.getByRole("button", { name: "Restore as new version" }).first().click();
+      await page.getByRole("button", { name: "Go back to v2" }).first().click();
       await page.waitForTimeout(3000);
       const text = await page.locator("body").innerText();
-      check("it says v2 was restored as v5", /Restored v2 as v5/.test(text), text.match(/Restored v2[^\n]*/)?.[0] ?? "");
-      check("the timeline shows v5 as restored from v2", /restored from v2/.test(text));
-      // History is a straight line (a restore adds a version after the newest rather than branching), so the timeline is five dots on the main line; a branch is only drawn for a
-      // dataset that was rolled back under the old buttons, which a new project cannot make (the geometry of a branch is tested in versionGraph.test.ts).
+      check("it says the dataset is on v2 now", /You're on v2 now/.test(text), text.match(/You're on v2[^\n]*/)?.[0] ?? "");
+      // Going back copies nothing: there are still four versions, and v3 and v4 leave the main line at v2.
       const lanes = await page.getByTestId("version-gutter").evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-lane"))));
-      check("the timeline has one dot for each of the five versions, all on the main line", lanes.length === 5 && lanes.every((lane) => lane === 0), JSON.stringify(lanes));
-      check("v5 is the current version", /v5[\s\S]{0,80}current/.test(text));
+      check("the timeline has the same four versions, the later two on a branch", lanes.length === 4 && lanes.filter((lane) => lane === 0).length === 2, JSON.stringify(lanes));
+      check("v2 is the current version", /v2[\s\S]{0,160}current/.test(text));
       await shot("restored");
       await dashboardWith(page, "Card", "Multi");
       const rowsField = page.locator(':text-is("Number of rows"):visible').first();
