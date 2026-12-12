@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse, userAgent } from "next/server";
 import { verifyRefreshToken, findUserById } from "@/app/api/auth/_lib";
-import { asksNotToBeCounted } from "@/lib/analytics/accounts";
+import { asksNotToBeCounted, parseSourceCookie } from "@/lib/analytics/accounts";
 import { later } from "@/lib/analytics/later";
 import type { AccountRef } from "@/lib/analytics/exclusion";
 import { isCrawler } from "@/lib/crawlers";
 import { DOWNLOAD_IDS, latestDownloads, type DownloadId } from "@/lib/downloads/assets";
-import { downloadCounts, storeCounts } from "@/lib/downloads/record";
+import { downloadCounts, downloadSourceCount, storeCounts } from "@/lib/downloads/record";
 import { readReleases, RELEASES_PAGE } from "@/lib/downloads/releases";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 
@@ -32,7 +32,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (counted) {
     const country = req.headers.get("x-vercel-ip-country") ?? req.headers.get("cf-ipcountry");
     const account = await accountOf(req);
-    later(() => storeCounts(downloadCounts({ id, version: download.version, country, signedIn: account !== null }), account));
+    const source = parseSourceCookie(req.cookies.get("dlway_src")?.value);
+    later(() => storeCounts([...downloadCounts({ id, version: download.version, country, signedIn: account !== null }), downloadSourceCount({ id, source })], account));
   }
   return NextResponse.redirect(download.url, { status: 302, headers: { "Cache-Control": "no-store" } });
 }

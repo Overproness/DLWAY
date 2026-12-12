@@ -1,7 +1,7 @@
 """Soundtrack for the DLWAY trailer, synthesised from scratch.
 
 120 BPM in A minor. The arrangement (intro pulse, drop at 8 s, groove, montage
-build, second drop at 36 s, final hit at 40 s, end bed to 46 s) is fixed here; every sound
+build, second drop at 36 s, final hit at 40 s, end bed to 47 s) is fixed here; every sound
 effect comes from cues.json, which render.mjs exports from the page, so hits
 land on the exact frames the picture uses.
 
@@ -420,10 +420,10 @@ add(supersaw(CHORDS["Am"][0] + [45, 76], 4.0, cutoff=3400, a=0.005, r=2.0, hold=
 add(sine(mtof(33), 3.5) * env(3.5, a=0.005, d=0.4, s=0.5, r=1.5, hold=1.8), 40.0, 0.4)
 kick_at(40.0, 0.8)
 # social cut: the end card holds to 46 s, so a soft bed carries the last line of the voiceover
-add(supersaw(CHORDS["Am"][0], 4.2, cutoff=1500, a=1.2, r=1.2, hold=2.2), 41.8, 0.75, verb=0.6)
-add(sine(mtof(45), 4.0) * env(4.0, a=0.8, d=0.5, s=0.6, r=1.2, hold=2.0), 42.0, 0.22)
+add(supersaw(CHORDS["Am"][0], 5.4, cutoff=1500, a=1.2, r=1.2, hold=3.4), 41.8, 0.75, verb=0.6)
+add(sine(mtof(45), 5.2) * env(5.2, a=0.8, d=0.5, s=0.6, r=1.2, hold=3.2), 42.0, 0.22)
 for i in range(8):
-    add(pluck([81, 84, 88, 93][i % 4], 0.3, bright=3000, decay=10), 43.6 + i * 0.25, 0.08, pan=(-1) ** i * 0.5, verb=0.7)
+    add(pluck([81, 84, 88, 93][i % 4], 0.3, bright=3000, decay=10), 44.75 + i * 0.25, 0.08, pan=(-1) ** i * 0.5, verb=0.7)
 
 # ---- sound effects from the picture's cue sheet ------------------------------
 for c in CUES:

@@ -51,10 +51,14 @@ Stuck? Just ask.
 Nothing to install, and your data stays with you.
 
 14
-00:00:40,500 --> 00:00:43,314
-Data to deployed model, in one browser tab.
+00:00:40,450 --> 00:00:42,079
+Data to deployed model.
 
 15
-00:00:43,700 --> 00:00:45,728
-Free at dlway.org
+00:00:42,550 --> 00:00:44,584
+In your browser, or on your desktop.
+
+16
+00:00:44,650 --> 00:00:46,554
+Try it at dlway.org.
 

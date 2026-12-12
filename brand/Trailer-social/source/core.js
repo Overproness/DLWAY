@@ -4,7 +4,7 @@
 
 const W = 1920, H = 1080;
 const BPM = 120, BEAT = 60 / BPM;
-const DURATION = 46;
+const DURATION = 47;
 
 // Sound cues. Scenes register them while they build; render.mjs writes them to
 // cues.json and music.py turns them into the soundtrack, so picture and sound

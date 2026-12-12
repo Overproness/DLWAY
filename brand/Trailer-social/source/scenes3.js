@@ -446,33 +446,49 @@ scene('values', 36.0, 40.0, s => {
 // =====================================================================
 // 12. End card (40.0 – 44.0)
 // =====================================================================
-scene('end', 40.0, 46.0, s => {
+scene('end', 40.0, 47.0, s => {
+  // Social cut: both ways to use DLWAY, the browser and the desktop app, on the closing card.
   const S = s.start;
   const bigSym = h('div', { class: 'abs', style: { left: '1060px', top: '-120px', opacity: 0.13 } }, symbol(1450, [[0, '#6234EA'], [1, '#B92FE3']]));
-  const glow = h('div', { class: 'abs', style: { left: '260px', top: '80px', width: '1400px', height: '700px', background: 'radial-gradient(ellipse 50% 50% at 50% 50%, rgba(124,72,249,.4), rgba(124,72,249,0) 70%)' } });
+  const glow = h('div', { class: 'abs', style: { left: '260px', top: '40px', width: '1400px', height: '700px', background: 'radial-gradient(ellipse 50% 50% at 50% 50%, rgba(124,72,249,.4), rgba(124,72,249,0) 70%)' } });
   const pl = h('div', { class: 'abs', style: { inset: 0 } });
   const tickP = particles(pl, 70, 21);
-  const wm = wordmark(960);
-  const wmEl = h('div', { class: 'abs', style: { left: (960 - 480) + 'px', top: (400 - wm.height / 2) + 'px' } }, wm.svg);
-  const tag = words('Data to deployed model,');
-  const tag2 = words('in one browser tab.', 'grad');
-  const tagEl = h('div', { class: 'abs', style: { left: 0, right: 0, top: '598px', textAlign: 'center', fontSize: '58px', fontWeight: 600, letterSpacing: '-.025em' } }, tag, ' ', tag2);
-  const shimmer = h('div', { class: 'abs', style: { top: 0, bottom: 0, width: '120px', background: 'linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent)', transform: 'skewX(-24deg)' } });
-  const cta = h('div', { class: 'abs', style: { left: '50%', top: '724px', padding: '2px', borderRadius: '40px', background: 'linear-gradient(120deg,#9A6CFF,#DE6EFE)', boxShadow: '0 0 60px rgba(184,74,235,.5)' } },
-    h('div', { style: { position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', gap: '14px', height: '76px', padding: '0 38px', borderRadius: '38px', background: '#121019', fontSize: '31px', color: '#e8e5f3', whiteSpace: 'nowrap' } },
-      'Free to use at', h('b', { style: { color: '#fff', fontWeight: 700 } }, 'dlway.org'), icon('arrow-up-right', 30, '#DE6EFE', 2.4), shimmer));
-  const foot = h('div', { class: 'abs mono', style: { left: 0, right: 0, top: '950px', textAlign: 'center', fontSize: '19px', letterSpacing: '.28em', color: '#a2a1a6' } }, 'WEB STUDIO · LIVE NOW', h('span', { style: { color: '#55526a' } }, '   /   '), 'DESKTOP · WINDOWS · MACOS · LINUX');
+  const wm = wordmark(820);
+  const wmEl = h('div', { class: 'abs', style: { left: (960 - 410) + 'px', top: (300 - wm.height / 2) + 'px' } }, wm.svg);
+  const tag = words('Data to deployed model.');
+  const tagEl = h('div', { class: 'abs', style: { left: 0, right: 0, top: '432px', textAlign: 'center', fontSize: '60px', fontWeight: 650, letterSpacing: '-.025em' } }, tag);
+  const tag2 = words('In your browser, or on your desktop.', 'grad');
+  const tag2El = h('div', { class: 'abs', style: { left: 0, right: 0, top: '520px', textAlign: 'center', fontSize: '44px', fontWeight: 600, letterSpacing: '-.02em' } }, tag2);
+  const option = (ic, title, sub) => {
+    const shimmer = h('div', { class: 'abs', style: { top: 0, bottom: 0, width: '120px', background: 'linear-gradient(90deg, transparent, rgba(255,255,255,.28), transparent)', transform: 'skewX(-24deg)', opacity: 0 } });
+    const el = h('div', { class: 'abs', style: { top: '640px', width: '540px', padding: '2px', borderRadius: '24px', background: 'linear-gradient(120deg,#9A6CFF,#DE6EFE)', boxShadow: '0 0 60px rgba(184,74,235,.4)' } },
+      h('div', { style: { position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', gap: '22px', height: '116px', padding: '0 30px', borderRadius: '22px', background: '#121019' } },
+        h('div', { style: { width: '64px', height: '64px', borderRadius: '16px', display: 'grid', placeItems: 'center', background: 'rgba(154,108,255,.18)', flex: 'none' } }, icon(ic, 34, '#DE6EFE', 2.2)),
+        h('div', null,
+          h('div', { style: { fontSize: '34px', fontWeight: 700, color: '#fff', letterSpacing: '-.01em', whiteSpace: 'nowrap' } }, title),
+          h('div', { style: { fontSize: '23px', color: '#bcb8cc', marginTop: '4px', whiteSpace: 'nowrap' } }, sub)),
+        shimmer));
+    el.shimmer = shimmer;
+    return el;
+  };
+  const web = option('globe', 'dlway.org', 'Open it in your browser');
+  const desk = option('download', 'Windows · macOS · Linux', 'Download the desktop app');
+  web.style.left = '400px';
+  desk.style.left = '980px';
+  const foot = h('div', { class: 'abs mono', style: { left: 0, right: 0, top: '930px', textAlign: 'center', fontSize: '19px', letterSpacing: '.28em', color: '#a2a1a6' } }, 'FREE FOR NON-COMMERCIAL USE', h('span', { style: { color: '#55526a' } }, '   /   '), 'SOURCE ON GITHUB');
   const fade = h('div', { class: 'abs', style: { inset: 0, background: '#000' } });
-  s.cam.append(bigSym, glow, pl, wmEl, tagEl, cta, foot);
+  s.cam.append(bigSym, glow, pl, wmEl, tagEl, tag2El, web, desk, foot);
   s.over.append(fade);
   sfx('impact', S, { size: 1.2 });
   flash(S, 0.35, 0.3, '#efe6ff');
-  sfx('shimmer', S + 1.8);
-  sfx('shimmer', S + 3.6);
-  const ACX = -104.14;
+  sfx('pop', S + 1.5);
+  sfx('pop', S + 1.7);
+  sfx('shimmer', S + 3.0);
+  sfx('shimmer', S + 4.0);
+  sfx('shimmer', S + 5.35);
 
   return (lt, t) => {
-    camera(s, lt, t, [[0, K(MID, 1.0)], [6.0, K(MID, 1.06), Ease.linear]], 0.4, [0]);
+    camera(s, lt, t, [[0, K(MID, 1.0)], [7.0, K(MID, 1.05), Ease.linear]], 0.4, [0]);
     const slam = Ease.outExpo(prog(lt, 0, 0.45));
     partPose(wm.parts.A, { s: lerp(1.9, 1, slam), o: 1 });
     [['W', 0.08, 80], ['L', 0.14, 120], ['D', 0.2, 160], ['Y', 0.1, -90]].forEach(([k, t0, dx]) => {
@@ -484,16 +500,20 @@ scene('end', 40.0, 46.0, s => {
     glow.style.opacity = 0.75 + 0.25 * Math.max(0, 1 - (lt % 0.5) / 0.5) * (1 - prog(lt, 2, 3));
     pose(bigSym, { y: -lt * 8, s: 1 + lt * 0.015, o: 0.13 });
     tickP(t);
-    wordsIn(tag, lt, 0.7, 0.07, 0.6);
-    wordsIn(tag2, lt, 0.95, 0.07, 0.6);
-    const ck = popIn(lt, 1.4, { from: 0.85, dy: 20, f: 2.4 });
-    const bump = lt >= 3.6 ? 0.08 * Math.exp(-(lt - 3.6) / 0.18) * Math.cos((lt - 3.6) * 18) : 0;
-    cta.style.transform = `translateX(-50%) translateY(${ck.y}px) scale(${ck.s + bump})`;
-    cta.style.opacity = lt < 1.4 ? 0 : ck.o;
-    const sk = lt < 3 ? prog(lt, 1.8, 2.5) : prog(lt, 3.6, 4.3);
-    shimmer.style.left = lerp(-160, 560, sk) + 'px';
-    shimmer.style.opacity = sk > 0 && sk < 1 ? 1 : 0;
-    pose(foot, Object.assign(riseIn(lt, 1.9, 0.6, 14, 0), { o: lt < 1.9 ? 0 : clamp((lt - 1.9) / 0.3) }));
-    fade.style.opacity = Ease.inOutCubic(prog(lt, 5.35, 5.95));
+    wordsIn(tag, lt, 0.55, 0.07, 0.6);
+    wordsIn(tag2, lt, 2.45, 0.06, 0.6);
+    // the two ways in pop up together, and each one bumps when the voice names it
+    [[web, 1.5, [3.0, 5.35]], [desk, 1.7, [4.0]]].forEach(([el, t0, times]) => {
+      const k = popIn(lt, t0, { from: 0.85, dy: 24, f: 2.4 });
+      const said = times.filter(x => lt >= x).pop() ?? times[0];
+      const bump = lt >= said ? 0.06 * Math.exp(-(lt - said) / 0.18) * Math.cos((lt - said) * 18) : 0;
+      el.style.transform = `translateY(${k.y}px) scale(${k.s + bump})`;
+      el.style.opacity = lt < t0 ? 0 : k.o;
+      const sk = prog(lt, said, said + 0.7);
+      el.shimmer.style.left = lerp(-160, 620, sk) + 'px';
+      el.shimmer.style.opacity = sk > 0 && sk < 1 ? 1 : 0;
+    });
+    pose(foot, Object.assign(riseIn(lt, 2.4, 0.6, 14, 0), { o: lt < 2.4 ? 0 : clamp((lt - 2.4) / 0.3) }));
+    fade.style.opacity = Ease.inOutCubic(prog(lt, 6.35, 6.95));
   };
 });

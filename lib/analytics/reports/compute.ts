@@ -1,6 +1,7 @@
 // The arithmetic of the admin panel, over plain rows. Every measure here is defined in admin_analytics_plan.md §3.1 and says in its own
 // comment what it counts and what it cannot. Nothing here reads a database.
 
+import { CHANNEL_LABELS, channelOf, sourceOf } from "../sources";
 import { ACTIVATION_EVENTS } from "../events";
 import { addDays, weekStart } from "../day";
 import type { SessionDoc, SignupDoc, TallyDoc } from "../models";
@@ -254,11 +255,14 @@ export function signupSeries(users: readonly { provider: string; day: string }[]
   return days.map((d) => by.get(d)!);
 }
 
-/** Where signups came from, for the ones whose source is known; the rest are "not recorded". */
-export function signupSources(signups: readonly Pick<SignupDoc, "ref" | "utmSource">[], total: number): { key: string; count: number }[] {
+type SignupSource = Pick<SignupDoc, "ref" | "utmSource"> & Partial<Pick<SignupDoc, "utmMedium" | "utmCampaign" | "utmContent">>;
+
+/** Where signups came from, for the ones whose source is known; the rest are "not recorded". A tagged link shows its source, campaign
+ *  and post ("campaign: reddit / launch / r-python"). */
+export function signupSources(signups: readonly SignupSource[], total: number): { key: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const s of signups) {
-    const key = s.utmSource ? `campaign: ${s.utmSource}` : s.ref ?? "direct";
+    const key = s.utmSource ? `campaign: ${[s.utmSource, s.utmCampaign, s.utmContent].filter(Boolean).join(" / ")}` : s.ref ?? "direct";
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const known = [...counts].reduce((n, [, c]) => n + c, 0);
@@ -417,4 +421,27 @@ export function aiSeries(tallies: readonly TallyDoc[], days: readonly string[]):
     point.outputTokens += t.outputTokens ?? 0;
   }
   return [...by.values()];
+}
+
+/** Signups by channel (AI assistants, social networks, search…), from the source each one recorded; the rest are "not recorded". */
+export function signupChannels(signups: readonly SignupSource[], total: number): { key: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const s of signups) {
+    const key = CHANNEL_LABELS[channelOf({ ref: s.ref, utmSource: s.utmSource, utmMedium: s.utmMedium })];
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const rows = [...counts].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count);
+  const known = signups.length;
+  if (total > known) rows.push({ key: "not recorded", count: total - known });
+  return rows;
+}
+
+/** Visits by channel. */
+export function channelRows(rows: readonly SessionDoc[]): CountRow[] {
+  return groupVisits(rows, (s) => CHANNEL_LABELS[channelOf({ ref: s.ref, utmSource: s.utmSource, utmMedium: s.utmMedium })]);
+}
+
+/** Visits sent by AI assistants, by assistant (from the referrer, or the utm_source an assistant adds to its links). */
+export function aiAssistantRows(rows: readonly SessionDoc[]): CountRow[] {
+  return groupVisits(rows.filter((s) => channelOf({ ref: s.ref, utmSource: s.utmSource, utmMedium: s.utmMedium }) === "ai"), (s) => sourceOf({ ref: s.ref, utmSource: s.utmSource }) ?? undefined);
 }

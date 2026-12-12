@@ -30,6 +30,9 @@ export default async function Signups({ searchParams }: { searchParams: Promise<
       <Section title="Where signups came from" note="the referring site or campaign when the visitor allowed it" exportLink={exportHref("signups", params)}>
         <DataTable caption="Signup sources" rows={r.sources} empty="No signups in this range." columns={[{ key: "key", label: "Source" }, { key: "count", label: "Signups", align: "right", render: (s) => s.count.toLocaleString() }]} />
       </Section>
+      <Section title="Signups by channel" note="AI assistants, social networks, search engines, email and other sites">
+        <DataTable caption="Signup channels" rows={r.channels} empty="No signups in this range." columns={[{ key: "key", label: "Channel" }, { key: "count", label: "Signups", align: "right", render: (s) => s.count.toLocaleString() }]} />
+      </Section>
       <Limits>Signups are counted from the accounts themselves, so history from before analytics was switched on is here too; the team&apos;s own accounts are left out. A signup&apos;s source is known only when the visitor had analytics on, and is never matched to what that person did in the Studio.</Limits>
     </AdminShell>
   );

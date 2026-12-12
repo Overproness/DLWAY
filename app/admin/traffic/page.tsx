@@ -32,10 +32,16 @@ export default async function Traffic({ searchParams }: { searchParams: Promise<
         <TrendChart title="Page views per day" data={rows} series={[{ key: "pageViews", label: "Page views" }]} height={180} />
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
+        <Section title="Channels" note="AI assistants, social networks, search, email, tagged links, other sites">
+          <DataTable caption="Channels" rows={r.channels} columns={counts("Channel")} />
+        </Section>
+        <Section title="AI assistants" note="visits from links in ChatGPT, Perplexity, Claude, Gemini, Copilot and others">
+          <DataTable caption="AI assistants" rows={r.aiAssistants} empty="No visits from AI assistants in this range." columns={counts("Assistant")} />
+        </Section>
         <Section title="Where visits came from" note="the referring site, not the address" exportLink={exportHref("referrers", params)}>
           <DataTable caption="Referrers" rows={r.referrers} columns={counts("Site")} />
         </Section>
-        <Section title="Campaigns" note="from the utm tags in the address">
+        <Section title="Campaigns" note="source / medium / campaign / post, from the utm tags in the address">
           <DataTable caption="Campaigns" rows={r.campaigns} empty="No campaign tags seen in this range." columns={counts("Campaign")} />
         </Section>
         <Section title="Website pages" exportLink={exportHref("pages", params)}>

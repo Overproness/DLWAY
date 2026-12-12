@@ -13,6 +13,7 @@ import { describeClick, createRageDetector } from "./clicks";
 import { analyticsModuleFor, analyticsPageFor } from "./moduleOf";
 import { createModuleTimer, type ModuleTimer } from "./moduleTimer";
 import { ANALYTICS_EVENT, type AnalyticsEventDetail } from "./track";
+import { hostGroup } from "./sources";
 import { analyticsAllowedHere, browserAsksNotToTrack, getAnalyticsChoice, setAnalyticsChoice, subscribeAnalyticsChoice } from "./preference";
 
 const ENDPOINT = "/api/analytics";
@@ -56,20 +57,13 @@ function applyUrlChoice(): void {
   }
 }
 
-const SEARCH_ENGINES: [RegExp, string][] = [
-  [/(^|\.)google\./, "google"], [/(^|\.)bing\.com$/, "bing"], [/(^|\.)duckduckgo\.com$/, "duckduckgo"], [/(^|\.)yahoo\./, "yahoo"],
-  [/(^|\.)baidu\.com$/, "baidu"], [/(^|\.)yandex\./, "yandex"], [/(^|\.)ecosia\.org$/, "ecosia"], [/(^|\.)brave\.com$/, "brave"],
-  [/^(t\.co|twitter\.com|x\.com)$/, "x"], [/(^|\.)facebook\.com$/, "facebook"], [/^(lnkd\.in|(.*\.)?linkedin\.com)$/, "linkedin"],
-  [/(^|\.)reddit\.com$/, "reddit"], [/(^|\.)github\.com$/, "github"], [/(^|\.)youtube\.com$/, "youtube"],
-];
-
-/** The referring site's host, grouped for the big ones (every Google domain is "google"); null for a visit from DLWAY itself or with no referrer. */
+/** The referring site's host, grouped for the big ones (every Google domain is "google", gemini.google.com is "gemini"; see sources.ts);
+ *  null for a visit from DLWAY itself or with no referrer. */
 export function referrerGroup(referrer: string, ownHost: string): string | null {
   try {
     const host = new URL(referrer).host.toLowerCase();
     if (!host || host === ownHost.toLowerCase()) return null;
-    for (const [pattern, name] of SEARCH_ENGINES) if (pattern.test(host)) return name;
-    return host.replace(/^www\./, "");
+    return hostGroup(host);
   } catch {
     return null;
   }
@@ -80,6 +74,7 @@ export interface VisitSource {
   utm_source?: string;
   utm_medium?: string;
   utm_campaign?: string;
+  utm_content?: string;
 }
 
 let visitSource: VisitSource | null = null;
@@ -92,7 +87,7 @@ function readVisitSource(): VisitSource {
     const ref = referrerGroup(document.referrer, window.location.host);
     if (ref) out.ref = ref;
     const params = new URL(window.location.href).searchParams;
-    for (const key of ["utm_source", "utm_medium", "utm_campaign"] as const) {
+    for (const key of ["utm_source", "utm_medium", "utm_campaign", "utm_content"] as const) {
       const value = params.get(key);
       if (value) out[key] = value;
     }
@@ -105,15 +100,16 @@ function readVisitSource(): VisitSource {
 
 let sourceRemembered = false;
 
-/** Leaves the visit's source in a short-lived cookie so the server can say where a sign-up came from. Only when collection is on for this
- *  visitor; it holds a host and a campaign word, nothing else. */
+/** Leaves the visit's source in a short-lived cookie so the server can say where a sign-up or a download came from. Only when collection
+ *  is on for this visitor; it holds a host and the campaign words, nothing else. */
 function rememberSource(): void {
   if (sourceRemembered) return;
   sourceRemembered = true;
   const source = readVisitSource();
   if (!source.ref && !source.utm_source) return;
   try {
-    document.cookie = `dlway_src=${source.ref ?? ""}|${source.utm_source ?? ""}; path=/; max-age=3600; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
+    const value = [source.ref, source.utm_source, source.utm_medium, source.utm_campaign, source.utm_content].map((v) => (v ?? "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 60)).join("|");
+    document.cookie = `dlway_src=${value}; path=/; max-age=3600; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
   } catch {
     /* cookies blocked */
   }

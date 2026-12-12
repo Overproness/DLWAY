@@ -1,5 +1,6 @@
 import { LogoMark } from "@/components/brand/Logo";
 import { cn } from "@/lib/utils";
+import { SlowConnectionHint } from "./SlowConnectionHint";
 
 /** CSS keeps the mechanism moving while workspace JavaScript is busy. */
 export function StudioLoader({ paused = false }: { paused?: boolean }) {
@@ -27,6 +28,7 @@ export function StudioLoading({ title = "Opening Studio", description = "Prepari
           <h1 className={cn("font-display font-semibold tracking-tight", compact ? "text-lg" : "text-2xl")}>{title}</h1>
           <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">{description}</p>
         </div>
+        {!compact && <SlowConnectionHint />}
         {children && <div className="mt-6 flex flex-wrap justify-center gap-3">{children}</div>}
       </div>
     </div>

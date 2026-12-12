@@ -39,16 +39,13 @@ LINES = [
     (30.20, 31.95, "Then, ship it."),
     (32.20, 33.95, "Stuck? Just ask."),
     (36.10, 39.85, "Nothing to install... and your data stays with you."),
-    (40.50, 43.45, "Data to deployed model, in one browser tab."),
-    (43.70, 45.60, "Free, at dlway dot org."),
+    (40.45, 42.40, "Data to deployed model."),
+    (42.55, 44.55, "In your browser, or on your desktop."),
+    (44.65, 46.70, "Try it at dlway dot org."),
 ]
 # How the captions write a line, where it differs from what the voice is given.
-CAPTION = {"Free, at dlway dot org.": "Free at dlway.org", "Notebooks here... dashboards there.": "Notebooks here, dashboards there.",
+CAPTION = {"Try it at dlway dot org.": "Try it at dlway.org.", "Notebooks here... dashboards there.": "Notebooks here, dashboards there.",
            "Nothing to install... and your data stays with you.": "Nothing to install, and your data stays with you."}
-# Lines the picture already shows in words: the vertical and feed cuts do not caption these twice.
-ON_SCREEN = {"GPUs by the hour.", "What if it all lived in one tab?", "Deep learning, your way.",
-             "Nothing to install... and your data stays with you.", "Data to deployed model, in one browser tab.",
-             "Free, at dlway dot org."}
 
 
 def trim(x, sr, thresh=0.012, pad=0.02):
@@ -99,7 +96,7 @@ def main():
         clip = resample_poly(clip, SR // 1000, sr // 1000)
         i = int(start * SR)
         track[i:i + len(clip)] += clip[: len(track) - i]
-        captions.append({"start": round(start, 3), "end": round(start + dur, 3), "text": CAPTION.get(text, text), "on_screen": text in ON_SCREEN})
+        captions.append({"start": round(start, 3), "end": round(start + dur, 3), "text": CAPTION.get(text, text)})
 
     # voice chain: rumble out, compression, a little presence, then peak to -3 dB
     track = sosfilt(butter(2, 90, "highpass", fs=SR, output="sos"), track)

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Builds the social cut of the trailer end to end: picture, soundtrack, voiceover, mix, and the
-# 16:9, 9:16 and 4:5 videos. See ../README.md for what each step does and what it needs.
+# Builds the social cut of the trailer end to end: picture, soundtrack, voiceover, mix and the 16:9 video. See ../README.md for what each step does and what it needs.
 #
 #   bash build.sh            everything
 #   SKIP_RENDER=1 bash build.sh   reuse ../build/video.mp4 (when only sound or captions changed)
@@ -29,5 +28,4 @@ $FFMPEG -y -v error -i $B/mix.wav -af "loudnorm=I=-14:TP=-1:LRA=11:$measure:line
 if $FFMPEG -hide_banner -encoders 2>/dev/null | grep -q libfdk_aac; then AAC=(-c:a libfdk_aac -b:a 256k); else AAC=(-c:a aac -aac_coder fast -b:a 320k); fi
 $FFMPEG -y -v error -i $B/video.mp4 -i $B/mix-norm.wav -map 0:v -map 1:a -c:v copy "${AAC[@]}" -shortest -movflags +faststart ../dlway-trailer-social-16x9.mp4
 cp $B/captions.srt ../dlway-trailer-social.srt
-$PY social.py ../dlway-trailer-social-16x9.mp4 ..
 echo "done: $(cd .. && pwd)"
