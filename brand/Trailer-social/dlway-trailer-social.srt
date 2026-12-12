@@ -1,0 +1,60 @@
+1
+00:00:01,050 --> 00:00:03,216
+Notebooks here, dashboards there.
+
+2
+00:00:04,050 --> 00:00:05,583
+GPUs by the hour.
+
+3
+00:00:06,300 --> 00:00:08,017
+What if it all lived in one tab?
+
+4
+00:00:08,060 --> 00:00:09,220
+Meet DLWAY.
+
+5
+00:00:09,240 --> 00:00:10,497
+Deep learning, your way.
+
+6
+00:00:11,400 --> 00:00:13,948
+Open a browser tab, and bring in your data.
+
+7
+00:00:16,300 --> 00:00:18,084
+Clean it, without the boilerplate.
+
+8
+00:00:19,300 --> 00:00:21,235
+Drag in layers, or write the code.
+
+9
+00:00:23,300 --> 00:00:26,013
+Train on your own GPU, and watch it learn.
+
+10
+00:00:27,250 --> 00:00:29,076
+Turn the results into dashboards.
+
+11
+00:00:30,200 --> 00:00:31,196
+Then, ship it.
+
+12
+00:00:32,200 --> 00:00:33,528
+Stuck? Just ask.
+
+13
+00:00:36,100 --> 00:00:39,126
+Nothing to install, and your data stays with you.
+
+14
+00:00:40,500 --> 00:00:43,314
+Data to deployed model, in one browser tab.
+
+15
+00:00:43,700 --> 00:00:45,728
+Free at dlway.org
+
