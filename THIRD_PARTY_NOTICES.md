@@ -8,19 +8,20 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 
 | Licence | Packages |
 | --- | --- |
-| MIT | 626 |
-| Apache-2.0 | 161 |
+| MIT | 631 |
+| Apache-2.0 | 163 |
 | ISC | 52 |
 | BSD-3-Clause | 26 |
 | BSD-2-Clause | 13 |
 | (MIT AND Zlib) | 4 |
 | MIT-0 | 3 |
 | CC0-1.0 | 3 |
+| LGPL-3.0-or-later | 2 |
 | Unlicense | 2 |
 | 0BSD | 2 |
-| Apache-2.0 AND LGPL-3.0-or-later | 1 |
 | Apache-2.0 AND MIT | 1 |
 | CC-BY-4.0 | 1 |
+| (MPL-2.0 OR Apache-2.0) | 1 |
 | BSD | 1 |
 | SEE LICENSE IN LICENSE.txt | 1 |
 | (MIT OR GPL-3.0-or-later) | 1 |
@@ -30,6 +31,7 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | MIT AND ISC | 1 |
 | MIT AND BSD-3-Clause | 1 |
 | ISC (data: Natural Earth, public domain) | 1 |
+| MPL-2.0 | 1 |
 
 ## Libraries served from DLWAY's own site
 
@@ -47,8 +49,9 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | leaflet | 1.9.4 | BSD-2-Clause | The dashboard's Azure Map chart |
 | leaflet.heat | 0.2.0 | BSD-2-Clause | The Azure Map chart's heat map layer |
 | world-atlas | 2.0.2 | ISC (data: Natural Earth, public domain) | The offline outline map behind the Azure Map chart |
+| pyodide | 0.26.4 | MPL-2.0 | Python in code steps and notebooks (the runtime and its standard library; packages still come from jsDelivr, checked against this lock file's hashes) |
 
-## Production dependencies (892)
+## Production dependencies (901)
 
 | Package | Version | Licence |
 | --- | --- | --- |
@@ -186,7 +189,10 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | @huggingface/transformers | 4.2.0 | Apache-2.0 |
 | @huggingface/xetchunk-wasm | 0.2.0 | MIT |
 | @img/colour | 1.1.0 | MIT |
-| @img/sharp-win32-x64 | 0.35.4 | Apache-2.0 AND LGPL-3.0-or-later |
+| @img/sharp-libvips-linux-x64 | 1.3.3 | LGPL-3.0-or-later |
+| @img/sharp-libvips-linuxmusl-x64 | 1.3.3 | LGPL-3.0-or-later |
+| @img/sharp-linux-x64 | 0.35.4 | Apache-2.0 |
+| @img/sharp-linuxmusl-x64 | 0.35.4 | Apache-2.0 |
 | @isomorphic-git/idb-keyval | 3.3.2 | Apache-2.0 |
 | @isomorphic-git/lightning-fs | 4.7.0 | MIT |
 | @js-joda/core | 6.1.0 | BSD-3-Clause |
@@ -197,9 +203,11 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | @mongodb-js/saslprep | 1.5.4 | MIT |
 | @mozilla/readability | 0.6.0 | Apache-2.0 |
 | @napi-rs/canvas | 1.0.9 | MIT |
-| @napi-rs/canvas-win32-x64-msvc | 1.0.9 | MIT |
+| @napi-rs/canvas-linux-x64-gnu | 1.0.9 | MIT |
+| @napi-rs/canvas-linux-x64-musl | 1.0.9 | MIT |
 | @next/env | 16.3.5 | MIT |
-| @next/swc-win32-x64-msvc | 16.3.5 | MIT |
+| @next/swc-linux-x64-gnu | 16.3.5 | MIT |
+| @next/swc-linux-x64-musl | 16.3.5 | MIT |
 | @noble/hashes | 2.4.0 | MIT |
 | @nodable/entities | 3.0.0 | MIT |
 | @opentelemetry/api | 1.9.1 | Apache-2.0 |
@@ -338,6 +346,7 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | @types/seedrandom | 2.4.34 | MIT |
 | @types/tough-cookie | 4.0.5 | MIT |
 | @types/triple-beam | 1.3.5 | MIT |
+| @types/trusted-types | 2.0.7 | MIT |
 | @types/webidl-conversions | 7.0.3 | MIT |
 | @types/whatwg-url | 13.0.0 | MIT |
 | @typespec/ts-http-runtime | 0.3.6 | MIT |
@@ -403,6 +412,7 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | class-variance-authority | 0.7.1 | Apache-2.0 |
 | classcat | 5.0.5 | MIT |
 | clean-git-ref | 2.0.1 | Apache-2.0 |
+| cli-progress | 3.12.0 | MIT |
 | client-only | 0.0.1 | MIT |
 | cliui | 6.0.0 | ISC |
 | cliui | 7.0.4 | ISC |
@@ -469,6 +479,7 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | dijkstrajs | 1.0.3 | MIT |
 | dingbat-to-unicode | 1.0.1 | BSD-2-Clause |
 | dom-helpers | 5.2.1 | MIT |
+| dompurify | 3.5.1 | (MPL-2.0 OR Apache-2.0) |
 | duck | 0.1.12 | BSD |
 | dunder-proto | 1.0.1 | MIT |
 | duplexify | 4.1.3 | MIT |
@@ -646,6 +657,7 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | lru.min | 1.1.5 | MIT |
 | lucide-react | 0.462.0 | ISC |
 | mammoth | 1.12.3 | BSD-2-Clause |
+| marked | 17.0.6 | MIT |
 | matcher | 3.0.0 | MIT |
 | math-intrinsics | 1.1.0 | MIT |
 | mdn-data | 2.27.1 | CC0-1.0 |
@@ -945,4 +957,4 @@ Packages whose licence offers a choice (for example `(MIT OR GPL-3.0-or-later)`)
 | zustand | 4.5.7 | MIT |
 | zustand | 5.0.15 | MIT |
 
-Not installed when this file was generated (optional or platform-specific): @img/sharp-darwin-arm64, @img/sharp-darwin-x64, @img/sharp-freebsd-wasm32, @img/sharp-libvips-darwin-arm64, @img/sharp-libvips-darwin-x64, @img/sharp-libvips-linux-arm, @img/sharp-libvips-linux-arm64, @img/sharp-libvips-linux-ppc64, @img/sharp-libvips-linux-riscv64, @img/sharp-libvips-linux-s390x, @img/sharp-libvips-linux-x64, @img/sharp-libvips-linuxmusl-arm64, @img/sharp-libvips-linuxmusl-x64, @img/sharp-linux-arm, @img/sharp-linux-arm64, @img/sharp-linux-ppc64, @img/sharp-linux-riscv64, @img/sharp-linux-s390x, @img/sharp-linux-x64, @img/sharp-linuxmusl-arm64, @img/sharp-linuxmusl-x64, @img/sharp-webcontainers-wasm32, @img/sharp-win32-arm64, @img/sharp-win32-ia32, @napi-rs/canvas-android-arm64, @napi-rs/canvas-darwin-arm64, @napi-rs/canvas-darwin-x64, @napi-rs/canvas-linux-arm-gnueabihf, @napi-rs/canvas-linux-arm64-gnu, @napi-rs/canvas-linux-arm64-musl, @napi-rs/canvas-linux-riscv64-gnu, @napi-rs/canvas-linux-x64-gnu, @napi-rs/canvas-linux-x64-musl, @napi-rs/canvas-win32-arm64-msvc, @next/swc-darwin-arm64, @next/swc-darwin-x64, @next/swc-linux-arm64-gnu, @next/swc-linux-arm64-musl, @next/swc-linux-x64-gnu, @next/swc-linux-x64-musl, @next/swc-win32-arm64-msvc, cli-progress.
+Not installed when this file was generated (optional or platform-specific): @img/sharp-darwin-arm64, @img/sharp-darwin-x64, @img/sharp-freebsd-wasm32, @img/sharp-libvips-darwin-arm64, @img/sharp-libvips-darwin-x64, @img/sharp-libvips-linux-arm, @img/sharp-libvips-linux-arm64, @img/sharp-libvips-linux-ppc64, @img/sharp-libvips-linux-riscv64, @img/sharp-libvips-linux-s390x, @img/sharp-libvips-linuxmusl-arm64, @img/sharp-linux-arm, @img/sharp-linux-arm64, @img/sharp-linux-ppc64, @img/sharp-linux-riscv64, @img/sharp-linux-s390x, @img/sharp-linuxmusl-arm64, @img/sharp-webcontainers-wasm32, @img/sharp-win32-arm64, @img/sharp-win32-ia32, @img/sharp-win32-x64, @napi-rs/canvas-android-arm64, @napi-rs/canvas-darwin-arm64, @napi-rs/canvas-darwin-x64, @napi-rs/canvas-linux-arm-gnueabihf, @napi-rs/canvas-linux-arm64-gnu, @napi-rs/canvas-linux-arm64-musl, @napi-rs/canvas-linux-riscv64-gnu, @napi-rs/canvas-win32-arm64-msvc, @napi-rs/canvas-win32-x64-msvc, @next/swc-darwin-arm64, @next/swc-darwin-x64, @next/swc-linux-arm64-gnu, @next/swc-linux-arm64-musl, @next/swc-win32-arm64-msvc, @next/swc-win32-x64-msvc.

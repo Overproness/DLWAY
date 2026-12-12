@@ -53,6 +53,10 @@ interface EditorPaneProps {
   beforeMount: BeforeMount;
   onMount: OnMount;
   empty: ReactNode;
+  /** Shown instead of the text editor (a notebook). */
+  body?: ReactNode;
+  /** The other way of looking at this file, offered beside its path. */
+  alternate?: { label: string; onSelect: () => void } | null;
 }
 
 /** Tabs whose file names repeat show the folder too, so "src/index.js" and "index.js" differ. */
@@ -210,7 +214,12 @@ export const EditorPane = memo(function EditorPane(props: EditorPaneProps) {
                 </span>
               ))}
             </nav>
-            {props.snippet && (
+            {props.alternate && (
+              <button type="button" onClick={props.alternate.onSelect} className="shrink-0 rounded-md px-1.5 py-0.5 text-primary transition-colors hover:bg-primary/[0.1]">
+                {props.alternate.label}
+              </button>
+            )}
+            {props.snippet && !props.body && (
               <button
                 type="button"
                 onClick={props.snippet.onInsert}
@@ -235,6 +244,7 @@ export const EditorPane = memo(function EditorPane(props: EditorPaneProps) {
             <span className="shrink-0 text-foreground/75">{displayLanguage(file)}</span>
           </div>
           <div className="min-h-0 flex-1 bg-background">
+            {props.body ?? (
             <Editor
               height="100%"
               // Both panes and layout changes share a file's model. Disposing it while the other pane
@@ -254,6 +264,7 @@ export const EditorPane = memo(function EditorPane(props: EditorPaneProps) {
                 </div>
               }
             />
+            )}
           </div>
         </>
       ) : (

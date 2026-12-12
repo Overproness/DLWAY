@@ -11,8 +11,10 @@ import {
 import {
   decodeJupyterMessage,
   encodeJupyterMessage,
+  completeRequest,
   executeRequest,
   newMessageId,
+  notebookMessage,
   textFromMimeBundle,
 } from "@/lib/runtime/jupyter/protocol";
 import type {
@@ -32,7 +34,10 @@ const MAX_EXECUTION_MS = 290_000;
 type RelayConfig = Pick<JupyterConnectionConfig, "baseUrl" | "token" | "query" | "kernelName">;
 
 interface RequestBody {
-  action?: "connect" | "execute" | "interrupt" | "restart" | "sync" | "pull";
+  action?: "connect" | "execute" | "complete" | "interrupt" | "restart" | "sync" | "pull";
+  /** Send the kernel's messages as they are (the notebook editor). */
+  messages?: boolean;
+  cursor?: number;
   connection?: RelayConfig;
   kernelId?: string;
   code?: string;
@@ -213,7 +218,37 @@ function rawDataView(data: RawData, isBinary: boolean): string | ArrayBuffer | A
   return data;
 }
 
-function executionStream(config: RelayConfig, kernelId: string, code: string, timeoutMs: number): ReadableStream<Uint8Array> {
+/** Asks the kernel what could complete the code at `cursor`. */
+function complete(config: RelayConfig, kernelId: string, code: string, cursor: number): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    const sessionId = newMessageId();
+    const msgId = newMessageId();
+    const socket = new WebSocket(jupyterWebSocketEndpoint(config, kernelId, sessionId), {
+      headers: config.token ? { Authorization: `token ${config.token}` } : undefined,
+      handshakeTimeout: 8_000,
+      maxPayload: 4 * 1024 * 1024,
+    });
+    socket.binaryType = "arraybuffer";
+    const finish = (content: Record<string, unknown>) => {
+      clearTimeout(timer);
+      try { socket.close(); } catch {}
+      resolve(content);
+    };
+    const timer = setTimeout(() => finish({}), 8_000);
+    socket.on("open", () => socket.send(encodeJupyterMessage(completeRequest(code, cursor, sessionId, msgId))));
+    socket.on("message", (raw, isBinary) => {
+      try {
+        const message = decodeJupyterMessage(rawDataView(raw, isBinary));
+        if (message.parent_header.msg_id === msgId && message.header.msg_type === "complete_reply") finish(message.content);
+      } catch {
+        finish({});
+      }
+    });
+    socket.on("error", () => finish({}));
+  });
+}
+
+function executionStream(config: RelayConfig, kernelId: string, code: string, timeoutMs: number, messages = false): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   return new ReadableStream<Uint8Array>({
     start(controller) {
@@ -265,6 +300,11 @@ function executionStream(config: RelayConfig, kernelId: string, code: string, ti
           emit({ type: "status", state });
           if (state === "busy") sawBusy = true;
           if (state === "idle" && sawBusy) finish({ type: "done" });
+          return;
+        }
+        if (messages) {
+          const shown = notebookMessage(type, content);
+          if (shown) emit({ type: "message", ...shown });
           return;
         }
         if (type === "stream") {
@@ -325,12 +365,17 @@ export async function POST(request: NextRequest) {
     if (body.action === "execute") {
       if (!body.kernelId) return Response.json({ error: "A kernel ID is required." }, { status: 400 });
       if (typeof body.code !== "string") return Response.json({ error: "Python code is required." }, { status: 400 });
-      return new Response(executionStream(body.connection, body.kernelId, body.code, body.timeoutMs ?? 120_000), {
+      return new Response(executionStream(body.connection, body.kernelId, body.code, body.timeoutMs ?? 120_000, body.messages === true), {
         headers: {
           "Content-Type": "application/x-ndjson; charset=utf-8",
           "Cache-Control": "no-store, no-transform",
         },
       });
+    }
+    if (body.action === "complete") {
+      if (!body.kernelId) return Response.json({ error: "A kernel ID is required." }, { status: 400 });
+      if (typeof body.code !== "string" || typeof body.cursor !== "number") return Response.json({ error: "Code and a cursor position are required." }, { status: 400 });
+      return Response.json(await complete(body.connection, body.kernelId, body.code, body.cursor));
     }
     if (body.action === "interrupt" || body.action === "restart") {
       if (!body.kernelId) return Response.json({ error: "A kernel ID is required." }, { status: 400 });

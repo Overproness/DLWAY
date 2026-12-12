@@ -126,6 +126,8 @@ import { bundleForWorker, needsTFJS } from "./explorer/bundle";
 import { PROMPT_LINE } from "./explorer/termLines";
 import { setCursorPosition, type PaneId } from "./explorer/editorStatus";
 import { defineExplorerThemes, quietMonacoCancellations } from "./explorer/monacoThemes";
+import { NotebookPane } from "./notebook/NotebookPane";
+import type { NotebookHandle } from "@/lib/notebook/NotebookView";
 import { ExplorerThemeRoot } from "./explorer/ExplorerLook";
 import { dockStatus, outputLines, type LastRun, type OutputEntry, type RunnerId } from "./explorer/run";
 import type { SearchMatch } from "./explorer/search";
@@ -431,7 +433,12 @@ export function CodeEditorView({
     stop: stopPyodide,
     runtimeKind: pythonRuntimeKind,
     runtimeLabel: pythonRuntimeLabel,
+    notebookRuntime,
   } = usePythonRuntime();
+  // A .ipynb opens as cells; these are the ones the person asked to see as JSON.
+  const [notebookSources, setNotebookSources] = useState<ReadonlySet<string>>(() => new Set());
+  const primaryNotebookRef = useRef<NotebookHandle | null>(null);
+  const splitNotebookRef = useRef<NotebookHandle | null>(null);
   // Read by the syntax check that is registered once at mount, whose closure would see a stale value.
   const pyodideStatusRef = useRef(pyodideStatus);
   useEffect(() => {
@@ -1938,7 +1945,10 @@ export function CodeEditorView({
     } else if (ext === "py") {
       setReplMode(false);
       void runPythonCode(code, `python ${activeFile}`, activeFile);
+    } else if (ext === "ipynb" && primaryNotebookRef.current) {
+      void primaryNotebookRef.current.runAll();
     } else if (ext === "ipynb") {
+      // Shown as JSON: its code runs in the terminal, top to bottom.
       try {
         const notebook = extractNotebookCode(code);
         if (notebook.cellCount === 0) {
@@ -2248,6 +2258,10 @@ export function CodeEditorView({
 
   const handlePrimaryMount: OnMount = (editor, monaco) => {
     primaryEditorRef.current = editor;
+    // A notebook takes this editor's place; a disposed editor answers "" to getValue, so it is forgotten.
+    editor.onDidDispose(() => {
+      if (primaryEditorRef.current === editor) primaryEditorRef.current = null;
+    });
     editorRefCallback?.(editor);
     // The extension system registers themes, formatters and tokenizers against this namespace.
     setMonacoInstance(monaco);
@@ -2285,6 +2299,9 @@ export function CodeEditorView({
 
   const handleSplitMount: OnMount = (editor) => {
     splitEditorRef.current = editor;
+    editor.onDidDispose(() => {
+      if (splitEditorRef.current === editor) splitEditorRef.current = null;
+    });
     trackPane("split", editor);
   };
 
@@ -2742,8 +2759,37 @@ export function CodeEditorView({
     if (sidePanel !== "files") requestOpenView({ view: "code" });
   };
 
+  // A .ipynb shows as cells unless the person asked for its JSON.
+  const isNotebook = (file: string, skipped: unknown) => file.endsWith(".ipynb") && !skipped;
+  const showNotebookSource = (file: string, source: boolean) =>
+    setNotebookSources((set) => {
+      const next = new Set(set);
+      if (source) next.add(file);
+      else next.delete(file);
+      return next;
+    });
+  const viewNotebook = (file: string, skipped: unknown) => (isNotebook(file, skipped) && notebookSources.has(file) ? { label: "View notebook", onSelect: () => showNotebookSource(file, false) } : null);
+  const primaryFile = activeFile && openTabs.includes(activeFile) ? activeFile : "";
+  const secondFile = splitFile && openTabs.includes(splitFile) ? splitFile : "";
+  const notebookTheme = { theme: monacoTheme, fontSize: Math.max(11, (editorSettings?.fontSize ?? 16) - 2), python: notebookRuntime, beforeMount };
+
   const primaryPane = (
     <EditorPane
+      alternate={viewNotebook(primaryFile, activeSkipped)}
+      body={
+        isNotebook(primaryFile, activeSkipped) && !notebookSources.has(primaryFile) ? (
+          <NotebookPane
+            {...notebookTheme}
+            path={primaryFile}
+            value={fileContents[primaryFile] ?? ""}
+            onChange={(value) => updateEditorBuffer(primaryFile, value)}
+            latest={() => fileContentsRef.current[primaryFile]}
+            onSave={() => void saveFile(primaryFile)}
+            onShowSource={() => showNotebookSource(primaryFile, true)}
+            handleRef={primaryNotebookRef}
+          />
+        ) : undefined
+      }
       pane="primary"
       file={activeFile && openTabs.includes(activeFile) ? activeFile : ""}
       tabs={openTabs}
@@ -2780,6 +2826,21 @@ export function CodeEditorView({
       <ResizableHandle className="bg-border/70" />
       <ResizablePanel id="pane-split" order={2} defaultSize={50} minSize={22}>
         <EditorPane
+          alternate={viewNotebook(secondFile, splitSkipped)}
+          body={
+            isNotebook(secondFile, splitSkipped) && !notebookSources.has(secondFile) ? (
+              <NotebookPane
+                {...notebookTheme}
+                path={secondFile}
+                value={fileContents[secondFile] ?? ""}
+                onChange={(value) => updateEditorBuffer(secondFile, value)}
+                latest={() => fileContentsRef.current[secondFile]}
+                onSave={() => void saveFile(secondFile)}
+                onShowSource={() => showNotebookSource(secondFile, true)}
+                handleRef={splitNotebookRef}
+              />
+            ) : undefined
+          }
           pane="split"
           file={openTabs.includes(splitFile) ? splitFile : ""}
           tabs={openTabs}

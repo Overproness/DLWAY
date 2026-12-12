@@ -39,6 +39,8 @@ export async function openSmoke({ prefix, signedIn = false, clipboard = false, g
   if (clipboard) await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(STUDIO_URL).origin });
   // Everything below is set on the context, not the page, so a second tab (see dropFromDisk) is the same Studio the first one is.
   await context.addInitScript(mode => {
+    // The first-run tour would sit over what the test clicks.
+    try { localStorage.setItem('dlway.onboarding.v1', '1'); } catch { /* storage may be unavailable */ }
     window.showDirectoryPicker = async () => { throw new DOMException('Test uses browser storage', 'AbortError'); };
     // "Browse files" opens the browser's own picker where there is one, which a test cannot answer; without it the page uses its file input.
     window.showOpenFilePicker = undefined;

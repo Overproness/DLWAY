@@ -104,6 +104,8 @@ export function usePythonRuntime() {
   }, [local, remoteAttached]);
 
   return {
+    /** The Pyodide worker itself, for the notebook editor, which drives an attached server on its own. */
+    notebookRuntime: { notebook: local.notebook, status: local.status, stop: local.stop },
     status,
     whenReady,
     runCode,

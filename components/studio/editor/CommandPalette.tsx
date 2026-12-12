@@ -119,6 +119,8 @@ export function CommandPalette({ open, onOpenChange, editorRef, onAction }: Comm
     { id: "run.code", label: "Run Code", icon: <Play className="h-4 w-4" />, group: "Run", shortcut: "⌘R", action: () => trigger("run.code") },
     { id: "run.clearTerminal", label: "Clear Terminal", icon: <RotateCcw className="h-4 w-4" />, group: "Run", action: () => trigger("run.clearTerminal") },
     // Navigate
+    { id: "help.tour", label: "Take the tour", description: "A guided walk through every module", icon: <FolderKanban className="h-4 w-4" />, group: "Help", action: () => window.dispatchEvent(new CustomEvent("studio:tour")) },
+    { id: "help.guide", label: "Getting started guide", description: "The checklist for this project", icon: <FolderKanban className="h-4 w-4" />, group: "Help", action: () => window.dispatchEvent(new CustomEvent("studio:guide")) },
     { id: "nav.projects", label: "Go to Projects", icon: <FolderKanban className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.projects") },
     { id: "nav.modelBuilder", label: "Go to Model Builder", icon: <Boxes className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.modelBuilder") },
     { id: "nav.dataHub", label: "Go to Data Hub", icon: <Database className="h-4 w-4" />, group: "Navigate", action: () => trigger("nav.dataHub") },

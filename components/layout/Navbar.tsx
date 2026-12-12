@@ -11,6 +11,7 @@ import { useAccountStore } from "@/lib/account-store";
 
 const navLinks = [
   { label: "Features", href: "/#features" },
+  { label: "Download", href: "/download" },
   { label: "Docs", href: "/docs" },
   { label: "Tutorials", href: "/tutorials" },
   // { label: "Pricing", href: "/pricing" }, // Pricing is switched off for now.
