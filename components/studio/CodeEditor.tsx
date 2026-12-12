@@ -29,7 +29,7 @@ import { estimateFromCode, type ModelEstimate } from "@/components/studio/builde
 import type { EditorSettings } from "@/components/studio/StudioShell";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import type { DataHubCell, DataRegistry, DataSource } from "@/lib/dataHub/types";
-import { openCursorForSource } from "@/lib/dataHub/cursor";
+import { assertWholeReadable, openCursorForSource } from "@/lib/dataHub/cursor";
 import { readCursorFully } from "@/lib/ml/preprocessing/datasetLoader";
 import { useJobStore } from "@/lib/jobs/jobStore";
 import { CopilotPanel } from "@/components/studio/CopilotPanel";
@@ -159,6 +159,7 @@ const SourceControlView = dynamic(() => import("@/components/studio/SourceContro
  *  when the dataset is chosen: a large one costs nothing until it is used. */
 async function datasetRows(source: DataSource): Promise<{ headers: string[]; records: Record<string, DataHubCell>[] }> {
   if (source.access === "inline") return { headers: source.headers, records: source.records };
+  assertWholeReadable(source, "a script's hubData");
   const cursor = await openCursorForSource(source);
   const rows = await readCursorFully(cursor);
   const records = rows.map((row) => {
@@ -1493,11 +1494,13 @@ export function CodeEditorView({
       if (tfjsStatus === "loading") {
         answerTerminal(cmd, "TF.js worker is loading, please wait…");
         showDock("terminal");
+        void Promise.resolve(runDataset?.release?.()).catch(() => undefined);
         return;
       }
       if (tfjsStatus === "error") {
         answerTerminal(cmd, "[error] TF.js worker failed to initialize");
         showDock("terminal");
+        void Promise.resolve(runDataset?.release?.()).catch(() => undefined);
         return;
       }
       setTerminalLines((prev) => [...prev.slice(0, -1), `$ ${cmd}`]);
@@ -1536,7 +1539,10 @@ export function CodeEditorView({
         : `const hubData = [];\nconst dataHeaders = [];\nconst dataName = "";\nconst dataQueryBacked = false;\nconst dataSourceToken = "";\nconst dataServerDatasetId = "";\nglobalThis.__dlwayDataSourceToken = "";\nglobalThis.__dlwayProjectId = ${JSON.stringify(activeProjectId)};\n\n`;
       // A saved model to start from rides along as a global, the way the rows do.
       const startPreamble = runExtras?.startModel ? `const dlwayStartModel = ${JSON.stringify(runExtras.startModel)};\n` : "";
-      if (data) appendTerminal(`[info] hubData loaded: ${data.records.length} rows · ${data.headers.length} columns from "${data.name}"`);
+      if (data?.pull) {
+        appendTerminal(`[info] ${data.name}: ${data.headers.length} columns, read from the data engine a page at a time`);
+        data.notes?.forEach((note) => appendTerminal(`[info] ${note}`));
+      } else if (data) appendTerminal(`[info] hubData loaded: ${data.records.length} rows · ${data.headers.length} columns from "${data.name}"`);
 
       // The folders go in the worker's first message: the code may save a checkpoint on its first epoch.
       const diskHandles = runExtras?.isolated ? null : await getOrCreateModelDirs();
@@ -1554,6 +1560,7 @@ export function CodeEditorView({
       tfjsRunCode(
         preamble + startPreamble + bundledCode,
         {
+          ...(data?.pull ? { onPull: data.pull } : null),
           onOutput: (text) => {
             if (/Epoch\s+\d+/i.test(text) && /loss/i.test(text)) sawTraining = true;
             appendOutput({ kind: "line", text });
@@ -1599,7 +1606,7 @@ export function CodeEditorView({
             void keepTrainedModel(artifact, { filename, datasetName, context: runContext, module: /^generated_model\./.test(filename) ? "modelBuilder" : "code" }).then((kept) => {
               if (kept) {
                 // Score the model on the train, validation and test rows it used, so it can be compared with the others (Compare models).
-                if (data && runProjectId && isValidModelArtifactFile(artifact)) {
+                if (data && !data.pull && runProjectId && isValidModelArtifactFile(artifact)) {
                   const sources = modelSources({ filename, datasetName, context: runContext });
                   void recordNeuralRunEvaluations({
                     projectId: runProjectId,
@@ -1612,6 +1619,8 @@ export function CodeEditorView({
                     if (result.ok) appendTerminal(`[info] Scored "${name}": ${result.message} See Compare models.`);
                     else appendTerminal(`[info] "${name}" was not scored: ${result.message}`);
                   });
+                } else if (data?.pull) {
+                  appendTerminal(`[info] "${name}" was not scored on rows: this table is read a page at a time, so its validation numbers above are the data engine's hold-out.`);
                 }
                 logActivity(`Kept model "${name}" in this browser`);
                 toast.success(`Model "${name}" saved in this browser`, {
@@ -1632,7 +1641,7 @@ export function CodeEditorView({
               // Score it on the rows it used, as a model kept in this browser is, so Compare models and the Errors tab have this run's evaluation. The file is read back from the
               // folder and registered in this browser once (the same copy Deployment makes; the same content is never registered twice).
               const folder = rootDirHandleRef.current;
-              if (data && runProjectId && folder) {
+              if (data && !data.pull && runProjectId && folder) {
                 const sources = modelSources({ filename, datasetName, context: runContext });
                 void scoreFolderModel({
                   folder,
@@ -1670,6 +1679,7 @@ export function CodeEditorView({
             setIsRunning(false);
             setRunner(null);
             finishRunRecord();
+            void Promise.resolve(data?.release?.()).catch(() => undefined);
             // Training a model is not deploying it: "Models deployed" counts publishes (see Deployment).
             if (sawTraining) logActivity(`Trained a model (${filename})`);
             appendOutput({ kind: "line", text: "─── Run complete ───" });
@@ -2294,11 +2304,12 @@ export function CodeEditorView({
       case "studio:runGeneratedCode": {
         // Model Builder hands over the exact source it just generated, so a switch between
         // generated_model.js and .py cannot race with Train.
+        const run = detail as { code?: unknown; filename?: unknown; dataset?: RunDataset | null; extras?: RunExtras } | undefined;
         if (isRunning || activeRunnerRef.current) {
           toast.info("A run is already in progress.");
+          void Promise.resolve(run?.dataset?.release?.()).catch(() => undefined);
           return;
         }
-        const run = detail as { code?: unknown; filename?: unknown; dataset?: RunDataset | null; extras?: RunExtras } | undefined;
         if (typeof run?.code !== "string" || typeof run.filename !== "string") return;
         const extension = extensionOf(run.filename);
         if (extension === "py") {

@@ -7,6 +7,7 @@ import "../../lib/ml/preprocessing/transforms";
 import { join } from "../../lib/ml/preprocessing/transforms/combine/join";
 import { union } from "../../lib/ml/preprocessing/transforms/combine/union";
 import { foldJoin, foldUnion } from "../../lib/dataHub/transform/compileMultiInputSql";
+import { engineResultToDataFrame } from "../../lib/dataHub/transform/loadDatasetSource";
 import { quoteLiteral } from "../../lib/dataHub/engine/sql";
 import type { ColumnType, DataFrame } from "../../lib/ml/preprocessing/types";
 import type { EngineHandle } from "../../lib/dataHub/engine/types";
@@ -97,6 +98,41 @@ describe.skipIf(!DUCKDB_ENABLED)("Join and Append folded into SQL give the same 
         expect(rowsOf([], (await engine.query(sql!.sql)).rows), JSON.stringify(params)).toEqual(jsRowsOf(js));
       }
     }
+    await engine.close();
+  });
+
+  it("keys that hold dates and timestamps match as they do in memory: a date against a timestamp at its midnight, timestamps to the microsecond, and no match on a blank", async () => {
+    const engine = await realEngine();
+    const suffix = Math.random().toString(36).slice(2);
+    const [a, b] = [`jd_a_${suffix}`, `jd_b_${suffix}`];
+    // the left holds DATEs (some blank) and microsecond TIMESTAMPs; the right holds TIMESTAMPs at midnight, DATEs, millisecond and second timestamps, repeated and blank keys
+    await engine.query(`CREATE TABLE ${a} AS SELECT i AS id, CASE WHEN i % 9 = 4 THEN NULL ELSE DATE '2024-01-01' + CAST(i % 12 AS INTEGER) END AS day, CASE WHEN i % 7 = 3 THEN NULL ELSE TIMESTAMP '2024-03-05 10:00:00' + INTERVAL (i * 61) SECOND + INTERVAL (i % 3 * 100) MICROSECOND END AS ts FROM range(30) t(i)`);
+    await engine.query(`CREATE TABLE ${b} AS SELECT 100 + i AS rid, TIMESTAMP '2024-01-01 00:00:00' + INTERVAL (i % 8) DAY AS midnight, CASE WHEN i % 6 = 5 THEN NULL ELSE DATE '2024-01-03' + CAST(i % 5 AS INTEGER) END AS day, CAST(TIMESTAMP '2024-03-05 10:00:00' + INTERVAL (i * 61) SECOND AS TIMESTAMP_MS) AS ts_ms, CAST(TIMESTAMP '2024-03-05 10:00:00' + INTERVAL (i * 122) SECOND AS TIMESTAMP_S) AS ts_s, 'r' || CAST(i AS VARCHAR) AS tag FROM range(24) t(i)`);
+    const dfOf = async (table: string) => engineResultToDataFrame(await engine.query(`SELECT * FROM ${table}`));
+    const [l, r] = [await dfOf(a), await dfOf(b)];
+    let folded = 0;
+    for (const keyPairs of [
+      [{ left: "day", right: "day" }],
+      [{ left: "day", right: "midnight" }],
+      [{ left: "ts", right: "ts_ms" }],
+      [{ left: "ts", right: "ts_s" }],
+      [{ left: "day", right: "day" }, { left: "ts", right: "ts_ms" }],
+    ]) {
+      for (const joinType of ["inner", "left", "right", "outer", "anti_left", "anti_right"]) {
+        const params = { keyPairs, joinType, columnConflictResolution: "suffix_both", manualRenames: {}, fuzzyMatch: false };
+        const js = join.fitTransformMulti!([l, r], params as never).result.df;
+        const sql = await foldJoin(params, `SELECT * FROM ${a}`, `SELECT * FROM ${b}`, engine);
+        expect(sql, `folds: ${JSON.stringify(params)}`).not.toBeNull();
+        const via = engineResultToDataFrame(await engine.query(sql!.sql));
+        expect(via.columns.map((c) => c.name), JSON.stringify(params)).toEqual(js.columns.map((c) => c.name));
+        expect(jsRowsOf(via), JSON.stringify(params)).toEqual(jsRowsOf(js));
+        folded++;
+      }
+    }
+    expect(folded).toBe(30);
+    // a date against text is still not folded: the step decides by the text the cells show
+    await engine.query(`CREATE TABLE ${a}_t AS SELECT CAST(DATE '2024-01-01' + CAST(i AS INTEGER) AS VARCHAR) AS day FROM range(3) t(i)`);
+    expect(await foldJoin({ keyPairs: [{ left: "day", right: "day" }], joinType: "inner", fuzzyMatch: false }, `SELECT * FROM ${a}`, `SELECT * FROM ${a}_t`, engine)).toBeNull();
     await engine.close();
   });
 

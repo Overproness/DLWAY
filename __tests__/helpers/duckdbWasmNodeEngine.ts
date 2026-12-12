@@ -69,7 +69,16 @@ export async function wasmEngine(): Promise<EngineHandle> {
       const columns = table.schema.fields.map((f) => ({ name: f.name, type: String(f.type) }));
       return { columns, rowCount: table.numRows, rows: tableRows(table) };
     },
-    queryArrow: async () => ({ columns: [], rowCount: 0 }),
+    queryArrow: async (sql: string) => {
+      const table = connection.query(writesToMemory(sql));
+      return {
+        rowCount: table.numRows,
+        columns: table.schema.fields.map((f, i) => {
+          const vector = (table as unknown as { getChildAt(index: number): { length: number; get(row: number): unknown } }).getChildAt(i);
+          return { name: f.name, type: String(f.type), length: vector.length, get: (row: number) => vector.get(row), isNull: (row: number) => vector.get(row) === null };
+        }),
+      };
+    },
     registerFile: async (name: string, file: File | Blob) => {
       db.registerFileBuffer(name, new Uint8Array(await file.arrayBuffer()));
       registered.add(name);

@@ -1,6 +1,6 @@
 // Heavy-import-free entry point — safe to import from anywhere. The actual @duckdb/duckdb-wasm
 // dependency is only pulled in once createEngine() is actually called, via a dynamic import.
-export type { EngineColumn, EngineHandle, EngineQueryResult } from "./types";
+export type { DiskFile, EngineColumn, EngineHandle, EngineQueryResult } from "./types";
 import type { EngineHandle } from "./types";
 
 export async function createEngine(): Promise<EngineHandle> {
@@ -10,6 +10,19 @@ export async function createEngine(): Promise<EngineHandle> {
     new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Loading the data engine timed out. Please retry.")), 30_000); }),
   ]).finally(() => clearTimeout(timer));
   return mod.createEngine();
+}
+
+/** How many queries a view may usefully have run at once, each on a connection of its own (the dashboard's charts). One here: the browser's
+ *  engine runs one query at a time. The desktop's native engine runs several, sharing the machine's cores. */
+export function engineLanes(): number {
+  return 1;
+}
+
+/** From how many rows a dataset whose rows the page holds anyway (an inline one) has its dashboard charts worked out by the engine rather than by the page's own
+ *  arithmetic; null: never. The website keeps the page's arithmetic for these (its engine runs one query at a time, on the page's thread pool of one). The desktop's native
+ *  engine takes the larger ones (decision D-46). */
+export function inlineEngineMinRows(): number | null {
+  return null;
 }
 
 /** Downloads and starts the engine ahead of its first use, so profiling, Transform and dashboards do not wait on the ~36MB engine

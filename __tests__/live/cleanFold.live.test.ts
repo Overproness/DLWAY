@@ -198,7 +198,7 @@ describe.skipIf(!DUCKDB_ENABLED)("the cleaning and reshaping tools fold into SQL
     await stays(engine, name, df, "transpose", {}, "transpose");
     await stays(engine, name, df, "promote-header", { rowIndex: 0 }, "promote header");
     await stays(engine, name, df, "regex-extract", { column: "note", pattern: "\\d+", resultColumnName: "n" }, "regex extract");
-    await stays(engine, name, df, "assert-not-null", { columns: ["note"], failureMode: "warn" }, "assert not null");
+    // the checks (assert not null, range, unique) are folded now: checksFold.live.test.ts holds them to the steps in memory
     // a true/false cell is 1 or 0 to a comparison in memory and text to the database
     await stays(engine, name, df, "filter-rows", { conditions: [{ column: "flag", operator: "gt", value: "0" }], logic: "AND" }, "filter true/false against a number");
     await engine.close();

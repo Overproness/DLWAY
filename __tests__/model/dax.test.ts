@@ -55,6 +55,19 @@ describe("DAX engine on a small model", () => {
     expect(m.scalar("[Sales ok]")).toBe(185);
     expect(m.scalar("DISTINCTCOUNT(Orders[cust_id])")).toBe(4);
   });
+  it("two filter arguments of one CALCULATE on the same column intersect; an outer filter on it is replaced", () => {
+    // Sales by order: 1 East 20 (qty 2, price 10), 2 West 50 (1, 50), 3 East 20 (5, 4, cancelled), 4 no customer 15 (3, 5), 5 East 100 (1, 100).
+    expect(m.scalar('CALCULATE([Sales], Customer[region] = "East", Customer[region] = "West")')).toBeNull();
+    expect(m.scalar('CALCULATE([Sales], Customer[region] IN {"East", "West"}, Customer[region] <> "West")')).toBe(140);
+    expect(m.scalar("CALCULATE([Sales], Orders[qty] > 1, Orders[qty] < 5)")).toBe(20 + 15); // orders 1 and 4: not "qty < 5" alone, which also has 2 and 5
+    expect(m.scalar('CALCULATE([Sales], Customer[region] = "East", Orders[status] <> "cancelled")')).toBe(120); // two columns: both apply, as before
+    expect(m.scalar("CALCULATE([Sales], FILTER(Orders, Orders[qty] > 1), FILTER(Orders, Orders[price] > 5))")).toBe(20); // order 1 is the only one in both
+    expect(m.scalar('CALCULATE([Sales], Customer[region] = "East", VALUES(Customer[region]))')).toBe(140);
+    expect(m.scalar('CALCULATE([Sales], FILTER(ALL(Customer[region]), Customer[region] <> "West"), Customer[region] <> "East")')).toBe(15); // the blank member is all that is left
+    // The filter the query had before is still replaced, by the whole of the new arguments.
+    expect(m.scalar('CALCULATE(CALCULATE([Sales], Customer[region] IN {"East", "West"}, Customer[region] <> "East"), Customer[region] = "East")')).toBe(50);
+    expect(m.scalar('CALCULATE(CALCULATE([Sales], KEEPFILTERS(Customer[region] = "West")), Customer[region] = "East")')).toBeNull();
+  });
   it("filters by a dimension and puts unmatched rows under the blank member", () => {
     expect(m.scalar('CALCULATE([Sales], Customer[region] = "East")')).toBe(20 + 20 + 100);
     const rows = m.query('EVALUATE SUMMARIZECOLUMNS(Customer[region], "Sales", [Sales]) ORDER BY Customer[region]')[0].objects();

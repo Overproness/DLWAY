@@ -336,13 +336,13 @@ describe("legacyDataRegistryFromProject, a project change fires it again and aga
     expect(calls.reads).toHaveLength(2);
   });
 
-  it("leaves a table over the ceiling out of the registry and never reads it", async () => {
+  it("registers a table over the ceiling as a cursor the data engine reads, and never reads its rows", async () => {
     const { projectStore, legacyDataRegistryFromProject, addEngineDataset, calls } = await withCountingEngine();
     await addEngineDataset("Big", 5_000_000);
     await addEngineDataset("Small", 2);
 
     const registry = await legacyDataRegistryFromProject(projectStore.getActiveProject());
-    expect(registry.sources.map((s) => s.name)).toEqual(["Small"]);
+    expect(registry.sources.map((s) => [s.name, s.access]).sort()).toEqual([["Big", "cursor"], ["Small", "inline"]]);
     expect(calls.reads).toHaveLength(1);
     expect(calls.counts).toBe(0); // its row count was on the version, so it wasn't even counted
   });

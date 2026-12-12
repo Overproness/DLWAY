@@ -4,6 +4,7 @@
 // and it is the one the person's roles allow (a role's row filter narrows every cell).
 import { rowKey, ROW_KEY_SEPARATOR, isRowOpen } from "./matrixRows";
 import { kpiStatusOf, type SemanticModel, type Session } from "@/lib/model/semantic";
+import type { DaxOnEngine } from "@/lib/model/dax/onEngine";
 import type { Cell } from "@/lib/model/types";
 import { compareText } from "@/lib/text/compareText";
 
@@ -53,7 +54,47 @@ export function splitReference(ref: string): { table: string; column: string } {
 
 const quoted = (table: string, column: string): string => `${/^[A-Za-z_][A-Za-z0-9_]*$/.test(table) ? table : `'${table.replace(/'/g, "''")}'`}[${column}]`;
 
+/** A column of a table as the pivot's spec names it: `Customer[region]`, or `'Order lines'[region]`. */
+export const columnReference = quoted;
+
+/** What a pivot asks the model and how it turns the answers into the Matrix's shape: the queries (each EVALUATE SUMMARIZECOLUMNS), and a function of their rows. A hierarchy asks the model itself, level by level, and has no queries. */
+export interface ModelPivotPlan {
+  /** The DAX of each query; `lowerable` is the same question written so the engine can take it (the filters inside SUMMARIZECOLUMNS), when it is not the same text. */
+  queries: { dax: string; lowerable?: string }[];
+  build(answers: Cell[][][]): ModelPivotResult;
+}
+
+/** A pivot worked out by the JavaScript evaluator. */
 export function modelPivot(model: SemanticModel, spec: ModelPivotSpec, session: Session = {}): ModelPivotResult {
+  const plan = planModelPivot(model, spec, session);
+  return plan.build(plan.queries.map((q) => model.query(q.dax, session)[0].rows));
+}
+
+/** A pivot worked out in the data engine where the question lowers to SQL, the evaluator for the rest; `via` says which. */
+export async function modelPivotOnEngine(onEngine: DaxOnEngine, spec: ModelPivotSpec, session: Session = {}): Promise<ModelPivotResult & { via: "sql" | "interpreter"; refused?: string }> {
+  const plan = planModelPivot(onEngine.model, spec, session);
+  const answers: Cell[][][] = [];
+  let via: "sql" | "interpreter" = plan.queries.length > 0 ? "sql" : "interpreter";
+  let refused: string | undefined;
+  for (const q of plan.queries) {
+    const worked = await onEngine.summarize(q.lowerable ?? q.dax, session);
+    // A query written for the engine is another text from the one shown: the evaluator is asked the shown one when the engine refuses.
+    if (worked.via === "interpreter" && q.lowerable) {
+      via = "interpreter";
+      refused ??= worked.refused;
+      answers.push(onEngine.model.query(q.dax, session)[0].rows);
+      continue;
+    }
+    if (worked.via === "interpreter") {
+      via = "interpreter";
+      refused ??= worked.refused;
+    }
+    answers.push(worked.value.rows);
+  }
+  return { ...plan.build(answers), via, ...(refused ? { refused } : {}) };
+}
+
+export function planModelPivot(model: SemanticModel, spec: ModelPivotSpec, session: Session = {}): ModelPivotPlan {
   const dax: string[] = [];
   const formats: Record<string, string> = {};
   for (const name of spec.measures) {
@@ -114,7 +155,7 @@ export function modelPivot(model: SemanticModel, spec: ModelPivotSpec, session: 
     };
     void top;
     walk([]);
-    return { chartData: out, measureKeys: spec.measures, hasConfig: true, dax, formats };
+    return { queries: [], build: () => ({ chartData: out, measureKeys: spec.measures, hasConfig: true, dax, formats }) };
   }
 
   const rows = spec.rows ?? [];
@@ -124,13 +165,16 @@ export function modelPivot(model: SemanticModel, spec: ModelPivotSpec, session: 
     return { table, column, dax: quoted(table, column) };
   });
 
+  // The filters of the pivot as arguments of SUMMARIZECOLUMNS itself: the engine takes that form (CALCULATETABLE around it is the evaluator's).
+  const inside = (body: string[]): string => `EVALUATE\nSUMMARIZECOLUMNS(${[...body.slice(0, -1), ...filterArgs, body[body.length - 1]].join(", ")})`;
+
   // one measure by the values of a column across the top
   if (spec.columns) {
     if (spec.measures.length !== 1) throw new Error("A pivot with a column across the top shows one measure.");
     const across = splitReference(spec.columns);
-    const query = `EVALUATE\n${wrap(`SUMMARIZECOLUMNS(${[...refs.map((r) => r.dax), quoted(across.table, across.column)].join(", ")}, "v0", [${spec.measures[0]}])`)}`;
+    const parts = [...refs.map((r) => r.dax), quoted(across.table, across.column)];
+    const query = `EVALUATE\n${wrap(`SUMMARIZECOLUMNS(${parts.join(", ")}, "v0", [${spec.measures[0]}])`)}`;
     dax.push(query);
-    const result = model.query(query, session)[0];
     const n = refs.length;
     const order = (table: string, column: string, values: string[]): string[] => {
       try {
@@ -140,32 +184,44 @@ export function modelPivot(model: SemanticModel, spec: ModelPivotSpec, session: 
         return [...values].sort();
       }
     };
-    const series = order(across.table, across.column, [...new Set(result.rows.map((r) => key(r[n])))]);
-    const byRow = new Map<string, { name: string; [k: string]: number | string }>();
-    for (const r of result.rows) {
-      const name = r.slice(0, n).map(key).join(" › ");
-      if (!byRow.has(name)) byRow.set(name, { name });
-      byRow.get(name)![key(r[n])] = num(r[n + 1]);
-    }
-    const rowOrder = n === 1 ? order(refs[0].table, refs[0].column, [...byRow.keys()]) : [...byRow.keys()];
-    return { chartData: rowOrder.map((name) => byRow.get(name)!), measureKeys: series, hasConfig: true, dax, formats };
+    const lowerable = filterArgs.length > 0 ? inside([...parts, `"v0", [${spec.measures[0]}]`]) : undefined;
+    return {
+      queries: [{ dax: query, ...(lowerable ? { lowerable } : {}) }],
+      build: ([resultRows]) => {
+        const series = order(across.table, across.column, [...new Set(resultRows.map((r) => key(r[n])))]);
+        const byRow = new Map<string, { name: string; [k: string]: number | string }>();
+        for (const r of resultRows) {
+          const name = r.slice(0, n).map(key).join(" › ");
+          if (!byRow.has(name)) byRow.set(name, { name });
+          byRow.get(name)![key(r[n])] = num(r[n + 1]);
+        }
+        const rowOrder = n === 1 ? order(refs[0].table, refs[0].column, [...byRow.keys()]) : [...byRow.keys()];
+        return { chartData: rowOrder.map((name) => byRow.get(name)!), measureKeys: series, hasConfig: true, dax, formats };
+      },
+    };
   }
 
-  const query = `EVALUATE\n${wrap(`SUMMARIZECOLUMNS(${[...refs.map((r) => r.dax), askedPairs].join(", ")})`)}`;
+  const parts = [...refs.map((r) => r.dax), askedPairs];
+  const query = `EVALUATE\n${wrap(`SUMMARIZECOLUMNS(${parts.join(", ")})`)}`;
   dax.push(query);
-  const result = model.query(query, session)[0];
   const n = refs.length;
-  let data: ModelPivotResult["chartData"] = result.rows.map((cells) => ({ name: cells.slice(0, n).map(key).join(" › "), ...valuesOf(cells.slice(n)) }));
-  if (spec.hideBlank !== false) data = data.filter((r) => spec.measures.some((name) => !Number.isNaN(r[name] as number)));
-  if (n === 1) {
-    try {
-      const order = new Map(model.sortedValues(refs[0].table, refs[0].column).map((v, i) => [key(v), i]));
-      data.sort((a, b) => (order.get(a.name) ?? Infinity) - (order.get(b.name) ?? Infinity));
-    } catch {
-      data.sort((a, b) => compareText(a.name, b.name));
-    }
-  }
-  return { chartData: data, measureKeys: keysOfValues, hasConfig: true, dax, formats };
+  const lowerable = filterArgs.length > 0 ? inside(parts) : undefined;
+  return {
+    queries: [{ dax: query, ...(lowerable ? { lowerable } : {}) }],
+    build: ([resultRows]) => {
+      let data: ModelPivotResult["chartData"] = resultRows.map((cells) => ({ name: cells.slice(0, n).map(key).join(" › "), ...valuesOf(cells.slice(n)) }));
+      if (spec.hideBlank !== false) data = data.filter((r) => spec.measures.some((name) => !Number.isNaN(r[name] as number)));
+      if (n === 1) {
+        try {
+          const order = new Map(model.sortedValues(refs[0].table, refs[0].column).map((v, i) => [key(v), i]));
+          data.sort((a, b) => (order.get(a.name) ?? Infinity) - (order.get(b.name) ?? Infinity));
+        } catch {
+          data.sort((a, b) => compareText(a.name, b.name));
+        }
+      }
+      return { chartData: data, measureKeys: keysOfValues, hasConfig: true, dax, formats };
+    },
+  };
 }
 
 export { ROW_KEY_SEPARATOR };

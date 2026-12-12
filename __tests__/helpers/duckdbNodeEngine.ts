@@ -30,8 +30,8 @@ export async function realEngine(): Promise<EngineHandle> {
   const rewrite = (sql: string) => {
     let out = sql;
     for (const [name, file] of names) out = out.split(`'${name}'`).join(`'${file.replaceAll("\\", "/")}'`);
-    // a name DuckDB is about to WRITE (COPY ... TO 'x.parquet') goes to disk too
-    out = out.replace(/TO '([^'/\\]+\.parquet)'/g, (_match, name: string) => {
+    // a name DuckDB is about to WRITE (COPY ... TO 'x.parquet' or 'x.csv') goes to the folder too (a CSV used to be written into the working directory and left there)
+    out = out.replace(/TO '([^'/\\]+\.(?:parquet|csv))'/g, (_match, name: string) => {
       const file = onDisk(name);
       names.set(name, file);
       return `TO '${file.replaceAll("\\", "/")}'`;
@@ -46,7 +46,20 @@ export async function realEngine(): Promise<EngineHandle> {
       const rows = reader.getRows().map((row: unknown[]) => row.map((v) => (typeof v === "bigint" ? Number(v) : v && typeof v === "object" ? String(v) : v)));
       return { columns, rowCount: rows.length, rows } as EngineQueryResult;
     },
-    queryArrow: async () => ({ columns: [], rowCount: 0 }),
+    queryArrow: async (sql: string) => {
+      const reader = await connection.runAndReadAll(rewrite(sql));
+      const rows = reader.getRows() as unknown[][];
+      return {
+        rowCount: rows.length,
+        columns: reader.columnNames().map((name: string, c: number) => ({
+          name,
+          type: kind(String(reader.columnTypes()[c])),
+          length: rows.length,
+          get: (row: number) => (typeof rows[row][c] === "bigint" ? Number(rows[row][c]) : rows[row][c]),
+          isNull: (row: number) => rows[row][c] === null,
+        })),
+      };
+    },
     registerFile: async (name: string, file: File | Blob) => {
       const target = onDisk(name);
       fs.writeFileSync(target, Buffer.from(await file.arrayBuffer()));

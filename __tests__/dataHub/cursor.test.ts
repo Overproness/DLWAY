@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildLineIndex } from "@/lib/dataHub/parse/lineIndex";
 import { dataRowIndex } from "@/lib/dataHub/lineCursorFormat";
-import { openCursorForSource } from "@/lib/dataHub/cursor";
+import { assertWholeReadable, openCursorForSource, WHOLE_READ_MAX_ROWS } from "@/lib/dataHub/cursor";
 import type { CursorDataSource } from "@/lib/dataHub/types";
 
 const { getBlob } = vi.hoisted(() => ({ getBlob: vi.fn() }));
@@ -51,5 +51,23 @@ describe("real cursor row windows", () => {
   it("preserves large integer text rather than rounding it in a cursor", async () => {
     const { cursor } = await source("id\n9007199254740993\n", "csv", ["id"]);
     expect(await cursor.getRows(0, 1)).toEqual([["9007199254740993"]]);
+  });
+});
+
+describe("which datasets a reader may take whole into the page", () => {
+  const engineRead = (totalRows: number) => ({ id: "e", name: "Orders", access: "cursor", engineRead: true, totalRows } as unknown as CursorDataSource);
+
+  it("takes a table the data engine holds up to the bound, which is more than the registry holds as rows", () => {
+    expect(WHOLE_READ_MAX_ROWS).toBe(200_000);
+    expect(() => assertWholeReadable(engineRead(50_001), "PrepFlow")).not.toThrow();
+    expect(() => assertWholeReadable(engineRead(WHOLE_READ_MAX_ROWS), "a script's hubData")).not.toThrow();
+  });
+
+  it("names the reader and the bound for a table above it", () => {
+    expect(() => assertWholeReadable(engineRead(WHOLE_READ_MAX_ROWS + 1), "a script's hubData")).toThrow('"Orders" has 200,001 rows, more than the 200,000 a script\'s hubData can read into the page.');
+  });
+
+  it("does not look at a file cursor, which pages through its file", () => {
+    expect(() => assertWholeReadable({ id: "f", name: "Big", access: "cursor", totalRows: 9_000_000 } as unknown as CursorDataSource, "PrepFlow")).not.toThrow();
   });
 });
