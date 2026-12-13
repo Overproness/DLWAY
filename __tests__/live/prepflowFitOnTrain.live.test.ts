@@ -1,13 +1,13 @@
 // Opt-in: the pandas that PrepFlow's "Remote Python" target generates learns from the train rows of a split table, and resamples them, as the browser does
 // (lib/ml/preprocessing/trainRows.ts). A table with a "split" column (train, val, test) is learned from on its train rows only: a mean, a category list, a set of components or
 // a vocabulary worked out with the validation and test rows in it would carry what is in them into training. Two properties are checked in a real Python with pandas, numpy and
-// scikit-learn (imbalanced-learn for the resamplers), over every step that learns from the rows:
+// scikit-learn, over every step that learns from the rows:
 //
 //   1. the train rows come out the same whether the validation and test rows are in the table or not (nothing leaks from them into the fit);
 //   2. for the steps whose Python agrees with the browser on a table with no split, the validation and test rows come out as the browser's too (they are transformed with what
 //      the train rows taught).
 //
-// Skipped unless DLWAY_LIVE_PYTHON=1 (needs `python` with pandas, numpy, scikit-learn and imbalanced-learn on the PATH).
+// Skipped unless DLWAY_LIVE_PYTHON=1 (needs `python` with pandas, numpy and scikit-learn on the PATH).
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

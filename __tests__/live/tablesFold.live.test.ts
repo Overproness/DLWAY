@@ -25,10 +25,10 @@ describe.skipIf(!DUCKDB_ENABLED)("the table-making and table-turning steps fold 
       { startDate: "2024-02-20", endDate: "2024-03-10", fiscalStartMonth: "4", fiscalNaming: "start", weekStartsOn: "0" },
       { startDate: "2023-12-25", endDate: "2024-01-08", holidays: "2023-12-25 Christmas; 2024-01-01 New Year", today: "2024-01-02" },
       { startDate: "2024-01-01", endDate: "2024-12-31", retailPattern: "4-4-5", retailYearEndMonth: "1", retailYearEndWeekday: "6", retailYearEndMode: "nearest" },
-    ]) await equalFold(engine, t, "generate-date-table", params, `date table ${JSON.stringify(params)}`, { notes: true });
+    ]) await equalFold(engine, t, "generate-date-table", params, `date table ${JSON.stringify(params)}`, { notes: true, textDates: true }); // the calendar's SQL writes its dates as text (D-47): the same moments, held as text
     await staysInMemory(engine, t, "generate-date-table", { startDate: "2024-5-1", endDate: "2024-12-31" }, "a date table with a date not written yyyy-mm-dd");
     await staysInMemory(engine, t, "generate-date-table", {}, "a date table with no dates (the step stops)");
-    for (const params of [{}, { rows: 10, seed: 7 }, { rows: 250, seed: 99 }, { rows: 0 }]) await equalFold(engine, t, "generate-random-data", params, `random ${JSON.stringify(params)}`, { notes: true });
+    for (const params of [{}, { rows: 10, seed: 7 }, { rows: 250, seed: 99 }, { rows: 0 }]) await equalFold(engine, t, "generate-random-data", params, `random ${JSON.stringify(params)}`, { notes: true, textDates: true });
     await staysInMemory(engine, t, "generate-random-data", { rows: 1_000_000 }, "random data too large to write into a query");
     for (const params of [
       {},

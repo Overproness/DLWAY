@@ -196,7 +196,7 @@ describe.skipIf(!DUCKDB_ENABLED)("the cleaning and reshaping tools fold into SQL
     const { name, df } = await table(engine);
     await stays(engine, name, df, "pivot", { indexColumn: ["Customer ID"], pivotColumn: ["customerID"], valueColumn: ["amount"], aggFn: "sum" }, "pivot");
     await stays(engine, name, df, "transpose", {}, "transpose");
-    await stays(engine, name, df, "promote-header", { rowIndex: 0 }, "promote header");
+    // Promote header folds as a report fold (D-61): wholeTableFold.live.test.ts holds it to the step in memory
     await stays(engine, name, df, "regex-extract", { column: "note", pattern: "\\d+", resultColumnName: "n" }, "regex extract");
     // the checks (assert not null, range, unique) are folded now: checksFold.live.test.ts holds them to the steps in memory
     // a true/false cell is 1 or 0 to a comparison in memory and text to the database

@@ -25,6 +25,26 @@ export function inlineEngineMinRows(): number | null {
   return null;
 }
 
+/** The setting that turns on `inlineFlowEngineMinRows`: a number of rows, kept in the browser's local storage. */
+export const INLINE_FLOW_ENGINE_KEY = "dlway.prepflow.inlineEngineMinRows";
+
+/**
+ * From how many rows a PrepFlow flow whose Source the page holds in full (an inline dataset of a Data Hub version, at most `LEGACY_INLINE_MAX_ROWS`) is read by the data engine and run there as
+ * one query, as a flow over a larger table is (decision D-64); null: never, which is what it is until a person asks. Off by default because it is slower: the same ten-step flow over 20,000 to
+ * 50,000 rows took 150-220 ms in the page and 480-740 ms through the engine (DuckDB-WASM and DuckDB's own Node build alike; every step's first rows and count are one more query), so below the
+ * page's limit the page's own steps are the faster way, and the engine's only gain is that a flow behaves the same at every size. A person turns it on with the number of rows in
+ * `localStorage["dlway.prepflow.inlineEngineMinRows"]`.
+ */
+export function inlineFlowEngineMinRows(): number | null {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(INLINE_FLOW_ENGINE_KEY);
+    const rows = raw === null ? Number.NaN : Number(raw);
+    return Number.isFinite(rows) && rows >= 1 ? Math.floor(rows) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Downloads and starts the engine ahead of its first use, so profiling, Transform and dashboards do not wait on the ~36MB engine
  *  when someone clicks. The database instance is shared, so every later createEngine() reuses it. Safe to call repeatedly. */
 let warming: Promise<void> | null = null;

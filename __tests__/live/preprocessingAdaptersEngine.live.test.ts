@@ -127,11 +127,14 @@ describe.skipIf(!DUCKDB_ENABLED)("preprocessing past what the page holds runs in
   it("a step that does not run in SQL is refused, with its name and why", async () => {
     const env = await freshEnv();
     const engine = await realEngine();
-    const data = await addDataset(env, "big", bigCsv(), ROWS, "DatasetPartitions");
-    const workflow = saveWorkflow(env, [stepNode("p1", "pca", { components: 2 })]);
+    // a column of texts the step reads as numbers and the engine does not (a hexadecimal, among words so that the column is text): Automated Schema Discovery folds a cast held to its own values, so this one runs in the page, which is refused (PCA used to be the
+    // example here: its components of 150,000 rows were over what a query held, and are a table of the engine since D-64)
+    const withHex = bigCsv().replace("x,tag,split", "x,tag,h,split").replace(/^(\d+),(\w),(train|val|test)$/gm, (_m, i: string, tag: string, split: string) => `${i},${tag},${Number(i) % 2 === 0 ? "0x10" : "word"},${split}`);
+    const data = await addDataset(env, "big", withHex, ROWS, "DatasetPartitions");
+    const workflow = saveWorkflow(env, [stepNode("p1", "schema-discovery", { overrideTypes: { h: "float64" } })]);
     const fit = await env.fitPreprocessingAdapter.execute(ctxFor({ projectId: "proj-1", prepFlowAssetId: workflow.id }, { data }, engine));
     expect(fit.ok).toBe(false);
     expect((fit as { reason: string }).reason).toMatch(/200,500 rows, more than the 200,000/);
-    expect((fit as { reason: string }).reason).toMatch(/PCA|pca/i);
+    expect((fit as { reason: string }).reason).toMatch(/Schema Discovery/i);
   });
 });

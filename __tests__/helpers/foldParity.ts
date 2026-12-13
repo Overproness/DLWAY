@@ -6,7 +6,8 @@ import { foldTypedStep } from "../../lib/dataHub/transform/compileTypedSql";
 import { foldStep } from "../../lib/dataHub/transform/compileSql";
 import type { CellValue, ColumnType, DataFrame, PipelineStep, PreprocessingPipeline } from "../../lib/ml/preprocessing/types";
 import type { EngineHandle } from "../../lib/dataHub/engine/types";
-import { engineResultToDataFrame } from "../../lib/dataHub/transform/loadDatasetSource";
+import { arrowTypeToColumnType, engineResultToDataFrame } from "../../lib/dataHub/transform/loadDatasetSource";
+import { readDate } from "../../lib/ml/preprocessing/transforms/datetime/extractDateParts";
 
 export const lit = (v: CellValue): string =>
   v === null ? "NULL" : typeof v === "string" ? `'${v.replace(/'/g, "''")}'` : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : Number.isFinite(v) ? String(v) : `CAST('${String(v).replace("Infinity", "inf")}' AS DOUBLE)`;
@@ -54,7 +55,7 @@ export interface Both {
   jsAssertionPassed: boolean | undefined;
   /** What the step in memory learned. */
   jsState: unknown;
-  sql: { columns: { name: string }[]; rows: unknown[][]; rowCount: number } | null;
+  sql: { columns: { name: string; type?: string }[]; rows: unknown[][]; rowCount: number } | null;
 }
 
 /** The step run in memory and folded onto the table and run in the engine. */
@@ -91,17 +92,31 @@ export function sameState(a: unknown, b: unknown, path = ""): string | null {
   return same(a, b) ? null : `${path}: ${String(a)} vs ${String(b)}`;
 }
 
-export function sameFrame(label: string, sql: { columns: { name: string }[]; rows: unknown[][]; rowCount?: number }, js: DataFrame): void {
+/**
+ * Two cells of a column of dates are the same when they are the same moment: the engine gives a count of milliseconds, and a step in memory may have written the date as text ("2024-01-05"), which the
+ * steps read as the same moment (`readDate`). An empty cell is the same as an empty text.
+ */
+export const sameMoment = (a: unknown, b: unknown): boolean => {
+  const [x, y] = [a, b].map((v) => (v === null || v === undefined || (typeof v === "string" && v.trim() === "") ? null : readDate(v, true)));
+  return x === y;
+};
+
+export function sameFrame(label: string, sql: { columns: { name: string; type?: string }[]; rows: unknown[][]; rowCount?: number }, js: DataFrame, opts: { textDates?: boolean } = {}): void {
   expect(sql.columns.map((c) => c.name), `${label}: columns`).toEqual(js.columns.map((c) => c.name));
   expect(sql.rows.length, `${label}: rows`).toBe(js.rowCount);
-  js.columns.forEach((c, i) => c.values.forEach((v, r) => expect(same(sql.rows[r][i], v), `${label}: ${c.name} row ${r}: SQL ${String(sql.rows[r][i])} vs JS ${String(v)}`).toBe(true)));
+  js.columns.forEach((c, i) => {
+    const dates = c.type === "datetime";
+    // a column of dates is one in the engine too, with the same moments (`textDates`: a step whose own SQL writes its dates as text, the calendar of Generate date table, D-47)
+    if (dates && !opts.textDates && sql.columns[i].type !== undefined) expect(arrowTypeToColumnType(sql.columns[i].type!), `${label}: ${c.name} is a column of dates`).toBe("datetime");
+    c.values.forEach((v, r) => expect(dates ? sameMoment(sql.rows[r][i], v) : same(sql.rows[r][i], v), `${label}: ${c.name} row ${r}: SQL ${String(sql.rows[r][i])} vs JS ${String(v)}`).toBe(true));
+  });
 }
 
 /** The step folds, and the table, its notes and its verdict are the step in memory's. */
-export async function equalFold(engine: EngineHandle, t: FoldTable, transformId: string, params: Record<string, unknown>, label: string, opts: { notes?: boolean; state?: boolean } = {}): Promise<Both> {
+export async function equalFold(engine: EngineHandle, t: FoldTable, transformId: string, params: Record<string, unknown>, label: string, opts: { notes?: boolean; state?: boolean; textDates?: boolean } = {}): Promise<Both> {
   const r = await both(engine, t, transformId, params);
   expect(r.folded, `${label}: folds`).not.toBeNull();
-  sameFrame(label, r.sql!, r.js);
+  sameFrame(label, r.sql!, r.js, { textDates: opts.textDates });
   if (opts.notes) {
     expect(r.folded!.notes, `${label}: notes`).toEqual(r.jsNotes);
     // the in-memory run notes only a check that failed

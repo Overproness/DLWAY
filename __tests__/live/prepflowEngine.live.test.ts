@@ -94,7 +94,8 @@ describe.skipIf(!DUCKDB_ENABLED)("PrepFlow on a table the data engine holds", ()
         (['Consumer', 'Corporate', 'Home Office', 'Small Business'])[1 + (i * 13) % 4] AS segment,
         CAST((i * 37) % 50 + 1 AS BIGINT) AS qty,
         CASE WHEN i % 19 = 0 THEN NULL ELSE ROUND(((i * 7919) % 100000) / 100.0 + 0.5, 2) END AS price,
-        CAST(DATE '2020-01-01' + CAST((i * 3) % 2000 AS INTEGER) AS VARCHAR) AS day
+        CAST(DATE '2020-01-01' + CAST((i * 3) % 2000 AS INTEGER) AS VARCHAR) AS day,
+        CASE WHEN i % 2 = 0 THEN '0x10' ELSE '7' END AS hexn
       FROM range(${N}) t(i)`);
     rows = { status: "ok", df: engineResultToDataFrame(await engine.query("SELECT * FROM pf_src")), log: [] };
     const { df, frame } = await previewOf(engine, "SELECT * FROM pf_src");
@@ -131,27 +132,46 @@ describe.skipIf(!DUCKDB_ENABLED)("PrepFlow on a table the data engine holds", ()
   }, 900_000);
 
   it("reads the table into the page for a step that does not fold (up to what a page reads for a run), runs it there, and goes on from its table", async () => {
-    const steps: [string, Record<string, unknown>][] = [STEPS[0], ["pca", { columns: ["qty", "price"], nComponents: 1, whiten: false }], STEPS[1]];
+    // a text the step reads as a number and the engine does not (a hexadecimal) makes this Schema Discovery step one that does not fold: the cast is held to the step's own values
+    const steps: [string, Record<string, unknown>][] = [STEPS[0], ["schema-discovery", { overrideTypes: { hexn: "float64" } }], STEPS[1]];
     const js = await run(steps, rows);
     const out = await run(steps, inEngine);
     expect(out.s0?.status).toBe("ok");
     expect(out.s0?.status === "ok" ? out.s0.engine : null, "the filter ran in the engine").toBeDefined();
     const a = js.s1;
     const b = out.s1;
-    if (a?.status !== "ok" || b?.status !== "ok") throw new Error(`the PCA step did not run: ${b?.status === "error" ? b.error : ""}`);
+    if (a?.status !== "ok" || b?.status !== "ok") throw new Error(`the Automated Schema Discovery step did not run: ${b?.status === "error" ? b.error : ""}`);
     expect(b.log[0]).toMatch(/runs in the page: the [\d,]+ row\(s\) the data engine holds were read into it/);
     expect(b.engine, "the table after a step run in the page is the page's own").toBeUndefined();
-    expect(difference(a.df, b.df), "the PCA step's whole table").toBeNull();
+    expect(difference(a.df, b.df), "the Automated Schema Discovery step's whole table").toBeNull();
     // the next step is run on the page's table, as in the JavaScript run
     const c = out.s2;
     expect(c?.status, c?.status === "error" ? c.error : "").toBe("ok");
     expect(difference((js.s2 as Extract<NodeResult, { status: "ok" }>).df, (c as Extract<NodeResult, { status: "ok" }>).df), "the step after it").toBeNull();
   }, 600_000);
 
+  it("a step the graph hands to a worker folds when the table is small enough for the page: the flow stays in the engine around it (D-62)", async () => {
+    const steps: [string, Record<string, unknown>][] = [STEPS[0], ["fuzzy-cluster", { columns: ["region"], threshold: 2 }], STEPS[1]];
+    const js = await run(steps, rows);
+    const out = await run(steps, inEngine);
+    const a = js.s1;
+    const b = out.s1;
+    if (a?.status !== "ok" || b?.status !== "ok") throw new Error(`the Fuzzy String Clustering step did not run: ${b?.status === "error" ? b.error : ""}`);
+    expect(b.engine, "the step ran in the engine's query").toBeDefined();
+    expect(b.log.join(" ")).not.toMatch(/runs in the page/);
+    expect(b.log.join(" ")).toMatch(/Normalized [1-9][\d,]* values across 1 columns/);
+    expect(b.engine!.totalRows).toBe(a.df.rowCount);
+    const head = { rowCount: Math.min(a.df.rowCount, ENGINE_PREVIEW_ROWS), columns: a.df.columns.map((c) => ({ name: c.name, values: c.values.slice(0, ENGINE_PREVIEW_ROWS) })) };
+    expect(difference(head, b.df), "the table after the step").toBeNull();
+    const c = out.s2;
+    expect(c?.status, c?.status === "error" ? c.error : "").toBe("ok");
+    expect(c?.status === "ok" ? c.engine : undefined, "the step after it ran in the engine too").toBeDefined();
+  }, 600_000);
+
   it("stops at a step that does not fold when the table has more rows than a page reads for a run, with the reason, instead of reading them", async () => {
     const held = inEngine as Extract<NodeResult, { status: "ok" }>;
     const big: NodeResult = { ...held, engine: { ...held.engine!, totalRows: WHOLE_READ_MAX_ROWS + 1 } };
-    const out = await run([["pca", { columns: ["qty", "price"], nComponents: 1, whiten: false }], STEPS[1]], big);
+    const out = await run([["schema-discovery", { overrideTypes: { hexn: "float64" } }], STEPS[1]], big);
     const stopped = out.s0;
     expect(stopped?.status).toBe("error");
     expect(stopped?.status === "error" ? stopped.error : "").toMatch(/runs in the page, and this table has 200,001 rows, more than the 200,000 a step in the page reads/);
@@ -164,7 +184,8 @@ describe.skipIf(!DUCKDB_ENABLED)("PrepFlow on a table the data engine holds", ()
   it("runs a step that is not SQL, but works on one row at a time, on slices of the table, and the next step reads the result", async () => {
     await engine.query(`CREATE TABLE pf_text AS SELECT i AS id,
         CASE WHEN i % 11 = 0 THEN NULL ELSE (['running runs easily', 'Visit https://example.com/a/b?id=7 now', 'contact ann@example.org', 'plain words here', 'x9 y10 z11'])[1 + i % 5] || ' ' || CAST(i AS VARCHAR) END AS note,
-        CAST(i % 7 AS BIGINT) AS qty
+        CAST(i % 7 AS BIGINT) AS qty,
+        CASE WHEN i % 2 = 0 THEN '0x10' ELSE '7' END AS hexn
       FROM range(57) t(i)`);
     const sourceRows: NodeResult = { status: "ok", df: engineResultToDataFrame(await engine.query("SELECT * FROM pf_text")), log: [] };
     const held = await previewOf(engine, "SELECT * FROM pf_text");
@@ -173,7 +194,8 @@ describe.skipIf(!DUCKDB_ENABLED)("PrepFlow on a table the data engine holds", ()
       ["filter-rows", { conditions: [{ column: "qty", operator: "gt", value: "0" }], logic: "AND", action: "keep" }],
       ["regex-extract", { column: "note", pattern: "(\\w+)@(\\w+)", groupIndex: 2, newColumnName: "domain" }],
       ["stem", { column: "note" }],
-      ["build-structured", { format: "json", scope: "row", columns: ["id", "qty", "domain"], outputName: "doc" }],
+      // the record is written into the column `note`, which the step does not read: the step in memory writes over it, and a fold of the columns it reads would not, so it is worked out in slices
+      ["build-structured", { format: "json", scope: "row", columns: ["id", "qty", "domain"], outputName: "note" }],
       ["filter-rows", { conditions: [{ column: "qty", operator: "gt", value: "1" }], logic: "AND", action: "keep" }],
     ];
     const before = chunking.rows;
@@ -192,8 +214,9 @@ describe.skipIf(!DUCKDB_ENABLED)("PrepFlow on a table the data engine holds", ()
       // a step after the sliced ones that folds to SQL reads the slices' files
       const next = via.s4;
       expect(next?.status, next?.status === "error" ? next.error : "").toBe("ok");
-      // a step that is neither SQL nor row-wise reads the table into the page and runs there
-      const clustered = await run([["fuzzy-cluster", { columns: ["note"], threshold: 1 }]], sourceEngine);
+      // a step that is neither SQL nor row-wise reads the table into the page and runs there (Automated Schema Discovery folds when it casts columns, makes text of them or calls columns dates; a text the step
+      // reads as a number and the engine does not, a hexadecimal, makes it one that does not fold, so it runs in the page)
+      const clustered = await run([["schema-discovery", { overrideTypes: { hexn: "float64" } }]], sourceEngine);
       expect(clustered.s0?.status, clustered.s0?.status === "error" ? clustered.s0.error : "").toBe("ok");
       expect(clustered.s0?.status === "ok" ? clustered.s0.log[0] : "").toMatch(/runs in the page: the 57 row\(s\)/);
       // a step run in slices (Advanced filter) whose check fails on a slice stops the run, as it does when the page runs it
@@ -321,5 +344,51 @@ describe.skipIf(!DUCKDB_ENABLED)("PrepFlow on a table the data engine holds", ()
     const stopped = await go(fuzzyJoin, bigFrame, dimRows);
     expect(stopped.m?.status).toBe("error");
     expect(stopped.m?.status === "error" ? stopped.m.error : "").toMatch(/does not run in SQL/);
+  }, 600_000);
+
+  // A step of two tables that is not a join or a union (what changed between two versions of a table, the quantities of two tables blended) is a report fold of foldReport.ts: each table the engine
+  // holds is read whole, the step's own code runs on them, and the table it makes goes into the engine, where the steps after it read it.
+  it("a step that compares two tables, one or both held by the engine, is one query with the steps after it", async () => {
+    await engine.query(`CREATE TABLE pf_old AS SELECT i AS id, 'name' || CAST(i AS VARCHAR) AS name, CAST(i % 7 AS BIGINT) AS qty, ROUND(i * 1.5, 2) AS price FROM range(300) t(i)`);
+    await engine.query(`CREATE TABLE pf_new AS SELECT i AS id, CASE WHEN i % 10 = 0 THEN 'renamed' || CAST(i AS VARCHAR) ELSE 'name' || CAST(i AS VARCHAR) END AS name, CAST(CASE WHEN i % 13 = 0 THEN 9 ELSE i % 7 END AS BIGINT) AS qty, ROUND(i * 1.5, 2) AS price FROM range(20, 330) t(i)`);
+    const rowsOf = async (table: string): Promise<NodeResult> => ({ status: "ok", df: engineResultToDataFrame(await engine.query(`SELECT * FROM ${table}`)), log: [] });
+    const heldBy = async (table: string): Promise<NodeResult> => {
+      const held = await previewOf(engine, `SELECT * FROM ${table}`);
+      return { status: "ok", df: held.df, log: [], engine: held.frame };
+    };
+    const nodes: PrepFlowNode[] = [
+      { id: "src", position: { x: 0, y: 0 }, data: { kind: "source", datasetId: "d", datasetName: "d" } },
+      { id: "dim", position: { x: 0, y: 0 }, data: { kind: "source", datasetId: "e", datasetName: "e" } },
+      { id: "m", position: { x: 0, y: 0 }, data: { kind: "step", transformId: "compare-tables", params: { keyColumns: ["id"] }, enabled: true, status: "configured" } },
+      { id: "a0", position: { x: 0, y: 0 }, data: { kind: "step", transformId: "filter-rows", params: { conditions: [{ column: "change", operator: "eq", value: "changed" }], logic: "AND", action: "keep" }, enabled: true, status: "configured" } },
+    ];
+    const edges: Edge[] = [
+      { id: "e0", source: "src", target: "m", targetHandle: "0" },
+      { id: "e1", source: "dim", target: "m", targetHandle: "1" },
+      { id: "ea0", source: "m", target: "a0" },
+    ];
+    const go = async (left: NodeResult, right: NodeResult): Promise<Record<string, NodeResult>> => {
+      const results: Record<string, NodeResult> = { src: left, dim: right };
+      await runGraph(nodes, edges, results, { onNodeResult: (id, r) => (results[id] = r), onNodeStatus: () => {} });
+      return results;
+    };
+    const js = await go(await rowsOf("pf_old"), await rowsOf("pf_new"));
+    const a = js.a0;
+    expect(a?.status, a?.status === "error" ? a.error : "").toBe("ok");
+    if (a?.status !== "ok") return;
+    expect(a.df.rowCount, "the comparison found changed rows").toBeGreaterThan(0);
+    for (const [where, left, right] of [["both in the engine", await heldBy("pf_old"), await heldBy("pf_new")], ["the second table in the page", await heldBy("pf_old"), await rowsOf("pf_new")], ["the first table in the page", await rowsOf("pf_old"), await heldBy("pf_new")]] as const) {
+      const via = await go(left, right);
+      const compared = via.m;
+      expect(compared?.status, `${where}: ${compared?.status === "error" ? compared.error : ""}`).toBe("ok");
+      if (compared?.status !== "ok") continue;
+      expect(compared.engine, `${where}: the comparison ran in the engine`).toBeDefined();
+      const after = via.a0;
+      expect(after?.status, `${where}: ${after?.status === "error" ? after.error : ""}`).toBe("ok");
+      if (after?.status !== "ok") continue;
+      expect(after.engine, `${where}: the filter after it ran in the engine`).toBeDefined();
+      expect(after.engine!.totalRows, `${where}: rows`).toBe(a.df.rowCount);
+      expect(difference(a.df, engineResultToDataFrame(await engine.query(after.engine!.sql))), `${where}: the whole result`).toBeNull();
+    }
   }, 600_000);
 });

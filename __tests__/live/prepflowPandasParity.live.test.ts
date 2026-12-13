@@ -54,7 +54,7 @@ function same(stepId: string, df: DataFrame, params: Record<string, unknown>, js
 }
 
 /** Several settings of one step through ONE Python start (a start takes seconds): each must give the table the step gives; the `refused` settings must be answered with "run this in the Browser runtime". */
-function sameMany(stepId: string, df: DataFrame, settings: Record<string, unknown>[], refused: Record<string, unknown>[] = []) {
+function sameMany(stepId: string, df: DataFrame, settings: Record<string, unknown>[], refused: Record<string, unknown>[] = [], logs = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlway-prepflow-"));
   const input = { columns: df.columns.map((c) => c.name), data: Object.fromEntries(df.columns.map((c) => [c.name, c.values])), stepId, cases: [...settings, ...refused].map((p) => planParams(stepId, p)) };
   fs.writeFileSync(path.join(dir, "input.json"), JSON.stringify(input));
@@ -69,8 +69,8 @@ function sameMany(stepId: string, df: DataFrame, settings: Record<string, unknow
     "for params in payload['cases']:",
     "    frame = pd.DataFrame(payload['data'], columns=payload['columns'])",
     "    try:",
-    "        result, _ = _apply_step(payload['stepId'], [frame], params, [])",
-    "        answers.append({'columns': [str(c) for c in result.columns], 'rows': [[_plain(v) for v in r] for r in result.itertuples(index=False)]})",
+    "        result, log = _apply_step(payload['stepId'], [frame], params, [])",
+    "        answers.append({'columns': [str(c) for c in result.columns], 'rows': [[_plain(v) for v in r] for r in result.itertuples(index=False)], 'log': log})",
     "    except NotImplementedError as error:",
     "        answers.append({'refused': str(error)})",
     "json.dump(answers, open('out.json', 'w', encoding='utf-8'), allow_nan=False)",
@@ -81,12 +81,14 @@ function sameMany(stepId: string, df: DataFrame, settings: Record<string, unknow
   } catch (error) {
     throw new Error(`${stepId} failed in Python: ${String((error as { stderr?: Buffer }).stderr ?? error).split("\n").slice(-6).join("\n")}`);
   }
-  const answers = JSON.parse(fs.readFileSync(path.join(dir, "out.json"), "utf8")) as { columns?: string[]; rows?: unknown[][]; refused?: string }[];
+  const answers = JSON.parse(fs.readFileSync(path.join(dir, "out.json"), "utf8")) as { columns?: string[]; rows?: unknown[][]; log?: string[]; refused?: string }[];
   fs.rmSync(dir, { recursive: true, force: true });
   settings.forEach((params, i) => {
-    const js = getTransform(stepId)!.fitTransform(df, params as never).result.df;
+    const made = getTransform(stepId)!.fitTransform(df, params as never).result;
+    const js = made.df;
     const label = `${stepId} ${JSON.stringify(params)}`;
     expect(answers[i].refused, `${label} was refused`).toBeUndefined();
+    if (logs) expect(answers[i].log, `${label} notes`).toEqual(made.diagnostics);
     expect(answers[i].columns, `${label} columns`).toEqual(js.columns.map((c) => c.name));
     expect(answers[i].rows, `${label} rows`).toEqual(Array.from({ length: js.rowCount }, (_, r) => js.columns.map((c) => (c.values[r] === undefined ? null : c.values[r]))));
   });
@@ -252,6 +254,82 @@ describe.skipIf(!ENABLED)("PrepFlow's pandas matches the steps", { timeout: 120_
       sameMany("cast-type", dfFromRecords([{ x: cell }]), [], [{ columns: { x: to("int64") } }]);
     }
   }, 240_000);
+
+  it("Automated Schema Discovery: the type each column's values say, as the step gives it, and its notes; a code with a leading zero stays text; a column called a date holds what is a moment and nothing else (D-66)", () => {
+    // a table read from a file: every column but the two of numbers holds text (dfFromRecords would turn a text of numbers into numbers)
+    const text = (name: string, values: (string | null)[]) => ({ name, type: "string" as const, values });
+    const df: DataFrame = {
+      rowCount: 5,
+      columns: [
+        text("n", ["10", "2.50", "", "-3", "0"]), text("code", ["007", "010", "123", "9", "500"]), text("tag", ["a", "b", "c", "", "d"]),
+        { name: "whole", type: "int64", values: [1, 2, 3, 4, 5] }, { name: "ratio", type: "float64", values: [1.5, null, 3, 4.25, 0.1] },
+        text("day", ["2024-01-05", "2024-02-29", "", "2024-12-31", "2024-03-10"]), text("moment", ["2024-01-05 10:11:12", "2024-02-29T08:30:00Z", "", "2023-12-31 23:59", "2024-03-10"]),
+        text("big", ["12345678901234567890", "1", "2", "3", "4"]), text("yes", ["true", "false", "true", "false", "true"]), text("sep", ["1,234.50", "12", "0", "abc", "3."]),
+        text("room", ["Room 5", "Room 6", "", "Room 7", "Room 8"]), text("words", ["5 Jan 2024", "March 5, 2021", "", "Tue, 05 Mar 2024 10:11:12 GMT", "Dec 25 2024"]),
+      ],
+    };
+    sameMany("schema-discovery", df, [
+      {},
+      { overrideTypes: { code: "int64", n: "float64" } },
+      { overrideTypes: { sep: "float64", tag: "string", whole: "int64" } },
+      { overrideTypes: { day: "datetime", ratio: "string" } },
+      { overrideTypes: JSON.stringify({ day: "datetime", ratio: "string" }) },
+      { overrideTypes: { n: "boolean", yes: "boolean", whole: "boolean" } },
+      // a type that is not one of those the settings offer is not given: the column is what its values say (nothing is called unknown)
+      { overrideTypes: { nope: "float64", n: "unknown", tag: "unknown" } },
+      { overrideTypes: "not json" },
+      // numbers written as text, words, a date with a time, and the text of a date that is no date, called dates: what is no moment is empty, and the step counts them
+      { overrideTypes: { n: "datetime", code: "datetime", tag: "datetime", moment: "datetime", sep: "datetime", yes: "datetime", room: "datetime", words: "datetime" } },
+      { overrideTypes: { whole: "datetime", ratio: "datetime", big: "datetime" } },
+      // numbers, truth values and text made text
+      { overrideTypes: { whole: "string", ratio: "string", yes: "string", n: "string", day: "string" } },
+      // a column of texts a browser reads as dates and the steps do not (Room 5) is left as it was, with the note; a column of month names and years is dates
+      { overrideTypes: {} },
+    ], [], true);
+    // a text a browser reads as a date by rules of its own is decided by them (D-66: V8's reader, ported): the type the column gets is the browser's (the tables are built by hand, as a file's are: a column of
+    // texts is typed as text, where dfFromRecords would call a column of "Room 5" dates)
+    for (const column of [["Room 5", "Room 6"], ["5 Jan 2024", "6 Jan 2024"], ["12", "A-1"], ["1a", "1b"], ["2024-01-05", "Room 5"], ["Room 5", "x"], ["12", "A-1", "words"], ["2024-13-01", "Room 5"], ["2024-01-05", "2024-01-32"], ["Jan 5", "Feb 6"], ["Sat 5 May", "Sun 6 May"]]) {
+      try {
+        sameMany("schema-discovery", { rowCount: column.length, columns: [text("x", column)] }, [{}, { overrideTypes: { x: "datetime" } }], [], true);
+      } catch (error) {
+        throw new Error(`the column ${JSON.stringify(column)}: ${String(error)}`);
+      }
+    }
+    // a date at the end of what a browser holds is read by the clock of the machine: the runtime does not decide it
+    sameMany("schema-discovery", { rowCount: 2, columns: [text("x", ["Sep 13 275760 10:00", "Sep 13 275760 11:00"])] }, [], [{}]);
+  }, 240_000);
+
+  it("Automated Schema Discovery: a column the table holds as dates stays dates, and the numbers beside it become decimals (D-65, D-66)", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlway-prepflow-"));
+    const script = [
+      PYTHON_RUNTIME.trim(),
+      "frame = pd.DataFrame({'d': pd.to_datetime([1704412800000, None, 1706659200000], unit='ms'), 'n': [1, 2, 3], 't': ['2024-01-05', None, '2024-02-29']})",
+      "result, log = _apply_step('schema-discovery', [frame], {}, [])",
+      "epoch = pd.Timestamp('1970-01-01')",
+      "json.dump({'dtypes': [str(t) for t in result.dtypes], 'moments': [None if pd.isna(v) else int((v - epoch) // pd.Timedelta(milliseconds=1)) for v in result['d']], 'text': [None if pd.isna(v) else v for v in result['t']], 'log': log}, open('out.json', 'w', encoding='utf-8'))",
+    ].join("\n");
+    fs.writeFileSync(path.join(dir, "run.py"), script, "utf-8");
+    try {
+      execFileSync("python", ["-I", "run.py"], { cwd: dir, stdio: "pipe" });
+    } catch (error) {
+      throw new Error(`schema-discovery failed in Python: ${String((error as { stderr?: Buffer }).stderr ?? error).split("\n").slice(-6).join("\n")}`);
+    }
+    const python = JSON.parse(fs.readFileSync(path.join(dir, "out.json"), "utf8")) as { dtypes: string[]; moments: (number | null)[]; text: (string | null)[]; log: string[] };
+    fs.rmSync(dir, { recursive: true, force: true });
+    // the same table in the browser: the dates are moments, the text a text; the step keeps the dates, writes the whole numbers as decimals and leaves the text of days as text
+    const table: DataFrame = {
+      columns: [{ name: "d", type: "datetime", values: [1704412800000, null, 1706659200000] }, { name: "n", type: "int64", values: [1, 2, 3] }, { name: "t", type: "string", values: ["2024-01-05", null, "2024-02-29"] }],
+      rowCount: 3,
+    } as DataFrame;
+    const js = getTransform("schema-discovery")!.fitTransform(table, {} as never).result.df;
+    expect(js.columns.map((c) => c.type)).toEqual(["datetime", "float64", "datetime"]);
+    expect(js.columns[0].values, "the dates stay the moments they were").toEqual([1704412800000, null, 1706659200000]);
+    expect(python.dtypes[0], "the column of dates stays one").toMatch(/^datetime64/);
+    expect(python.moments).toEqual([1704412800000, null, 1706659200000]);
+    expect(python.dtypes[1], "whole numbers called decimals").toBe("float64");
+    expect(python.text, "a text of days keeps what it says").toEqual(["2024-01-05", null, "2024-02-29"]);
+    expect(python.log[0]).toBe("Updated types for 2 columns");
+  }, 120_000);
 
   it("Extract text: groups, group 0, flags, numbers as text, optional groups, replacing a column", () => {
     const df = dfFromRecords([{ s: "order A-12 shipped", n: 5551234 }, { s: "no code here", n: 42 }, { s: null, n: null }, { s: "b-7 and C-9", n: 7 }]);

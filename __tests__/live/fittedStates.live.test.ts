@@ -165,12 +165,14 @@ describe.skipIf(!DUCKDB_ENABLED)("steps that run in the engine keep what they le
     const engine = await realEngine();
     const table = await makeTable(engine);
     const train = partition(table, "train");
-    const refused = async (steps: PipelineStep[], text: RegExp) => {
-      const run = await fitStepsOnEngine(engine, steps, train);
+    const refused = async (steps: PipelineStep[], text: RegExp, from = train) => {
+      const run = await fitStepsOnEngine(engine, steps, from);
       expect(run.ok).toBe(false);
       if (!run.ok) expect(`${run.failure.label} ${run.failure.reason}`).toMatch(text);
     };
-    await refused([step("z-score-standardization", {}), step("pca", { components: 2 })], /pca|PCA|principal/i);
+    // a text the step reads as a number and the engine does not (a hexadecimal) makes Automated Schema Discovery a step that stays in memory: its cast is held to the step's own values
+    const hexTrain = `SELECT *, CASE WHEN id % 2 = 0 THEN '0x10' ELSE '7' END AS hexn FROM (${train}) AS hex_source`;
+    await refused([step("z-score-standardization", {}), step("schema-discovery", { overrideTypes: { hexn: "float64" } })], /schema/i, hexTrain);
     await refused([step("smote", {})], /resampler|runs in the page|smote/i);
   });
 
