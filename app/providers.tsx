@@ -1,5 +1,6 @@
 "use client";
 
+import { RouteProgress } from "@/components/layout/RouteProgress";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -21,6 +22,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
             <Sonner />
             <AnalyticsProvider />
             <StudioNavigationFeedback />
+            <RouteProgress />
             {children}
           </TooltipProvider>
         </AuthProvider>

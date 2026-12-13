@@ -7,7 +7,7 @@ import { isExcludedAccount } from "../exclusion";
 import { analyticsKey } from "../keys";
 import type { SessionDoc } from "../models";
 import {
-  activationRows, activeIn, activeSeries, aiModelRows, aiSeries, aiToolRows, clickRows, errorRows, groupVisits, moduleUsage, newVersusReturning, seriesByDay, signupSeries, signupSources, summarizeSessions, topPages, weeklyRetention,
+  activationRows, activeIn, activeSeries, aiAssistantRows, aiModelRows, channelRows, signupChannels, aiSeries, aiToolRows, clickRows, errorRows, groupVisits, moduleUsage, newVersusReturning, seriesByDay, signupSeries, signupSources, summarizeSessions, topPages, weeklyRetention,
   type ActivationRow, type AiDayPoint, type AiModelRow, type AiToolRow, type ClickRow, type CountRow, type DayPoint, type ErrorRow, type ModuleRow, type NewReturning, type PageRow, type RetentionRow, type SignupPoint, type TrafficSummary,
 } from "./compute";
 import { change, daysOf, type Ranges } from "./range";
@@ -106,6 +106,10 @@ export interface TrafficReport {
   entryPages: CountRow[];
   referrers: CountRow[];
   campaigns: CountRow[];
+  /** Visits by channel: AI assistants, social networks, search engines, email, tagged links, other sites, direct. */
+  channels: CountRow[];
+  /** Visits from AI assistants, by assistant. */
+  aiAssistants: CountRow[];
   countries: CountRow[];
   devices: CountRow[];
   browsers: CountRow[];
@@ -126,7 +130,9 @@ export async function trafficReport(ctx: ReportContext): Promise<TrafficReport> 
     pages: topPages(now).slice(0, 15),
     entryPages: groupVisits(now, (s) => s.entryPage ?? s.entryModule, "not recorded").slice(0, 15),
     referrers: groupVisits(now, (s) => s.ref, "direct or unknown").slice(0, 15),
-    campaigns: groupVisits(now.filter((s) => s.utmSource || s.utmCampaign), (s) => [s.utmSource, s.utmMedium, s.utmCampaign].filter(Boolean).join(" / ")).slice(0, 15),
+    campaigns: groupVisits(now.filter((s) => s.utmSource || s.utmCampaign), (s) => [s.utmSource, s.utmMedium, s.utmCampaign, s.utmContent].filter(Boolean).join(" / ")).slice(0, 25),
+    channels: channelRows(now),
+    aiAssistants: aiAssistantRows(now),
     countries: groupVisits(now, (s) => s.country, "unknown").slice(0, 15),
     devices: groupVisits(now, (s) => s.device),
     browsers: groupVisits(now, (s) => s.browser).slice(0, 10),
@@ -141,6 +147,8 @@ export interface SignupsReport {
   signups: Compared<number>;
   series: SignupPoint[];
   sources: { key: string; count: number }[];
+  /** Signups by channel: AI assistants, social networks, search engines… */
+  channels: { key: string; count: number }[];
   /** Signups divided by visitors, per day. */
   conversionSeries: { day: string; rate: number }[];
   conversion: Compared<number>;
@@ -175,6 +183,7 @@ export async function signupsReport(ctx: ReportContext): Promise<SignupsReport> 
     signups: { now: now.length, before: before ? before.length : null },
     series,
     sources: signupSources(sources, now.length),
+    channels: signupChannels(sources, now.length),
     conversionSeries: series.map((p) => ({ day: p.day, rate: perDayVisitors.get(p.day) ? p.total / perDayVisitors.get(p.day)! : 0 })),
     conversion: { now: visitorsNow ? now.length / visitorsNow : 0, before: before && visitorsBefore !== null ? (visitorsBefore ? before.length / visitorsBefore : 0) : null },
     totalSeries: series.map((p) => ({ day: p.day, total: (running += p.total) })),

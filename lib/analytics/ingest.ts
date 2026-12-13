@@ -111,7 +111,7 @@ export function buildIngestPlan(batch: AnalyticsBatch, ctx: IngestContext): Inge
   const last = Math.max(...times);
 
   const inc: Record<string, number> = { events: events.length };
-  interface Entry { module?: string; page?: string; ref?: string; utmSource?: string; utmMedium?: string; utmCampaign?: string }
+  interface Entry { module?: string; page?: string; ref?: string; utmSource?: string; utmMedium?: string; utmCampaign?: string; utmContent?: string }
   let entry: Entry | null = null;
   const tallies = new Map<string, TallyWrite>();
   const retention = (days: number) => new Date(ctx.now + days * DAY_MS);
@@ -133,6 +133,7 @@ export function buildIngestPlan(batch: AnalyticsBatch, ctx: IngestContext): Inge
           utmSource: text(event.properties.utm_source) || undefined,
           utmMedium: text(event.properties.utm_medium) || undefined,
           utmCampaign: text(event.properties.utm_campaign) || undefined,
+          utmContent: text(event.properties.utm_content) || undefined,
         };
       }
     } else if (event.name === "module_time") {
@@ -169,6 +170,7 @@ export function buildIngestPlan(batch: AnalyticsBatch, ctx: IngestContext): Inge
   add("utmSource", first_view?.utmSource);
   add("utmMedium", first_view?.utmMedium);
   add("utmCampaign", first_view?.utmCampaign);
+  add("utmContent", first_view?.utmContent);
   add("country", ctx.country && /^[A-Za-z]{2}$/.test(ctx.country) ? ctx.country.toUpperCase() : undefined);
   add("device", plain(ctx.device));
   add("browser", plain(ctx.browser));

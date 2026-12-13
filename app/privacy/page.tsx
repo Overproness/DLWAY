@@ -9,7 +9,7 @@ import { HOST_ENTRIES, ROUTE_ENTRIES, VIA_LABELS, WHEN_LABELS } from "@/lib/priv
 // (scripts/check-network-hosts.mjs). What usage analytics may record is lib/analytics/events.ts. What the account record holds is
 // lib/models.ts. Deleting an account is lib/account/deleteAccount.ts.
 
-const LAST_UPDATED = "December 11, 2026";
+const LAST_UPDATED = "December 12, 2026";
 
 const summary = [
   "Your projects, datasets, files, code, notebooks, models and training results are processed and stored on your device: in your browser's storage or a folder you choose. DLWAY's server has no feature that stores them.",
@@ -32,7 +32,9 @@ const sections: Section[] = [
   {
     id: "desktop-app",
     title: "Downloading and Installing DLWAY Desktop",
-    content: `**Downloads:** When you download the desktop app from our website, we add one to a daily count of that platform and version, with the country our host reports and whether you were signed in. No name, address or account is kept with it, and browsers sending Do Not Track or Global Privacy Control are not counted. The file itself comes from GitHub, which keeps its own logs.
+    content: `**Downloads:** When you download the desktop app from our website, we add one to a daily count of that platform and version, with the country our host reports and whether you were signed in, and, if you arrived from another site with analytics on, which kind of site and which site it was (for example "social network: reddit"). No name, address or account is kept with it, and browsers sending Do Not Track or Global Privacy Control are not counted. The file itself comes from GitHub, which keeps its own logs.
+
+**Short links:** Links we post on social media (dlway.org/go/...) add one to a daily count of the link's source, campaign and post, then send you on to the page. Nothing about you is kept with that count, and Do Not Track and Global Privacy Control are respected here too.
 
 **Install count:** The app's first-run setup offers to share an anonymous install count, and you can switch it off there or later under Help → Check for Updates. When it is on, the app sends once per version: the version, your system, processor type, package type and Linux distribution name, and a random id it made on your computer (we store only a keyed hash of it). Nothing about your files, projects or account is sent. These counts are kept for up to 13 months.`,
   },
@@ -121,7 +123,7 @@ Your account record is kept until you delete your account.`,
 
 **studio_ai_network:** Set only when an industry or offline AI policy applies to you, so the server can enforce it. Lasts one day.
 
-**dlway_src:** When you arrive from another site with analytics on, holds that site's name (and any campaign tag) for one hour, so that a sign-up in that hour can be credited to it.
+**dlway_src:** When you arrive from another site with analytics on, holds that site's name (and any campaign tags) for one hour, so that a sign-up or a download in that hour can be credited to it.
 
 Signing in with Google uses Google's own sign-in window, which may set Google's cookies under Google's policy.`,
   },

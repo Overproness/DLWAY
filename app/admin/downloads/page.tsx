@@ -51,6 +51,21 @@ export default async function Downloads({ searchParams }: { searchParams: Promis
           { key: "count", label: "Downloads", align: "right", render: (x) => x.count.toLocaleString() },
         ]} />
       </Section>
+      <Section title="Where downloads came from" note="The channel and site of the visit that downloaded, when the visitor had analytics on">
+        <DataTable caption="Download sources" rows={r.bySource} empty="No downloads with a known source in this range." columns={[
+          { key: "channel", label: "Channel" },
+          { key: "source", label: "Source" },
+          { key: "count", label: "Downloads", align: "right", render: (x) => x.count.toLocaleString() },
+        ]} />
+      </Section>
+      <Section title="Short link clicks" note="dlway.org/go/… links in posts: source, campaign and post">
+        <DataTable caption="Short link clicks" rows={r.linkClicks} empty="No short link clicks in this range." columns={[
+          { key: "source", label: "Source" },
+          { key: "campaign", label: "Campaign" },
+          { key: "post", label: "Post" },
+          { key: "count", label: "Clicks", align: "right", render: (x) => x.count.toLocaleString() },
+        ]} />
+      </Section>
       <Section title="What got installed" note="From the app, when the person left the install count on">
         <DataTable caption="Installs" rows={r.byInstall} columns={[
           { key: "os", label: "System" },

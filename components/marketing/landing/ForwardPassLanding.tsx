@@ -6,6 +6,7 @@ import { useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { hasHardwareWebGL } from "@/lib/hardwareWebGL";
+import { isSlowConnection, onConnectionChange } from "@/lib/net/connection";
 import { SnapScroller } from "./snapScroll";
 import { chapterPresentation, followStage } from "./sceneMotion";
 import type { ForwardPassScene } from "./forwardPassScene";
@@ -199,7 +200,8 @@ const notAsked = () => false;
  *
  * A browser that cannot draw the scene on a graphics card (lib/hardwareWebGL.ts) gets the same page, but
  * only the browser can tell: it is found out after hydration, with one throwaway WebGL context, before
- * the scene is imported or anything else above is started.
+ * the scene is imported or anything else above is started. A browser on data saver or a very slow connection (lib/net/connection.ts)
+ * gets it too.
  */
 export function ForwardPassLanding({ crawler = false, enhanced = true }: { crawler?: boolean; enhanced?: boolean }) {
   const [sceneFailed, setSceneFailed] = useState(false);
@@ -208,7 +210,9 @@ export function ForwardPassLanding({ crawler = false, enhanced = true }: { crawl
   // that hydrates its markup, assume a graphics card; the render after that has the real answer. A crawler
   // is never asked: it already gets the plain page, and asking makes a WebGL context.
   const noGraphicsCard = useSyncExternalStore(subscribeToNothing, crawler ? notAsked : lacksHardwareWebGL, notAsked);
-  const plain = crawler || noGraphicsCard || sceneFailed;
+  // Data saver or a very slow link: the same plain page, so three.js and the scene (the largest download on this page) never load.
+  const slowLink = useSyncExternalStore(onConnectionChange, crawler ? notAsked : isSlowConnection, notAsked);
+  const plain = crawler || noGraphicsCard || slowLink || sceneFailed;
   const sceneHostRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const outroRef = useRef<HTMLElement>(null);

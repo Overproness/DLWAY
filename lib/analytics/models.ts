@@ -49,6 +49,8 @@ export interface SessionDoc {
   utmSource?: string;
   utmMedium?: string;
   utmCampaign?: string;
+  /** utm_content: which post or placement a tagged link was in. */
+  utmContent?: string;
   country?: string;
   device?: string;
   browser?: string;
@@ -94,6 +96,9 @@ export interface SignupDoc {
   method: string;
   ref?: string;
   utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmContent?: string;
 }
 
 const sessionSchema = new Schema<SessionDoc>(
@@ -109,6 +114,7 @@ const sessionSchema = new Schema<SessionDoc>(
     utmSource: String,
     utmMedium: String,
     utmCampaign: String,
+    utmContent: String,
     country: String,
     device: String,
     browser: String,
@@ -156,7 +162,7 @@ accountDaySchema.index({ day: 1, accountKey: 1 }, { unique: true });
 accountDaySchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
 
 const signupSchema = new Schema<SignupDoc>(
-  { accountKey: { type: String, required: true }, at: { type: Date, required: true }, day: { type: String, required: true }, method: { type: String, required: true }, ref: String, utmSource: String },
+  { accountKey: { type: String, required: true }, at: { type: Date, required: true }, day: { type: String, required: true }, method: { type: String, required: true }, ref: String, utmSource: String, utmMedium: String, utmCampaign: String, utmContent: String },
   { versionKey: false },
 );
 signupSchema.index({ accountKey: 1 }, { unique: true });
