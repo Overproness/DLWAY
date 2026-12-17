@@ -60,13 +60,14 @@ describe("the organisation in the structured data", () => {
     expect(organization().alternateName).toBe(SITE_TAGLINE);
   });
 
-  it("lists its profiles elsewhere as sameAs once there are some", () => {
-    expect(organization().sameAs).toBeUndefined();
-    SOCIAL_PROFILES.push({ label: "GitHub", href: "https://github.com/example-org" }, { label: "LinkedIn", href: "https://www.linkedin.com/company/example" });
+  it("lists its profiles elsewhere as sameAs, and leaves sameAs out when there are none", () => {
+    expect(organization().sameAs).toEqual(SOCIAL_PROFILES.map((profile) => profile.href));
+    expect(organization().sameAs).toContain("https://x.com/dlwayorg");
+    const kept = SOCIAL_PROFILES.splice(0);
     try {
-      expect(organization().sameAs).toEqual(["https://github.com/example-org", "https://www.linkedin.com/company/example"]);
+      expect(organization().sameAs).toBeUndefined();
     } finally {
-      SOCIAL_PROFILES.length = 0;
+      SOCIAL_PROFILES.push(...kept);
     }
   });
 });
