@@ -11,6 +11,7 @@
     "postinstall": "node scripts/postinstall-duckdb.mjs && node scripts/postinstall-pdf.mjs && node scripts/postinstall-tesseract.mjs && node scripts/postinstall-tfjs.mjs && node scripts/runtime-assets.mjs",
     "prebuild": "npm run check:search-catalog && npm run check:bundle-discipline && npm run check:network-hosts && node scripts/third-party-notices.mjs --public && npm run check:deploy-runtime && npm run check:oom-guard && npm run check:image-explain",
     "build": "next build",
+    "postbuild": "node scripts/offline-files.mjs",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",

@@ -155,7 +155,9 @@ async function keptAsIs(request) {
 async function refreshedInBackground(event) {
   const request = event.request;
   const cache = await caches.open(FILES);
-  const kept = await cache.match(request);
+  // A worker script is started with a query that only tells it how to behave (/tfjs-worker.js?own=1); the file is the same, so a copy
+  // kept under the plain name (Settings > Compute > Download everything) answers for it too.
+  const kept = (await cache.match(request)) || (await cache.match(request, { ignoreSearch: true }));
   const fresh = fetch(request)
     .then(async (response) => {
       if (keepable(response)) await cache.put(request, response.clone()).catch(() => {});

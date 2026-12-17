@@ -96,3 +96,6 @@ plan.md
 __pycache__/
 
 
+
+# Written by scripts/offline-files.mjs after each build
+/public/offline-files.json
