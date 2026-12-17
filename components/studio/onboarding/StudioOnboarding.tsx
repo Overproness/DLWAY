@@ -1,13 +1,15 @@
 "use client";
 
-// The Studio's first-run tour and getting-started guide. The tour shows itself once, the first time the Studio is opened
-// in a browser; the guide (top bar) replays it and keeps a checklist of the project.
+// The Studio's first-run tour and getting-started guide. The tour shows itself once: the first time the Studio is opened, and
+// for a signed-in person only if their account has not seen it (so signing out and in again, or another browser, does not bring
+// it back). The guide (top bar) replays it and keeps a checklist of the project.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Guide from "@/lib/tour/Guide";
 import Tour from "@/lib/tour/Tour";
 import type { GuideItem, TourStep, Welcome } from "@/lib/tour/types";
 import { getProjectAssets, type ProjectAssetType } from "@/lib/project-store";
+import { useAccountStore } from "@/lib/account-store";
 import type { StudioView } from "@/lib/studio/views";
 
 export const TOUR_SEEN_KEY = "dlway.onboarding.v1";
@@ -29,6 +31,22 @@ const markSeen = () => {
   }
 };
 
+/** Tells the account the tour is done. A failure only means another browser may offer it once more. */
+async function recordOnAccount(): Promise<void> {
+  try {
+    const store = useAccountStore.getState();
+    if (!store.user) return;
+    const token = await store.getValidToken();
+    if (!token) return;
+    await fetch("/api/user/onboarded", { method: "POST", credentials: "include", headers: { Authorization: `Bearer ${token}` } });
+  } catch {
+    // Offline, or a host without accounts.
+  }
+}
+
+/** How long to wait for the account before deciding without it. */
+const ACCOUNT_WAIT_MS = 5000;
+
 interface Props {
   onNavigate: (view: StudioView) => void;
   /** Modules other than Projects and Settings need a project. */
@@ -39,11 +57,59 @@ interface Props {
 export function StudioOnboarding({ onNavigate, projectOpen, userName }: Props) {
   const [tour, setTour] = useState(false);
   const [guide, setGuide] = useState(false);
+  const signedIn = useAccountStore((s) => !!s.user);
+  const sessionStatus = useAccountStore((s) => s.sessionStatus);
+  const profile = useAccountStore((s) => s.profile);
+  const profileError = useAccountStore((s) => s.profileError);
+  const [accountWaitOver, setAccountWaitOver] = useState(false);
+  const decided = useRef(false);
+  const offerTimer = useRef<number | undefined>(undefined);
+
+  // The account is known (or will not be): its profile arrived, could not be read, nobody is signed in, or we waited long enough.
+  const accountKnown = !!profile || !!profileError || accountWaitOver || (!signedIn && sessionStatus !== "checking");
 
   useEffect(() => {
-    // A moment for the Studio to draw, so the tour has something to point at.
+    const t = window.setTimeout(() => setAccountWaitOver(true), ACCOUNT_WAIT_MS);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (decided.current || !accountKnown) return;
+    decided.current = true;
     const forced = new URLSearchParams(window.location.search).get("tour");
-    const timer = forced === "0" || (forced !== "1" && seen()) ? undefined : window.setTimeout(() => setTour(true), 900);
+    if (forced === "0") return;
+    if (forced !== "1") {
+      if (profile?.onboarded) {
+        // Seen on another browser, or before signing out: remember it here too.
+        markSeen();
+        return;
+      }
+      if (seen()) {
+        // Seen in this browser before the account kept track: tell the account.
+        if (profile) void recordOnAccount();
+        return;
+      }
+    }
+    // A moment for the Studio to draw, so the tour has something to point at.
+    offerTimer.current = window.setTimeout(() => {
+      offerTimer.current = undefined;
+      setTour(true);
+    }, 900);
+  }, [accountKnown, profile]);
+
+  useEffect(
+    () => () => {
+      // Unmounted before the tour appeared (React mounts twice in development): decide again on the next mount.
+      if (offerTimer.current !== undefined) {
+        window.clearTimeout(offerTimer.current);
+        offerTimer.current = undefined;
+        decided.current = false;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
     const openGuide = () => setGuide(true);
     const openTour = () => {
       setGuide(false);
@@ -52,7 +118,6 @@ export function StudioOnboarding({ onNavigate, projectOpen, userName }: Props) {
     window.addEventListener(GUIDE_EVENT, openGuide);
     window.addEventListener(TOUR_EVENT, openTour);
     return () => {
-      if (timer) window.clearTimeout(timer);
       window.removeEventListener(GUIDE_EVENT, openGuide);
       window.removeEventListener(TOUR_EVENT, openTour);
     };
@@ -60,6 +125,7 @@ export function StudioOnboarding({ onNavigate, projectOpen, userName }: Props) {
 
   const close = useCallback(() => {
     markSeen();
+    void recordOnAccount();
     setTour(false);
   }, []);
   const closeGuide = useCallback(() => setGuide(false), []);

@@ -30,6 +30,8 @@ export interface IUser extends Document {
   stripeCustomerId?: string | null;
   subscriptionId?: string | null;
   subscriptionStatus?: "active" | "canceled" | "past_due" | "incomplete" | null;
+  /** When the person finished or skipped the Studio's first-run tour, so it is not shown again on another browser or after signing in again. */
+  onboardedAt?: Date | null;
   createdAt: Date;
 }
 
@@ -107,12 +109,15 @@ const UserSchema = new Schema<IUser>({
   stripeCustomerId:     { type: String, default: null },
   subscriptionId:       { type: String, default: null },
   subscriptionStatus:   { type: String, enum: ["active", "canceled", "past_due", "incomplete", null], default: null },
+  onboardedAt:          { type: Date, default: null },
 }, { timestamps: true });
 
 // getUserByStripeCustomerId (lib/db-helpers.ts) is queried on every
 // customer.subscription.* webhook — without this it's a full collection scan.
 // Sparse because most users never have a Stripe customer id.
 UserSchema.index({ stripeCustomerId: 1 }, { sparse: true });
+// The admin list of accounts sorts and filters by signup time.
+UserSchema.index({ createdAt: -1 });
 
 export const User =
   mongoose.models.User ?? mongoose.model<IUser>("User", UserSchema);

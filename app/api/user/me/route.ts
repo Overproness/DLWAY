@@ -4,6 +4,7 @@ import { User } from "@/lib/models";
 import { PLANS, PlanType } from "@/lib/plans";
 import connectDB from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { accountOnboarded } from "@/lib/onboarding";
 
 export async function GET(req: NextRequest) {
   const start = Date.now();
@@ -39,7 +40,7 @@ export async function GET(req: NextRequest) {
     const user = await User.findOne({ userId: decoded.sub })
       .select({
         userId: 1, name: 1, email: 1, plan: 1, provider: 1, passwordHash: 1,
-        twoFactorEnabled: 1, twoFactorMethod: 1, usage: 1, connectedServices: 1,
+        twoFactorEnabled: 1, twoFactorMethod: 1, usage: 1, connectedServices: 1, onboardedAt: 1, createdAt: 1,
         activity: { $slice: 10 },
       })
       .lean();
@@ -81,6 +82,7 @@ export async function GET(req: NextRequest) {
       },
       activity: (user as any).activity ?? [],
       connectedServices: (user as any).connectedServices,
+      onboarded: accountOnboarded(user as { onboardedAt?: Date | null; createdAt?: Date }),
     });
   } catch (err) {
     logger.error({ err, route: "/api/user/me" }, "Unexpected error");
