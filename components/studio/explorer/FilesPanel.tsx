@@ -9,7 +9,7 @@
 // a folder on this computer, or kept in this browser only.
 
 import { Fragment, memo, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronRight, Copy, FilePlus2, Files, FolderPlus, GitBranch, ListCollapse, MoreHorizontal, PanelLeftClose, Pencil, Search, SplitSquareHorizontal, Trash2, X } from "lucide-react";
+import { ChevronRight, Copy, FilePlus2, Files, FolderPlus, FolderUp, GitBranch, ListCollapse, MoreHorizontal, PanelLeftClose, Pencil, RefreshCw, Search, SplitSquareHorizontal, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { askStudioAgent } from "@/components/studio/ai/events";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -59,6 +59,12 @@ interface FilesPanelProps {
   onHidePanel: () => void;
   onOpenSourceControl: () => void;
   onStorageAction: () => void;
+  /** Files being dragged over the Explorer will land in this folder ("" for the top of the project); null when nothing is dragged. */
+  dropTarget?: string | null;
+  /** Opens a picker to copy files (or a whole folder) into `parent`. */
+  onAddFiles?: (parent: string, folder?: boolean) => void;
+  /** Reads the folder on disk again now. Only for a project kept in a folder. */
+  onRefresh?: () => void;
 }
 
 type Editing = { mode: "rename"; path: string } | { mode: "create"; parent: string | null; kind: "file" | "folder" } | null;
@@ -147,6 +153,12 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
       ? [
           { label: "New file", icon: <FilePlus2 className="h-3.5 w-3.5" />, run: () => startCreate(item.name, "file") },
           { label: "New folder", icon: <FolderPlus className="h-3.5 w-3.5" />, run: () => startCreate(item.name, "folder") },
+          ...(props.onAddFiles
+            ? [
+                { label: "Add files here…", icon: <Upload className="h-3.5 w-3.5" />, run: () => props.onAddFiles!(item.name) },
+                { label: "Add a folder here…", icon: <FolderUp className="h-3.5 w-3.5" />, run: () => props.onAddFiles!(item.name, true) },
+              ]
+            : []),
           { label: "Rename", icon: <Pencil className="h-3.5 w-3.5" />, shortcut: "F2", separatorBefore: true, run: () => startRename(item.name) },
           { label: "Delete…", icon: <Trash2 className="h-3.5 w-3.5" />, shortcut: "Del", danger: true, run: () => setPendingDelete({ path: item.name, kind: "folder" }) },
           { label: "Copy path", icon: <Copy className="h-3.5 w-3.5" />, separatorBefore: true, run: () => copy(item.name, "Path") },
@@ -240,6 +252,7 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
           className={cn(
             "group/row relative flex h-[26px] cursor-pointer select-none items-center gap-1.5 rounded-md pr-1 text-[12.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40",
             active ? "bg-primary/[0.1] text-foreground" : "text-foreground/80 hover:bg-foreground/[0.05] hover:text-foreground",
+            isFolder && props.dropTarget === item.name && "bg-primary/[0.14] text-foreground ring-1 ring-primary/50",
           )}
           style={{ paddingLeft: 10 + depth * 14 }}
         >
@@ -363,6 +376,16 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
         <QuietIconButton label="New folder" onClick={() => startCreate(null, "folder")}>
           <FolderPlus className="h-3.5 w-3.5" />
         </QuietIconButton>
+        {props.onAddFiles && (
+          <QuietIconButton label="Add files (or drop or paste them here)" onClick={() => props.onAddFiles!("")} className="hidden @[10rem]:grid">
+            <Upload className="h-3.5 w-3.5" />
+          </QuietIconButton>
+        )}
+        {props.onRefresh && (
+          <QuietIconButton label="Read the folder again" onClick={props.onRefresh} className="hidden @[10rem]:grid">
+            <RefreshCw className="h-3.5 w-3.5" />
+          </QuietIconButton>
+        )}
         <QuietIconButton label="Collapse all folders" onClick={props.onCollapseAll} disabled={expanded.length === 0} className="hidden @[8.5rem]:grid">
           <ListCollapse className="h-3.5 w-3.5" />
         </QuietIconButton>
@@ -395,7 +418,14 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
         </div>
       )}
 
-      <div ref={treeRef} role="tree" aria-label="Project files" onKeyDown={onTreeKeyDown} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
+      <div
+        ref={treeRef}
+        role="tree"
+        aria-label="Project files"
+        data-file-drop-root
+        onKeyDown={onTreeKeyDown}
+        className={cn("min-h-0 flex-1 overflow-y-auto px-1.5 pb-3 transition-colors", props.dropTarget === "" && "bg-primary/[0.05] outline-dashed outline-1 -outline-offset-4 outline-primary/50")}
+      >
         {creatingAtRoot && editField(0, editing.kind === "file" ? "File name, e.g. train.py" : "Folder name", editing.kind)}
         {fileCount === 0 && tree.length === 0 && !creatingAtRoot ? (
           <PaneMessage
@@ -411,7 +441,7 @@ export const FilesPanel = memo(function FilesPanel(props: FilesPanelProps) {
               </>
             }
           >
-            Files you make here are kept with the project.
+            Files you make here are kept with the project. Drop or paste files here to add them.
           </PaneMessage>
         ) : filter && filtered.items.length === 0 ? (
           <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">No file matches “{filter.trim()}”.</p>

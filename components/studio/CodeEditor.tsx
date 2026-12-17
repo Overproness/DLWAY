@@ -68,6 +68,8 @@ import { PROJECT_REQUEST_EVENT, takeProjectRequest } from "@/lib/studio/projectR
 import { PROJECT_FOLDER_MISSING_EVENT } from "@/lib/studio/folderWatch";
 import { NO_FOLDER_SUPPORT_EXPLANATION, canSaveToFolder } from "@/lib/studio/folderSupport";
 import { readFileForEditor, skippedLabel, skippedNotice, type SkippedFile } from "@/lib/studio/folderScan";
+import { listFolder, planFolderSync, stampOf, treeFromListing, type DiskListing } from "@/lib/studio/folderSync";
+import { filesFromDataTransfer, filesFromInput, placeIncoming, type IncomingFile } from "@/lib/studio/importFiles";
 import { useExplorerAppearance } from "@/lib/studio/explorerAppearance";
 import { resolveExplorerTheme } from "@/lib/studio/explorerThemes";
 import { requestOpenView } from "@/lib/studioNavigation";
@@ -107,6 +109,8 @@ import {
   extractNotebookCode,
   extractPipInstallPackages,
   findItem,
+  folderPaths,
+  setTreeNote,
   flattenFileTree,
   guessLanguage,
   insertIntoFolder,
@@ -302,6 +306,9 @@ export function CodeEditorView({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the DOM lib here lacks the handle's full type
   const rootDirHandleRef = useRef<any>(null);
   const [hasDiskAccess, setHasDiskAccess] = useState(false);
+  // The size and time of each file of the folder when it was last read, so a later listing can tell what changed on disk. `handle` is
+  // the folder they belong to: a folder attached without being read (reconnecting, keeping a project in a folder) has none yet.
+  const diskStampsRef = useRef<{ handle: unknown; stamps: Map<string, string> }>({ handle: null, stamps: new Map() });
   const [diskFolder, setDiskFolder] = useState<string | null>(null);
   /** A folder picked for this project earlier, which this session may not write to until allowed. */
   const [pendingHandle, setPendingHandle] = useState<FileSystemDirectoryHandle | null>(null);
@@ -648,6 +655,25 @@ export function CodeEditorView({
     [handleDiskAccessLost],
   );
 
+  /** Writes a file as it is (an image, a dataset), not as text. */
+  const writeBlobToDisk = useCallback(
+    async (path: string, blob: Blob): Promise<boolean> => {
+      try {
+        if (!rootDirHandleRef.current) return false;
+        const dir = await getParentDirHandle(path, true);
+        const fileHandle = await dir.getFileHandle(path.split("/").pop()!, { create: true });
+        const writable = await fileHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        return true;
+      } catch (error) {
+        if (!handleDiskAccessLost(error)) console.error(`Failed to write ${path} to disk:`, error);
+        return false;
+      }
+    },
+    [handleDiskAccessLost],
+  );
+
   // The project's models/ and checkpoints/ folders for a run. Null with no folder open: a run must not
   // quietly fall back to browser storage for checkpoints; the disk is their only place.
   const getOrCreateModelDirs = useCallback(async (): Promise<DiskHandles | null> => {
@@ -759,6 +785,310 @@ export function CodeEditorView({
     }
   }, [pendingHandle, attachFolder, currentProjectId, takeFolderChanges]);
 
+  // ── Keeping up with the folder on disk ──────────────────────────────────────
+  // Files another program adds, changes or deletes in the project's folder show up here. See lib/studio/folderSync.ts.
+  const fileTreeRef = useRef(fileTree);
+  useEffect(() => {
+    fileTreeRef.current = fileTree;
+  }, [fileTree]);
+  const syncingRef = useRef(false);
+
+  const syncFromDisk = useCallback(
+    async (manual = false) => {
+      const root = rootDirHandleRef.current;
+      if (!root || syncingRef.current) return;
+      syncingRef.current = true;
+      try {
+        let listing: DiskListing;
+        try {
+          listing = await listFolder(root);
+        } catch (error) {
+          handleDiskAccessLost(error);
+          if (manual) toast.error("Couldn't read the project's folder", { description: error instanceof Error ? error.message : String(error) });
+          return;
+        }
+        if (rootDirHandleRef.current !== root) return;
+        const known = diskStampsRef.current;
+        const contents = fileContentsRef.current;
+        const originals = originalContentsRef.current;
+        const skipped = skippedFilesRef.current;
+        const fresh = new Map(listing.files.map((f) => [f.path, f.stamp]));
+        // A folder attached without being read: what the editor holds may be newer than the disk (edits made while it was not
+        // connected), so this first look only adds files the editor has never seen, and remembers the rest as they are.
+        const baseline = known.handle !== root;
+        const plan = planFolderSync({ listing, stamps: baseline ? fresh : known.stamps, contents, originals, skipped: new Set(skipped.keys()), folders: folderPaths(fileTreeRef.current) });
+        const unseen = listing.files.filter((f) => !(f.path in contents) && !skipped.has(f.path)).map((f) => f.path);
+        const read = baseline ? unseen : plan.read;
+        const removed = baseline ? [] : plan.removed;
+        diskStampsRef.current = { handle: root, stamps: fresh };
+        if (read.length === 0 && removed.length === 0 && !plan.foldersChanged) {
+          if (manual) toast.success("The files are up to date with the folder");
+          return;
+        }
+
+        const nextContents = { ...contents };
+        const nextOriginals = { ...originals };
+        const nextSkipped = new Map(skipped);
+        const byPath = new Map(listing.files.map((f) => [f.path, f.file]));
+        let added = 0;
+        let changed = 0;
+        const conflicts: string[] = [];
+        for (const path of read) {
+          const file = byPath.get(path);
+          if (!file) continue;
+          const isNew = !(path in contents) && !skipped.has(path);
+          const editing = path in contents && contents[path] !== originals[path];
+          const result = await readFileForEditor(file);
+          if (result.kind === "skipped") {
+            if (editing) {
+              conflicts.push(path);
+              continue;
+            }
+            delete nextContents[path];
+            delete nextOriginals[path];
+            nextSkipped.set(path, result.skipped);
+          } else if (editing) {
+            // Never replace unsaved work: saving will write the editor's version over the one on disk.
+            if (result.text !== contents[path]) conflicts.push(path);
+            continue;
+          } else {
+            if (!isNew && nextContents[path] === result.text) continue;
+            nextContents[path] = result.text;
+            nextOriginals[path] = result.text;
+            nextSkipped.delete(path);
+          }
+          if (isNew) added++;
+          else changed++;
+        }
+        for (const path of removed) {
+          delete nextContents[path];
+          delete nextOriginals[path];
+          nextSkipped.delete(path);
+        }
+        if (rootDirHandleRef.current !== root) return;
+
+        // The tree is the folder's, plus files that exist only in the editor with unsaved changes.
+        const notes = new Map([...nextSkipped].map(([path, info]) => [path, skippedLabel(info)]));
+        let tree = treeFromListing(listing, notes);
+        for (const path of Object.keys(nextContents)) if (!fresh.has(path)) tree = addPathToTree(tree, path);
+        skippedFilesRef.current = nextSkipped;
+        setSkippedFiles(nextSkipped);
+        setFileTree(tree);
+        // Originals first, so the contents that follow are compared with them.
+        setOriginalContents(nextOriginals);
+        setFileContents(nextContents);
+        if (removed.length) {
+          const gone = new Set(removed);
+          setOpenTabs((prev) => prev.filter((tab) => !gone.has(tab)));
+          setActiveFile((prev) => (gone.has(prev) ? (Object.keys(nextContents)[0] ?? "") : prev));
+          setSplitFile((prev) => (prev && gone.has(prev) ? null : prev));
+        }
+        const parts = [added && `${added} new`, changed && `${changed} changed`, removed.length && `${removed.length} removed`].filter(Boolean);
+        if (parts.length && (manual || added + removed.length > 0)) toast.info(`Updated from the folder: ${parts.join(", ")}`);
+        else if (manual) toast.success("The files are up to date with the folder");
+        if (conflicts.length) {
+          toast.warning(`${conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`} changed on disk while you have unsaved changes here`, {
+            description: "Your version is kept. Saving writes it over the one on disk.",
+            duration: 10000,
+          });
+        }
+      } finally {
+        syncingRef.current = false;
+      }
+    },
+    [handleDiskAccessLost, setFileContents, setOriginalContents],
+  );
+
+  // When the window comes back (after adding files in another program), and every few seconds while it is in view. A browser with
+  // FileSystemObserver says at once.
+  useEffect(() => {
+    if (!hasDiskAccess || !projectOpened || !active) return;
+    const run = () => {
+      if (document.visibilityState === "visible") void syncFromDisk();
+    };
+    run();
+    const timer = window.setInterval(run, 4000);
+    window.addEventListener("focus", run);
+    document.addEventListener("visibilitychange", run);
+    let observer: { observe: (handle: unknown, options: { recursive: boolean }) => Promise<void>; disconnect: () => void } | null = null;
+    const Observer = (window as unknown as { FileSystemObserver?: new (callback: () => void) => NonNullable<typeof observer> }).FileSystemObserver;
+    if (Observer && rootDirHandleRef.current) {
+      let soon: number | undefined;
+      observer = new Observer(() => {
+        window.clearTimeout(soon);
+        soon = window.setTimeout(run, 250);
+      });
+      observer.observe(rootDirHandleRef.current, { recursive: true }).catch(() => {});
+    }
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", run);
+      document.removeEventListener("visibilitychange", run);
+      observer?.disconnect();
+    };
+  }, [hasDiskAccess, projectOpened, active, syncFromDisk]);
+
+  // ── Bringing files in: drop, paste, Add files ───────────────────────────────
+  const addFilesInputRef = useRef<HTMLInputElement>(null);
+  const addFolderInputRef = useRef<HTMLInputElement>(null);
+  const importTargetRef = useRef<string>("");
+
+  const importIncoming = useCallback(
+    async (incoming: IncomingFile[], parent: string) => {
+      if (incoming.length === 0) return;
+      const toDisk = !!rootDirHandleRef.current;
+      const tree0 = fileTreeRef.current;
+      const taken = (path: string) => path in fileContentsRef.current || skippedFilesRef.current.has(path) || !!findItem(tree0, path);
+      const placed = placeIncoming(incoming, parent, taken);
+      const nextContents = { ...fileContentsRef.current };
+      const nextOriginals = { ...originalContentsRef.current };
+      const nextSkipped = new Map(skippedFilesRef.current);
+      let tree = tree0;
+      const left: string[] = [];
+      const failed: string[] = [];
+      let added = 0;
+      let bytes = 0;
+      const toastId = placed.length > 20 ? toast.loading(`Adding ${placed.length} files…`) : undefined;
+      for (const { from, to } of placed) {
+        const read = await readFileForEditor(from.file);
+        if (toDisk) {
+          if (!(await writeBlobToDisk(to, from.file))) {
+            failed.push(to);
+            continue;
+          }
+          const stamp = await (async () => {
+            try {
+              const dir = await getParentDirHandle(to, false);
+              return stampOf(await (await dir.getFileHandle(to.split("/").pop()!)).getFile());
+            } catch {
+              return null;
+            }
+          })();
+          if (stamp && diskStampsRef.current.handle === rootDirHandleRef.current) diskStampsRef.current.stamps.set(to, stamp);
+        } else if (read.kind === "skipped") {
+          // Kept in the browser, a project holds text only.
+          left.push(from.file.name);
+          continue;
+        }
+        if (read.kind === "text") {
+          nextContents[to] = read.text;
+          nextOriginals[to] = read.text;
+          bytes += read.text.length;
+        } else {
+          nextSkipped.set(to, read.skipped);
+        }
+        tree = addPathToTree(tree, to);
+        if (read.kind === "skipped") tree = setTreeNote(tree, to, skippedLabel(read.skipped));
+        added++;
+      }
+      if (toastId !== undefined) toast.dismiss(toastId);
+      if (added > 0) {
+        skippedFilesRef.current = nextSkipped;
+        setSkippedFiles(nextSkipped);
+        setFileTree(tree);
+        setOriginalContents(nextOriginals);
+        setFileContents(nextContents);
+        const folders = new Set<string>();
+        if (parent) folders.add(parent);
+        for (const { to } of placed) for (let folder = parentPath(to); folder; folder = parentPath(folder)) folders.add(folder);
+        setExpandedFolders((prev) => [...new Set([...prev, ...folders])]);
+        const firstText = placed.map((p) => p.to).find((path) => path in nextContents);
+        if (added === 1 && firstText) {
+          setDiff(null);
+          setActiveFile(firstText);
+          setOpenTabs((prev) => (prev.includes(firstText) ? prev : [...prev, firstText]));
+        }
+        const where = toDisk ? `to ${diskFolder ?? "the folder"}` : "to the project in this browser";
+        toast.success(`Added ${added} file${added === 1 ? "" : "s"} ${where}`);
+        logActivity(`Added ${added} file${added === 1 ? "" : "s"}`);
+        if (!toDisk && bytes > 3 * 1024 * 1024) {
+          toast.warning("That is a lot of text to keep in the browser", { description: "Keep the project in a folder so large files are saved to disk.", duration: 10000 });
+        }
+      }
+      if (left.length) {
+        toast.info(`${left.length} file${left.length === 1 ? " was" : "s were"} not added: ${left.slice(0, 3).join(", ")}${left.length > 3 ? "…" : ""}`, {
+          description: "A project kept in the browser holds text files. Keep it in a folder to add images and other binary files, or bring datasets in through the Data Hub.",
+          duration: 12000,
+        });
+      }
+      if (failed.length) toast.error(`Couldn't write ${failed.length} file${failed.length === 1 ? "" : "s"} to the folder`, { description: failed.slice(0, 3).join(", ") });
+    },
+    [writeBlobToDisk, setFileContents, setOriginalContents, diskFolder],
+  );
+
+  const dropFiles = useCallback(
+    (data: DataTransfer, parent: string) => {
+      void filesFromDataTransfer(data)
+        .then((files) => importIncoming(files, parent))
+        .catch((error) => toast.error("Couldn't read the dropped files", { description: error instanceof Error ? error.message : String(error) }));
+    },
+    [importIncoming],
+  );
+
+  const askForFiles = useCallback((parent: string, folder = false) => {
+    importTargetRef.current = parent;
+    (folder ? addFolderInputRef : addFilesInputRef).current?.click();
+  }, []);
+
+  const handleAddInput = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const list = event.target.files;
+    if (list && list.length) void importIncoming(filesFromInput(list), importTargetRef.current);
+    event.target.value = "";
+  };
+
+  // Files dragged anywhere over the Explorer: over a folder in the tree they go into it, over a file beside it, elsewhere to the top.
+  const [fileDrag, setFileDrag] = useState<string | null>(null);
+  const dragDepthRef = useRef(0);
+  const carriesFiles = (event: React.DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  const folderUnder = (target: EventTarget | null): string => {
+    const row = (target as HTMLElement | null)?.closest?.<HTMLElement>("[data-tree-row]");
+    if (!row) return "";
+    const path = row.dataset.path ?? "";
+    return row.dataset.kind === "folder" ? path : parentPath(path);
+  };
+  const dragHandlers = {
+    onDragEnterCapture: (event: React.DragEvent) => {
+      if (!carriesFiles(event)) return;
+      dragDepthRef.current++;
+    },
+    onDragOverCapture: (event: React.DragEvent) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      const folder = folderUnder(event.target);
+      setFileDrag((prev) => (prev === folder ? prev : folder));
+    },
+    onDragLeaveCapture: (event: React.DragEvent) => {
+      if (!carriesFiles(event)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setFileDrag(null);
+    },
+    onDropCapture: (event: React.DragEvent) => {
+      if (!carriesFiles(event)) return;
+      // Taken before the editor or the browser can: dropped files are added, never opened in place of the page.
+      event.preventDefault();
+      event.stopPropagation();
+      dragDepthRef.current = 0;
+      setFileDrag(null);
+      dropFiles(event.dataTransfer, folderUnder(event.target));
+    },
+  };
+
+  // Files pasted while the Explorer has focus (not while typing in the editor or a field, where paste means text).
+  useEffect(() => {
+    if (!active || !projectOpened) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const data = event.clipboardData;
+      if (!data || !Array.from(data.types).includes("Files")) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, [contenteditable=''], [contenteditable='true'], .monaco-editor")) return;
+      event.preventDefault();
+      dropFiles(data, folderUnder(document.activeElement));
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [active, projectOpened, dropFiles]);
+
   // ── Saving ──────────────────────────────────────────────────────────────────
   const saveFile = useCallback(
     async (fileName?: unknown) => {
@@ -816,7 +1146,9 @@ export function CodeEditorView({
       if (name.startsWith(".") || name === "node_modules" || name === "__pycache__") continue;
       const fullPath = basePath ? `${basePath}/${name}` : name;
       if (handle.kind === "file") {
-        const read = await readFileForEditor(await handle.getFile());
+        const file = await handle.getFile();
+        diskStampsRef.current.stamps.set(fullPath, stampOf(file));
+        const read = await readFileForEditor(file);
         if (read.kind === "text") {
           contents[fullPath] = read.text;
           items.push({ name: fullPath, type: "file", language: guessLanguage(name) });
@@ -886,6 +1218,7 @@ export function CodeEditorView({
         }
       }
       const skipped = new Map<string, SkippedFile>();
+      diskStampsRef.current = { handle: dir, stamps: new Map() };
       const tree = await scanDirectory(dir, "", contents, skipped);
       const projectId = manifestProjectId || createProjectId(dir.name);
       attachFolder(dir);
@@ -2702,6 +3035,8 @@ export function CodeEditorView({
     <>
       <input ref={folderInputRef} type="file" {...{ webkitdirectory: "" }} multiple className="hidden" onChange={handleFolderInputChange} aria-hidden tabIndex={-1} />
       <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileInputChange} aria-hidden tabIndex={-1} />
+      <input ref={addFilesInputRef} type="file" multiple className="hidden" onChange={handleAddInput} aria-hidden tabIndex={-1} />
+      <input ref={addFolderInputRef} type="file" {...{ webkitdirectory: "" }} multiple className="hidden" onChange={handleAddInput} aria-hidden tabIndex={-1} />
     </>
   );
 
@@ -2916,7 +3251,16 @@ export function CodeEditorView({
 
   return (
     <ExplorerThemeRoot className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden text-foreground">
+      <div className="contents" {...dragHandlers}>
       {hiddenInputs}
+      {fileDrag !== null && (
+        <div aria-live="polite" className="pointer-events-none absolute inset-x-0 bottom-6 z-50 flex justify-center">
+          <div className="rounded-full border border-primary/40 bg-card/95 px-4 py-2 text-xs text-foreground shadow-lg backdrop-blur">
+            Drop to add to <span className="font-medium">{fileDrag || projectName}</span>
+            <span className="text-muted-foreground">{hasDiskAccess ? ` · saved in ${diskFolder ?? "the folder"} on disk` : " · kept in this browser"}</span>
+          </div>
+        </div>
+      )}
       <ExplorerHeader
         projectName={projectName}
         storage={storage}
@@ -2967,6 +3311,9 @@ export function CodeEditorView({
                       onHidePanel={hidePanel}
                       onOpenSourceControl={() => requestOpenView({ view: "git" })}
                       onStorageAction={() => void (storage.kind === "reconnect" ? reconnectFolder() : keepInFolder())}
+                      dropTarget={fileDrag}
+                      onAddFiles={askForFiles}
+                      onRefresh={hasDiskAccess ? () => void syncFromDisk(true) : undefined}
                     />
                   </div>
                   <div className={sidePanel === "search" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
@@ -3035,6 +3382,7 @@ export function CodeEditorView({
       </div>
 
       <RemoteRuntimeDialog open={runtimeDialogOpen} onOpenChange={setRuntimeDialogOpen} />
+      </div>
     </ExplorerThemeRoot>
   );
 }
