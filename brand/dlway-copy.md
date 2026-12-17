@@ -1,6 +1,6 @@
 # DLWAY: tagline, descriptions and profile copy
 
-Written from `DLWAY_Description.md`, checked against what the Web Studio does today. The Desktop IDE is still in development, so the copy calls it that and does not promise it. The brand is written DLWAY in text; the logo draws the A as a Λ.
+Written from `DLWAY_Description.md`, checked against what the Web Studio does today. The Desktop IDE is released for Windows, macOS and Linux (dlway.org/download); it is newer than the Web Studio, so the copy names what it does today and promises nothing beyond that. The brand is written DLWAY in text; the logo draws the A as a Λ.
 
 Where a platform has a length limit, the character count is shown. Counts include spaces.
 
@@ -65,7 +65,7 @@ Why local-first: your datasets, code and models stay on your machine unless you 
 
 That makes it a good fit for research groups, classrooms, teams with sensitive data in finance or healthcare, and anyone learning machine learning on a budget.
 
-Status: the Web Studio is live at dlway.org. A native Desktop IDE for heavier local work is in development.
+Status: the Web Studio is live at dlway.org. The native Desktop IDE for heavier local work is available for Windows, macOS and Linux at dlway.org/download.
 
 DLWAY is built by two data science students. We read every bug report and idea at support@dlway.org.
 ```

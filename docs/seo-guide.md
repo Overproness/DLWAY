@@ -29,7 +29,7 @@ In this order. Each step is explained further down.
 2. **Create a Domain property in Search Console** if you have only a URL-prefix property ([section 3](#3-search-console-setting-it-up)). It covers `http`, `https`, `www` and the bare domain in one place, which is what you need to see where the odd URLs come from.
 3. **Open each message under Indexing, Pages, click it, and read the example URLs** ([section 5](#5-your-three-pages-messages-explained)). The two redirect and canonical messages are almost certainly harmless. Write down the URLs, because they tell you which of the causes below applies.
 4. **Submit the sitemap** if you have not: `https://dlway.org/sitemap.xml` ([section 3](#3-search-console-setting-it-up)).
-5. **Paste your LinkedIn and GitHub addresses into `lib/site.ts`** (`SOCIAL_PROFILES`). Until they are there the site links to nothing and tells search engines nothing. One line each; the footer, the contact page and the structured data pick them up.
+5. ~~Paste your profile addresses into `lib/site.ts`~~ Done for X (`x.com/dlwayorg`) and LinkedIn (`linkedin.com/company/145281867`). Instagram and YouTube are there as commented-out lines: uncomment each with its real address once the profile exists. Add a GitHub organisation the same way when there is one.
 6. **Fix the privacy page's contact block.** It says `DLWAY, Inc., Remote-first Company`. That line is where Google's AI Overview got "DLWAY, Inc. is a remote-first software company" ([section 6](#6-the-name-dlway-and-what-google-says-about-you)). Say what is true and say what the product is.
 7. **Deploy, then request indexing for the home page, `/about` and `/privacy`** with URL Inspection, so Google reads the corrected name and the new structured data sooner.
 8. **Set up the LinkedIn page and GitHub organisation properly** ([section 9](#9-linkedin-and-github-how-to-use-them-for-search)) and link both to `https://dlway.org`.
@@ -372,12 +372,14 @@ Paste the two addresses into `lib/site.ts`:
 
 ```ts
 export const SOCIAL_PROFILES: SocialProfile[] = [
-  { label: "LinkedIn", href: "https://www.linkedin.com/company/dlway" },
-  { label: "GitHub", href: "https://github.com/dlway" },
+  { label: "X", href: "https://x.com/dlwayorg" },
+  { label: "LinkedIn", href: "https://www.linkedin.com/company/145281867/" },
+  // { label: "Instagram", href: "https://www.instagram.com/<handle>/" },
+  // { label: "YouTube", href: "https://www.youtube.com/@<handle>" },
 ];
 ```
 
-(Use your real addresses.) That makes the footer show the two icons, the contact page show its "Follow Us" card, and the home page's structured data list both as `sameAs`. Deploy, then check the result with Google's Rich Results Test or `https://validator.schema.org` on `https://dlway.org`: the `Organization` should list both.
+(This is what is there now. Use a profile's public address, never its admin view. A new site's host also goes under `references` in `lib/privacy/networkInventory.json`, or the build stops.) That makes the footer show the two icons, the contact page show its "Follow Us" card, and the home page's structured data list both as `sameAs`. Deploy, then check the result with Google's Rich Results Test or `https://validator.schema.org` on `https://dlway.org`: the `Organization` should list both.
 
 ### Step 2: the LinkedIn company page
 
@@ -499,14 +501,14 @@ If you prefer lab scores to show what a real visitor sees, remove `"chrome-light
 - **Plain DLWAY text in the "Introducing DLWAY" badge and the Studio header**, instead of a drawn Λ.
 - **`/login` and `/signup` are `noindex`.**
 - **`/blog` is no longer `noindex`** (`app/blog/page.tsx`, `app/sitemap.ts`). It was kept out of search while it had no posts, which Search Console reported as "Excluded by 'noindex' tag". It is now indexable and listed in the sitemap whether or not it has posts. The other `noindex` pages (`/login`, `/signup`, `/forgot-password`, `/reset-password`, `/studio`) are meant to be, and will keep showing under that message. A test fails if a page in `PUBLIC_PAGES` is `noindex` or missing from the sitemap.
-- **Profile links are wired up but empty** (`SOCIAL_PROFILES` in `lib/site.ts`). The footer, the contact page and the structured data's `sameAs` read from it. The contact page's "Follow Us" card used to link to twitter.com and github.com's front pages, which said nothing about DLWAY; it now appears only when there are real profiles.
+- **Profile links** (`SOCIAL_PROFILES` in `lib/site.ts`) now list X and LinkedIn. The footer, the contact page and the structured data's `sameAs` read from it. The contact page's "Follow Us" card used to link to twitter.com and github.com's front pages, which said nothing about DLWAY; it now appears only when there are real profiles.
 - **Organisation data**: the `Organization` now has a `slogan`, and the `WebSite` has `alternateName: dlway.org`.
 
 ### Yours to do
 
 - [ ] Make `dlway.org` the primary address, redirect `www.dlway.org` and `dlway.vercel.app` to it, and set `NEXT_PUBLIC_APP_URL=https://dlway.org` ([section 5](#one-address-for-the-whole-site)).
 - [ ] Search Console: add the Domain property, submit the sitemap, read the example URLs under each Pages message.
-- [ ] Add the LinkedIn and GitHub addresses to `SOCIAL_PROFILES` in `lib/site.ts`.
+- [x] Add the X and LinkedIn addresses to `SOCIAL_PROFILES` in `lib/site.ts` (Instagram, YouTube and GitHub when they exist).
 - [ ] Rewrite the privacy page's contact block (`app/privacy/page.tsx`).
 - [ ] Set up the LinkedIn page and the GitHub organisation as in [section 9](#9-linkedin-and-github-how-to-use-them-for-search).
 - [ ] Publish the first blog post.

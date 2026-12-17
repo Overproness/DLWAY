@@ -15,7 +15,9 @@
 [![TensorFlow.js](https://img.shields.io/badge/TF.js-4.22-FF6F00?style=flat-square&logo=tensorflow)](https://www.tensorflow.org/js)
 [![Node](https://img.shields.io/badge/Node-%E2%89%A522.13-339933?style=flat-square&logo=nodedotjs)](https://nodejs.org/)
 
-[**Open the Studio**](http://localhost:3000/studio) · [Pricing](/pricing) · [Docs](/docs) · [Tutorials](/tutorials) · [Blog](/blog)
+[**Open the Studio**](https://dlway.org/studio) · [Download the desktop app](https://dlway.org/download) · [Docs](https://dlway.org/docs) · [Tutorials](https://dlway.org/tutorials) · [Blog](https://dlway.org/blog)
+
+[X](https://x.com/dlwayorg) · [LinkedIn](https://www.linkedin.com/company/145281867/)
 
 </div>
 
@@ -34,7 +36,9 @@ The name is short for "Deep Learning, Your Way".
 | Product | What it is | Status |
 |---|---|---|
 | **Web Studio** *(this repository)* | Zero-install, browser-based workspace. Python via Pyodide (WebAssembly), training via TensorFlow.js (WebGL/WebGPU), SQL via DuckDB-WASM, project state in the browser (OPFS / IndexedDB). | Live |
-| **Desktop IDE** *(separate `DLWAY-IDE` repository)* | Native Tauri (Rust) application with real Python environments, native PyTorch/TensorFlow with local CUDA, full filesystem access, and a headless/TUI mode for SSH. | In development |
+| **Desktop IDE** *(separate `DLWAY-IDE` repository)* | Native Tauri (Rust) application: a code editor with an AI agent, the Studio's modules running natively, real Python environments, PyTorch on the local CUDA GPU and full filesystem access. | Released for Windows, macOS and Linux ([download](https://dlway.org/download)) |
+
+Install the desktop app with one command: `curl -fsSL https://dlway.org/install.sh | sh` on macOS and Linux, or `irm https://dlway.org/install.ps1 | iex` in PowerShell on Windows. The scripts (in [`public/`](public)) pick the right package for the system: the `.dmg` for Apple silicon or Intel, the `.deb`, `.rpm` or pacman package through the system's package manager, or the AppImage.
 
 Both share a single UI language and a project format: a design the browser can export (**Scale to GPU** in the Model Builder) is written as a plain folder or zip, trained by the Desktop on the computer's own CUDA GPU, and read back by the Web Studio, with no conversion step. Designs that use layers outside the portable format (recurrent, attention, Hugging Face blocks) stay browser-only and say why. This has been run end to end on one laptop (an RTX 3050) at the command and code level; the Desktop window itself is new and has had less use. See [docs/project-format.md](docs/project-format.md).
 
@@ -58,6 +62,8 @@ Multi-file [Monaco](https://microsoft.github.io/monaco-editor/) workspace (the V
 - **JavaScript** — an isolated sandbox worker.
 - **TensorFlow.js** — WebGL/WebGPU-accelerated training.
 
+A project can be kept in a **folder on your computer** (File System Access API). The Explorer follows that folder: files another program adds, changes or deletes show up within seconds (on focus, while the Explorer is in view, and at once where the browser has `FileSystemObserver`), without ever replacing unsaved work. Files and whole folders can be **dropped** onto the Explorer (onto a folder to go into it), **pasted**, or picked with **Add files**; they are written into the folder as they are, or, for a project kept in the browser, its text files are kept with the project. A name already taken gets a number instead of being overwritten.
+
 ### Data Hub
 The entry point for data.
 
@@ -71,7 +77,7 @@ The entry point for data.
 - **Samples and live capture** — **Add data → Sample datasets** remains available after your first import. **Add data → Live stream / device** records a sensor over USB serial (or a simulated board, or a WebSocket) with a live plot and labels, and saves each recording as a session in a dataset; the Signal Lab and Image Lab and the signal and image steps work on it. The older raw capture reads WebSocket (WSS), Serial / COM and compatible WebUSB devices as text lines. See [stream capture](docs/stream-capture.md) for formats, device settings and limits.
 
 ### PrepFlow (visual data preparation & EDA)
-A node-graph, no-code data-wrangling builder (Source → Step → Output) backed by a large transform library — cleaning, encoding, scaling, class-imbalance handling, feature engineering, reshaping, datetime/time-series, text, imaging and audio preprocessing, joins, and validation/drift checks. Automated EDA covers missing values, distributions, correlations, and class balance. Pipelines compile to SQL and run through DuckDB when possible, falling back to an in-browser step runner. Saved **recipes** keep content-hashed lineage to the source dataset version, so a cleaning pipeline can be reused across datasets.
+A node-graph, no-code data-wrangling builder (Source → Step → Output) backed by a large transform library — cleaning, encoding, scaling, class-imbalance handling, feature engineering, reshaping, datetime/time-series, text, imaging and audio preprocessing, joins, and validation/drift checks. Automated EDA covers missing values, distributions, correlations, and class balance. Pipelines compile to SQL and run through DuckDB when possible, falling back to an in-browser step runner. Saved **recipes** keep content-hashed lineage to the source dataset version, so a cleaning pipeline can be reused across datasets. A step's settings show its input's columns, statistics and a preview straight away, even when that input is another step that has not run yet (the steps before it run on demand). **Your steps** lets a project add its own steps, written in Python or JavaScript.
 
 ### Model Builder
 A drag-and-drop neural network canvas (Dense, Conv2D, LSTM, GRU, Dropout, BatchNorm, Pooling, Embedding, …) built on React Flow, with a per-layer properties panel and live code generation. Every connection carries its tensor shape; one that cannot work turns red with a plain-language reason and a one-click fix, and each rule is tested against TensorFlow.js itself (`components/studio/builder/shapes/`). Code generators:
@@ -263,7 +269,7 @@ Put each result in `.env.local` (and in your host's environment settings in prod
 
 DLWAY can record which pages and Studio modules are used, how long, where visitors came from, which buttons are clicked, where clicks repeat in frustration, which errors appear and a few things people get done (a project made, a dataset added, a model trained, a pipeline run). The browser sends these to `/api/analytics` on this site, and the server stores only the events and details listed in `lib/analytics/events.ts` in your own MongoDB (the `dlway_analytics` database), under keyed hashes: no IP address, user-agent text, raw browser id or raw account id is kept, and records expire on their own (90 days to 13 months; the daily active-account counts after about two years). File contents, file names, code, prompts and keys are never part of an event. Turn it on by setting `ANALYTICS_ENABLED=true` and restarting; with it off, nothing is collected and `/admin` shows a notice.
 
-The numbers are read at `/admin` (Overview, Traffic, Signups, Usage and Errors, each with a CSV download). Only accounts named in `DLWAY_ADMIN_ACCOUNTS` can open it; everyone else gets a plain 404. Signups and active accounts are counted by the server from the accounts themselves, apart from the usage events, so they cannot be inflated by made-up events. Accounts whose browser sends Do Not Track or Global Privacy Control are left out of the daily active-account count, as they are of the usage events.
+The numbers are read at `/admin`: Overview, Traffic (including where visits came from: AI assistants, social networks, search engines and tagged links), Signups, **People** (every account, with search and filters by sign-in method, plan, two-factor, signup dates and the team, and a CSV download), Usage, Errors, Downloads and AI. Social posts can use short links, `dlway.org/go/<source>/<campaign>/<post>`, which send the visitor on with campaign tags and count the click. Only accounts named in `DLWAY_ADMIN_ACCOUNTS` can open it; everyone else gets a plain 404. Signups and active accounts are counted by the server from the accounts themselves, apart from the usage events, so they cannot be inflated by made-up events. Accounts whose browser sends Do Not Track or Global Privacy Control are left out of the daily active-account count, as they are of the usage events.
 
 To name the people who may open the admin panel, set `DLWAY_ADMIN_ACCOUNTS` to their email addresses or `uid:` account ids. Name accounts one by one: whole domains are ignored here, and each address should already have an account, because signing up does not check who owns an address. Admins are also left out of every number. To leave out your own testing accounts, set `ANALYTICS_EXCLUDED_ACCOUNTS` to a comma separated list of emails (`you@example.com`), whole domains (`*@yourcompany.com`) or account ids (`uid:abc123`). The check runs on the server each time someone signs in. A browser can also be switched off before anyone signs in by opening any page with `?analytics=off` on the end, or in Settings under Privacy. Visitors who send Do Not Track or Global Privacy Control are left out unless they turn it on themselves.
 
@@ -272,13 +278,14 @@ To name the people who may open the admin panel, set `DLWAY_ADMIN_ACCOUNTS` to t
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Start the dev server |
-| `npm run build` | Production build (runs the bundle-discipline check first) |
+| `npm run build` | Production build. Runs the checks first (`prebuild`): search catalog, bundle discipline, network hosts, third-party notices, deploy runtime, OOM guard and image explain. Run it before every push: Vercel's deploy fails on the same checks |
 | `npm start` | Serve the production build |
 | `npm run lint` | ESLint |
 | `npm test` | Run the Vitest suite once |
 | `npm run test:watch` | Vitest in watch mode |
 | `npm run test:coverage` | Vitest with coverage |
 | `npm run check:bundle-discipline` | Verify heavy libraries stay out of the main bundle |
+| `npm run check:network-hosts` | Every host named in the code must be in `lib/privacy/networkInventory.json` (a link goes under `references`) |
 
 ---
 
@@ -288,9 +295,14 @@ To name the people who may open the admin panel, set `DLWAY_ADMIN_ACCOUNTS` to t
 |---|---|
 | `/` | Landing page (scroll-driven 3D narrative) |
 | `/studio` | The Studio |
+| `/download` | The desktop app for Windows, macOS and Linux, with the one-line install commands |
+| `/install.sh`, `/install.ps1` | The install scripts (macOS and Linux; Windows PowerShell) |
+| `/api/downloads/<id>` | Counts a download and sends it on to the GitHub release asset |
+| `/go/<source>/…` | Short links for social posts, with campaign tags |
+| `/admin` | Analytics and accounts, for the accounts in `DLWAY_ADMIN_ACCOUNTS` only |
 <!-- | `/pricing` | Switched off for now | -->
 | `/docs`, `/tutorials`, `/blog` | Documentation, guides, release notes |
-| `/about`, `/contact`, `/privacy` | Company pages |
+| `/about`, `/contact`, `/privacy`, `/feedback` | Company pages, and the bug report and suggestion form |
 | `/login`, `/signup`, `/forgot-password`, `/reset-password` | Authentication |
 
 ---
@@ -344,6 +356,6 @@ DLWAY is source-available under a fair-code model (see [docs/licensing.md](docs/
 
 Deep learning, your way.
 
-**[Open the Studio →](http://localhost:3000/studio)**
+**[Open the Studio →](https://dlway.org/studio)** · **[Download the desktop app →](https://dlway.org/download)**
 
 </div>
