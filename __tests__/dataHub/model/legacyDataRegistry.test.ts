@@ -1,3 +1,4 @@
+import { arrowPageFromRows } from "../../helpers/arrowPageFromRows";
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -238,13 +239,14 @@ describe("legacyDataRegistryFromProject, a project change fires it again and aga
     vi.doMock("@/lib/dataHub/engine", () => ({
       createEngine: async () => {
         calls.engines++;
+        const query = async (sql: string) => {
+          if (/count\(\*\)/i.test(sql)) { calls.counts++; return { columns: [{ name: "n", type: "Int64" }], rowCount: 1, rows: [[10]] }; }
+          calls.reads.push(sql);
+          return { columns: [{ name: "n", type: "Int64" }], rowCount: 2, rows: [[1], [2]] };
+        };
         return {
-          query: async (sql: string) => {
-            if (/count\(\*\)/i.test(sql)) { calls.counts++; return { columns: [{ name: "n", type: "Int64" }], rowCount: 1, rows: [[10]] }; }
-            calls.reads.push(sql);
-            return { columns: [{ name: "n", type: "Int64" }], rowCount: 2, rows: [[1], [2]] };
-          },
-          queryArrow: async () => { throw new Error("not used"); },
+          query,
+          queryArrow: async (sql: string) => arrowPageFromRows(await query(sql)),
           registerFile: async () => {},
           registerFileURL: async () => {},
           readFile: async () => new Uint8Array(),

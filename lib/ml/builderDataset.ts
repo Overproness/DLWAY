@@ -11,6 +11,9 @@ export interface VersionInfo {
   current?: number;
 }
 
+/** Which rows of a rows array hold a cell to change, by the array (the rows of a dataset version are never changed in place). */
+const dirtyRowsMemo = new WeakMap<object, Uint8Array>();
+
 /** True when a cell would be changed by `normalize` (an empty cell or a true/false). */
 const needsNormalizing = (value: unknown): boolean => value === null || typeof value === "boolean";
 
@@ -36,7 +39,8 @@ export function toBuilderDataset(source: Extract<DataSource, { access: "inline" 
   };
   // Which rows hold a cell to change, found once by scanning the rows (arrays are quick to scan; a record's keys are not). A record
   // holds the same values as its row, so the answer is shared.
-  let dirty: Uint8Array | null = null;
+  // Kept per rows array: the Model Builder makes more than one view of the same dataset, and the scan is the slow part.
+  let dirty: Uint8Array | null = dirtyRowsMemo.get(source.rows) ?? null;
   const isDirty = (i: number): boolean => {
     if (!dirty) {
       dirty = new Uint8Array(source.rows.length);
@@ -49,6 +53,7 @@ export function toBuilderDataset(source: Extract<DataSource, { access: "inline" 
           }
         }
       }
+      dirtyRowsMemo.set(source.rows, dirty);
     }
     // A record with no row (they should match) is treated as needing the change, which is always safe.
     return i >= dirty.length || dirty[i] === 1;
@@ -59,7 +64,11 @@ export function toBuilderDataset(source: Extract<DataSource, { access: "inline" 
   };
   const toRecord = (record: Record<string, DataHubCell>, i: number): Record<string, string | number> => {
     if (added) return { ...Object.fromEntries(Object.entries(record).map(([key, value]) => [key, normalize(value)])), split: part(record[added]) };
-    return isDirty(i) ? Object.fromEntries(Object.entries(record).map(([key, value]) => [key, normalize(value)])) : (record as Record<string, string | number>);
+    if (!isDirty(i)) return record as Record<string, string | number>;
+    // A plain loop: Object.entries/fromEntries made this several times slower on wide tables.
+    const out: Record<string, string | number> = {};
+    for (const key in record) out[key] = normalize(record[key]);
+    return out;
   };
   const dataset = {
     name: source.name,

@@ -1,3 +1,4 @@
+import { arrowPageFromRows } from "../../helpers/arrowPageFromRows";
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -25,7 +26,7 @@ function fakeEngine(result: { columns: { name: string; type: string }[]; rows: u
   });
   const engine: EngineHandle = {
     query: query as unknown as EngineHandle["query"],
-    queryArrow: vi.fn(),
+    queryArrow: vi.fn(async (sql: string) => arrowPageFromRows(await query(sql))),
     registerFile: vi.fn(async () => {}),
     registerFileURL: vi.fn(async () => {}),
     readFile: vi.fn(async () => new Uint8Array()),
@@ -156,13 +157,14 @@ describe("datasetToDataSource", () => {
     });
     const updated = { ...dataset, currentVersionId: version.id, versionCount: 2 };
 
+    const result = {
+      columns: [{ name: "id", type: "Int64" }, { name: "active", type: "Boolean" }, { name: "note", type: "Utf8" }],
+      rowCount: 1,
+      rows: [[1, true, null]],
+    };
     const engine: EngineHandle = {
-      query: vi.fn(async () => ({
-        columns: [{ name: "id", type: "Int64" }, { name: "active", type: "Boolean" }, { name: "note", type: "Utf8" }],
-        rowCount: 1,
-        rows: [[1, true, null]],
-      })),
-      queryArrow: vi.fn(),
+      query: vi.fn(async () => result),
+      queryArrow: vi.fn(async () => arrowPageFromRows(result)),
       registerFile: vi.fn(async () => {}),
       registerFileURL: vi.fn(async () => {}),
       readFile: vi.fn(async () => new Uint8Array()),
