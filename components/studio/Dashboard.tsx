@@ -178,6 +178,9 @@ import { useLiveModelSources } from "@/components/studio/dashboard/liveModelSour
 
 const NO_DATASET = "__none__";
 
+/** Q&A schemas by the records they describe (see qaSchemaFor). */
+const qaSchemaMemo = new WeakMap<object, Map<string, QaSchema>>();
+
 function inlineToShared(
   source: Extract<DataSource, { access: "inline" }>,
 ): SharedDataset {
@@ -1442,8 +1445,20 @@ export function DashboardView({ dataRegistry, active = true }: DashboardViewProp
       const { activeDimensions: dims, activeMeasures: meas } = fieldsFor(datasetId);
       const fields = [...dims, ...meas].filter((f) => !f.calc && f.id !== ROWS_FIELD_ID).map((f) => ({ id: f.id, name: f.name, type: f.type, agg: f.agg }));
       const name = sources.find((s) => s.id === datasetId)?.name ?? "data";
-      const schema = schemaFromRecords(dataset.records as Record<string, unknown>[], fields, { datasetId, tableName: name.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "data", synonyms: qaSynonyms, terms: qaTerms });
-      const entry = { schema, records: dataset.records as Record<string, unknown>[] };
+      const tableName = name.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "data";
+      // Kept with the records (a dataset version), by what the schema is made of: the map above is rebuilt whenever anything it
+      // depends on is a new object, which is most renders, and remaking the schema each time slowed every interaction on wide tables.
+      const key = JSON.stringify([datasetId, tableName, fields, qaSynonyms, qaTerms]);
+      const records = dataset.records as Record<string, unknown>[];
+      let byKey = qaSchemaMemo.get(records);
+      if (!byKey) qaSchemaMemo.set(records, (byKey = new Map()));
+      let schema = byKey.get(key);
+      if (!schema) {
+        schema = schemaFromRecords(records, fields, { datasetId, tableName, synonyms: qaSynonyms, terms: qaTerms });
+        if (byKey.size > 20) byKey.clear();
+        byKey.set(key, schema);
+      }
+      const entry = { schema, records };
       // eslint-disable-next-line react-hooks/immutability -- the cache is a map that is filled as schemas are made
       qaCache.set(datasetId, entry);
       return entry;

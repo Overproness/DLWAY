@@ -15,6 +15,7 @@
 // The panels it is drawn with live in ./explorer/.
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from "react";
+import { packRows } from "@/lib/ml/packedRows";
 import dynamic from "next/dynamic";
 import type { BeforeMount, OnMount } from "@monaco-editor/react";
 import { Loader2, PanelLeftOpen } from "lucide-react";
@@ -1866,7 +1867,8 @@ export function CodeEditorView({
       const preamble = data
         ? [
             `// === hubData preamble: Data Hub: ${data.name} ===`,
-            `const hubData = ${JSON.stringify(data.records)};`,
+            // The rows go with the run message, packed by column (lib/ml/packedRows.ts), not written into the script as JSON on this thread.
+            `const hubData = globalThis.__dlwayHubData || [];`,
             `const dataHeaders = ${JSON.stringify(data.headers)};`,
             `const dataName = ${JSON.stringify(data.name)};`,
             `const dataQueryBacked = ${data.queryBacked ? "true" : "false"};`,
@@ -1896,11 +1898,21 @@ export function CodeEditorView({
       // The project the scores are filed under is the one the run began in, not whichever is open when it ends.
       const runProjectId = runContext?.projectId ?? activeProjectId;
 
+      let hubRows: Awaited<ReturnType<typeof packRows>> | null = null;
+      if (data && data.records.length > 0) {
+        try {
+          hubRows = await packRows(data.records);
+        } catch (error) {
+          appendTerminal(`[warn] the dataset could not be passed to the run: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
       let sawTraining = false;
       tfjsRunCode(
         preamble + startPreamble + bundledCode,
         {
           ...(data?.pull ? { onPull: data.pull } : null),
+          hubRows,
           onOutput: (text) => {
             if (/Epoch\s+\d+/i.test(text) && /loss/i.test(text)) sawTraining = true;
             appendOutput({ kind: "line", text });

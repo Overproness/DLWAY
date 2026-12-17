@@ -57,7 +57,7 @@ describe("isolated preview jobs", () => {
     container.remove();
     vi.unstubAllGlobals();
   });
-  it("only runs on request and clones data without transferring owned buffers", () => {
+  it("only runs on request, and moves only buffers it made itself (the page's data stays whole)", () => {
     const inputs = [dfFromRecords([{ x: 1 }, { x: null }])];
     act(() => root.render(createElement(Preview, { revision: "a", inputs })));
     expect(MockWorker.instances).toHaveLength(0);
@@ -70,7 +70,10 @@ describe("isolated preview jobs", () => {
       }),
     );
     expect(MockWorker.instances).toHaveLength(1);
-    expect(MockWorker.instances[0].postMessage.mock.calls[0]).toHaveLength(1);
+    const [message, transfer] = MockWorker.instances[0].postMessage.mock.calls[0] as [{ inputs: unknown[] }, Transferable[]];
+    // the inputs are sent packed (lib/ml/preprocessing/packFrame.ts), with typed arrays made for the purpose
+    expect(message.inputs[0]).toMatchObject({ packed: true });
+    expect(transfer.every((t) => t instanceof ArrayBuffer)).toBe(true);
     expect(inputs[0].columns[0].values).toEqual([1, null]);
   });
   it("cancels a job and ignores a result arriving after cancellation", () => {

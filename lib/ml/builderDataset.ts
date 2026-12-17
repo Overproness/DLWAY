@@ -2,6 +2,7 @@
 // the training queue, which both have to turn a dataset (at some version) into rows to train on.
 
 import { partOf } from "@/lib/dataHub/integrity/context";
+import { noteRecordRows } from "./recordRows";
 import type { SharedDataset } from "@/components/studio/builder/types";
 import type { DataHubCell, DataSource } from "@/lib/dataHub/types";
 
@@ -84,7 +85,12 @@ export function toBuilderDataset(source: Extract<DataSource, { access: "inline" 
     mlSchema: source.mlSchema,
   } as SharedDataset;
   lazy(dataset, "rows", () => source.rows.map(toRow));
-  lazy(dataset, "records", () => source.records.map(toRecord));
+  lazy(dataset, "records", () => {
+    const records = source.records.map(toRecord);
+    // The rows hold the same values, in the headers' order: what reads every cell reads them instead (lib/ml/recordRows.ts).
+    if (source.rows.length === source.records.length) noteRecordRows(records, () => ({ headers: dataset.headers, rows: dataset.rows }));
+    return records;
+  });
   return dataset;
 }
 

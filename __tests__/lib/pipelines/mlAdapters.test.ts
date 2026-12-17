@@ -3,6 +3,7 @@
 // model storage all run for real; what's faked is only SQL execution and TensorFlow itself.
 
 import "fake-indexeddb/auto";
+import { arrowPageFromRows } from "../../helpers/arrowPageFromRows";
 import { IDBFactory } from "fake-indexeddb";
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { installLocalStorageShim, uninstallLocalStorageShim } from "../../helpers/localStorageShim";
@@ -21,14 +22,16 @@ import type { BuilderNodeData } from "../../../components/studio/builder/Builder
 function makeFakeEngine(): EngineHandle {
   const tables = new Map<string, { headers: string[]; rows: (string | number)[][] }>();
   const cell = (s: string): string | number => (s !== "" && !Number.isNaN(Number(s)) ? Number(s) : s);
+  const query = async (sql: string): Promise<EngineQueryResult> => {
+    for (const [name, table] of tables) {
+      if (sql.includes(name)) return { columns: table.headers.map((n) => ({ name: n, type: "Utf8" })), rowCount: table.rows.length, rows: table.rows };
+    }
+    return { columns: [], rowCount: 0, rows: [] };
+  };
   return {
-    query: async (sql: string): Promise<EngineQueryResult> => {
-      for (const [name, table] of tables) {
-        if (sql.includes(name)) return { columns: table.headers.map((n) => ({ name: n, type: "Utf8" })), rowCount: table.rows.length, rows: table.rows };
-      }
-      return { columns: [], rowCount: 0, rows: [] };
-    },
-    queryArrow: async () => ({ columns: [], rowCount: 0 }),
+    query,
+    // The same tables as query, as the columnar page a version's rows are read with.
+    queryArrow: async (sql: string) => arrowPageFromRows(await query(sql)),
     registerFile: async (name, file) => {
       const lines = (await file.text()).trim().split("\n");
       tables.set(name, { headers: lines[0].split(","), rows: lines.slice(1).map((l) => l.split(",").map(cell)) });
@@ -353,8 +356,8 @@ describe("ml.trainModelGraph and ml.evaluateModel", () => {
     expect(designOfRun("proj-1", run.id)?.graph.connections).toHaveLength(3);
 
     // The data's hash is the one the version has, so a capsule file can carry the rows.
-    const { currentDataRows } = await import("../../../lib/repro/verify/data");
-    const now = await currentDataRows("proj-1", partitions.assetId!, partitions.versionId!, makeFakeEngine());
+    const { currentDataRowsHashed } = await import("../../../lib/repro/verify/data");
+    const now = await currentDataRowsHashed("proj-1", partitions.assetId!, partitions.versionId!, makeFakeEngine());
     expect(now.ok ? "" : now.reason).toBe("");
     expect(now).toMatchObject({ ok: true, contentHash: read.capsule.data!.contentHash });
   });
