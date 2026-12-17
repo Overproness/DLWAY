@@ -29,6 +29,10 @@ const SESSION_CAP = 400_000;
 const TALLY_CAP = 200_000;
 const USER_CAP = 200_000;
 
+// Every report needs the whole list of accounts. Moving between admin pages would read it again each time, so it is kept for a minute.
+const USERS_TTL = 60_000;
+let usersMemo: { at: number; rows: Promise<UserRow[]> } | null = null;
+
 export function mongoReader(): AnalyticsReader {
   const notes: string[] = [];
   const capped = <T>(rows: T[], cap: number, what: string): T[] => {
@@ -61,11 +65,19 @@ export function mongoReader(): AnalyticsReader {
       return Signup.find({ day: { $gte: from, $lte: to } }, { _id: 0 }).limit(USER_CAP).lean<SignupDoc[]>();
     },
     async users() {
-      const connectDB = (await import("@/lib/db")).default;
-      const { User } = await import("@/lib/models");
-      await connectDB();
-      const rows = await User.find({}, { _id: 0, userId: 1, email: 1, provider: 1, plan: 1, createdAt: 1 }).limit(USER_CAP + 1).lean<UserRow[]>();
-      return capped(rows, USER_CAP, "accounts");
+      if (!usersMemo || Date.now() - usersMemo.at > USERS_TTL) {
+        const read = (async () => {
+          const connectDB = (await import("@/lib/db")).default;
+          const { User } = await import("@/lib/models");
+          await connectDB();
+          return User.find({}, { _id: 0, userId: 1, email: 1, provider: 1, plan: 1, createdAt: 1 }).limit(USER_CAP + 1).lean<UserRow[]>();
+        })();
+        usersMemo = { at: Date.now(), rows: read };
+        // A failed read is not kept.
+        read.catch(() => { if (usersMemo?.rows === read) usersMemo = null; });
+      }
+      const pending = usersMemo.rows;
+      return capped(await pending, USER_CAP, "accounts");
     },
     async liveVisits(sinceMs) {
       const { analyticsModels } = await import("../models");

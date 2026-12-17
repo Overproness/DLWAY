@@ -31,8 +31,20 @@ export interface AccountView {
   day: string;
 }
 
+// Hashing every account is the slowest part of a report, and the same list (see the reader) is asked for by each page in turn.
+const viewsMemo = new WeakMap<readonly UserRow[], { sig: string; views: AccountView[] }>();
+
 /** Every account that counts, with the day it signed up and its keyed hash. The team's own accounts are not here. */
 export function countedAccounts(users: readonly UserRow[], ctx: Pick<ReportContext, "secret" | "timeZone" | "leftOut">): AccountView[] {
+  const sig = `${ctx.secret}|${ctx.timeZone}|${ctx.leftOut.join(",")}`;
+  const hit = viewsMemo.get(users);
+  if (hit && hit.sig === sig) return hit.views;
+  const views = computeViews(users, ctx);
+  viewsMemo.set(users, { sig, views });
+  return views;
+}
+
+function computeViews(users: readonly UserRow[], ctx: Pick<ReportContext, "secret" | "timeZone" | "leftOut">): AccountView[] {
   return users
     .filter((u) => !isExcludedAccount({ email: u.email, userId: u.userId }, ctx.leftOut))
     .map((u) => ({ userId: u.userId, provider: u.provider, plan: u.plan, key: analyticsKey(ctx.secret, "account", u.userId), day: dayOf(new Date(u.createdAt).getTime(), ctx.timeZone) }));
@@ -66,17 +78,22 @@ export interface OverviewReport {
 export async function overviewReport(ctx: ReportContext): Promise<OverviewReport> {
   const { reader, ranges } = ctx;
   const { current, previous } = ranges;
-  const all = await reader.sessions(previous?.from ?? current.from, current.to);
+  // Every read at once: they do not depend on each other.
+  const [all, users, activity, liveNow] = await Promise.all([
+    reader.sessions(previous?.from ?? current.from, current.to),
+    reader.users(),
+    reader.accountDays(addDays(current.to, -29), current.to),
+    reader.liveVisits(ctx.now - 5 * 60_000),
+  ]);
   const now = within(all, current.from, current.to);
   const before = previous ? within(all, previous.from, previous.to) : null;
   const days = daysOf(current);
-  const accounts = countedAccounts(await reader.users(), ctx);
+  const accounts = countedAccounts(users, ctx);
   const inRange = (from: string, to: string) => accounts.filter((a) => a.day >= from && a.day <= to);
   const signupsNow = inRange(current.from, current.to);
   const signupsBefore = previous ? inRange(previous.from, previous.to) : null;
   const trafficNow = summarizeSessions(now);
   const trafficBefore = before ? summarizeSessions(before) : null;
-  const activity = await reader.accountDays(addDays(current.to, -29), current.to);
   const plans: Record<string, number> = {};
   for (const a of accounts) plans[a.plan] = (plans[a.plan] ?? 0) + 1;
   return {
@@ -90,7 +107,7 @@ export async function overviewReport(ctx: ReportContext): Promise<OverviewReport
     activeToday: activeIn(activity, current.to, 1),
     activeWeek: activeIn(activity, current.to, 7),
     activeMonth: activeIn(activity, current.to, 30),
-    liveNow: await reader.liveVisits(ctx.now - 5 * 60_000),
+    liveNow,
     topModules: moduleUsage(now).slice(0, 6),
     notes: reader.notes,
   };
@@ -163,13 +180,14 @@ export async function signupsReport(ctx: ReportContext): Promise<SignupsReport> 
   const { reader, ranges } = ctx;
   const { current, previous } = ranges;
   const days = daysOf(current);
-  const accounts = countedAccounts(await reader.users(), ctx);
+  const [users, sessions, signups] = await Promise.all([reader.users(), reader.sessions(previous?.from ?? current.from, current.to), reader.signups(current.from, current.to)]);
+  const accounts = countedAccounts(users, ctx);
   const now = accounts.filter((a) => a.day >= current.from && a.day <= current.to);
   const before = previous ? accounts.filter((a) => a.day >= previous.from && a.day <= previous.to) : null;
-  const sessions = await reader.sessions(previous?.from ?? current.from, current.to);
   const visitorsNow = new Set(within(sessions, current.from, current.to).map((s) => s.visitorKey)).size;
   const visitorsBefore = previous ? new Set(within(sessions, previous.from, previous.to).map((s) => s.visitorKey)).size : null;
-  const sources = (await reader.signups(current.from, current.to)).filter((s) => accounts.some((a) => a.key === s.accountKey));
+  const counted = new Set(accounts.map((a) => a.key));
+  const sources = signups.filter((s) => counted.has(s.accountKey));
   const perDayVisitors = new Map(seriesByDay(within(sessions, current.from, current.to), days).map((p) => [p.day, p.visitors]));
   const series = signupSeries(now, days);
   let running = accounts.filter((a) => a.day < current.from).length;
@@ -218,19 +236,23 @@ export async function usageReport(ctx: ReportContext): Promise<UsageReport> {
   const { reader, ranges } = ctx;
   const { current, previous } = ranges;
   const days = daysOf(current);
-  const accounts = countedAccounts(await reader.users(), ctx);
-  const keep = new Set(accounts.map((a) => a.key));
-  const signupDay = new Map(accounts.map((a) => [a.key, a.day]));
   // Retention needs eight weeks of activity; the monthly figure needs 30 days before the end of the range.
   const wanted = [addDays(current.to, -29), addDays(ctx.ranges.today, -7 * 8 - 6), current.from].sort()[0];
-  const activity = (await reader.accountDays(wanted, current.to)).filter((r) => keep.has(r.accountKey));
+  const [users, activityRows, sessions, tallies] = await Promise.all([
+    reader.users(),
+    reader.accountDays(wanted, current.to),
+    reader.sessions(previous?.from ?? current.from, current.to),
+    reader.tallies(current.from, current.to, ACTIVATION_EVENTS),
+  ]);
+  const accounts = countedAccounts(users, ctx);
+  const keep = new Set(accounts.map((a) => a.key));
+  const signupDay = new Map(accounts.map((a) => [a.key, a.day]));
+  const activity = activityRows.filter((r) => keep.has(r.accountKey));
   const series = activeSeries(activity.filter((r) => r.day >= current.from), days);
   const month = activeIn(activity, current.to, 30);
   const average = series.reduce((n, p) => n + p.active, 0) / Math.max(1, series.length);
-  const sessions = await reader.sessions(previous?.from ?? current.from, current.to);
   const nowUsage = moduleUsage(within(sessions, current.from, current.to));
   const beforeUsage = previous ? new Map(moduleUsage(within(sessions, previous.from, previous.to)).map((m) => [m.module, m.people])) : null;
-  const tallies = await reader.tallies(current.from, current.to, ACTIVATION_EVENTS);
   return {
     active: series,
     activeToday: activeIn(activity, current.to, 1),
