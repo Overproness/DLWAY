@@ -1656,10 +1656,10 @@
   {
     "id": "schema-discovery",
     "title": "Discover structure",
-    "description": "Auto-infer column types from data values.",
+    "description": "Auto-infer column types from data values and give each column that type: numbers written as text become numbers (a code like 007 stays text).",
     "fields": [
       "Automated Schema Discovery",
-      "Auto-infer column types from data values."
+      "Auto-infer column types from data values and give each column that type: numbers written as text become numbers (a code like 007 stays text)."
     ],
     "group": "structural",
     "module": "transform"
