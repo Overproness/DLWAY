@@ -91,7 +91,8 @@ export async function keepEverything(list: OfflineList, onProgress?: (progress: 
       const cache = await caches.open(cacheFor(file.p)!);
       const url = origin + file.p;
       try {
-        if (!(await cache.match(url))) {
+        // A file with a fixed name changes under that name with each release, so it is fetched again even when a copy is kept.
+        if (cacheFor(file.p) === FILES || !(await cache.match(url))) {
           const response = await fetch(url, { credentials: "same-origin", signal });
           if (!response.ok || response.redirected) throw new Error(String(response.status));
           await cache.put(url, response);

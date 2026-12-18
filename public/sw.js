@@ -11,8 +11,8 @@
  *        the headers it came with (its Content-Security-Policy nonce matches its scripts);
  *      - Next's build files, and the libraries and engines under /runtime-assets, /duckdb, /pdfjs and /tesseract, are named by their
  *        content or version, so a kept copy is used as it is;
- *      - the worker scripts and the few other files the Studio loads by a fixed name are used from the kept copy and refreshed in the
- *        background;
+ *      - the worker scripts and the few other files the Studio loads by a fixed name come from the network while there is one (they
+ *        change under the same name with each release), and from the kept copy when the network fails or is slow;
  *      - nothing else is touched: no /api request, no other page, no other site.
  *    Without app=1 (the development server), it does only job 1 and drops what job 2 kept.
  *
@@ -135,11 +135,21 @@ async function studioPage(request, url) {
 
 let putsSinceTrim = 0;
 
+/** A kept copy, as an answer to this request. A worker script runs at the address its response names, and a kept copy names the address
+ *  it was kept under: no fragment (Next starts its workers as turbopack-worker-….js#params=…, and the worker reads that fragment) and,
+ *  for a copy found under its plain name, no query (/tfjs-worker.js?own=1). So for a worker the copy is answered as a new response,
+ *  which runs at the address the page asked for. */
+function asAnswer(request, kept) {
+  const destination = request.destination;
+  if (destination !== "worker" && destination !== "sharedworker" && !request.url.includes("#")) return kept;
+  return new Response(kept.body, { status: kept.status, statusText: kept.statusText, headers: kept.headers });
+}
+
 /** A file whose name changes when its content does: the kept copy is used as it is. */
 async function keptAsIs(request) {
   const cache = await caches.open(STATIC);
   const kept = await cache.match(request);
-  if (kept) return kept;
+  if (kept) return asAnswer(request, kept);
   const response = await fetch(request);
   if (keepable(response)) {
     await cache.put(request, response.clone()).catch(() => {});
@@ -151,13 +161,15 @@ async function keptAsIs(request) {
   return response;
 }
 
-/** A file with a fixed name: the kept copy now, a fresh one for next time. */
+/** How long a file with a fixed name may take from the network before the kept copy is used instead. */
+const FIXED_NAME_WAIT_MS = 5000;
+
+/** A file with a fixed name: from the network whenever there is one, because its content changes under the same name with each
+ *  release (a kept worker script from an older release would run against this release's pages); the kept copy only when the network
+ *  fails or is slow. The fresh copy is kept for next time either way. */
 async function refreshedInBackground(event) {
   const request = event.request;
   const cache = await caches.open(FILES);
-  // A worker script is started with a query that only tells it how to behave (/tfjs-worker.js?own=1); the file is the same, so a copy
-  // kept under the plain name (Settings > Compute > Download everything) answers for it too.
-  const kept = (await cache.match(request)) || (await cache.match(request, { ignoreSearch: true }));
   const fresh = fetch(request)
     .then(async (response) => {
       if (keepable(response)) await cache.put(request, response.clone()).catch(() => {});
@@ -165,8 +177,19 @@ async function refreshedInBackground(event) {
     })
     .catch(() => null);
   event.waitUntil(fresh);
-  if (kept) return kept;
-  const response = await fresh;
+  // A worker script is started with a query that only tells it how to behave (/tfjs-worker.js?own=1); the file is the same, so a copy
+  // kept under the plain name (Settings > Compute > Download everything) answers for it too.
+  const keptCopy = () => cache.match(request).then((kept) => kept || cache.match(request, { ignoreSearch: true }));
+  let timer;
+  const slow = new Promise((resolve) => {
+    timer = setTimeout(() => resolve("slow"), FIXED_NAME_WAIT_MS);
+  });
+  const first = await Promise.race([fresh, slow]);
+  clearTimeout(timer);
+  if (first && first !== "slow" && (first.ok || !(await keptCopy()))) return first;
+  const kept = await keptCopy();
+  if (kept) return asAnswer(request, kept);
+  const response = first === "slow" ? await fresh : first;
   return response || Response.error();
 }
 
