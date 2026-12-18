@@ -24,7 +24,7 @@ import { TuneView } from "@/components/studio/ml/tune/TuneView";
 import type { Portability } from "@/lib/portable/ir/fromBuilderGraph";
 import { getActiveProjectId, subscribeProject } from "@/lib/project-store";
 import { recordScriptExport } from "@/lib/fineTune/records";
-import { epochsFromLog, type RunEpoch } from "@/lib/studio/runConsole";
+import { epochsFromLog, trainingProgress, type RunEpoch } from "@/lib/studio/runConsole";
 import { useTrainingQueue } from "@/lib/studio/trainingQueue";
 import { ScriptGenPanel } from "../finetune/ScriptGenPanel";
 import { PriorityBar, type BarItem } from "../shell/PriorityBar";
@@ -188,16 +188,17 @@ function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename, ke
   const loss = seriesOf(epochs, "loss", "valLoss");
   const accuracy = seriesOf(epochs, "accuracy", "valAccuracy");
   const hasAccuracy = accuracy.some((entry) => entry.points.length > 0);
-  const latest = epochs[epochs.length - 1];
   const figures = resultFigures(run.result);
   // What the run kept, once it has ended — and only this run's: an older run's model is not offered here.
   const keptHere = kept && kept.runId === run.runId && !run.running ? kept : null;
   const chartHeight = Math.max(96, height - 92 - (keptHere ? 38 : 0));
 
-  // Time left, as of the last epoch reported: the pace so far, times the epochs to go.
+  const progress = trainingProgress(run, epochs);
+  // Time left: the pace so far, as of the last report, times what is still to do.
   let remaining: string | null = null;
-  if (run.running && latest?.at && latest.totalEpochs && run.startedAt && epochs.length > 0 && latest.epoch < latest.totalEpochs) {
-    remaining = formatDuration(((latest.at - run.startedAt) / epochs.length) * (latest.totalEpochs - latest.epoch));
+  if (run.running && progress && progress.at && run.startedAt && progress.fraction > 0.02 && progress.fraction < 1) {
+    const elapsed = progress.at - run.startedAt;
+    remaining = formatDuration((elapsed / progress.fraction) * (1 - progress.fraction));
   }
 
   return (
@@ -243,15 +244,22 @@ function RunPane({ training, epochs, height, canTrain, onTrain, codeFilename, ke
             </div>
           ))}
         </div>
-        {latest?.totalEpochs ? (
-          <div className="mt-2 shrink-0">
-            <ProgressBar pct={(latest.epoch / latest.totalEpochs) * 100} />
+        {progress ? (
+          <div className="mt-2 shrink-0" role="progressbar" aria-label="Training progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress.fraction * 100)}>
+            <ProgressBar pct={progress.fraction * 100} />
             <div className="mt-1 flex items-center justify-between gap-3 font-mono text-[10.5px] text-muted-foreground">
-              <span>
-                epoch {latest.epoch} / {latest.totalEpochs}
+              <span className="flex items-center gap-1.5">
+                {run.running && <Loader2 aria-hidden className="h-3 w-3 animate-spin" />}
+                epoch {progress.epoch} / {progress.totalEpochs}
+                {progress.totalBatches ? ` · batch ${progress.batch} / ${progress.totalBatches}` : ""}
               </span>
               {remaining && <span>about {remaining} left</span>}
             </div>
+          </div>
+        ) : run.running ? (
+          <div className="mt-2 flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
+            <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
+            running…
           </div>
         ) : null}
       </section>
@@ -556,6 +564,13 @@ function statusLine(training: TrainingRun, epochs: RunEpoch[], codeFilename: str
   if (training.starting) return { text: "starting the runtime…", tone: "busy" };
   if (run.running) {
     const latest = epochs[epochs.length - 1];
+    const progress = trainingProgress(run, epochs);
+    if (progress && progress.totalBatches) {
+      const parts = [`epoch ${progress.epoch} / ${progress.totalEpochs}`, `batch ${progress.batch} / ${progress.totalBatches}`];
+      if (latest?.loss !== undefined) parts.push(`loss ${formatMetric(latest.loss)}`);
+      if (latest?.accuracy !== undefined) parts.push(`acc ${formatMetric(latest.accuracy)}`);
+      return { text: parts.join(" · "), tone: "busy" };
+    }
     if (latest) {
       const parts = [`epoch ${latest.epoch}${latest.totalEpochs ? ` / ${latest.totalEpochs}` : ""}`];
       if (latest.loss !== undefined) parts.push(`loss ${formatMetric(latest.loss)}`);
