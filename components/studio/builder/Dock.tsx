@@ -35,6 +35,7 @@ import { HubButton, ProgressBar, StatBox, Tag } from "../datahub/ui/hub";
 import { CopyButton } from "../research/kit";
 import { KeptModelStrip } from "./KeptModel";
 import { XrayFindings } from "./XrayFindings";
+import { MonitorPane } from "./MonitorPane";
 import type { XrayFix } from "@/lib/xray/rules";
 import { MemoryBudgetControl } from "./MemoryCheck";
 import type { MemoryBudget } from "./memoryBudget";
@@ -54,7 +55,7 @@ import { describeDifference } from "./shapes/verify";
 import type { ShapeCheck } from "./useShapeCheck";
 import { fixesOf, type GraphProblem } from "./validation";
 
-export type DockTab = "run" | "runs" | "resources" | "problems" | "code" | "compare" | "explain" | "errors" | "tune";
+export type DockTab = "run" | "runs" | "monitor" | "resources" | "problems" | "code" | "compare" | "explain" | "errors" | "tune";
 
 export interface DockState {
   open: boolean;
@@ -650,6 +651,7 @@ export function Dock(props: DockProps) {
   const tabs: { id: DockTab; label: string; badge?: ReactNode }[] = [
     { id: "run", label: "Run" },
     { id: "runs", label: "Runs", badge: queued > 0 ? <span className="font-mono text-[10.5px] tabular-nums text-primary" title="Runs waiting or going">{queued}</span> : undefined },
+    { id: "monitor", label: "Monitor", badge: run.running ? <span aria-hidden className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" title="Training is running" /> : undefined },
     { id: "resources", label: "Resources" },
     {
       id: "problems",
@@ -689,7 +691,7 @@ export function Dock(props: DockProps) {
   };
 
   // How often each tab is wanted decides which go into the menu first.
-  const TAB_PRIORITY: Record<DockTab, number> = { run: 90, runs: 88, problems: 86, code: 70, resources: 60, compare: 50, explain: 45, errors: 44, tune: 40 };
+  const TAB_PRIORITY: Record<DockTab, number> = { run: 90, runs: 88, monitor: 87, problems: 86, code: 70, resources: 60, compare: 50, explain: 45, errors: 44, tune: 40 };
   const problemCount = problems.length > 0 ? `${plural(errors, "error")} · ${plural(warnings, "warning")}` : "none";
   const barItems: BarItem[] = [
     {
@@ -784,6 +786,7 @@ export function Dock(props: DockProps) {
           <div role="tabpanel" aria-label={tabs.find((tab) => tab.id === state.tab)?.label} className="h-full min-h-0 overflow-hidden border-b border-border/70">
             {state.tab === "run" && <RunPane training={training} epochs={epochs} height={height} canTrain={props.canTrain} onTrain={props.onTrain} codeFilename={codeFilename} kept={kept} hub={!!props.hub} xray={{ nodes: props.nodes, connections: props.connections, trainingSettings: props.trainingSettings, rows: props.dataset?.records.length ? Math.round(props.dataset.records.length * 0.8) : null, canEdit: props.canEdit, onApplyGraphFix: props.onApplyGraphFix, onApplyTraining: props.onApplyTrainingSettings, onSelectNode: props.onSelectNode, onApplyAndCompare: props.onApplyAndCompare }} />}
             {state.tab === "runs" && <RunsPane height={height} canEdit={props.canEdit} onOpenTab={(tab) => onChange({ ...state, open: true, tab, height: Math.max(state.height, TALL_TAB_HEIGHT) })} />}
+            {state.tab === "monitor" && <MonitorPane run={run} />}
             {state.tab === "resources" && (
               <ResourcesPane
                 nodes={props.nodes}

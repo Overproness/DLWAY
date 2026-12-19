@@ -21,6 +21,15 @@ export interface RunEpoch {
   at?: number;
 }
 
+/** What TF.js holds while the runner works (tf.memory(), sent by the worker about once a second). */
+export interface RunResources {
+  numTensors: number;
+  numBytes: number;
+  numBytesInGPU: number;
+  backend: string;
+  unreliable?: boolean;
+}
+
 /** Where the running epoch is, as the generated code reports it a few times a second (kind "batch"). */
 export interface RunProgress {
   /** The epoch under way, counted from 1. */
@@ -49,6 +58,8 @@ export interface RunConsole {
   epochs: RunEpoch[];
   /** The latest report from inside an epoch; null before the first one. */
   progress: RunProgress | null;
+  /** The TF.js worker's memory, as it last reported it; null before it has. */
+  resources: RunResources | null;
   /** The last structured result that was not a per-epoch report (a classical model's metrics). */
   result: Record<string, unknown> | null;
   /** What the run ran on and the seed it was seeded with, as the worker said at the start (backend, TensorFlow.js version, flags, seed). Null for a run that said nothing. */
@@ -71,6 +82,7 @@ const EMPTY: RunConsole = {
   lines: [],
   epochs: [],
   progress: null,
+  resources: null,
   result: null,
   runInfo: null,
   xray: [],
@@ -102,7 +114,7 @@ export function useRunConsole(): RunConsole {
 // ── Published by the Code editor ────────────────────────────────────────────
 
 /** Mirrors the editor's own state. `running` going false stamps when the run ended. */
-export function publishRunConsole(patch: Partial<Pick<RunConsole, "mounted" | "tfjs" | "python" | "running" | "lines">>): void {
+export function publishRunConsole(patch: Partial<Pick<RunConsole, "mounted" | "tfjs" | "python" | "running" | "lines" | "resources">>): void {
   const changed = (Object.keys(patch) as (keyof typeof patch)[]).some((key) => snapshot[key] !== patch[key]);
   if (!changed) return;
   const ended = patch.running === false && snapshot.running;

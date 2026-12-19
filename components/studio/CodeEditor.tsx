@@ -3034,6 +3034,8 @@ export function CodeEditorView({
   useEffect(() => publishRunConsole({ tfjs: tfjsStatus, python: pyodideStatus }), [tfjsStatus, pyodideStatus]);
   useEffect(() => publishRunConsole({ lines }), [lines]);
   useEffect(() => publishRunConsole({ running: isRunning }), [isRunning]);
+  // The TF.js worker's memory, for the Model Builder's Monitor tab.
+  useEffect(() => publishRunConsole({ resources: resourceStats }), [resourceStats]);
   useEffect(() => {
     window.addEventListener(STOP_RUN_EVENT, stopActiveRun);
     return () => window.removeEventListener(STOP_RUN_EVENT, stopActiveRun);
