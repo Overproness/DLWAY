@@ -1122,7 +1122,7 @@ export function generateTFJSCode(
       lines.push("    const page = await __page(split, offset);");
       lines.push("    if (!page) break;");
       lines.push(`    const result = await model.evaluate(page.xs, page.ys, { batchSize: ${batchSize} });`);
-      lines.push("    const values = (Array.isArray(result) ? result : [result]).map((t) => { const v = t.dataSync()[0]; t.dispose(); return v; });");
+      lines.push("    const values = await Promise.all((Array.isArray(result) ? result : [result]).map(async (t) => { const v = (await t.data())[0]; t.dispose(); return v; }));");
       lines.push("    loss += values[0] * page.rows;");
       lines.push("    if (values.length === 2 && Number.isFinite(values[1])) { accuracy += values[1] * page.rows; hasAccuracy = true; }");
       lines.push("    rows += page.rows;");
@@ -1412,9 +1412,11 @@ export function generateTFJSCode(
       // an array, one per metric — normalizing to an array here lets one generic log line + one
       // generic dispose loop cover both shapes instead of duplicating this again per branch.
       lines.push("  const __testMetrics = Array.isArray(__testResult) ? __testResult : [__testResult];");
-      lines.push("  console.log(`Test evaluation (${testRows.length} held-out rows): ${__testMetrics.map((t) => t.dataSync()[0].toFixed(4)).join(', ')}`);");
+      // Read back without blocking (dataSync stalls the GPU, and WebGPU warns about it in the run's output).
+      lines.push("  const __testValues = await Promise.all(__testMetrics.map(async (t) => (await t.data())[0]));");
+      lines.push("  console.log(`Test evaluation (${testRows.length} held-out rows): ${__testValues.map((v) => v.toFixed(4)).join(', ')}`);");
       // Reported as well as logged, so a tuning search can read the number: [0] is the loss, [1] the accuracy the model is compiled with.
-      lines.push('  dlway.reportMetrics({ kind: "test", rows: testRows.length, loss: __testMetrics[0].dataSync()[0], accuracy: __testMetrics[1] ? __testMetrics[1].dataSync()[0] : undefined });');
+      lines.push('  dlway.reportMetrics({ kind: "test", rows: testRows.length, loss: __testValues[0], accuracy: __testValues[1] });');
       lines.push("  __testMetrics.forEach((t) => t.dispose());");
       lines.push("  testXs.dispose();");
       lines.push("}");
