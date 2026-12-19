@@ -153,6 +153,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rememberConnectionPrivacy } from "@/lib/governance/connectionPrivacy";
 import type { SqlRequestBody, SqlResponse } from "@/components/studio/datahub/database/SqlPanel";
 import { PRIVACY_INFO, type PrivacyLevel } from "@/lib/governance/privacy";
+import { GUEST_LIMITS } from "@/lib/guest";
 
 /** Storage is managed in Projects, where every module's space is listed; Data Hub's entries lead there. */
 const openProjectStorage = () => requestOpenView({ view: "projects", tab: "storage" });
@@ -1675,6 +1676,14 @@ export const DataHubView = memo(function DataHubView({
       // Told the id of the import job as soon as it exists, so a caller can show its progress and cancel it.
       onJob?: (jobId: string) => void,
     ): Promise<{ loaded: LoadedFile; id: string; datasetIds?: string[] }> => {
+      // Trying the Studio without an account (lib/guest.ts): files up to the trial's size.
+      if (useAccountStore.getState().sessionStatus === "guest" && file.size > GUEST_LIMITS.maxUploadBytes) {
+        toast({
+          title: `${file.name} is larger than the trial allows`,
+          description: `The trial takes files up to ${formatBytes(GUEST_LIMITS.maxUploadBytes)}; this one is ${formatBytes(file.size)}. A free account has no such limit.`,
+        });
+        return Promise.resolve({ loaded: null as unknown as LoadedFile, id: "" });
+      }
       const jobId = genId();
       onJob?.(jobId);
       const projectId = getActiveProject()?.id ?? "";

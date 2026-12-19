@@ -294,6 +294,12 @@ const Login = () => {
           Create an account
         </Link>
       </p>
+      <p className="text-center text-xs text-muted-foreground mt-3">
+        Just looking?{" "}
+        <a href="/try" className="text-primary hover:underline">
+          Try the Studio without an account
+        </a>
+      </p>
     </AuthShell>
   );
 };

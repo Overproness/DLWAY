@@ -28,6 +28,8 @@ export const EVENT_PROPS = {
   /** A bug report or suggestion was sent. */
   feedback_sent: { module: "module", kind: "kind" },
   // What people get done: counts only, never a name, a file or a value.
+  /** Someone opened the Studio to try it without an account (/try), the first time in this browser. */
+  trial_started: { module: "module" },
   /** A project was created. */
   project_created: { module: "module" },
   /** A dataset was added; `source` says how (upload, kaggle, database…). */

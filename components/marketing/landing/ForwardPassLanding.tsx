@@ -76,6 +76,10 @@ const CHAPTERS: Chapter[] = [
           <Link href="/studio" className={BTN_PRIMARY}>
             Open Studio <Arrow />
           </Link>
+          {/* Straight into the Studio without an account (lib/guest.ts). */}
+          <a href="/try" className={BTN_GHOST}>
+            Try it, no sign-up
+          </a>
           <Link href="/docs" className={BTN_GHOST}>
             Read the docs
           </Link>
@@ -563,6 +567,9 @@ export function ForwardPassLanding({ crawler = false, enhanced = true }: { crawl
             <Link href="/studio" className={cn(BTN_PRIMARY, BTN_LG)}>
               Open Studio <Arrow />
             </Link>
+            <a href="/try" className={cn(BTN_GHOST, BTN_LG)}>
+              Try it, no sign-up
+            </a>
             <Link href="/contact" className={cn(BTN_GHOST, BTN_LG)}>
               Talk to us
             </Link>

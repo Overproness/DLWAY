@@ -135,8 +135,11 @@ export function proxy(req: NextRequest) {
   const industry = networkPolicy && networkPolicy.mode !== "normal";
   const hasRefreshToken = req.cookies.has("dlway_refresh");
 
+  // A guest trying the Studio without an account (/try, lib/guest.ts) is let in too; the page checks which it is, and the server's
+  // routes still refuse a guest.
+  const isGuest = req.cookies.get("dlway_guest")?.value === "1";
   if (PROTECTED.some((r) => pathname.startsWith(r))) {
-    if (!hasRefreshToken) {
+    if (!hasRefreshToken && !isGuest) {
       return NextResponse.redirect(new URL("/login", req.url));
     }
   }

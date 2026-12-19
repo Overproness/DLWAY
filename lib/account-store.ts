@@ -29,6 +29,7 @@ import {
 import { PlanType } from "./plans";
 import type { AgentModeSettings, CostTrackingSettings } from "./copilot/types";
 import { DEFAULT_MODEL } from "./copilot/models";
+import { endGuest, GUEST_USER, isGuestBrowser } from "@/lib/guest";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — localStorage utilities (unchanged from original)
@@ -254,7 +255,7 @@ interface AuthState {
   rehydrated: boolean;
   /** "offline": the session could not be checked because there is no connection, but this browser was signed in to this account
    *  within the last week (lib/offlineSession.ts). The Studio opens on this device's projects; what needs the server waits. */
-  sessionStatus: "checking" | "authenticated" | "unauthenticated" | "unavailable" | "offline";
+  sessionStatus: "checking" | "authenticated" | "unauthenticated" | "unavailable" | "offline" | "guest";
   error: string | null;
   profileError: string | null;
   profile: {
@@ -358,6 +359,8 @@ function applyTokens(
 ): void {
   const user = userFromToken(tokens.accessToken);
   if (user) rememberVerifiedSession(user);
+  // Signed in: no longer a guest trying the Studio (lib/guest.ts).
+  endGuest();
   set({
     user,
     sessionStatus: "authenticated",
@@ -484,6 +487,8 @@ export const useAccountStore = create<AuthState>((set, get) => ({
 
   rehydrate: async () => {
     if (_rehydrating) return _rehydrating;
+    // A guest has no session to refresh; signing in replaces the guest state (applyTokens).
+    if (get().sessionStatus === "guest") return;
     const generation = authGeneration;
     if (!get().user) set({ sessionStatus: "checking", error: null });
     _rehydrating = withAuthLock(async () => {
@@ -499,6 +504,12 @@ export const useAccountStore = create<AuthState>((set, get) => ({
         if (err instanceof AuthRequestError && err.status === 401) {
           if (_refreshTimer) clearTimeout(_refreshTimer);
           forgetVerifiedSession();
+          if (isGuestBrowser()) {
+            // Trying the Studio without an account (/try): it opens on this browser's work, with no server features.
+            set({ user: { ...GUEST_USER }, profile: null, profileError: null, accessToken: null, expiresAt: null, loading: false,
+              rehydrated: true, sessionStatus: "guest", error: null });
+            return;
+          }
           set({ user: null, profile: null, profileError: null, accessToken: null, expiresAt: null, loading: false,
             rehydrated: true, sessionStatus: "unauthenticated", error: null });
         } else if (!(err instanceof AuthRequestError) && offlineSessionUser(get().user)) {
@@ -521,6 +532,7 @@ export const useAccountStore = create<AuthState>((set, get) => ({
   },
 
   getValidToken: async () => {
+    if (get().sessionStatus === "guest") return null;
     const { accessToken, expiresAt } = get();
     if (accessToken && expiresAt && expiresAt - Date.now() > 30_000) return accessToken;
     await get().rehydrate();
