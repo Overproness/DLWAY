@@ -11,6 +11,7 @@ import { CHANNEL_COLORS, WINDOW_CHOICES } from "@/lib/dataHub/streaming/scopeMat
 import { Callout, HubButton, Pill, Segmented, hubInputClass } from "@/components/studio/datahub/ui/hub";
 import { LivePanel } from "./LivePanel";
 import { Scope, plottedChannels } from "./Scope";
+import { askConfirm } from "@/lib/askDialogs";
 
 function clock(seconds: number): string {
   const s = Math.floor(seconds);
@@ -175,7 +176,7 @@ export function RecorderScreen() {
 
       <div className="flex flex-wrap items-center gap-2">
         <HubButton variant="gradient" size="lg" busy={saving} disabled={saving} onClick={() => void useRecorder.getState().stop()}><Square className="h-3.5 w-3.5" />Stop and save</HubButton>
-        <HubButton size="lg" disabled={saving} onClick={() => { if (window.confirm("Throw this recording away? Nothing will be saved.")) void useRecorder.getState().discard(); }}><Trash2 className="h-3.5 w-3.5" />Discard</HubButton>
+        <HubButton size="lg" disabled={saving} onClick={() => { void askConfirm("Nothing of it will be saved.", { title: "Throw this recording away?", kind: "danger", okLabel: "Discard" }).then((ok) => { if (ok) void useRecorder.getState().discard(); }); }}><Trash2 className="h-3.5 w-3.5" />Discard</HubButton>
         <span className="text-[11.5px] text-muted-foreground">You can close this window; the recording goes on and a red button stays at the bottom left.</span>
       </div>
     </div>

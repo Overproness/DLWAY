@@ -50,6 +50,7 @@ import { getStorageEstimate, type StorageEstimate } from "@/lib/dataHub/quota";
 import { checkKaggleUpdate, type KaggleUpdateStatus } from "@/lib/dataHub/kaggleSync";
 import { useAccountStore } from "@/lib/account-store";
 import type { Dataset, DatasetVersion } from "@/lib/dataHub/model/types";
+import { askText } from "@/lib/askDialogs";
 import {
   listSmartCollections,
   saveSmartCollection,
@@ -470,11 +471,11 @@ export function DatasetLibrary({
     setCollectionPanelOpen(false);
   }, []);
 
-  const handleAddSelectedToCollection = useCallback(() => {
-    const name = window.prompt(
-      availableCollections.length > 0
-        ? `Add ${selected.size} dataset${selected.size === 1 ? "" : "s"} to which collection?\n\nExisting: ${availableCollections.join(", ")}`
-        : `Add ${selected.size} dataset${selected.size === 1 ? "" : "s"} to which collection? (this creates it)`,
+  const handleAddSelectedToCollection = useCallback(async () => {
+    const name = await askText(
+      availableCollections.length > 0 ? `Existing: ${availableCollections.join(", ")}. A new name creates the collection.` : "A new name creates the collection.",
+      "",
+      { title: `Add ${selected.size} dataset${selected.size === 1 ? "" : "s"} to which collection?`, placeholder: "Collection name", okLabel: "Add" },
     );
     const trimmed = name?.trim();
     if (!trimmed) return;
